@@ -478,15 +478,34 @@ describe("preflight (steps 1-6.7 in one read-only call)", () => {
         rows: Array<{ name: string; body: string; closing: number[] }>;
       }
     ).rows;
+    let compared = 0;
     for (const row of rows.filter((r) => r.closing.length <= 1)) {
       const ci = extractAnchorRefFromPrBody(row.body);
-      if (ci !== null) assert.equal(parentIssueOf(row.body), ci, `row ${JSON.stringify(row.name)}`);
+      if (ci === null) {
+        assert.deepEqual(row.closing, [], `row ${JSON.stringify(row.name)}: a null CI anchor means the body closes nothing`);
+        continue;
+      }
+      compared += 1;
+      assert.equal(parentIssueOf(row.body), ci, `row ${JSON.stringify(row.name)}`);
     }
-    // Multi-close: CI binds the first closing ref; preflight binds the issue under QA when the body closes it.
+    assert.ok(compared > 0, "the agreement loop compared at least one row");
+  });
+
+  test("INV-7 pinned disagreement: for a multi-close body CI binds the first closed issue while runPreflight binds the issue under QA", async () => {
     const body = "Closes #10\n\nCloses #20";
-    assert.equal(extractAnchorRefFromPrBody(body), 10);
-    assert.equal(bodyClosesIssue(body, 20) ? 20 : parentIssueOf(body), 20);
-    assert.equal(parentIssueOf(body), 10);
+    const resolveCalls = async (issue: number): Promise<string[]> => {
+      const asked: string[] = [];
+      const http: PlumbingPorts["http"] = async (path) => {
+        if (path.includes("/resolve")) asked.push(path);
+        return httpFound(2)(path);
+      };
+      await runPreflight({ ...PRE_OPTS, issue }, harness({ ghHandler: preflightGh({ ...PR_VIEW, body }), gitHandler: preflightGit(), http }).ports);
+      return asked;
+    };
+    assert.equal(extractAnchorRefFromPrBody(body), 10, "CI binds the first closed issue");
+    assert.deepEqual(await resolveCalls(20), ["/api/design-concepts/20/resolve"], "preflight binds the issue under QA");
+    // Sibling shape that must keep its verdict: QA of the first-closed issue binds the same anchor CI does.
+    assert.deepEqual(await resolveCalls(10), ["/api/design-concepts/10/resolve"]);
   });
 
   test("preflight: a failed gh list is a pre-stage exit, never read as 'nothing found' (no false no-pr / no-issue)", async () => {
