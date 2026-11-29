@@ -106,7 +106,7 @@ enforced-by: reviewer
 
 Diff-level deep-module checking uses the vendored Fowler smell battery; do not restate its smells as repo rules. Whole-codebase design questions belong to `architecture_orch`, not the reviewer.
 
-Design findings default to low, non-blocking follow-ups. The one medium case is STD-DESIGN-NO-REIMPLEMENT where drift lets two parts of the system decide one question differently (a gate, a label predicate, a path rule). Pass-through, a one-adapter seam, Speculative Generality and STD-DESIGN-DEEPEN stay low. Cite a `STD-DESIGN-*` ID or an exact Fowler smell name.
+Design findings default to low, non-blocking follow-ups. The one medium case is STD-DESIGN-NO-REIMPLEMENT where drift lets two modules decide one question differently (a gate, a label predicate, a path rule). Pass-through, a one-adapter seam, Speculative Generality and STD-DESIGN-DEEPEN stay low. Cite a `STD-DESIGN-*` ID or an exact Fowler smell name.
 
 ### STD-DESIGN-TWO-ADAPTERS
 
@@ -128,7 +128,7 @@ enforced-by: reviewer
 
 ## Playbooks
 
-Authoring standard for `docs/operator-playbooks/` and its fragments, the source of every generated skill. The mechanical part is counted per file by a shrink-only baseline; a line starting `Historical:` is exempt (that line only, so keep the note on one line).
+Authoring standard for `docs/operator-playbooks/` and its fragments, the source of every generated skill. A shrink-only per-file baseline counts the mechanical part; a one-line `Historical:` note is exempt (that line only).
 
 ### STD-PLAYBOOK-POINT-DONT-RESTATE
 
@@ -138,7 +138,7 @@ enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
 ### STD-PLAYBOOK-LOGIC-IN-SCRIPTS
 
-Executable logic lives in a tested script. The playbook says when and why to run it.
+Executable logic lives in a tested script. The playbook says when and why to run it, binds every `$VAR` a command reads, and says what a non-zero exit means.
 
 enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
