@@ -37,7 +37,7 @@ export const HUMAN_HOLD_STATES = [
   "hitl-grill",
   "needs-info",
 ] as const;
-export type HumanHoldState = (typeof HUMAN_HOLD_STATES)[number];
+type HumanHoldState = (typeof HUMAN_HOLD_STATES)[number];
 
 export function isLifecycleState(v: string): v is LifecycleState {
   return (LIFECYCLE_STATES as readonly string[]).includes(v);
@@ -47,7 +47,7 @@ export function isHumanHold(s: string): boolean {
   return (HUMAN_HOLD_STATES as readonly string[]).includes(s);
 }
 
-export type FiredBy = "dispatcher" | "worker" | "agent" | "reconcile" | "cap" | "operator";
+type FiredBy = "dispatcher" | "worker" | "agent" | "reconcile" | "cap" | "operator";
 
 /** Gate ids; implemented in gates.ts. `not-yet-implemented` refuses `gate-unimplemented`. */
 export type GateId =
