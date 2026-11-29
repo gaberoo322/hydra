@@ -16,7 +16,7 @@ export type Verdicts = Record<string, boolean>;
 
 /** The server-evaluated promote verdicts a work-queue row carries
  * (WorkQueueRow.promoteChecks, src/schemas/autopilot-board.ts). */
-export type PromoteChecks = Partial<
+type PromoteChecks = Partial<
   Record<"issue-open" | "not-already-ready" | "has-scope-section" | "no-open-blocker", boolean>
 >;
 
@@ -104,7 +104,7 @@ export function healthVerdicts(data: HealthFacts | null | undefined, trusted: bo
 
 /** The CONTROL_CHECKS ids of the /work design-concept approve control, in
  * registry order (issue #5163; src/schemas/operator-actions.ts). */
-export const DESIGN_CONCEPT_CHECKS: readonly string[] = Object.freeze([
+const DESIGN_CONCEPT_CHECKS: readonly string[] = Object.freeze([
   "dc-artifact-stored",
   "dc-status-draft",
   "dc-handoff-hash-matches",

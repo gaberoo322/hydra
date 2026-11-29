@@ -1,0 +1,1 @@
+- refactor: demote 6 unused dashboard exports to module-private (#5757)

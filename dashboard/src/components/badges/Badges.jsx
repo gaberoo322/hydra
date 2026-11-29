@@ -56,7 +56,7 @@ function SeverityBadge({ severity }) {
  * OperatorDecisionQueue behaviour where `SOURCE_STYLE[s] || ""` rendered an
  * unstyled chip rather than a zinc default.
  */
-export function DecisionSourceBadge({ source }) {
+function DecisionSourceBadge({ source }) {
   return (
     <span className={`${CHIP_BASE} ${paletteClass(DECISION_SOURCE_PALETTE, source, "")}`}>
       {DECISION_SOURCE_LABEL[source] || source}
