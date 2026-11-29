@@ -1,0 +1,1 @@
+- refactor: demote or remove 7 unused exports in src/redis (#5756)

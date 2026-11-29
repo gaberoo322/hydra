@@ -10,10 +10,10 @@
 
 import { getRedisConnection } from "./connection.ts";
 
-export const SLOT_EVENTS_STREAM_KEY = "hydra:autopilot:slot-events";
+const SLOT_EVENTS_STREAM_KEY = "hydra:autopilot:slot-events";
 
 /** Entries read per call; the stream is MAXLEN ~1000 so this covers the recent tail. */
-export const SLOT_EVENTS_TAIL_COUNT = 500;
+const SLOT_EVENTS_TAIL_COUNT = 500;
 
 export interface SlotEventEntry {
   id: string;

@@ -27,8 +27,6 @@ import { getRedisConnection } from "./connection.ts";
 /** Which feeder wrote the row. */
 export type ReviewFindingSource = "route" | "reconcile";
 
-export type ReviewFindingKind = "finding" | "pair-miss" | "detector-gap";
-
 export type ReviewFindingSeverity = "high" | "medium" | "low";
 
 interface ReviewFindingRowBase {
@@ -59,7 +57,7 @@ export interface FindingRow extends ReviewFindingRowBase {
 }
 
 /** A B-only medium/high finding the pair-only counterfactual fold would miss. */
-export interface PairMissRow extends ReviewFindingRowBase {
+interface PairMissRow extends ReviewFindingRowBase {
   kind: "pair-miss";
   severity: ReviewFindingSeverity;
   note?: string;
@@ -68,7 +66,7 @@ export interface PairMissRow extends ReviewFindingRowBase {
 }
 
 /** A one-way call the detector and the `Merge danger:` field did not flag. */
-export interface DetectorGapRow extends ReviewFindingRowBase {
+interface DetectorGapRow extends ReviewFindingRowBase {
   kind: "detector-gap";
   gapClass: string;
   note?: string;
