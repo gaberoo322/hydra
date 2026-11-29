@@ -488,7 +488,11 @@ describe("preflight (steps 1-6.7 in one read-only call)", () => {
       compared += 1;
       assert.equal(parentIssueOf(row.body), ci, `row ${JSON.stringify(row.name)}`);
     }
-    assert.ok(compared > 0, "the agreement loop compared at least one row");
+    assert.equal(
+      compared,
+      rows.filter((r) => r.closing.length === 1).length,
+      "every single-close row was compared",
+    );
   });
 
   test("INV-7 pinned disagreement: for a multi-close body CI binds the first closed issue while runPreflight binds the issue under QA", async () => {
