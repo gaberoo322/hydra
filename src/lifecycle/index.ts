@@ -50,11 +50,10 @@ export {
 export {
   type TimedBody,
 } from "./caps.ts";
-export { qaBounce, type QaBounceInput, type QaBounceResult } from "./qa-bounce.ts";
+export { qaBounce } from "./qa-bounce.ts";
 export {
   classifyQaVerdictTarget,
   gateQaVerdict,
-  qaBounceTargetOf,
   type QaLivePr,
 } from "./gates.ts";
 export {
@@ -81,4 +80,4 @@ export {
   type DispatchInput,
   type DispatchResult,
 } from "./claim.ts";
-export { operatorAdvance, operatorReopen, type OperatorAdvanceInput } from "./operator.ts";
+export { operatorAdvance, operatorReopen } from "./operator.ts";

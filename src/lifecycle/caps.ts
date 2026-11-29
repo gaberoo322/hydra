@@ -128,7 +128,7 @@ export const CAP_RESET_PREFIX = "Hydra-Cap-Reset:";
  * An operator exit from either restarts every Cap Arm (ADR-0047 D6). Callers ask
  * `resetsCapsOnExit`, never a literal list.
  */
-export const CAP_RESET_EXIT_STATES = ["parked", "ready-for-human"] as const;
+const CAP_RESET_EXIT_STATES = ["parked", "ready-for-human"] as const;
 
 /** True when leaving `state` restarts the Cap Arms (one predicate for the board route and reconcile). */
 export function resetsCapsOnExit(state: string): boolean {
