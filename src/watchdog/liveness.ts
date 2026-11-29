@@ -22,7 +22,7 @@ export const LIVENESS_LOG_PREFIX = "hydra-orchestrator-watchdog:";
 /** Fresh-start grace default: the unit's activation younger than this skips the tick (issue #4415). `0` disarms. */
 export const WATCHDOG_STARTUP_GRACE_S = 60;
 /** The `uptime > 300` arm: a stopped scheduler younger than this is a fresh startup, left alone. */
-export const SCHEDULER_START_WINDOW_S = 300;
+const SCHEDULER_START_WINDOW_S = 300;
 
 /** Parse HYDRA_WATCHDOG_STARTUP_GRACE_SECONDS: digits only, anything else is the default. */
 export function parseStartupGraceS(raw: string | undefined): number {
@@ -40,7 +40,7 @@ export type SchedulerRead =
 
 export type DeliberateStopRead = "present" | "absent" | "unreadable";
 
-export interface LivenessInput {
+interface LivenessInput {
   /** `null` = the service-state probe failed (treated as not active). */
   serviceActive: boolean | null;
   redisPong: boolean;
@@ -56,7 +56,7 @@ export interface LivenessInput {
   tickStaleS: number;
 }
 
-export type LivenessVerdictKind =
+type LivenessVerdictKind =
   | "service-inactive"
   | "redis-down"
   | "boot-grace"
@@ -199,7 +199,7 @@ export function decideLiveness(input: LivenessInput): LivenessVerdict {
   };
 }
 
-export type RedisRecoveryKind = "docker-recovered" | "docker-recovery-failed";
+type RedisRecoveryKind = "docker-recovered" | "docker-recovery-failed";
 
 /** After restarting hydra-docker.service and re-pinging: recovered (then restart the orchestrator) or failed. */
 export function decideRedisRecovery(retryPong: boolean): { kind: RedisRecoveryKind; log: string } {
@@ -235,7 +235,7 @@ export function decidePendingWork(
   };
 }
 
-export type TunnelKind = "tunnel-inactive" | "tunnel-ok" | "tunnel-restart";
+type TunnelKind = "tunnel-inactive" | "tunnel-ok" | "tunnel-restart";
 
 export function decideTunnel(input: { tunnelActive: boolean; tunnelReachable: boolean }): { kind: TunnelKind; log: string | null } {
   if (!input.tunnelActive) return { kind: "tunnel-inactive", log: null };

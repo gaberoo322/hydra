@@ -113,7 +113,7 @@ export interface WedgeSlotEvents {
   readRecent(): Promise<SlotEventRaw[] | null>;
 }
 
-export interface WedgeClock {
+interface WedgeClock {
   nowEpochS(): number;
 }
 
@@ -126,7 +126,7 @@ export interface WedgeDeps {
 }
 
 /** Bound on the slot-events read: the wedge tick must never hang on Redis. */
-export const SLOT_EVENTS_READ_TIMEOUT_MS = 5000;
+const SLOT_EVENTS_READ_TIMEOUT_MS = 5000;
 
 /**
  * Occupied slots from state.json text. Pure. Only non-null slot objects whose
@@ -259,7 +259,7 @@ export function createProductionWedgeDeps(log: (line: string) => void): WedgeDep
 // SERVICE LIVENESS ports (issue #5096)
 // ---------------------------------------------------------------------------
 
-export interface LivenessHost {
+interface LivenessHost {
   /** `true`/`false` for the unit's active state; `null` when the probe itself failed. */
   serviceActive(unit: string): Promise<boolean | null>;
   /** Seconds since the unit's current activation; `null` when either clock read failed. */
@@ -270,7 +270,7 @@ export interface LivenessHost {
   sleep(ms: number): Promise<void>;
 }
 
-export interface LivenessHttp {
+interface LivenessHttp {
   health(): Promise<HealthRead>;
   schedulerStatus(): Promise<SchedulerRead>;
   /** POST /api/scheduler/start (NOT a service restart). */
@@ -278,17 +278,17 @@ export interface LivenessHttp {
   tunnelReachable(url: string): Promise<boolean>;
 }
 
-export interface LivenessRedis {
+interface LivenessRedis {
   ping(): Promise<boolean>;
   deliberateStop(): Promise<DeliberateStopRead>;
   close(): void;
 }
 
-export interface LivenessWork {
+interface LivenessWork {
   pendingWork(): Promise<PendingWorkRead>;
 }
 
-export interface LivenessClock {
+interface LivenessClock {
   nowMs(): number;
 }
 
@@ -350,7 +350,7 @@ export async function probeTunnel(url: string, fetchImpl: typeof fetch = fetch):
 }
 
 /** `gh issue list --limit` for each per-label pending-work read (the bash limit). */
-export const PENDING_WORK_LIST_LIMIT = 100;
+const PENDING_WORK_LIST_LIMIT = 100;
 
 export interface PendingWorkDeps {
   github: Pick<TurnSnapshotGithub, "openIssueLabelsWithLabel">;
@@ -491,7 +491,7 @@ export function createProductionLivenessDeps(
 // ---------------------------------------------------------------------------
 
 /** `statfs(path)` via the stdlib syscall (no spawn), or `null` when unreadable. */
-export function readStatfs(path: string): StatfsReading | null {
+function readStatfs(path: string): StatfsReading | null {
   try {
     const s = statfsSync(path);
     return { blocks: s.blocks, bfree: s.bfree, bavail: s.bavail, bsize: s.bsize, files: s.files, ffree: s.ffree };
@@ -562,7 +562,7 @@ export function countDrainerPrsInRows(rows: unknown, windowStartMs: number): num
 /** Timeout for the one gh API call a launch-flow tick makes. */
 export const GH_EXEC_TIMEOUT_MS = 30_000;
 
-export function createProductionWatchdogGithub(): WatchdogGithub {
+function createProductionWatchdogGithub(): WatchdogGithub {
   return {
     async countDrainerPrsCreatedSince(windowStartMs) {
       const raw = await runExec(
@@ -611,7 +611,7 @@ export function createProductionLaunchFlowDeps(log: (line: string) => void): Lau
 // ---------------------------------------------------------------------------
 
 /** The production Redis-backed {@link EpisodeStore} (used by redis-backup). */
-export function createProductionEpisodeStore(): EpisodeStore {
+function createProductionEpisodeStore(): EpisodeStore {
   return {
     anchor: anchorEpisodeSince,
     readSince: readEpisodeSince,
@@ -632,7 +632,7 @@ function lazyBus(): Pick<EventBus, "publish"> {
 }
 
 /** An epoch-seconds FILE marker at `path` (same path and format as the bash blocks, INV-6). */
-export function createFileDriftMarker(path: string, log: (line: string) => void): DriftMarkerPort {
+function createFileDriftMarker(path: string, log: (line: string) => void): DriftMarkerPort {
   return {
     read() {
       try {
@@ -660,7 +660,7 @@ export function createFileDriftMarker(path: string, log: (line: string) => void)
 }
 
 /** GET /api/scheduler/status (5s bound) -> `stopReason`; `null` when the API is unreachable (does not block). */
-export function createSchedulerStopPort(baseUrl: string): SchedulerStopPort {
+function createSchedulerStopPort(baseUrl: string): SchedulerStopPort {
   return {
     async stopReason() {
       const body = (await fetchJson(`${baseUrl}/api/scheduler/status`)) as Record<string, unknown> | null;
