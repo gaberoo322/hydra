@@ -136,7 +136,7 @@ function int(v: string | undefined): number {
 }
 
 /** Pure projector for a raw hash; null when the hash is empty/expired. */
-export function projectOtelRow(
+function projectOtelRow(
   agentId: string,
   row: Record<string, string> | null,
 ): OtelAgentTotals | null {

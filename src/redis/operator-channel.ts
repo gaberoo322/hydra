@@ -12,7 +12,7 @@ import { boundedJsonList } from "./bounded-list.ts";
 export const DEDUP_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const BRIEF_ITEMS_KEY = "hydra:operator-channel:brief:items";
 export const DELIVERY_LOG_KEY = "hydra:operator-channel:delivery-log";
-export const LIST_MAX = 500;
+const LIST_MAX = 500;
 export const dedupKeyFor = (dedupKey: string): string => `hydra:operator-channel:dedup:${dedupKey}`;
 
 export interface DedupState {
