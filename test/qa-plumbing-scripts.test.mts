@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../src/qa/phases.ts";
 import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type SeamMoveInput, type SeamMoveResult } from "../scripts/qa/_lib.ts";
+import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";
 import { bodyClosesIssue, closingIssuesInBody, referencedIssuesInBody } from "../src/github/pr-refs.ts";
 import { NO_STANDARDS_SENTINEL, runPacket } from "../scripts/qa/packet.ts";
@@ -469,6 +470,46 @@ describe("preflight (steps 1-6.7 in one read-only call)", () => {
     assert.equal(parentIssueOf("Closes#5"), null);
     assert.equal(parentIssueOf("refs#5"), null);
     assert.equal(parentIssueOf(""), null);
+  });
+
+  test("CI anchor and preflight parent agree on every body closing at most one issue; a multi-close body is the one pinned disagreement", () => {
+    const rows = (
+      JSON.parse(readFileSync(join(ROOT, "test", "fixtures", "pr-refs-truth-table.json"), "utf8")) as {
+        rows: Array<{ name: string; body: string; closing: number[] }>;
+      }
+    ).rows;
+    let compared = 0;
+    for (const row of rows.filter((r) => r.closing.length <= 1)) {
+      const ci = extractAnchorRefFromPrBody(row.body);
+      if (ci === null) {
+        assert.deepEqual(row.closing, [], `row ${JSON.stringify(row.name)}: a null CI anchor means the body closes nothing`);
+        continue;
+      }
+      compared += 1;
+      assert.equal(parentIssueOf(row.body), ci, `row ${JSON.stringify(row.name)}`);
+    }
+    assert.equal(
+      compared,
+      rows.filter((r) => r.closing.length === 1).length,
+      "every single-close row was compared",
+    );
+  });
+
+  test("INV-7 pinned disagreement: for a multi-close body CI binds the first closed issue while runPreflight binds the issue under QA", async () => {
+    const body = "Closes #10\n\nCloses #20";
+    const resolveCalls = async (issue: number): Promise<string[]> => {
+      const asked: string[] = [];
+      const http: PlumbingPorts["http"] = async (path) => {
+        if (path.includes("/resolve")) asked.push(path);
+        return httpFound(2)(path);
+      };
+      await runPreflight({ ...PRE_OPTS, issue }, harness({ ghHandler: preflightGh({ ...PR_VIEW, body }), gitHandler: preflightGit(), http }).ports);
+      return asked;
+    };
+    assert.equal(extractAnchorRefFromPrBody(body), 10, "CI binds the first closed issue");
+    assert.deepEqual(await resolveCalls(20), ["/api/design-concepts/20/resolve"], "preflight binds the issue under QA");
+    // Sibling shape that must keep its verdict: QA of the first-closed issue binds the same anchor CI does.
+    assert.deepEqual(await resolveCalls(10), ["/api/design-concepts/10/resolve"]);
   });
 
   test("preflight: a failed gh list is a pre-stage exit, never read as 'nothing found' (no false no-pr / no-issue)", async () => {
