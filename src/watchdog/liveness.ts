@@ -88,7 +88,7 @@ export interface LivenessVerdict {
  * state, Redis (Check 0, ahead of the boot-window guards on purpose), the two
  * boot-window guards, /health, scheduler status, tick staleness.
  */
-export function decideLiveness(input: LivenessInput): LivenessVerdict {
+function decideLiveness(input: LivenessInput): LivenessVerdict {
   const { health, scheduler } = input;
 
   if (input.serviceActive !== true) {
@@ -202,7 +202,7 @@ export function decideLiveness(input: LivenessInput): LivenessVerdict {
 export type RedisRecoveryKind = "docker-recovered" | "docker-recovery-failed";
 
 /** After restarting hydra-docker.service and re-pinging: recovered (then restart the orchestrator) or failed. */
-export function decideRedisRecovery(retryPong: boolean): { kind: RedisRecoveryKind; log: string } {
+function decideRedisRecovery(retryPong: boolean): { kind: RedisRecoveryKind; log: string } {
   return retryPong
     ? { kind: "docker-recovered", log: "Docker containers recovered — restarting orchestrator" }
     : { kind: "docker-recovery-failed", log: "Docker recovery FAILED — manual intervention needed" };
@@ -237,7 +237,7 @@ export function decidePendingWork(
 
 export type TunnelKind = "tunnel-inactive" | "tunnel-ok" | "tunnel-restart";
 
-export function decideTunnel(input: { tunnelActive: boolean; tunnelReachable: boolean }): { kind: TunnelKind; log: string | null } {
+function decideTunnel(input: { tunnelActive: boolean; tunnelReachable: boolean }): { kind: TunnelKind; log: string | null } {
   if (!input.tunnelActive) return { kind: "tunnel-inactive", log: null };
   if (input.tunnelReachable) return { kind: "tunnel-ok", log: null };
   return {
