@@ -320,7 +320,7 @@ export interface InodeConsumer {
  * both count toward `hydra-pace-*`. A leak is thousands of sibling temp files
  * as often as one huge directory, and only the prefix names the leaker.
  */
-export function inodePrefixKey(basename: string): string {
+function inodePrefixKey(basename: string): string {
   return basename.replace(/[0-9].*$/, "*");
 }
 
@@ -349,9 +349,9 @@ export function parseDuInodesOutput(stdout: string, root: string, limit: number)
 }
 
 /** Bound on the `du --inodes` walk: a 1M-inode tmpfs walks in a few seconds. */
-export const DU_INODES_TIMEOUT_MS = 20_000;
+const DU_INODES_TIMEOUT_MS = 20_000;
 /** One line per top-level entry; a 1M-inode flat /tmp is ~30MB of `du -a` output. */
-export const DU_INODES_MAX_BUFFER = 32 * 1024 * 1024;
+const DU_INODES_MAX_BUFFER = 32 * 1024 * 1024;
 
 /**
  * Top inode consumers directly under `root`, grouped by name prefix (issue
@@ -435,9 +435,9 @@ export interface ScriptRun {
 }
 
 /** Timeout for the deploy script the opt-in auto-deploy runs (the wrapper allows >= 1200s). */
-export const DEPLOY_SCRIPT_TIMEOUT_MS = 1_100_000;
+const DEPLOY_SCRIPT_TIMEOUT_MS = 1_100_000;
 /** Timeout for one sync-skills.sh run (the wrapper allows >= 300s). */
-export const SYNC_SKILLS_TIMEOUT_MS = 140_000;
+const SYNC_SKILLS_TIMEOUT_MS = 140_000;
 
 async function runRepoScript(
   script: string,
@@ -481,7 +481,7 @@ export interface ListRun {
 }
 
 /** Timeout for the installer's `--list` (a pure echo of its array; the wrapper allows 60s). */
-export const INSTALLER_LIST_TIMEOUT_MS = 20_000;
+const INSTALLER_LIST_TIMEOUT_MS = 20_000;
 
 /** `bash <script> --list` — the watchdog's claude-hooks check reads the installer's own HOOKS array. */
 export async function runInstallerList(script: string): Promise<ProbeResult<ListRun>> {
