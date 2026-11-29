@@ -56,7 +56,7 @@ export const OtlpTraceExportBodySchema = z
 export type OtlpTraceExportBody = z.infer<typeof OtlpTraceExportBodySchema>;
 
 /** The span name Claude Code gives each API request. */
-export const LLM_REQUEST_SPAN_NAME = "claude_code.llm_request";
+const LLM_REQUEST_SPAN_NAME = "claude_code.llm_request";
 
 const BARE_AGENT_ID_RE = /^[0-9a-f]{8,40}$/;
 const LABELLED_AGENT_ID_RE = /^a[a-z]+-([0-9a-f]{8,40})$/;
@@ -82,7 +82,7 @@ export function normalizeAgentId(raw: string): NormalizedAgentId | null {
 }
 
 /** One `claude_code.llm_request` span reduced to what the ledger records. */
-export interface LlmRequestSample {
+interface LlmRequestSample {
   agentId: string;
   parentAgentId: string | null;
   labelled: boolean;

@@ -166,7 +166,6 @@ export const CONTROL_KEYS = [
   // off the hand-rolled checklist onto the registry)
   "control:work/design-concept-approve",
 ] as const;
-export type ControlKey = (typeof CONTROL_KEYS)[number];
 
 export function isAdmissionLineKey(key: string): boolean {
   return ADMISSION_LINE_KEYS.includes(key);
@@ -176,7 +175,7 @@ function isClassKey(key: string): boolean {
   return CLASS_KEY_PATTERN.test(key);
 }
 
-export function isControlKey(key: string): boolean {
+function isControlKey(key: string): boolean {
   return CONTROL_KEY_PATTERN.test(key);
 }
 
@@ -356,8 +355,7 @@ export const SERVER_EVALUATED_CHECKS = [
   // The scheduler status read (`checks`, issue #5452).
   "no-fresh-deliberate-stop",
 ] as const satisfies ReadonlyArray<(typeof CONTROL_CHECKS)[number]>;
-export const ControlCheckSchema = z.enum(CONTROL_CHECKS);
-export type ControlCheck = z.infer<typeof ControlCheckSchema>;
+const ControlCheckSchema = z.enum(CONTROL_CHECKS);
 
 /**
  * A precondition is either prose (rendered ☐, never disables — every feed
@@ -371,7 +369,6 @@ const PreconditionSchema = z.union([
   z.string().min(1),
   z.object({ text: z.string().min(1), check: ControlCheckSchema }).strict(),
 ]);
-export type Precondition = z.infer<typeof PreconditionSchema>;
 
 /** Fields every Action carries regardless of `kind`. */
 const ActionCommonShape = {

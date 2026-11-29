@@ -253,4 +253,3 @@ export const DesignConceptListQuerySchema = z.object({
   /** `full` (default — the artifacts verbatim) or `summary` (no heavy arrays). */
   view: z.enum(["full", "summary"]).catch("full").default("full"),
 });
-export type DesignConceptListQuery = z.infer<typeof DesignConceptListQuerySchema>;

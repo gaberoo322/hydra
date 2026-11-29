@@ -184,7 +184,6 @@ export const RELABEL_TARGETS = [
   "needs-dev-resume",
   "needs-qa",
 ] as const;
-export type RelabelTarget = (typeof RELABEL_TARGETS)[number];
 
 /**
  * One /work queue row. Module-private (issue #4259) — `src/autopilot/
