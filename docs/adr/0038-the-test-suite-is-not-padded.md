@@ -64,6 +64,8 @@ also a large agent spend against a metric it does not improve.
 **Mechanical merges are the sanctioned alternative** — concatenate files, keep every test
 verbatim, preserve each source file's top-level `describe`, and verify the per-file
 suite-count baseline sum is unchanged. That is machine-checkable; a semantic rewrite is not.
+(Amended by #5777: the machine check is now the committed total floor
+`test/fixtures/suite-total-baseline.json`; see "Amendment — #5777" below.)
 
 ### Decision 3 — Do not parallelise the test runner
 
