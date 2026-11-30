@@ -147,6 +147,15 @@ describe("test-pools — pins-only manifest, pools resolved at run time", () => 
     }
   });
 
+  test("the pool CLI has no --update writer: it prints the computed pools and leaves the manifest untouched", () => {
+    const before = readFileSync(MANIFEST_PATH, "utf8");
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, "scripts", "test", "test-pools.mjs"), "--update"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(MANIFEST_PATH, "utf8"), before);
+    const printed = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(printed).sort(), ["parallel", "serialPinned"]);
+  });
+
   test("a missing manifest file returns a reason and never throws", () => {
     const r = resolvePools(REPO_ROOT, join(tmpdir(), "no-such-manifest-5779.json"));
     assert.equal(r.ok, false);
