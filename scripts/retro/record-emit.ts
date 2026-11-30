@@ -18,9 +18,7 @@
  * This is plumbing for the plan the playbook already computes, not a planner.
  */
 
-import { resolve, dirname } from "node:path";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { advance, defaultSeamDeps, type AdvanceResult } from "../../src/lifecycle/index.ts";
 import { ghExec } from "../../src/github/gh.ts";
@@ -194,8 +192,7 @@ export async function runRecordEmit(argv: readonly string[], ports: RecordEmitPo
 }
 
 function productionPorts(): RecordEmitPorts {
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const deps = defaultSeamDeps(repoRoot);
+  const deps = defaultSeamDeps();
   return {
     async gh(args) {
       const res = await ghExec(args);

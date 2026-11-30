@@ -43,13 +43,13 @@ export const DISK_PAGE_KIND = "infra:tmpfs_exhausted";
 /** The warn-level Morning Brief kind (never a page kind). */
 export const DISK_BRIEF_KIND = "infra:tmpfs_pressure";
 
-export const DEFAULT_DISK_PATHS = ["/tmp", "/dev/shm"] as const;
+const DEFAULT_DISK_PATHS = ["/tmp", "/dev/shm"] as const;
 export const DEFAULT_DISK_WARN_PCT = 80;
 export const DEFAULT_DISK_CRITICAL_PCT = 95;
 /** Hysteresis: a level clears only below `threshold - this`. */
 export const DISK_RECOVER_MARGIN_PCT = 5;
 /** How many top-level inode consumers a page names. */
-export const DISK_TOP_CONSUMERS = 5;
+const DISK_TOP_CONSUMERS = 5;
 
 /** The `statfs` numbers the predicate needs (fs.statfsSync field names). */
 export interface StatfsReading {
@@ -73,9 +73,9 @@ export interface DiskThresholds {
   recoverMarginPct: number;
 }
 
-export type DiskLevel = "ok" | "warn" | "critical";
+type DiskLevel = "ok" | "warn" | "critical";
 /** What to do with one (mount, level) dedupKey this tick. */
-export type DiskAction = "page" | "brief" | "resolve" | "hold";
+type DiskAction = "page" | "brief" | "resolve" | "hold";
 
 export interface DiskVerdict {
   path: string;
@@ -93,13 +93,13 @@ export interface DiskVerdict {
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Inode use percent, or `null` when the fs has no fixed inode table. */
-export function inodeUsePct(r: StatfsReading): number | null {
+function inodeUsePct(r: StatfsReading): number | null {
   if (!(r.files > 0)) return null;
   return round1(((r.files - r.ffree) / r.files) * 100);
 }
 
 /** Block use percent as `df` computes Use%: used / (used + available). */
-export function blockUsePct(r: StatfsReading): number | null {
+function blockUsePct(r: StatfsReading): number | null {
   const used = r.blocks - r.bfree;
   const denom = used + r.bavail;
   if (!(r.blocks > 0) || !(denom > 0)) return null;
@@ -123,7 +123,7 @@ function actionFor(inodePct: number | null, blockPct: number | null, threshold: 
   return "hold";
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   const units = ["B", "K", "M", "G", "T"];
   let v = bytes;
   let i = 0;
@@ -199,7 +199,7 @@ function overThreshold(v: DiskVerdict, level: "warn" | "critical", t: DiskThresh
  * 8-fact cap). The per-kind table's title renderer builds the page title from
  * `path` + `over`.
  */
-export function diskReportPayload(
+function diskReportPayload(
   v: DiskVerdict,
   t: DiskThresholds,
   topConsumers: string[] | null | undefined,
@@ -224,7 +224,7 @@ export function diskReportPayload(
 }
 
 /** The Morning Brief item for a WARN mount (kept on `briefOnce`: once per episode). */
-export function diskBriefMessage(v: DiskVerdict, t: DiskThresholds): OperatorMessage {
+function diskBriefMessage(v: DiskVerdict, t: DiskThresholds): OperatorMessage {
   const { thr, dims } = overThreshold(v, "warn", t);
   const facts: OperatorFact[] = [
     { label: "inodes", value: v.inodePct === null ? "n/a" : `${v.inodePct}%` },

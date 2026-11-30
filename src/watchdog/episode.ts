@@ -21,7 +21,7 @@ import type { EpisodeKeyPair } from "../redis/watchdog-episodes.ts";
 
 export type { EpisodeKeyPair };
 
-export type EpisodeKind = "anchor" | "extend" | "fire" | "clear" | "recover" | "noop";
+type EpisodeKind = "anchor" | "extend" | "fire" | "clear" | "recover" | "noop";
 
 export interface EpisodeDecisionInput {
   /** The anchored first-seen epoch-ms, or `null` when no anchor exists yet. */

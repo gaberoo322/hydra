@@ -143,7 +143,7 @@ state.json {
 
   # RETIRED IN #5318 — `qa_orch_item_attempts` (#3829) and
   # `red_forward_fix_attempts` (#5058) no longer exist in state.json. Both caps
-  # are Live Caps in the lifecycle seam (ADR-0047 D6), counted from the claim
+  # are caps in the lifecycle seam (ADR-0047 D6), counted from the claim
   # journal and enforced by parking the issue, so nothing per-run is kept here.
 
   # NEW IN #3867 — quota-percent budget baseline. Present ONLY on a run whose
@@ -1205,7 +1205,7 @@ def make_surface_pr(
     `cause: unchecked` (zero check-runs past the grace window on a healthy
     trigger arm — CI never started) — to the operator (the former
     `cause: red-forward-fix-exhausted` arm, #5058, is retired: the lifecycle
-    seam's red-ci-forward-fix Live Cap parks that issue instead, #5318): the tool binding
+    seam's red-ci-forward-fix cap parks that issue instead, #5318): the tool binding
     applies `ready-for-human` via `gh api repos/.../issues/N/labels` (never
     `gh pr edit`, which is broken per operator memory) and posts ONE comment
     naming the cause. The label on the PR is the idempotency key —
@@ -3087,7 +3087,7 @@ def _rule_pr_gate(state: dict, events: list[dict]) -> _RuleOutput:
         )
     # ISSUE #5318 INV-7: the `surface-pr cause=red-forward-fix-exhausted` arm
     # (#5058) is retired. Exhaustion of the red-CI forward-fix cap is now the
-    # lifecycle seam's red-ci-forward-fix Live Cap: it parks the issue at the
+    # lifecycle seam's red-ci-forward-fix cap: it parks the issue at the
     # third claim (a state the operator owns, ADR-0047 D4) and the parked issue
     # falls out of the resume pick, so a parallel `ready-for-human` surface
     # would double-escalate it. Dirty/unchecked surfaces above are unchanged.

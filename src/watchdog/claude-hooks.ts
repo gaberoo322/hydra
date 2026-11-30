@@ -26,10 +26,10 @@ export const CLAUDE_HOOKS_LOG_PREFIX = "hydra-claude-hooks-watchdog:";
 /** Wrapper bound: one `--list` (20s cap), a handful of file reads and one publish. */
 export const CLAUDE_HOOKS_TIMEOUT_S = 60;
 
-export const CLAUDE_HOOKS_EVENT_TYPE = "infra:claude_hooks_missing";
-export const CLAUDE_HOOKS_EVENT_SOURCE = "watchdog-claude-hooks";
-export const CLAUDE_HOOKS_CORRELATION_ID = "claude-hooks";
-export const CLAUDE_HOOKS_MARKER_NAME = "hydra-claude-hooks-missing.since";
+const CLAUDE_HOOKS_EVENT_TYPE = "infra:claude_hooks_missing";
+const CLAUDE_HOOKS_EVENT_SOURCE = "watchdog-claude-hooks";
+const CLAUDE_HOOKS_CORRELATION_ID = "claude-hooks";
+const CLAUDE_HOOKS_MARKER_NAME = "hydra-claude-hooks-missing.since";
 
 export interface ClaudeHooksConfig {
   /** The installer script (`setup-claude-hooks.sh`) whose `--list` is the expected set. */
@@ -47,7 +47,7 @@ export interface ExpectedHook {
   matcher: string;
 }
 
-export interface InstallerListing {
+interface InstallerListing {
   ok: boolean;
   exitCode: number;
   stdout: string;

@@ -164,7 +164,7 @@ def _select_slot_dev_orch(
     # had a dispatch).
     #
     # NO state key and NO in-run tracker: the durable cap is the lifecycle
-    # seam's `dev-nopr-resume` Live Cap, enforced at the NEXT resume claim (#5318);
+    # seam's `dev-nopr-resume` cap, enforced at the NEXT resume claim (#5318);
     # the seam parks the issue then. reap_stall adds no park of its own.
     nopr_anchor = _orch_anchor_signal(state, "orch_dev_resume_nopr_anchor")
     if nopr_anchor is not None and not _is_parked_anchor(state, events, nopr_anchor):
@@ -249,7 +249,7 @@ def _select_slot_dev_orch(
     #
     # CAP — NOT HERE (#5318, ADR-0047 D6): the red-CI arm (#5058) used to count
     # pinned dispatches per PR in `state.red_forward_fix_attempts`. That in-run
-    # tracker is retired: the seam's red-ci-forward-fix Live Cap counts the
+    # tracker is retired: the seam's red-ci-forward-fix cap counts the
     # `forward-fix` claims stamp-slot opens and parks the issue at the third, and
     # a parked issue drops out of the resume pick (#5319). The `needs-dev-resume`
     # arm is uncapped (#4518): idempotency is the label itself — reap's
@@ -275,7 +275,7 @@ def _select_slot_dev_orch(
                     "pin, independent of state.dev_resume_pending (issue #4518)"
                 ),
             )
-        # Red-CI arm (#5058): uncapped HERE. The red-ci-forward-fix Live Cap in
+        # Red-CI arm (#5058): uncapped HERE. The red-ci-forward-fix cap in
         # the lifecycle seam counts `claim-opened purpose=forward-fix pr=N` (the
         # claim stamp-slot opens pre-spawn) and parks the issue at the third
         # claim; a parked issue falls out of `_dev_resume_pick_signal` (#5319).

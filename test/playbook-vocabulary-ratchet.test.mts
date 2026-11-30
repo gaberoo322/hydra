@@ -29,6 +29,7 @@ const {
   listAdrs,
   measureAdrRows,
   adrVocabularyRatchet,
+  LINE_SHAPES,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
@@ -489,5 +490,42 @@ describe("playbook-vocabulary-ratchet: the ADR corpus", () => {
   test("the live ADR tree is within its baseline", async () => {
     const v = await adrVocabularyRatchet.verdict();
     assert.equal(v.ok, true, JSON.stringify(v));
+  });
+});
+
+describe("LINE_SHAPES table", () => {
+  test("one uniquely named entry per line-local shape", () => {
+    const names = LINE_SHAPES.map((e: { shape: string }) => e.shape);
+    assert.equal(new Set(names).size, names.length);
+    const fenceOrWholeFile = new Set(["target", "shell-lines", "mktemp-no-trap"]);
+    assert.deepEqual(
+      [...names].sort(),
+      SHAPES.filter((s: string) => !fenceOrWholeFile.has(s)).sort(),
+    );
+  });
+
+  test("the remedy help lines come from the entries and keep their order", () => {
+    const help: readonly string[] = vocabularyRatchet.policy.help;
+    const idx = (prefix: string) => help.findIndex((h) => h.startsWith(prefix));
+    assert.ok(idx("symbol-cite:") < idx("invariant-cite:"));
+    assert.ok(idx("invariant-cite:") < idx("step-cite:"));
+    assert.ok(idx("step-cite:") < idx("count-before-const:"));
+    assert.ok(idx("count-before-const:") < idx("mktemp-no-trap:"));
+  });
+
+  test("LINE_SHAPES where partition: fence-applicable shapes are exactly status/line-cite/avoid-term/step-cite", () => {
+    const part = (w: string) =>
+      LINE_SHAPES.filter((e: { where: string }) => e.where === w)
+        .map((e: { shape: string }) => e.shape)
+        .sort();
+    assert.deepEqual(part("all"), ["avoid-term", "line-cite", "status", "step-cite"]);
+    assert.deepEqual(part("prose"), [
+      "back-compat",
+      "count-before-const",
+      "invariant-cite",
+      "issue-cite",
+      "process-meta",
+      "symbol-cite",
+    ]);
   });
 });

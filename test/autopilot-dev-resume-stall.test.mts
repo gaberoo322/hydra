@@ -747,7 +747,7 @@ print("NONE" if proc is None else f"RETURNCODE={proc.returncode}")
 
 // ---------------------------------------------------------------------------
 // Issue #5318 (ADR-0047 D6/D7): the no-PR resume cap moved out of reap. The
-// `dev-nopr-resume` Live Cap in the lifecycle seam parks the issue at the next
+// `dev-nopr-resume` cap in the lifecycle seam parks the issue at the next
 // resume claim; reap keeps no comment counter and writes no ready-for-human.
 // ---------------------------------------------------------------------------
 

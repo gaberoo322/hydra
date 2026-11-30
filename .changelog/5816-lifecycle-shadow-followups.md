@@ -1,0 +1,1 @@
+- refactor: log dropped cap-event members, drop dead defaultSeamDeps parameter and retired "Live Cap" wording (#5816)

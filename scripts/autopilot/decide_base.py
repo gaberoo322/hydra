@@ -62,7 +62,7 @@ def _normalize_target_risk_surface(raw) -> dict:
 
 # The qa_orch per-issue stall cap (#3829) and the red-CI forward-fix cap (#5058)
 # are NOT decide.py policy constants any more (issue #5318, ADR-0047 D6): both
-# are Live Caps in the lifecycle seam (`qa-stall`, `red-ci-forward-fix`), counted
+# are caps in the lifecycle seam (`qa-stall`, `red-ci-forward-fix`), counted
 # from the claim journal and parked by the seam, so no per-run counter lives in
 # state.json. qa_orch still has `cooldownSeconds: null` and stays ABSENT from
 # ESCALATION_POLICY (the single-dispatch model-tier cascade is a different

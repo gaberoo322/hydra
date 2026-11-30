@@ -241,7 +241,7 @@ describe("decide.py — pipeline dispatch (issue #426 AC: 6-slot pipeline)", () 
 
   // Issue #3829 / #5318: an issue that repeatably cannot reach a QA verdict
   // used to be capped by a per-run counter in state.json. The cap is now the
-  // lifecycle seam's qa-stall Live Cap, which PARKS the issue; the selector
+  // lifecycle seam's qa-stall cap, which PARKS the issue; the selector
   // just drops parked numbers from the lane (dedicated coverage in
   // test/decide-guards.test.mts).
   test("qa_orch (#5318): a PARKED head drops out of the lane even though needs_qa_orch stays true", () => {
@@ -4634,7 +4634,7 @@ describe("decide.py — red-CI forward-fix arm of the unified resume pick (issue
       assert.equal(
         persisted.red_forward_fix_attempts,
         undefined,
-        "the per-run tracker is retired: the seam's Live Cap owns the count",
+        "the per-run tracker is retired: the seam's cap owns the count",
       );
     } finally {
       rmSync(t.dir, { recursive: true, force: true });

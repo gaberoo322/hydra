@@ -12,9 +12,7 @@
  * script from a test adds no ioredis/pino edge to the static graph.
  */
 
-import { resolve } from "node:path";
 import { isEntrypoint as rawIsEntrypoint } from "../lib/entrypoint.mjs";
-import { fileURLToPath } from "node:url";
 import type { CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../../src/qa/phases.ts";
@@ -128,7 +126,7 @@ export async function createProductionPorts(repo: string, apiBase: string): Prom
   const toCmd = (r: { ok: boolean; data?: { stdout: string }; stderr?: string }): CmdResult =>
     r.ok ? { ok: true, stdout: (r.data as { stdout: string }).stdout } : { ok: false, stderr: r.stderr ?? "" };
   const { advance, qaBounce, defaultSeamDeps } = await import("../../src/lifecycle/index.ts");
-  const seamDeps = defaultSeamDeps(resolve(fileURLToPath(new URL("../..", import.meta.url))));
+  const seamDeps = defaultSeamDeps();
   return {
     advance: (input) => guardedSeamMove(() => advance(input, seamDeps)),
     qaBounce: (input) => qaBounce(input, seamDeps),

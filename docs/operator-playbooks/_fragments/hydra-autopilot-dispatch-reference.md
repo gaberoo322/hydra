@@ -146,7 +146,7 @@ resume path does not depend on it surviving. Four mechanisms:
    branch), so the forward-fix dispatch contract in SKILL.md applies verbatim:
    continue the PR's head, push to the SAME branch, NEVER `gh pr create`. Only the
    red-CI arm (`orch_prs_red_resume`) is capped, by the seam's `red-ci-forward-fix`
-   Live Cap. Reap's needs-qa promotion clears the label.
+   cap. Reap's needs-qa promotion clears the label.
 4. **The label alone covers the no-PR case.** A `needs-dev-resume` issue with no
    open PR referencing it is invisible to mechanism 3, which keys off an open PR.
    The Turn Snapshot's `orch_dev_resume_nopr_anchor` is an anchor, not a pin (no
@@ -160,7 +160,7 @@ resume path does not depend on it surviving. Four mechanisms:
    `ResumeSalvage` intent for `issue-<N>`; with no branch to continue, the
    dispatch prompt reads the issue's own comments for the last reap stall's
    `**Branch:**` line. No state key caps it: the durable cap is the lifecycle
-   seam's `dev-nopr-resume` Live Cap, counted from `claim-closed outcome=no-pr`
+   seam's `dev-nopr-resume` cap, counted from `claim-closed outcome=no-pr`
    journal entries and enforced at the NEXT resume claim, where the seam parks the
    issue. `_handle_dev_orch_stall` adds no park of its own, and the
    `in-progress -> needs-dev-resume` edge carries no cap; it only skips the comment

@@ -31,16 +31,14 @@ import {
   evaluateGate,
   openClaim,
   releaseClaim,
-  type BlockerRecord,
   type ClaimRecord,
   type CommentRecord,
-  type Fetched,
   type GateInput,
   type GateRecords,
-  type SeamDeps,
 } from "../src/lifecycle/index.ts";
 import { isUnsanctionedHoldExit } from "../src/lifecycle/hold-exit.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
+import { inMemoryBoard, type Board } from "./_helpers/lifecycle-board.mts";
 
 function gi(over: Partial<GateInput> = {}): GateInput {
   return { issue: 10, from: "in-progress", to: "needs-qa", flags: [], evidence: {}, ...over };
@@ -208,319 +206,255 @@ describe("gate predicates (INV-7, INV-8)", () => {
 // Seam spine with injected deps
 // ---------------------------------------------------------------------------
 
-interface Harness {
-  deps: SeamDeps;
-  journal: LifecycleJournalEntry[];
-  edits: Array<{ issue: number; remove: string[]; add: string[] }>;
-  closes: Array<{ issue: number; reason: string }>;
-  state: { labels: string[]; state: string };
-  expired: number[];
-}
-
-function harness(
+/** One board with issue #10 seeded under `labels`; every seam case below reads the board back. */
+function boardWith(
   labels: string[],
-  opts: {
-    viewFails?: boolean;
-    writeFails?: boolean;
-    noApply?: boolean;
-    pr?: { number: number; state: string; body: string } | null;
-    dc?: { exists: boolean; status: string } | null;
-    body?: string;
-    url?: string;
-    comment?: CommentRecord | null;
-    /** Entry clock: number = entered at, null = no labeled event, undefined = fetch fails. */
-    entry?: number | null;
-  } = {},
-): Harness {
-  const h: Harness = { deps: undefined as never, journal: [], edits: [], closes: [], state: { labels: [...labels], state: "OPEN" }, expired: [] };
-  const row = () => ({
-    number: 10, title: "t", url: opts.url ?? "u", createdAt: "", body: opts.body ?? "", labels: [...h.state.labels], state: h.state.state,
-  });
-  h.deps = {
-    repo: "o/r",
-    view: async () => (opts.viewFails ? { ok: false, code: "gh-failed" } : { ok: true, row: row() }),
-    edit: async (issue, l) => {
-      h.edits.push({ issue, ...l });
-      if (opts.writeFails) return { ok: false, code: "gh-failed", stderr: "boom" };
-      if (!opts.noApply) h.state.labels = [...h.state.labels.filter((x) => !l.remove.includes(x)), ...l.add];
-      return { ok: true };
-    },
-    close: async (issue, reason) => {
-      h.closes.push({ issue, reason });
-      h.state.state = "CLOSED";
-      return { ok: true };
-    },
-    comment: async () => ({ ok: true }),
-    env: () => ({}),
-    fetch: {
-      issueComments: async () => ({ ok: true, value: [] }),
-      timeline: async () => ({ ok: true, value: [] }),
-      prBodies: async () => ({ ok: true, value: [] }),
-      designConcept: async () => (opts.dc ? { ok: true, value: opts.dc } : { ok: false }),
-      pr: async () => (opts.pr ? { ok: true, value: opts.pr } : { ok: false }),
-      comment: async () => (opts.comment ? { ok: true, value: opts.comment } : { ok: false }),
-      stateEntry: async () =>
-        opts.entry === undefined ? { ok: false } : { ok: true, value: { enteredAtMs: opts.entry } },
-    },
-    journal: {
-      append: async (_r, _i, e) => { h.journal.push(e); return { ok: true }; },
-      expireOnClose: async (_r, i) => { h.expired.push(i); return { ok: true }; },
-      openClaim: async (_r, _i, claim) => ({ ok: true, claim }),
-      closeClaim: async () => ({ ok: true, prior: null }),
-      read: async () => ({ ok: true, entries: [...h.journal] }),
-      readClaim: async () => ({ ok: true, claim: null }),
-    },
-    now: () => 1000,
-  };
-  return h;
+  opts: { state?: "OPEN" | "CLOSED"; body?: string; url?: string; journalExpired?: boolean } = {},
+): Board {
+  const b = inMemoryBoard();
+  b.seedIssue({ number: 10, labels, ...opts });
+  return b;
 }
 
 describe("seam spine (INV-3..6)", () => {
   test("legal ungated transition writes ONE edit, verifies and journals kind=transition", async () => {
-    const h = harness(["ready-for-agent", "enhancement"]);
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["ready-for-agent", "enhancement"]);
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.deepEqual(res, {
       ok: true, issue: 10, from: "ready-for-agent", to: "in-progress",
       observed: { state: "OPEN", labels: ["enhancement", "in-progress"] },
     });
-    assert.deepEqual(h.edits, [{ issue: 10, remove: ["ready-for-agent"], add: ["in-progress"] }]);
-    assert.equal(h.journal.length, 1);
-    assert.equal(h.journal[0].kind, "transition");
-    assert.equal(h.journal[0].result, "ok");
-    assert.equal(h.journal[0].source, "cli");
-    assert.deepEqual(h.state.labels.sort(), ["enhancement", "in-progress"]);
+    // ADR-0047: exactly one gh write.
+    assert.deepEqual(b.writes, [{ kind: "edit", issue: 10, remove: ["ready-for-agent"], add: ["in-progress"] }]);
+    assert.equal(b.journal(10).length, 1);
+    assert.equal(b.journal(10)[0].kind, "transition");
+    assert.equal(b.journal(10)[0].result, "ok");
+    assert.equal(b.journal(10)[0].source, "cli");
+    assert.deepEqual(b.issue(10).labels.sort(), ["enhancement", "in-progress"]);
   });
 
   test("an illegal transition is refused with no write", async () => {
-    const h = harness(["needs-triage"]);
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["needs-triage"]);
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "illegal-transition", written: false });
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].result, "refused:illegal-transition");
-    assert.equal(h.journal[0].written, false);
+    assert.deepEqual(b.issue(10).labels, ["needs-triage"]);
+    assert.equal(b.journal(10)[0].result, "refused:illegal-transition");
+    assert.equal(b.journal(10)[0].written, false);
   });
 
   for (const hold of ["ready-for-human", "parked", "hitl-grill", "needs-info"]) {
     test(`human-hold exit from ${hold} is refused with no write (INV-3)`, async () => {
-      const h = harness([hold]);
-      const res = await advance({ issue: 10, to: "ready-for-agent", reason: "scoped", rationale: "x" }, h.deps);
+      const b = boardWith([hold]);
+      const res = await advance({ issue: 10, to: "ready-for-agent", reason: "scoped", rationale: "x" }, b.deps);
       assert.equal(res.ok, false);
       assert.equal("code" in res ? res.code : null, "human-hold-exit");
-      assert.equal(h.edits.length, 0);
-      assert.equal(h.closes.length, 0);
-      assert.equal(h.journal[0].kind, "refused");
-      assert.equal(h.journal[0].result, "refused:human-hold-exit");
+      assert.deepEqual(b.issue(10).labels, [hold]);
+      assert.equal(b.issue(10).state, "OPEN");
+      assert.equal(b.journal(10)[0].kind, "refused");
+      assert.equal(b.journal(10)[0].result, "refused:human-hold-exit");
     });
   }
 
   // #5318 INV-5: the optional --from compare-and-set refuses BEFORE any write.
   test("--from mismatch (live qa-passed, caller premise in-progress) is refused from-mismatch with no write", async () => {
-    const h = harness(["qa-passed"]);
-    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, h.deps);
+    const b = boardWith(["qa-passed"]);
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "from-mismatch", written: false });
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].kind, "refused");
-    assert.equal(h.journal[0].result, "refused:from-mismatch");
+    assert.deepEqual(b.issue(10).labels, ["qa-passed"]);
+    assert.equal(b.journal(10)[0].kind, "refused");
+    assert.equal(b.journal(10)[0].result, "refused:from-mismatch");
   });
 
   test("--from refuses a double-state set and a state-less issue", async () => {
     for (const labels of [["in-progress", "needs-qa"], [] as string[]]) {
-      const h = harness(labels);
-      const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, h.deps);
+      const b = boardWith(labels);
+      const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
       assert.equal(res.ok, false);
       assert.equal("code" in res ? res.code : null, "from-mismatch");
-      assert.equal(h.edits.length, 0);
+      assert.deepEqual(b.issue(10).labels, labels);
     }
   });
 
   test("--from matching the live single state proceeds exactly like the unconditional advance", async () => {
-    const h = harness(["in-progress"]);
-    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
     assert.equal(res.ok, true);
-    assert.equal(h.edits.length, 1);
+    assert.deepEqual(b.issue(10).labels, ["ready-for-agent"]);
   });
 
   test("blocked -> needs-qa is a legal reconcile edge gated on an open PR (#5318 INV-10)", async () => {
-    const h = harness(["blocked"]);
-    const noPr = await advance({ issue: 10, to: "needs-qa", from: "blocked" }, h.deps);
+    const b = boardWith(["blocked"]);
+    const noPr = await advance({ issue: 10, to: "needs-qa", from: "blocked" }, b.deps);
     assert.equal(noPr.ok, false, "without pr evidence the pr-open gate refuses");
     assert.notEqual("code" in noPr ? noPr.code : null, "illegal-transition");
   });
 
   test("a failed re-read refuses fetch-failed and never writes (INV-4)", async () => {
-    const h = harness(["ready-for-agent"], { viewFails: true });
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["ready-for-agent"]);
+    b.faults.add("view");
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.equal("code" in res ? res.code : null, "fetch-failed");
-    assert.equal(h.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["ready-for-agent"]);
   });
 
   test("a failed gh write yields write-failed:<code>, written=false", async () => {
-    const h = harness(["ready-for-agent"], { writeFails: true });
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["ready-for-agent"]);
+    b.faults.add("edit");
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "write-failed:gh-failed", written: false });
-    assert.equal(h.journal[0].result, "write-failed:gh-failed");
+    assert.equal(b.journal(10)[0].result, "write-failed:gh-failed");
   });
 
   test("a write GitHub does not reflect yields write-unverified", async () => {
-    const h = harness(["ready-for-agent"], { noApply: true });
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["ready-for-agent"]);
+    b.faults.add("edit-unreflected");
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.equal("code" in res ? res.code : null, "write-unverified");
     assert.equal("written" in res ? res.written : null, true);
-    assert.equal(h.journal[0].result, "write-unverified");
+    assert.equal(b.journal(10)[0].result, "write-unverified");
   });
 
   test("a gated transition's fetch failure is a refusal with no write", async () => {
-    const enforce = harness(["in-progress"]);
-    const e = await advance({ issue: 10, to: "needs-qa", evidence: { pr: "55" } }, enforce.deps);
+    const b = boardWith(["in-progress"]);
+    const e = await advance({ issue: 10, to: "needs-qa", evidence: { pr: "55" } }, b.deps);
     assert.equal("code" in e ? e.code : null, "fetch-failed");
-    assert.equal(enforce.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["in-progress"]);
   });
 
   test("pr-open passes with a matching open PR", async () => {
-    const h = harness(["in-progress"], { pr: { number: 55, state: "OPEN", body: "Closes #10" } });
-    const res = await advance({ issue: 10, to: "needs-qa", evidence: { pr: "55" } }, h.deps);
+    const b = boardWith(["in-progress"]);
+    b.seedPr({ number: 55, state: "OPEN", body: "Closes #10" });
+    const res = await advance({ issue: 10, to: "needs-qa", evidence: { pr: "55" } }, b.deps);
     assert.equal(res.ok, true);
-    assert.equal(h.journal[0].kind, "transition");
-    assert.deepEqual(h.journal[0].evidence, { pr: "55" });
+    assert.equal(b.journal(10)[0].kind, "transition");
+    assert.deepEqual(b.journal(10)[0].evidence, { pr: "55" });
   });
 
   test("dispatch with needs-design-concept and no artifact is refused in enforce", async () => {
-    const h = harness(["ready-for-agent", "needs-design-concept"], { dc: { exists: false, status: "" } });
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["ready-for-agent", "needs-design-concept"]);
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.equal("code" in res ? res.code : null, "design-concept-missing");
   });
 
   test("closing uses ONE close call, verifies CLOSED, and starts journal retention", async () => {
-    const h = harness(["in-progress"], { pr: { number: 55, state: "MERGED", body: "Closes #10" } });
-    const res = await advance({ issue: 10, to: "closed", evidence: { pr: "55" } }, h.deps);
+    const b = boardWith(["in-progress"]);
+    b.seedPr({ number: 55, state: "MERGED", body: "Closes #10" });
+    const res = await advance({ issue: 10, to: "closed", evidence: { pr: "55" } }, b.deps);
     assert.equal(res.ok, true);
-    assert.deepEqual(h.closes, [{ issue: 10, reason: "completed" }]);
-    assert.equal(h.edits.length, 0);
-    assert.deepEqual(h.expired, [10]);
+    assert.equal(b.issue(10).state, "CLOSED");
+    assert.equal(b.issue(10).closeReason, "completed");
+    // ADR-0047: one close write and no label edit.
+    assert.deepEqual(b.writes, [{ kind: "close", issue: 10, reason: "completed" }]);
+    assert.equal(b.journalExpired(10), true);
   });
 
   test("a closed issue is refused; an unknown target is a usage refusal", async () => {
-    const h = harness(["in-progress"]);
-    h.state.state = "CLOSED";
-    const res = await advance({ issue: 10, to: "needs-qa" }, h.deps);
+    const b = boardWith(["in-progress"], { state: "CLOSED" });
+    const res = await advance({ issue: 10, to: "needs-qa" }, b.deps);
     assert.equal("code" in res ? res.code : null, "issue-closed");
-    const bad = await advance({ issue: 10, to: "nope" }, h.deps);
+    const bad = await advance({ issue: 10, to: "nope" }, b.deps);
     assert.equal("code" in bad ? bad.code : null, "unknown-target-state");
   });
 
   test("two state labels are invalid: the move is refused state-ambiguous with no write", async () => {
-    const enforce = harness(["needs-qa", "in-progress"]);
-    const e = await advance({ issue: 10, to: "needs-dev-resume" }, enforce.deps);
+    const b = boardWith(["needs-qa", "in-progress"]);
+    const e = await advance({ issue: 10, to: "needs-dev-resume" }, b.deps);
     assert.equal("code" in e ? e.code : null, "state-ambiguous");
-    assert.equal(enforce.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["needs-qa", "in-progress"]);
   });
 
   test("a judgment transition needs reason + rationale in enforce", async () => {
-    const h = harness(["needs-triage"]);
-    const bad = await advance({ issue: 10, to: "needs-research" }, h.deps);
+    const b = boardWith(["needs-triage"]);
+    const bad = await advance({ issue: 10, to: "needs-research" }, b.deps);
     assert.equal("code" in bad ? bad.code : null, "reason-required");
-    const ok = await advance({ issue: 10, to: "needs-research", reason: "unknown-root-cause", rationale: "cause unclear" }, h.deps);
+    const ok = await advance({ issue: 10, to: "needs-research", reason: "unknown-root-cause", rationale: "cause unclear" }, b.deps);
     assert.equal(ok.ok, true);
   });
 });
 
 describe("claim / release (INV-11)", () => {
   test("claim journals claim-opened and changes no label; a held claim is reported", async () => {
-    const h = harness(["in-progress"]);
-    const res = await openClaim({ issue: 10, dispatchId: "d1", class: "dev_orch", run: "r1" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    const res = await openClaim({ issue: 10, dispatchId: "d1", class: "dev_orch", run: "r1" }, b.deps);
     assert.equal(res.ok, true);
-    assert.equal(h.journal[0].kind, "claim-opened");
-    assert.equal(h.edits.length, 0);
+    assert.equal(b.journal(10)[0].kind, "claim-opened");
+    assert.deepEqual(b.issue(10).labels, ["in-progress"]);
+    assert.equal(b.claim(10)?.dispatchId, "d1");
 
-    const held: SeamDeps = {
-      ...h.deps,
-      journal: { ...h.deps.journal, openClaim: async () => ({ ok: false, code: "claim-held", existing: null }) },
-    };
-    const second = await openClaim({ issue: 10, dispatchId: "d2", class: "dev_orch", run: "r1" }, held);
-    assert.deepEqual(second, { ok: false, code: "claim-held", existing: null });
-    assert.equal(h.journal.length, 1);
+    const second = await openClaim({ issue: 10, dispatchId: "d2", class: "dev_orch", run: "r1" }, b.deps);
+    assert.equal(second.ok, false);
+    assert.equal("code" in second ? second.code : null, "claim-held");
+    assert.equal("existing" in second ? second.existing?.dispatchId : null, "d1");
+    assert.equal(b.claim(10)?.dispatchId, "d1");
+    assert.equal(b.journal(10).length, 1);
   });
 
   test("release journals claim-closed with the prior dispatch", async () => {
-    const h = harness(["in-progress"]);
-    const deps: SeamDeps = {
-      ...h.deps,
-      journal: {
-        ...h.deps.journal,
-        closeClaim: async () => ({ ok: true, prior: { dispatchId: "d1", class: "dev_orch", run: "r1", artifactHash: null, openedAt: 1 } }),
-      },
-    };
-    const res = await releaseClaim(10, "d1", deps);
+    const b = boardWith(["in-progress"]);
+    b.seedClaim(10, { dispatchId: "d1", class: "dev_orch", run: "r1", artifactHash: null, openedAt: 1 });
+    const res = await releaseClaim(10, "d1", b.deps);
     assert.equal(res.ok, true);
-    assert.equal(h.journal[0].kind, "claim-closed");
-    assert.deepEqual(h.journal[0].evidence, { dispatch: "d1", class: "dev_orch" });
+    assert.equal(b.claim(10), null);
+    assert.equal(b.journal(10)[0].kind, "claim-closed");
+    assert.deepEqual(b.journal(10)[0].evidence, { dispatch: "d1", class: "dev_orch" });
   });
 });
 
 describe("QA round-1 fixes (#5310)", () => {
   test("close reason 'not-planned' (artifact spelling) is normalised and gated like 'not planned'", async () => {
-    const h = harness(["in-progress"]);
-    const refused = await advance({ issue: 10, to: "closed", closeReason: "not-planned" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    const refused = await advance({ issue: 10, to: "closed", closeReason: "not-planned" }, b.deps);
     assert.equal("code" in refused ? refused.code : null, "evidence-required:superseded-by");
-    const ok = await advance({ issue: 10, to: "closed", closeReason: "not-planned", evidence: { "superseded-by": "#99" } }, h.deps);
+    const ok = await advance({ issue: 10, to: "closed", closeReason: "not-planned", evidence: { "superseded-by": "#99" } }, b.deps);
     assert.equal(ok.ok, true);
-    assert.deepEqual(h.closes, [{ issue: 10, reason: "not planned" }]);
+    assert.equal(b.issue(10).closeReason, "not planned");
   });
 
   test("sibling: an unknown close reason is still refused and 'completed' still needs a merged PR", async () => {
-    const h = harness(["in-progress"]);
-    const weird = await advance({ issue: 10, to: "closed", closeReason: "weird" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    const weird = await advance({ issue: 10, to: "closed", closeReason: "weird" }, b.deps);
     assert.equal("code" in weird ? weird.code : null, "close-reason-not-allowed");
-    const noPr = await advance({ issue: 10, to: "closed", closeReason: "Completed" }, h.deps);
+    const noPr = await advance({ issue: 10, to: "closed", closeReason: "Completed" }, b.deps);
     assert.equal("code" in noPr ? noPr.code : null, "evidence-required:pr");
   });
 
   test("release forwards --dispatch ownership and surfaces an owner mismatch", async () => {
-    const h = harness(["in-progress"]);
-    const seen: string[] = [];
-    const deps: SeamDeps = {
-      ...h.deps,
-      journal: {
-        ...h.deps.journal,
-        closeClaim: async (_r, _i, expected) => {
-          seen.push(expected);
-          return expected === "mine" ? { ok: true, prior: null } : { ok: false, error: "claim-owner-mismatch" };
-        },
-      },
-    };
-    assert.deepEqual(await releaseClaim(10, "other", deps, "cli"), { ok: false, code: "claim-owner-mismatch" });
-    assert.equal(h.journal.length, 0);
-    assert.equal((await releaseClaim(10, "mine", deps, "cli")).ok, true);
-    assert.deepEqual(seen, ["other", "mine"]);
+    const b = boardWith(["in-progress"]);
+    b.seedClaim(10, { dispatchId: "mine", class: "dev_orch", run: "r1", artifactHash: null, openedAt: 1 });
+    assert.deepEqual(await releaseClaim(10, "other", b.deps, "cli"), { ok: false, code: "claim-owner-mismatch" });
+    assert.equal(b.claim(10)?.dispatchId, "mine");
+    assert.equal(b.journal(10).length, 0);
+    assert.equal((await releaseClaim(10, "mine", b.deps, "cli")).ok, true);
+    assert.equal(b.claim(10), null);
   });
 });
 
 describe("operator ruling round 4 (#5310): label-less issues", () => {
   test("enforce: a label-less issue moving to needs-triage passes the gate and writes", async () => {
-    const h = harness(["enhancement"]);
-    const res = await advance({ issue: 10, to: "needs-triage" }, h.deps);
+    const b = boardWith(["enhancement"]);
+    const res = await advance({ issue: 10, to: "needs-triage" }, b.deps);
     assert.deepEqual(res, {
       ok: true, issue: 10, from: null, to: "needs-triage",
       observed: { state: "OPEN", labels: ["enhancement", "needs-triage"] },
     });
-    assert.deepEqual(h.edits, [{ issue: 10, remove: [], add: ["needs-triage"] }]);
-    assert.equal(h.journal[0].kind, "transition");
-    assert.equal(h.journal[0].result, "ok");
+    assert.deepEqual(b.writes, [{ kind: "edit", issue: 10, remove: [], add: ["needs-triage"] }]);
+    assert.equal(b.journal(10)[0].kind, "transition");
+    assert.equal(b.journal(10)[0].result, "ok");
   });
 
   test("enforce: a label-less issue moving anywhere else is refused state-missing with no write", async () => {
-    const h = harness(["enhancement"]);
-    const res = await advance({ issue: 10, to: "in-progress" }, h.deps);
+    const b = boardWith(["enhancement"]);
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "state-missing", written: false });
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].result, "refused:state-missing");
+    assert.deepEqual(b.issue(10).labels, ["enhancement"]);
+    assert.equal(b.journal(10)[0].result, "refused:state-missing");
   });
 
   test("enforce: more than one state label is refused state-ambiguous, even toward needs-triage", async () => {
-    const h = harness(["needs-qa", "in-progress"]);
-    const res = await advance({ issue: 10, to: "needs-triage" }, h.deps);
+    const b = boardWith(["needs-qa", "in-progress"]);
+    const res = await advance({ issue: 10, to: "needs-triage" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "state-ambiguous", written: false });
-    assert.equal(h.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["needs-qa", "in-progress"]);
   });
 
 });
@@ -529,276 +463,232 @@ describe("operator ruling round 4 (#5310): label-less issues", () => {
 // operatorAdvance / operatorReopen (ADR-0047 Decision 3, issue #5313)
 // ---------------------------------------------------------------------------
 
-function operatorHarness(labels: string[], opts: { state?: string } = {}) {
-  const h = harness(labels);
-  if (opts.state) h.state.state = opts.state;
-  const indexed: Array<{ issue: number; e: LifecycleJournalEntry }> = [];
-  const persisted: number[] = [];
-  const reopens: number[] = [];
-  h.deps.reopen = async (issue) => {
-    reopens.push(issue);
-    h.state.state = "OPEN";
-    return { ok: true };
-  };
-  h.deps.journal.persist = async (_r, i) => { persisted.push(i); return { ok: true }; };
-  h.deps.journal.append = async (_r, i, e, idx) => {
-    h.journal.push(e);
-    if (idx?.holdExit) indexed.push({ issue: i, e });
-    return { ok: true };
-  };
-  return { h, indexed, persisted, reopens };
-}
-
 describe("operatorAdvance — the operator-route entry point (#5313 INV-2..4, INV-8)", () => {
   test("exits a human-hold state while advance() still refuses it", async () => {
-    const o = operatorHarness(["parked", "enhancement"]);
-    const refused = await advance({ issue: 10, to: "ready-for-agent" }, o.h.deps);
+    const b = boardWith(["parked", "enhancement"]);
+    const refused = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
     assert.equal(refused.ok, false);
     assert.equal((refused as any).code, "human-hold-exit");
 
-    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
     assert.equal(res.ok, true);
-    assert.deepEqual(o.h.edits.at(-1), { issue: 10, remove: ["parked"], add: ["ready-for-agent"] });
-    const last = o.h.journal.at(-1)!;
+    assert.deepEqual(b.issue(10).labels.sort(), ["enhancement", "ready-for-agent"]);
+    const last = b.journal(10).at(-1)!;
     assert.equal(last.kind, "transition");
     assert.equal(last.source, "operator-route");
     assert.equal(last.actor, "board:promote");
     assert.equal(last.from, "parked");
     // The sanctioned exit is never indexed as an unsanctioned hold exit.
-    assert.equal(o.indexed.length, 0);
+    assert.equal(b.holdExitIndex.length, 0);
   });
 
   test("agent-owned targets are illegal from the board, journaled as refused operator-route", async () => {
-    const o = operatorHarness(["needs-triage"]);
+    const b = boardWith(["needs-triage"]);
     for (const to of ["in-progress", "qa-passed", "parked"]) {
-      const res = await operatorAdvance({ issue: 10, to, actor: "board:relabel" }, o.h.deps);
+      const res = await operatorAdvance({ issue: 10, to, actor: "board:relabel" }, b.deps);
       assert.equal(res.ok, false, to);
       assert.equal((res as any).code, "illegal-transition", to);
     }
-    assert.equal(o.h.edits.length, 0);
-    assert.ok(o.h.journal.every((e) => e.kind === "refused" && e.source === "operator-route"));
+    assert.deepEqual(b.issue(10).labels, ["needs-triage"]);
+    assert.ok(b.journal(10).every((e) => e.kind === "refused" && e.source === "operator-route"));
   });
 
   test("repairs state-missing and state-ambiguous in ONE edit; journal from is comma-joined / null", async () => {
-    const none = operatorHarness(["enhancement"]);
-    const r0 = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, none.h.deps);
+    const none = boardWith(["enhancement"]);
+    const r0 = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, none.deps);
     assert.equal(r0.ok, true);
-    assert.deepEqual(none.h.edits, [{ issue: 10, remove: [], add: ["needs-triage"] }]);
-    assert.equal(none.h.journal[0].from, null);
+    assert.deepEqual(none.writes, [{ kind: "edit", issue: 10, remove: [], add: ["needs-triage"] }]);
+    assert.equal(none.journal(10)[0].from, null);
 
-    const many = operatorHarness(["needs-triage", "in-progress", "bug"]);
-    const r2 = await operatorAdvance({ issue: 10, to: "blocked", actor: "board:relabel" }, many.h.deps);
+    const many = boardWith(["needs-triage", "in-progress", "bug"]);
+    const r2 = await operatorAdvance({ issue: 10, to: "blocked", actor: "board:relabel" }, many.deps);
     assert.equal(r2.ok, true);
-    assert.equal(many.h.edits.length, 1);
-    assert.deepEqual(many.h.edits[0].remove, ["needs-triage", "in-progress"]);
-    assert.equal(many.h.journal[0].from, "needs-triage,in-progress");
-    assert.deepEqual(many.h.state.labels.sort(), ["blocked", "bug"]);
+    assert.equal(many.writes.length, 1);
+    assert.deepEqual(many.writes[0], { kind: "edit", issue: 10, remove: ["needs-triage", "in-progress"], add: ["blocked"] });
+    assert.equal(many.journal(10)[0].from, "needs-triage,in-progress");
+    assert.deepEqual(many.issue(10).labels.sort(), ["blocked", "bug"]);
   });
 
   test("closing an already-closed issue is idempotent ok: no write, no journal, no expire", async () => {
-    const o = operatorHarness(["hitl-grill"], { state: "CLOSED" });
-    const res = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, o.h.deps);
+    const b = boardWith(["hitl-grill"], { state: "CLOSED" });
+    const res = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, b.deps);
     assert.equal(res.ok, true);
-    assert.equal(o.h.closes.length, 0);
-    assert.equal(o.h.journal.length, 0);
-    assert.deepEqual(o.h.expired, []);
+    assert.equal(b.issue(10).closeReason, null);
+    assert.equal(b.journal(10).length, 0);
+    assert.equal(b.journalExpired(10), false);
   });
 
   test("close performs no label write and retains labels; a closed issue is refused", async () => {
-    const o = operatorHarness(["hitl-grill"]);
-    const res = await operatorAdvance({ issue: 10, to: "closed", closeReason: "not-planned", actor: "board:close" }, o.h.deps);
+    const b = boardWith(["hitl-grill"]);
+    const res = await operatorAdvance({ issue: 10, to: "closed", closeReason: "not-planned", actor: "board:close" }, b.deps);
     assert.equal(res.ok, true);
-    assert.deepEqual(o.h.closes, [{ issue: 10, reason: "not planned" }]);
-    assert.equal(o.h.edits.length, 0);
+    assert.equal(b.issue(10).closeReason, "not planned");
+    assert.deepEqual(b.issue(10).labels, ["hitl-grill"]);
     assert.deepEqual(res.ok && res.observed, { state: "CLOSED", labels: ["hitl-grill"] });
-    assert.deepEqual(o.h.expired, [10]);
+    assert.equal(b.journalExpired(10), true);
 
-    const again = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, o.h.deps);
+    const again = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, b.deps);
     assert.equal((again as any).code, "issue-closed");
   });
 
   describe("un-park posts the cap reset on the issue (#5437)", () => {
-    function recording(o: ReturnType<typeof operatorHarness>, fail?: string) {
-      const posted: Array<{ number: number; body: string }> = [];
-      o.h.deps.comment = async (number, body) => {
-        posted.push({ number, body });
-        return fail ? { ok: false, code: fail as never, stderr: "x" } : { ok: true };
-      };
-      return posted;
-    }
+    const MARKER = /^Hydra-Cap-Reset: by=board:promote ts=\S+$/;
 
     test("removing parked posts exactly one issue marker and journals capReset=posted", async () => {
-      const o = operatorHarness(["parked"]);
-      const posted = recording(o);
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["parked"]);
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.equal(posted.length, 1);
-      assert.equal(posted[0].number, 10);
-      assert.match(posted[0].body, /^Hydra-Cap-Reset: by=board:promote ts=\S+$/);
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, "posted");
+      assert.equal(b.comments(10).length, 1);
+      assert.match(b.comments(10)[0].body, MARKER);
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, "posted");
     });
 
     test("leaving ready-for-human posts exactly one marker; leaving to closed posts none (#5661)", async () => {
-      const o = operatorHarness(["ready-for-human"]);
-      const posted = recording(o);
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["ready-for-human"]);
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.equal(posted.length, 1);
-      assert.match(posted[0].body, /^Hydra-Cap-Reset: by=board:promote ts=\S+$/);
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, "posted");
+      assert.equal(b.comments(10).length, 1);
+      assert.match(b.comments(10)[0].body, MARKER);
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, "posted");
 
-      const c = operatorHarness(["ready-for-human"]);
-      const cPosted = recording(c);
-      const closedRes = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, c.h.deps);
+      const c = boardWith(["ready-for-human"]);
+      const closedRes = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, c.deps);
       assert.equal(closedRes.ok, true);
-      assert.equal(cPosted.length, 0);
+      assert.equal(c.comments(10).length, 0);
     });
 
     test("leaving hitl-grill posts no marker (#5661 INV-5)", async () => {
-      const o = operatorHarness(["hitl-grill"]);
-      const posted = recording(o);
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["hitl-grill"]);
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.equal(posted.length, 0);
+      assert.equal(b.comments(10).length, 0);
     });
 
     test("a failed post leaves the transition ok and journals capReset=failed:<code>", async () => {
-      const o = operatorHarness(["parked"]);
-      recording(o, "gh-failed");
-      const res = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, o.h.deps);
+      const b = boardWith(["parked"]);
+      b.faults.add("comment");
+      const res = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, b.deps);
       assert.equal(res.ok, true);
-      assert.deepEqual(o.h.state.labels, ["needs-triage"]);
-      assert.equal(o.h.journal.at(-1)!.kind, "transition");
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, "failed:comment-failed:gh-failed");
+      assert.deepEqual(b.issue(10).labels, ["needs-triage"]);
+      assert.equal(b.journal(10).at(-1)!.kind, "transition");
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, "failed:comment-failed:gh-failed");
     });
 
     test("a failed post on a ready-for-human exit leaves the transition ok and journals capReset=failed:<code> (#5661 INV-2)", async () => {
-      const o = operatorHarness(["ready-for-human"]);
-      const order: string[] = [];
-      const origEdit = o.h.deps.edit;
-      o.h.deps.edit = async (...a: Parameters<typeof origEdit>) => { order.push("edit"); return origEdit(...a); };
-      o.h.deps.comment = async () => { order.push("comment"); return { ok: false, code: "gh-failed" as never, stderr: "x" }; };
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["ready-for-human"]);
+      b.faults.add("comment");
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.deepEqual(order, ["comment", "edit"]);
-      assert.deepEqual(o.h.state.labels, ["ready-for-agent"]);
-      assert.equal(o.h.journal.at(-1)!.kind, "transition");
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, "failed:comment-failed:gh-failed");
+      assert.deepEqual(b.writes.map((w) => w.kind), ["comment", "edit"]);
+      assert.deepEqual(b.issue(10).labels, ["ready-for-agent"]);
+      assert.equal(b.journal(10).at(-1)!.kind, "transition");
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, "failed:comment-failed:gh-failed");
     });
 
     test("the marker posts BEFORE the label write, so no claimable window sees the old reset point", async () => {
-      const o = operatorHarness(["parked"]);
-      const order: string[] = [];
-      const origEdit = o.h.deps.edit;
-      o.h.deps.edit = async (...a: Parameters<typeof origEdit>) => { order.push("edit"); return origEdit(...a); };
-      o.h.deps.comment = async () => { order.push("comment"); return { ok: true }; };
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["parked"]);
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.deepEqual(order, ["comment", "edit"]);
+      assert.deepEqual(b.writes.map((w) => w.kind), ["comment", "edit"]);
     });
 
     test("a refused label write after the marker journals capReset on the refusal (INV-4)", async () => {
-      const o = operatorHarness(["parked"]);
-      recording(o);
-      o.h.deps.edit = async () => ({ ok: false, code: "gh-failed" as never, stderr: "x" });
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["parked"]);
+      b.faults.add("edit");
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, false);
-      const last = o.h.journal.at(-1)!;
+      assert.equal(b.comments(10).length, 1);
+      const last = b.journal(10).at(-1)!;
       assert.equal(last.kind, "refused");
       assert.equal(last.evidence.capReset, "posted");
     });
 
     test("a refused write with no park removal journals no capReset (sibling shape)", async () => {
-      const o = operatorHarness(["hitl-grill"]);
-      o.h.deps.edit = async () => ({ ok: false, code: "gh-failed" as never, stderr: "x" });
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["hitl-grill"]);
+      b.faults.add("edit");
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, false);
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, undefined);
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, undefined);
     });
 
     test("a non-park transition keeps its single write and posts no marker (sibling shape)", async () => {
-      const o = operatorHarness(["hitl-grill"]);
-      const order: string[] = [];
-      const origEdit = o.h.deps.edit;
-      o.h.deps.edit = async (...a: Parameters<typeof origEdit>) => { order.push("edit"); return origEdit(...a); };
-      o.h.deps.comment = async () => { order.push("comment"); return { ok: true }; };
-      await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
-      assert.deepEqual(order, ["edit"]);
+      const b = boardWith(["hitl-grill"]);
+      await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+      assert.deepEqual(b.writes.map((w) => w.kind), ["edit"]);
     });
 
     test("no marker when parked was not present or the destination is closed", async () => {
-      const o = operatorHarness(["hitl-grill"]);
-      const posted = recording(o);
-      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, o.h.deps);
+      const b = boardWith(["hitl-grill"]);
+      const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
       assert.equal(res.ok, true);
-      assert.equal(posted.length, 0);
-      assert.equal(o.h.journal.at(-1)!.evidence.capReset, undefined);
+      assert.equal(b.comments(10).length, 0);
+      assert.equal(b.journal(10).at(-1)!.evidence.capReset, undefined);
 
-      const c = operatorHarness(["parked"]);
-      const cPosted = recording(c);
-      const closedRes = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, c.h.deps);
+      const c = boardWith(["parked"]);
+      const closedRes = await operatorAdvance({ issue: 10, to: "closed", actor: "board:close" }, c.deps);
       assert.equal(closedRes.ok, true);
-      assert.equal(cPosted.length, 0);
+      assert.equal(c.comments(10).length, 0);
     });
   });
 
   test("a failed re-read refuses fetch-failed with no write", async () => {
-    const h = harness(["parked"], { viewFails: true });
-    const res = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, h.deps);
+    const b = boardWith(["parked"]);
+    b.faults.add("view");
+    const res = await operatorAdvance({ issue: 10, to: "needs-triage", actor: "board:relabel" }, b.deps);
     assert.equal((res as any).code, "fetch-failed");
-    assert.equal(h.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["parked"]);
   });
 });
 
 describe("operatorReopen (#5313 INV-8)", () => {
   test("reopens, PERSISTS the journal, then journals from closed with source operator-route", async () => {
-    const o = operatorHarness(["needs-triage"], { state: "CLOSED" });
-    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, o.h.deps);
+    const b = boardWith(["needs-triage"], { state: "CLOSED", journalExpired: true });
+    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, b.deps);
     assert.equal(res.ok, true);
-    assert.deepEqual(o.reopens, [10]);
-    assert.deepEqual(o.persisted, [10]);
-    assert.equal(o.h.journal[0].from, "closed");
-    assert.equal(o.h.journal[0].to, "needs-triage");
-    assert.equal(o.h.journal[0].source, "operator-route");
+    assert.equal(b.issue(10).state, "OPEN");
+    assert.equal(b.journalExpired(10), false);
+    assert.equal(b.journal(10)[0].from, "closed");
+    assert.equal(b.journal(10)[0].to, "needs-triage");
+    assert.equal(b.journal(10)[0].source, "operator-route");
   });
 
   test("reopening an already-OPEN issue is idempotent ok with the observed state: no write, persist or journal", async () => {
-    const o = operatorHarness(["needs-triage"]);
-    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, o.h.deps);
+    const b = boardWith(["needs-triage"], { journalExpired: true });
+    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, b.deps);
     assert.equal(res.ok, true);
     assert.equal((res as any).observed.state, "OPEN");
-    assert.deepEqual(o.reopens, []);
-    assert.deepEqual(o.persisted, []);
-    assert.equal(o.h.journal.length, 0);
+    assert.equal(b.journalExpired(10), true);
+    assert.equal(b.journal(10).length, 0);
   });
 
   test("a reopen the re-read does not confirm is write-unverified", async () => {
-    const o = operatorHarness(["needs-triage"], { state: "CLOSED" });
-    o.h.deps.reopen = async () => ({ ok: true });
-    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, o.h.deps);
+    const b = boardWith(["needs-triage"], { state: "CLOSED" });
+    // Override: the board's reopen always reflects; a write GitHub acknowledges but does not apply has no fault toggle.
+    b.deps.reopen = async () => ({ ok: true });
+    const res = await operatorReopen({ issue: 10, actor: "board:reopen" }, b.deps);
     assert.equal((res as any).code, "write-unverified");
   });
 });
 
 describe("a refused-but-written CLI human-hold exit (#5313)", () => {
   test("a refused+written (write-unverified) exit from a hold state is indexed via the single append point", async () => {
-    const o = operatorHarness([]);
+    const b = boardWith([]);
     const unverifiedExit: LifecycleJournalEntry = {
       v: 1, ts: 5, kind: "refused", from: "parked", to: "ready-for-agent", source: "cli",
       actor: "cli", evidence: {}, reason: null, rationale: null, result: "write-unverified", written: true,
     };
     assert.equal(isUnsanctionedHoldExit(unverifiedExit), true);
-    await journalEntry(o.h.deps, 10, unverifiedExit);
-    assert.equal(o.indexed.length, 1);
-    assert.equal(o.indexed[0].e, unverifiedExit);
+    await journalEntry(b.deps, 10, unverifiedExit);
+    assert.equal(b.holdExitIndex.length, 1);
+    assert.equal(b.holdExitIndex[0].entry, unverifiedExit);
   });
 
   test("sibling: advance() from a hold state is refused human-hold-exit with written:false, and is NOT indexed", async () => {
-    const o = operatorHarness(["parked", "enhancement"]);
-    const res = await advance({ issue: 10, to: "ready-for-agent" }, o.h.deps);
+    const b = boardWith(["parked", "enhancement"]);
+    const res = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
     assert.equal(res.ok, false);
-    assert.equal(o.h.journal.at(-1)!.written, false);
-    assert.equal(o.indexed.length, 0);
+    assert.equal(b.journal(10).at(-1)!.written, false);
+    assert.equal(b.holdExitIndex.length, 0);
   });
 
   test("sibling: a refused entry that wrote nothing, or left a non-hold state, is not an unsanctioned exit", () => {
@@ -816,14 +706,14 @@ describe("journalEntry — the single append point indexes unsanctioned hold exi
   };
 
   test("an external hold exit is appended AND indexed; operator-route and refused rows are not", async () => {
-    const o = operatorHarness([]);
-    await journalEntry(o.h.deps, 10, base);
-    await journalEntry(o.h.deps, 10, { ...base, source: "operator-route", kind: "transition" });
-    await journalEntry(o.h.deps, 10, { ...base, kind: "refused", written: false });
-    await journalEntry(o.h.deps, 10, { ...base, from: "needs-triage" });
-    assert.equal(o.h.journal.length, 4);
-    assert.equal(o.indexed.length, 1);
-    assert.equal(o.indexed[0].issue, 10);
+    const b = boardWith([]);
+    await journalEntry(b.deps, 10, base);
+    await journalEntry(b.deps, 10, { ...base, source: "operator-route", kind: "transition" });
+    await journalEntry(b.deps, 10, { ...base, kind: "refused", written: false });
+    await journalEntry(b.deps, 10, { ...base, from: "needs-triage" });
+    assert.equal(b.journal(10).length, 4);
+    assert.equal(b.holdExitIndex.length, 1);
+    assert.equal(b.holdExitIndex[0].issue, 10);
   });
 });
 
@@ -834,22 +724,21 @@ describe("journalEntry — cap events need no selector; the hold-exit selector i
   };
 
   test("claim-opened, a cap park and a cap refusal append with a hold-exit-only selector (indexing is the seam's job)", async () => {
-    const o = operatorHarness([]);
+    const b = boardWith([]);
     const selectors: unknown[] = [];
-    o.h.deps.journal.append = async (_r, _i, _e, idx) => { selectors.push(idx); return { ok: true }; };
-    await journalEntry(o.h.deps, 10, { ...base, kind: "claim-opened", to: null, reason: null });
-    await journalEntry(o.h.deps, 10, base);
-    await journalEntry(o.h.deps, 10, { ...base, kind: "refused", written: false, result: "refused:fetch-failed" });
+    // Override: the board records only the hold-exit rows, not the selector object the seam passed.
+    b.deps.journal.append = async (_r, _i, _e, idx) => { selectors.push(idx); return { ok: true }; };
+    await journalEntry(b.deps, 10, { ...base, kind: "claim-opened", to: null, reason: null });
+    await journalEntry(b.deps, 10, base);
+    await journalEntry(b.deps, 10, { ...base, kind: "refused", written: false, result: "refused:fetch-failed" });
     assert.equal(selectors.length, 3);
     for (const sel of selectors) assert.deepEqual(Object.keys(sel as object), ["holdExit"]);
   });
 
   test("sibling: the hold-exit selector is still set for an unsanctioned hold exit", async () => {
-    const o = operatorHarness([]);
-    let sel: { holdExit?: boolean } | undefined;
-    o.h.deps.journal.append = async (_r, _i, _e, idx) => { sel = idx as typeof sel; return { ok: true }; };
-    await journalEntry(o.h.deps, 10, { ...base, kind: "external", from: "ready-for-human", to: "ready-for-agent", source: "external", reason: null });
-    assert.equal(sel?.holdExit, true);
+    const b = boardWith([]);
+    await journalEntry(b.deps, 10, { ...base, kind: "external", from: "ready-for-human", to: "ready-for-agent", source: "external", reason: null });
+    assert.equal(b.holdExitIndex.length, 1);
   });
 });
 
@@ -959,51 +848,65 @@ describe("research-exit gate", () => {
   const EV = { comment: "https://github.com/o/r/issues/10#issuecomment-77" };
   const ADV = { issue: 10, to: "needs-triage", evidence: EV, reason: "needs-retriage", rationale: "r" };
 
+  /** A needs-research issue #10 with the trailer comment and entry clock seeded; omit either to leave it unseeded (fetch fails closed). */
+  function researchBoard(o: { comment?: CommentRecord; entry?: number; entryFails?: boolean; body?: string } = {}): Board {
+    const b = inMemoryBoard();
+    b.seedIssue({
+      number: 10,
+      labels: ["needs-research"],
+      body: o.body,
+      timeline: typeof o.entry === "number" ? [{ event: "labeled", label: "needs-research", tsMs: o.entry }] : [],
+    });
+    if (o.comment) b.seedComment(10, { id: o.comment.id, body: o.comment.body, createdAtMs: o.comment.createdAtMs });
+    if (o.entryFails) b.faults.add("stateEntry");
+    return b;
+  }
+
   test("seam enforce: a missing trailer is refused with no write", async () => {
-    const h = harness(["needs-research"], { comment: cmt({ body: "no trailer" }), entry: 1000 });
-    const res = await advance(ADV, h.deps);
+    const b = researchBoard({ comment: cmt({ body: "no trailer" }), entry: 1000 });
+    const res = await advance(ADV, b.deps);
     assert.equal("code" in res ? res.code : null, "research-trailer-missing");
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].result, "refused:research-trailer-missing");
-    assert.equal(h.journal[0].written, false);
+    assert.deepEqual(b.issue(10).labels, ["needs-research"]);
+    assert.equal(b.journal(10)[0].result, "refused:research-trailer-missing");
+    assert.equal(b.journal(10)[0].written, false);
   });
 
   test("seam: a stale trailer is refused with no write", async () => {
-    const h = harness(["needs-research"], { comment: cmt({ createdAtMs: 500 }), entry: 1000 });
-    const res = await advance(ADV, h.deps);
+    const b = researchBoard({ comment: cmt({ createdAtMs: 500 }), entry: 1000 });
+    const res = await advance(ADV, b.deps);
     assert.equal("code" in res ? res.code : null, "research-trailer-stale");
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].result, "refused:research-trailer-stale");
-    assert.equal(h.journal[0].written, false);
+    assert.deepEqual(b.issue(10).labels, ["needs-research"]);
+    assert.equal(b.journal(10)[0].result, "refused:research-trailer-stale");
+    assert.equal(b.journal(10)[0].written, false);
   });
 
   test("seam enforce: happy path journals a transition carrying the comment evidence", async () => {
-    const h = harness(["needs-research"], { comment: cmt(), entry: 1000 });
-    const res = await advance(ADV, h.deps);
+    const b = researchBoard({ comment: cmt(), entry: 1000 });
+    const res = await advance(ADV, b.deps);
     assert.equal(res.ok, true);
-    assert.equal(h.journal[0].kind, "transition");
-    assert.deepEqual(h.journal[0].evidence, EV);
-    assert.deepEqual(h.state.labels, ["needs-triage"]);
+    assert.equal(b.journal(10)[0].kind, "transition");
+    assert.deepEqual(b.journal(10)[0].evidence, EV);
+    assert.deepEqual(b.issue(10).labels, ["needs-triage"]);
   });
 
   test("seam enforce: fetch failures fail closed", async () => {
-    const noComment = harness(["needs-research"], { entry: 1000 });
+    const noComment = researchBoard({ entry: 1000 });
     const r0 = await advance(ADV, noComment.deps);
     assert.equal("code" in r0 ? r0.code : null, "fetch-failed");
-    assert.equal(noComment.edits.length, 0);
-    const noEntry = harness(["needs-research"], { comment: cmt() });
+    assert.deepEqual(noComment.issue(10).labels, ["needs-research"]);
+    const noEntry = researchBoard({ comment: cmt(), entryFails: true });
     const res = await advance(ADV, noEntry.deps);
     assert.equal("code" in res ? res.code : null, "fetch-failed");
-    assert.equal(noEntry.edits.length, 0);
+    assert.deepEqual(noEntry.issue(10).labels, ["needs-research"]);
   });
 
   test("seam enforce: -> ready-for-agent reads scope from the re-read body", async () => {
     const adv = { ...ADV, to: "ready-for-agent", reason: "research-complete" };
     const rec = cmt({ body: TRAILER(10, "ready-for-agent") });
-    const bare = harness(["needs-research"], { comment: rec, entry: 1000, body: "none" });
+    const bare = researchBoard({ comment: rec, entry: 1000, body: "none" });
     const r1 = await advance(adv, bare.deps);
     assert.equal("code" in r1 ? r1.code : null, "scope-section-missing");
-    const scoped = harness(["needs-research"], { comment: rec, entry: 1000, body: SCOPED_BODY });
+    const scoped = researchBoard({ comment: rec, entry: 1000, body: SCOPED_BODY });
     assert.equal((await advance(adv, scoped.deps)).ok, true);
   });
 });
@@ -1083,107 +986,104 @@ describe("reconcile caller edges are really gated (#5459 INV-9)", () => {
 
 describe("seam wiring for the reconcile-edge gates (#5459 INV-6)", () => {
   test("claim-released reads the claim through journal.readClaim", async () => {
-    const h = harness(["in-progress"]);
-    let reads = 0;
-    h.deps.journal.readClaim = async () => {
-      reads++;
-      return { ok: true, claim: { dispatchId: "d-1", class: "dev_orch", run: "r", artifactHash: null, openedAt: 1 } };
-    };
-    const held = await advance({ issue: 10, to: "ready-for-agent" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    b.seedClaim(10, { dispatchId: "d-1", class: "dev_orch", run: "r", artifactHash: null, openedAt: 1 });
+    const held = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
     assert.equal("code" in held ? held.code : null, "claim-held");
-    assert.equal(h.edits.length, 0);
-    const owner = await advance({ issue: 10, to: "ready-for-agent", evidence: { dispatch: "d-1" } }, h.deps);
+    assert.deepEqual(b.issue(10).labels, ["in-progress"]);
+    const owner = await advance({ issue: 10, to: "ready-for-agent", evidence: { dispatch: "d-1" } }, b.deps);
     assert.equal(owner.ok, true);
-    assert.equal(reads, 2);
+    assert.deepEqual(b.issue(10).labels, ["ready-for-agent"]);
   });
   test("claim-released: a failed claim read fails closed", async () => {
-    const h = harness(["in-progress"]);
-    h.deps.journal.readClaim = async () => ({ ok: false, code: "redis-failed" }) as never;
-    const res = await advance({ issue: 10, to: "needs-dev-resume" }, h.deps);
+    const b = boardWith(["in-progress"]);
+    b.faults.add("claimRead");
+    const res = await advance({ issue: 10, to: "needs-dev-resume" }, b.deps);
     assert.equal("code" in res ? res.code : null, "fetch-failed");
   });
   test("unblocked hands fetch.blockers exactly the body's clearance refs", async () => {
-    const h = harness(["blocked"], { body: BLOCKED_BODY });
-    let seen: number[] = [];
-    h.deps.fetch.blockers = async (refs): Promise<Fetched<BlockerRecord[]>> => {
-      seen = refs;
-      return { ok: true, value: refs.map((number) => ({ number, state: "closed" as const })) };
-    };
-    const res = await advance({ issue: 10, to: "ready-for-agent" }, h.deps);
+    const cleared = boardWith(["blocked"], { body: BLOCKED_BODY });
+    cleared.seedIssue({ number: 100, labels: [], state: "CLOSED" });
+    cleared.seedIssue({ number: 101, labels: [], state: "CLOSED" });
+    const res = await advance({ issue: 10, to: "ready-for-agent" }, cleared.deps);
     assert.equal(res.ok, true);
-    assert.deepEqual(seen, [100, 101]);
+    assert.deepEqual(cleared.issue(10).labels, ["ready-for-agent"]);
+
+    // Both of the body's refs are read: leaving #101 open (and nothing else) is what blocks.
+    const open = boardWith(["blocked"], { body: BLOCKED_BODY });
+    open.seedIssue({ number: 100, labels: [], state: "CLOSED" });
+    open.seedIssue({ number: 101, labels: [], state: "OPEN" });
+    const refused = await advance({ issue: 10, to: "ready-for-agent" }, open.deps);
+    assert.equal("code" in refused ? refused.code : null, "blockers-open");
   });
   test("unblocked without a blockers fetcher fails closed with no write", async () => {
-    const enf = harness(["blocked"], { body: BLOCKED_BODY });
-    const r1 = await advance({ issue: 10, to: "ready-for-agent" }, enf.deps);
+    const b = boardWith(["blocked"], { body: BLOCKED_BODY });
+    // Override: the board always implements fetch.blockers; the absent-fetcher shape needs it deleted.
+    delete b.deps.fetch.blockers;
+    const r1 = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
     assert.equal("code" in r1 ? r1.code : null, "fetch-failed");
-    assert.equal(enf.edits.length, 0);
+    assert.deepEqual(b.issue(10).labels, ["blocked"]);
   });
 });
 
 describe("self-move no-op, PR guard and merged-PR fold (#5584)", () => {
   test("a self-move is a no-op success: no edit, one noop journal row", async () => {
-    const h = harness(["needs-triage", "enhancement"]);
-    const res = await advance({ issue: 10, to: "needs-triage" }, h.deps);
+    const b = boardWith(["needs-triage", "enhancement"]);
+    const res = await advance({ issue: 10, to: "needs-triage" }, b.deps);
     assert.deepEqual(res, {
       ok: true, issue: 10, from: "needs-triage", to: "needs-triage", noop: true,
       observed: { state: "OPEN", labels: ["needs-triage", "enhancement"] },
     });
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.closes.length, 0);
-    assert.equal(h.journal.length, 1);
-    assert.equal(h.journal[0].kind, "transition");
-    assert.equal(h.journal[0].result, "noop");
-    assert.equal(h.journal[0].written, false);
+    assert.deepEqual(b.issue(10).labels, ["needs-triage", "enhancement"]);
+    assert.equal(b.issue(10).closeReason, null);
+    assert.equal(b.journal(10).length, 1);
+    assert.equal(b.journal(10)[0].kind, "transition");
+    assert.equal(b.journal(10)[0].result, "noop");
+    assert.equal(b.journal(10)[0].written, false);
   });
 
   test("a human-hold self-move is a no-op and is not journaled as a hold exit", async () => {
-    const h = harness(["hitl-grill"]);
-    const res = await advance({ issue: 10, to: "hitl-grill" }, h.deps);
+    const b = boardWith(["hitl-grill"]);
+    const res = await advance({ issue: 10, to: "hitl-grill" }, b.deps);
     assert.equal(res.ok && res.noop, true);
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal[0].result, "noop");
-    assert.equal(isUnsanctionedHoldExit(h.journal[0]), false);
+    assert.deepEqual(b.issue(10).labels, ["hitl-grill"]);
+    assert.equal(b.journal(10)[0].result, "noop");
+    assert.equal(isUnsanctionedHoldExit(b.journal(10)[0]), false);
   });
 
   test("a closed issue still refuses issue-closed", async () => {
-    const h = harness(["needs-triage"]);
-    h.state.state = "CLOSED";
-    const res = await advance({ issue: 10, to: "needs-triage" }, h.deps);
+    const b = boardWith(["needs-triage"], { state: "CLOSED" });
+    const res = await advance({ issue: 10, to: "needs-triage" }, b.deps);
     assert.equal(res.ok, false);
     assert.equal((res as any).code, "issue-closed");
   });
 
   test("a mismatched --from beats the no-op", async () => {
-    const h = harness(["needs-triage"]);
-    const res = await advance({ issue: 10, to: "needs-triage", from: "ready-for-agent" }, h.deps);
+    const b = boardWith(["needs-triage"]);
+    const res = await advance({ issue: 10, to: "needs-triage", from: "ready-for-agent" }, b.deps);
     assert.equal(res.ok, false);
     assert.equal((res as any).code, "from-mismatch");
-    assert.equal(h.journal[0].result, "refused:from-mismatch");
+    assert.equal(b.journal(10)[0].result, "refused:from-mismatch");
   });
 
   test("zero and multiple state labels are not no-ops", async () => {
-    const none = await advance({ issue: 10, to: "ready-for-agent" }, harness(["enhancement"]).deps);
+    const none = await advance({ issue: 10, to: "ready-for-agent" }, boardWith(["enhancement"]).deps);
     assert.equal((none as any).code, "state-missing");
-    const many = await advance({ issue: 10, to: "needs-triage" }, harness(["needs-triage", "in-progress"]).deps);
+    const many = await advance({ issue: 10, to: "needs-triage" }, boardWith(["needs-triage", "in-progress"]).deps);
     assert.equal(many.ok && "noop" in many, false);
   });
 
   test("a PR number refuses not-an-issue: no edit, no journal row", async () => {
-    const h = harness(["needs-triage"], { url: "https://github.com/o/r/pull/10" });
-    const res = await advance({ issue: 10, to: "needs-triage" }, h.deps);
+    const b = boardWith(["needs-triage"], { url: "https://github.com/o/r/pull/10" });
+    const res = await advance({ issue: 10, to: "needs-triage" }, b.deps);
     assert.deepEqual(res, { ok: false, issue: 10, code: "not-an-issue", written: false });
-    assert.equal(h.edits.length, 0);
-    assert.equal(h.journal.length, 0);
-    const op = operatorHarness(["needs-triage"]);
-    op.h.deps.view = async () => ({
-      ok: true,
-      row: { number: 10, title: "t", url: "https://github.com/o/r/pull/10", createdAt: "", body: "", labels: ["needs-triage"], state: "OPEN" },
-    });
-    const opRes = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, op.h.deps);
+    assert.deepEqual(b.issue(10).labels, ["needs-triage"]);
+    assert.equal(b.journal(10).length, 0);
+    const op = boardWith(["needs-triage"], { url: "https://github.com/o/r/pull/10" });
+    const opRes = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, op.deps);
     assert.equal((opRes as any).code, "not-an-issue");
-    assert.equal(op.h.edits.length, 0);
-    assert.equal(op.h.journal.length, 0);
+    assert.deepEqual(op.issue(10).labels, ["needs-triage"]);
+    assert.equal(op.journal(10).length, 0);
   });
 
   test("isPullRequestUrl distinguishes issue and pull URLs", () => {
