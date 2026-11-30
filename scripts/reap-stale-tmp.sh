@@ -163,20 +163,29 @@ declare -A by_class=()
 # that vanished-child ENOENT is tolerated. Any other error (EACCES, ENOMEM, an
 # ENOENT on the root itself) still fails closed.
 enum=ok
-enum_err=$(mktemp)
-if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
-  fatal_err=$(grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" || true)
-  if [ -n "$fatal_err" ]; then
-    enum=failed
-    cat "$enum_err" >&2
-    echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
-  else
-    echo "reap-stale-tmp: tolerated vanished entries while enumerating '$ROOT'" >&2
-  fi
-else
-  cat "$enum_err" >&2
+if ! enum_err=$(mktemp); then
+  echo "reap-stale-tmp: mktemp failed; cannot enumerate '$ROOT' safely" >&2
+  enum_err=/dev/null
+  enum=failed
 fi
-rm -f "$enum_err"
+if [ "$enum" = ok ]; then
+  if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
+    # Tolerate ONLY a non-empty stderr whose every line is the vanished-child
+    # ENOENT: grep -v exits 1 when no line is left over, 0 when one is, >=2 on error.
+    grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" >/dev/null 2>&1
+    grep_rc=$?
+    if [ -s "$enum_err" ] && [ "$grep_rc" -eq 1 ]; then
+      echo "reap-stale-tmp: tolerated vanished entries while enumerating '$ROOT'" >&2
+    else
+      enum=failed
+      cat "$enum_err" >&2
+      echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
+    fi
+  else
+    cat "$enum_err" >&2
+  fi
+fi
+[ "$enum_err" = /dev/null ] || rm -f "$enum_err"
 names=()
 IFS=/ read -r -d '' -a names < <(printf '%s' "$listing") || true
 

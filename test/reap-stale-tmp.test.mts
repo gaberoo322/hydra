@@ -261,12 +261,12 @@ describe("reap-stale-tmp.sh", () => {
   describe("enumeration racing vanishing entries", () => {
     // Stub `find` on PATH: the top-level enumeration (-maxdepth 1) runs the real
     // find, then appends `stderrLine` and exits 1; every other call is the real find.
-    function findStub(stderrLine: string): string {
+    function findStub(stderrLine: string | null): string {
       const bin = fixtureRoot();
       const realFind = spawnSync("bash", ["-c", "command -v find"], { encoding: "utf8" }).stdout.trim();
       writeFileSync(
         join(bin, "find"),
-        `#!/usr/bin/env bash\ncase " $* " in *" -maxdepth "*) '${realFind}' "$@"; echo "${stderrLine}" >&2; exit 1 ;; esac\nexec '${realFind}' "$@"\n`,
+        `#!/usr/bin/env bash\ncase " $* " in *" -maxdepth "*) '${realFind}' "$@"; ${stderrLine === null ? "" : `printf '%b\\n' "${stderrLine}" >&2; `}exit 1 ;; esac\nexec '${realFind}' "$@"\n`,
       );
       chmodSync(join(bin, "find"), 0o755);
       return bin;
@@ -282,6 +282,7 @@ describe("reap-stale-tmp.sh", () => {
       assert.equal(r.status, 0, r.stderr);
       assert.equal(existsSync(leaked), false);
       assert.match(r.summary, /removed=1 failed=0 .*enum=ok/);
+      assert.match(r.stderr, /tolerated vanished entries/);
     });
 
     test("any other find error still fails closed with enum=failed and exit 1", () => {
@@ -295,6 +296,29 @@ describe("reap-stale-tmp.sh", () => {
       assert.match(r.summary, /enum=failed/);
       assert.match(r.stderr, /Permission denied/);
       assert.match(r.stderr, /enumeration of .* failed/);
+    });
+
+    test("find exiting non-zero with EMPTY stderr fails closed", () => {
+      const root = fixtureRoot();
+      const bin = findStub(null);
+
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+
+      assert.equal(r.status, 1);
+      assert.match(r.summary, /enum=failed/);
+      assert.match(r.stderr, /enumeration of .* failed/);
+    });
+
+    test("mixed vanished-ENOENT plus Permission denied stderr fails closed", () => {
+      const root = fixtureRoot();
+      const bin = findStub(
+        `find: '${root}/gone': No such file or directory\\nfind: '${root}/locked': Permission denied`,
+      );
+
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+
+      assert.equal(r.status, 1);
+      assert.match(r.summary, /enum=failed/);
     });
   });
 
