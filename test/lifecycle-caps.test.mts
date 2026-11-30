@@ -2,7 +2,7 @@
  * Lifecycle caps (ADR-0047 D6, issue #5314): the pure cap table + predicates in
  * src/lifecycle/caps.ts and their wiring into the writer seam (openClaim,
  * advance in-progress -> ready-for-agent, parkForCap, postCapReset). Offline:
- * every gh / Redis / clock effect is an in-memory SeamDeps fake.
+ * every gh / Redis / clock effect is the shared in-memory board.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
@@ -23,11 +23,13 @@ import {
   timelineArmCounts,
   type CapJournalEntry,
   type TimedBody,
+  type TimelineLabelEvent,
 } from "../src/lifecycle/caps.ts";
-import { advance, openClaim, releaseClaim, type SeamDeps } from "../src/lifecycle/index.ts";
+import { advance, openClaim, releaseClaim } from "../src/lifecycle/index.ts";
 import { postCapReset } from "../src/lifecycle/park.ts";
 import { TRANSITIONS } from "../src/lifecycle/transitions.ts";
-import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
+import type { DispatchClaim, LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
+import { inMemoryBoard, type Fault, type WriteRecord } from "./_helpers/lifecycle-board.mts";
 
 const NOW = Date.parse("2026-11-04T12:00:00Z");
 const LIMITS = { ...CAP_DEFAULTS };
@@ -222,13 +224,14 @@ describe("timestamped qa-fail-rounds count (#5437)", () => {
 
   test("seam: an issue-side reset newer than 3 FAIL rounds lets the QA claim proceed; a 4th round parks", async () => {
     const w = world(["needs-qa"]);
-    w.prBodies = rounds3;
-    w.commentBodies = [`Hydra-Cap-Reset: by=op ts=${new Date(at(4)).toISOString()}`];
+    const reset = `Hydra-Cap-Reset: by=op ts=${new Date(at(4)).toISOString()}`;
+    w.setPrBodies(rounds3, 7);
+    w.setCommentBodies([reset]);
     const ok = await openClaim(claimInput({ class: "qa_orch", pr: 7 }), w.deps);
     assert.equal(ok.ok, true);
     const w2 = world(["needs-qa"]);
-    w2.prBodies = [...rounds3, timed(4, 5), timed(5, 6), timed(6, 7)];
-    w2.commentBodies = w.commentBodies;
+    w2.setPrBodies([...rounds3, timed(4, 5), timed(5, 6), timed(6, 7)], 7);
+    w2.setCommentBodies([reset]);
     const parked = await openClaim(claimInput({ class: "qa_orch", pr: 7 }), w2.deps);
     assert.deepEqual(parked, { ok: false, code: "parked:qa-fail-rounds", written: true });
   });
@@ -354,75 +357,59 @@ describe("timeline fallback + baseline seeding (INV-11)", () => {
 // Seam wiring
 // ---------------------------------------------------------------------------
 
-interface World {
-  deps: SeamDeps;
-  journal: LifecycleJournalEntry[];
-  edits: Array<{ issue: number; remove: string[]; add: string[] }>;
-  comments: Array<{ number: number; body: string }>;
-  labels: string[];
-  claim: { dispatchId: string; class: string; run: string; artifactHash: null; openedAt: number } | null;
-  fetchFail: Set<string>;
-  commentBodies: string[];
-  timelineEvents: Array<{ event: "labeled" | "unlabeled"; label: string; tsMs: number }>;
-  prBodies: Array<string | TimedBody>;
-}
+const ISSUE = 42;
 
-function world(labels: string[], env: Record<string, string> = {}): World {
-  const w: World = {
-    journal: [], edits: [], comments: [], labels: [...labels], claim: null, fetchFail: new Set(),
-    commentBodies: [], timelineEvents: [], prBodies: [], deps: undefined as unknown as SeamDeps,
+/** The caps test's view of one issue (#42) on the shared in-memory board; every read goes back through the board. */
+function world(labels: string[], env: Record<string, string> = {}) {
+  const board = inMemoryBoard({ now: NOW });
+  board.env = env;
+  board.seedIssue({ number: ISSUE, labels });
+  const faultFor: Record<string, Fault> = { view: "view", comments: "issueComments", timeline: "timeline", prBodies: "prBodies", journal: "journalRead" };
+  const writes = <K extends WriteRecord["kind"]>(kind: K) => board.writes.filter((x): x is Extract<WriteRecord, { kind: K }> => x.kind === kind);
+  return {
+    board,
+    deps: board.deps,
+    get journal(): LifecycleJournalEntry[] {
+      return board.journal(ISSUE);
+    },
+    addJournal(entry: LifecycleJournalEntry) {
+      board.seedJournal(ISSUE, [...board.journal(ISSUE), entry]);
+    },
+    get edits() {
+      return writes("edit").map(({ issue, remove, add }) => ({ issue, remove, add }));
+    },
+    get comments() {
+      return writes("comment").map(({ issue, body }) => ({ number: issue, body }));
+    },
+    get labels() {
+      return board.issue(ISSUE).labels;
+    },
+    get claim() {
+      return board.claim(ISSUE);
+    },
+    setClaim(c: DispatchClaim) {
+      board.seedClaim(ISSUE, c);
+    },
+    fail(what: string) {
+      board.faults.add(faultFor[what]);
+    },
+    setCommentBodies(bodies: string[]) {
+      for (const body of bodies) board.seedComment(ISSUE, { body });
+    },
+    setTimeline(timeline: TimelineLabelEvent[]) {
+      board.seedIssue({ number: ISSUE, labels: board.issue(ISSUE).labels, timeline });
+    },
+    /** PR review bodies (default PR #5); an untimed string counts as newer than any reset. */
+    setPrBodies(bodies: Array<string | TimedBody>, pr = 5) {
+      board.seedPr({ number: pr, state: "OPEN", reviews: timedBodies(bodies).map((t) => ({ body: t.body, tsMs: t.tsMs })) });
+    },
   };
-  w.deps = {
-    repo: "o/r",
-    view: async (n) =>
-      w.fetchFail.has("view")
-        ? { ok: false, code: "gh-failed" }
-        : { ok: true, row: { number: n, title: "t", url: "", createdAt: "", labels: [...w.labels], body: "", state: "OPEN" } },
-    edit: async (issue, l) => {
-      w.edits.push({ issue, remove: l.remove, add: l.add });
-      w.labels = w.labels.filter((x) => !l.remove.includes(x)).concat(l.add);
-      return { ok: true };
-    },
-    close: async () => ({ ok: true }),
-    comment: async (number, body) => {
-      w.comments.push({ number, body });
-      return { ok: true };
-    },
-    env: () => env,
-    fetch: {
-      designConcept: async () => ({ ok: true, value: { exists: true, status: "approved" } }),
-      pr: async () => ({ ok: false }),
-      comment: async () => ({ ok: false }),
-      stateEntry: async () => ({ ok: true, value: { enteredAtMs: null } }),
-      issueComments: async () => (w.fetchFail.has("comments") ? { ok: false } : { ok: true, value: w.commentBodies }),
-      timeline: async () => (w.fetchFail.has("timeline") ? { ok: false } : { ok: true, value: w.timelineEvents }),
-      prBodies: async () => (w.fetchFail.has("prBodies") ? { ok: false } : { ok: true, value: timedBodies(w.prBodies) }),
-    },
-    journal: {
-      append: async (_r, _i, e) => (w.journal.push(e), { ok: true }),
-      expireOnClose: async () => ({ ok: true }),
-      openClaim: async (_r, _i, c) => {
-        if (w.claim) return { ok: false, code: "claim-held", existing: w.claim };
-        w.claim = c as World["claim"];
-        return { ok: true, claim: c };
-      },
-      closeClaim: async (_r, _i, id) => {
-        if (w.claim && w.claim.dispatchId !== id) return { ok: false, error: "claim-owner-mismatch" };
-        const prior = w.claim;
-        w.claim = null;
-        return { ok: true, prior };
-      },
-      read: async () => (w.fetchFail.has("journal") ? { ok: false, error: "x" } : { ok: true, entries: [...w.journal] }),
-      readClaim: async () => ({ ok: true, claim: w.claim }),
-    },
-    now: () => NOW,
-  };
-  return w;
 }
+type World = ReturnType<typeof world>;
 
 const seedClaims = (w: World, n: number, state = "ready-for-agent") => {
   for (let i = 0; i < n; i++) {
-    w.journal.push({
+    w.addJournal({
       v: 1, ts: NOW - 5000 + i, kind: "claim-opened", from: null, to: null, source: "cli", actor: "t",
       evidence: { dispatch: `d${i}`, class: "dev_orch", run: "r", state }, reason: null, rationale: null, result: "ok", written: true,
     });
@@ -466,7 +453,7 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
   test("a held claim returns claim-held with no counting and no park", async () => {
     const w = world(["ready-for-agent"]);
     seedClaims(w, 10);
-    w.claim = { dispatchId: "other", class: "dev_orch", run: "r", artifactHash: null, openedAt: 1 };
+    w.setClaim({ dispatchId: "other", class: "dev_orch", run: "r", artifactHash: null, openedAt: 1 });
     const res = await openClaim(claimInput(), w.deps);
     assert.equal(res.ok, false);
     assert.equal((res as any).code, "claim-held");
@@ -487,7 +474,7 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
     for (const failing of ["comments", "prBodies", "view"]) {
       const w = world(["ready-for-agent"]);
       seedClaims(w, 10);
-      w.fetchFail.add(failing);
+      w.fail(failing);
       const res = await openClaim(claimInput({ pr: 5 }), w.deps);
       assert.equal(res.ok, true, failing);
       assert.equal(w.edits.length, 0, failing);
@@ -498,8 +485,8 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
 
   test("journal read AND timeline both failing skips the check", async () => {
     const w = world(["ready-for-agent"]);
-    w.fetchFail.add("journal");
-    w.fetchFail.add("timeline");
+    w.fail("journal");
+    w.fail("timeline");
     const res = await openClaim(claimInput(), w.deps);
     assert.equal(res.ok, true);
     assert.equal(w.journal.at(-1)!.evidence["cap-check"], "skipped:fetch-failed");
@@ -507,7 +494,7 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
 
   test("journal miss falls back to the timeline, parks tagged timeline-derived", async () => {
     const w = world(["ready-for-agent"]);
-    w.timelineEvents = Array.from({ length: 10 }, (_, i) => ({ event: "labeled" as const, label: "in-progress", tsMs: 1000 + i }));
+    w.setTimeline(Array.from({ length: 10 }, (_, i) => ({ event: "labeled" as const, label: "in-progress", tsMs: 1000 + i })));
     const res = await openClaim(claimInput(), w.deps);
     assert.deepEqual(res, { ok: false, code: "parked:total-claims", written: true });
     const park = w.journal.find((e) => e.kind === "transition")!;
@@ -518,7 +505,7 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
 
   test("a journal miss with timeline events seeds the first entry so no fresh budget follows Redis loss", async () => {
     const w = world(["ready-for-agent"]);
-    w.timelineEvents = Array.from({ length: 9 }, (_, i) => ({ event: "labeled" as const, label: "in-progress", tsMs: 1000 + i }));
+    w.setTimeline(Array.from({ length: 9 }, (_, i) => ({ event: "labeled" as const, label: "in-progress", tsMs: 1000 + i })));
     const first = await openClaim(claimInput(), w.deps);
     assert.equal(first.ok, true);
     assert.equal(w.journal[0].evidence["baseline.total-claims"], "10");
@@ -543,14 +530,14 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
   test("Hydra-Cap-Reset on the issue restarts every count", async () => {
     const w = world(["ready-for-agent"]);
     seedClaims(w, 10);
-    w.commentBodies = [`Hydra-Cap-Reset: by=op ts=${new Date(NOW - 1000).toISOString()}`];
+    w.setCommentBodies([`Hydra-Cap-Reset: by=op ts=${new Date(NOW - 1000).toISOString()}`]);
     const res = await openClaim(claimInput(), w.deps);
     assert.equal(res.ok, true);
   });
 
   test("qa-fail-rounds parks a QA claim on a PR with 3 reviewed FAIL rounds", async () => {
     const w = world(["needs-qa"]);
-    w.prBodies = [failBody(5, 1), failBody(5, 2), failBody(5, 3)];
+    w.setPrBodies([failBody(5, 1), failBody(5, 2), failBody(5, 3)]);
     const res = await openClaim(claimInput({ class: "qa_orch", pr: 5 }), w.deps);
     assert.deepEqual(res, { ok: false, code: "parked:qa-fail-rounds", written: true });
     const park = w.journal.find((e) => e.kind === "transition")!;
@@ -584,7 +571,7 @@ describe("releaseClaim outcome (INV-13)", () => {
 describe("advance in-progress -> ready-for-agent is the stale re-queue (INV-3, INV-6, INV-7)", () => {
   const requeueEntries = (w: World, n: number) => {
     for (let i = 0; i < n; i++) {
-      w.journal.push({
+      w.addJournal({
         v: 1, ts: NOW - 5000 + i, kind: "transition", from: "in-progress", to: "ready-for-agent", source: "cli",
         actor: "t", evidence: {}, reason: null, rationale: null, result: "ok", written: true,
       });
@@ -611,7 +598,7 @@ describe("advance in-progress -> ready-for-agent is the stale re-queue (INV-3, I
 
   test("other transitions do no cap work", async () => {
     const w = world(["needs-triage"]);
-    w.fetchFail.add("comments");
+    w.fail("comments");
     await advance({ issue: 42, to: "needs-info", reason: "missing-repro", rationale: "x" }, w.deps);
     assert.ok(!w.journal.some((e) => "cap-check" in e.evidence));
   });
@@ -620,7 +607,7 @@ describe("advance in-progress -> ready-for-agent is the stale re-queue (INV-3, I
 describe("postCapReset (INV-14)", () => {
   test("posts the marker on the issue ONLY, even when the latest cap park names pr=", async () => {
     const w = world(["ready-for-agent"]);
-    w.journal.push({
+    w.addJournal({
       v: 1, ts: NOW - 10, kind: "transition", from: "needs-qa", to: "parked", source: "cli", actor: "t",
       evidence: { pr: "77" }, reason: "cap:qa-fail-rounds", rationale: null, result: "parked:qa-fail-rounds", written: true,
     });
@@ -656,7 +643,7 @@ describe("caps as data (#5421)", () => {
 
   const requeueSeed = (w: World, n: number) => {
     for (let i = 0; i < n; i++) {
-      w.journal.push({
+      w.addJournal({
         v: 1, ts: NOW - 5000 + i, kind: "transition", from: "in-progress", to: "ready-for-agent", source: "cli",
         actor: "t", evidence: {}, reason: null, rationale: null, result: "ok", written: true,
       });
@@ -665,7 +652,7 @@ describe("caps as data (#5421)", () => {
   const noPrSeed = (w: World, n: number) => {
     for (let i = 0; i < n; i++) {
       seedClaims(w, 1);
-      w.journal.push({
+      w.addJournal({
         v: 1, ts: NOW - 4000 + i, kind: "claim-closed", from: null, to: null, source: "cli", actor: "t",
         evidence: { class: "dev_orch", outcome: "no-pr" }, reason: null, rationale: null, result: "ok", written: true,
       });
@@ -694,7 +681,7 @@ describe("caps as data (#5421)", () => {
   test("an illegal transition refuses before any cap count is read", async () => {
     // ready-for-agent -> needs-dev-resume has NO row, yet its destination is a qa-fail capped one.
     const w = world(["ready-for-agent"]);
-    w.prBodies = [failBody(5, 1), failBody(5, 2), failBody(5, 3)];
+    w.setPrBodies([failBody(5, 1), failBody(5, 2), failBody(5, 3)]);
     let capReads = 0;
     const orig = w.deps.fetch.issueComments;
     w.deps.fetch.issueComments = async (n) => {
@@ -710,7 +697,7 @@ describe("caps as data (#5421)", () => {
 
   test("sibling shape: the same destination from the legal capped edge still parks", async () => {
     const w = world(["needs-qa"]);
-    w.prBodies = [failBody(5, 1), failBody(5, 2), failBody(5, 3)];
+    w.setPrBodies([failBody(5, 1), failBody(5, 2), failBody(5, 3)]);
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, false);
     assert.equal(res.code, "parked:qa-fail-rounds");
@@ -732,7 +719,7 @@ describe("qa-fail edge with unreadable PR bodies", () => {
     const w = world(["needs-qa"]);
     w.deps.fetch.qaLive = liveWith(["Verifier-Core deep-QA: FAIL"]);
     w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: NOW - 60_000 } });
-    w.fetchFail.add("prBodies");
+    w.fail("prBodies");
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, false);
     assert.equal(res.code, "fetch-failed");
@@ -743,7 +730,7 @@ describe("qa-fail edge with unreadable PR bodies", () => {
     const w = world(["needs-qa"]);
     w.deps.fetch.qaLive = liveWith([]);
     w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: NOW - 60_000 } });
-    w.fetchFail.add("prBodies");
+    w.fail("prBodies");
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, true);
   });
@@ -751,7 +738,7 @@ describe("qa-fail edge with unreadable PR bodies", () => {
   test("sibling shape: with the bodies readable the second deep-QA FAIL marker still escalates", async () => {
     const w = world(["needs-qa"]);
     const real = (sha: string) => `Verifier-Core deep-QA: FAIL\n\nQA-Verdict: FAIL pr=5 round=1 sha=${sha} blockers=1 max_severity=high`;
-    w.prBodies = [real("aaaaaaaaaaaa"), real("bbbbbbbbbbbb")];
+    w.setPrBodies([real("aaaaaaaaaaaa"), real("bbbbbbbbbbbb")]);
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, false);
     assert.equal(res.code, "escalated:deep-qa-fails");
