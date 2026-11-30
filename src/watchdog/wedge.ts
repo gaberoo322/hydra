@@ -351,10 +351,10 @@ export function createSlotEventsReader<T>(
         }, timeoutMs);
       });
       const r = await Promise.race([read(), timeout]);
-      if (timedOut) log(`${WEDGE_LOG_PREFIX} WARN slot-events read timed out after ${timeoutMs}ms; activity unknown, shield off`);
+      if (timedOut) log(`hydra-autopilot-watchdog: WARN slot-events read timed out after ${timeoutMs}ms; activity unknown, shield off`);
       return r;
     } catch (err) {
-      log(`${WEDGE_LOG_PREFIX} WARN slot-events read failed (${err instanceof Error ? err.message : String(err)}); activity unknown, shield off`);
+      log(`hydra-autopilot-watchdog: WARN slot-events read failed (${err instanceof Error ? err.message : String(err)}); activity unknown, shield off`);
       return null;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
