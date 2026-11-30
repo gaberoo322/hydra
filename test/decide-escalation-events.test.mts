@@ -19,10 +19,8 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { DECIDE, ledgerState, runDecide as runDecideOn } from "./_helpers/decide-harness.mts";
 
 // ===========================================================================
 // Merged from test/decide-cascade-escalation.test.mts (issue #4136) — every test verbatim.
@@ -71,7 +69,6 @@ import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
 
 // Frozen decision clock: close to the fixture started_epoch so the wall-clock
 // termination guard never trips before the escalation rule runs.
@@ -87,40 +84,19 @@ interface StateOverrides {
   usage_eligibility?: Record<string, unknown>;
 }
 
-function baseState(o: StateOverrides = {}): any {
-  return {
+/** The Run Ledger seed pinned to the cascade scenario's frozen epoch, turn and run. */
+function cascadeState(o: StateOverrides = {}): any {
+  return ledgerState({
     started_epoch: STARTED_EPOCH,
     turn: 3,
     run_id: "abcd1234-0000-0000-0000-000000000000",
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
+    scope: o.scope ?? "all",
     failure_log: o.failure_log ?? [],
-    slots: o.slots ?? {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {},
+    ...(o.slots !== undefined ? { slots: o.slots } : {}),
     signals: o.signals ?? {},
     slot_events: { events: o.slotEvents ?? [], last_id: "0-0" },
-    research_force_counter: {},
-    ...(o.usage_eligibility !== undefined
-      ? { usage_eligibility: o.usage_eligibility }
-      : {}),
-  };
+    ...(o.usage_eligibility !== undefined ? { usage_eligibility: o.usage_eligibility } : {}),
+  });
 }
 
 function stopEvent(slot: string, status: string, taskId = "t1", summary = ""): any {
@@ -137,26 +113,7 @@ function stopEvent(slot: string, status: string, taskId = "t1", summary = ""): a
 }
 
 function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const dir = mkdtempSync(join(tmpdir(), "decide-cascade-test-"));
-  try {
-    const sp = join(dir, "state.json");
-    const cp = join(dir, "cands.json");
-    const ep = join(dir, "events.json");
-    writeFileSync(sp, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(cp, JSON.stringify(candidates));
-    writeFileSync(ep, JSON.stringify(events));
-    const r = spawnSync(
-      "python3",
-      [DECIDE, `--now=${FROZEN_NOW}`, "decide", sp, cp, ep],
-      { encoding: "utf-8" },
-    );
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return runDecideOn(state, candidates, events, undefined, { now: FROZEN_NOW });
 }
 
 function escalationFor(plan: any, slot: string): any | undefined {
@@ -175,7 +132,7 @@ function eventOf(plan: any, event: string): any | undefined {
 
 describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   test("cleanup_orch no_op on a fresh (non-saturated) board escalates to sonnet", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
     const plan = runDecide(state);
     const esc = escalationFor(plan, "cleanup_orch");
     assert.ok(esc, "a fresh-board cleanup_orch no_op must escalate");
@@ -188,7 +145,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   });
 
   test("escalation dispatch carries NO concrete model field (decide.py stays pure, #1093)", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
     const plan = runDecide(state);
     const esc = escalationFor(plan, "cleanup_orch");
     assert.ok(esc, "escalation dispatch must be present");
@@ -202,7 +159,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   });
 
   test("saturation guard: a no_op on a SATURATED board does NOT escalate (invariant 3)", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op")],
       signals: { cleanup_board_saturated: true },
     });
@@ -215,7 +172,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   });
 
   test("a verification FAILURE escalates even on a saturated board (capability-driven)", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "failure", "tF", "npm test failed")],
       signals: { cleanup_board_saturated: true },
     });
@@ -231,7 +188,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   test("attempt cap: an escalation attempt (attempt>=2) does NOT trigger a third dispatch (invariant 4)", () => {
     // The slot carries attempt:2 (the escalation attempt itself, stamped by the
     // playbook). Its no_op must NOT escalate again.
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op")],
       slots: {
         dev_orch: null,
@@ -255,7 +212,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   test("a class ABSENT from ESCALATION_POLICY never escalates (qa_orch, invariant 5)", () => {
     // Was dev_orch until 2026-07-29; dev_orch now HAS a policy row (see the
     // dev_orch suite below), so invariant 5 needs a genuinely-absent class.
-    const state = baseState({ slotEvents: [stopEvent("qa_orch", "no_op")] });
+    const state = cascadeState({ slotEvents: [stopEvent("qa_orch", "no_op")] });
     const plan = runDecide(state);
     assert.equal(
       escalationFor(plan, "qa_orch"),
@@ -277,7 +234,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   // ESCALATION_POLICY row and no dependence on any subagent_stop event
   // having occurred this turn.
   test("issue #3829/#5318: a parked (qa-stall capped) head is independent of ESCALATION_POLICY", () => {
-    const state = baseState({
+    const state = cascadeState({
       signals: { needs_qa_orch: true, needs_qa_numbers: "3841", orch_parked_issues: [3841] },
     });
     const plan = runDecide(state);
@@ -297,7 +254,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   });
 
   test("a SUCCESS never escalates", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "success")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "success")] });
     const plan = runDecide(state);
     assert.equal(
       escalationFor(plan, "cleanup_orch"),
@@ -307,7 +264,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   });
 
   test("escalation is ordered AFTER the completion reap (INV-006 — reap before re-dispatch)", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tORDER")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tORDER")] });
     const plan = runDecide(state);
     const types = (plan.actions ?? []).map((a: any) => `${a.type}:${a.slot}`);
     const reapIdx = types.indexOf("reap:cleanup_orch");
@@ -325,7 +282,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
     // The escalation re-dispatch does not depend on failure_log, but the no_op
     // must land there as `subagent_noop` so self_heal / the operator digest can
     // see a recurring no_op run.
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tVIS")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tVIS")] });
     const plan = runDecide(state);
     // decide() mutates state.failure_log in place; the CLI persists it back and
     // the plan reasons reflect the escalation, but the durable failure_log
@@ -353,7 +310,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
       // fires independently). The escalation rule must claim the slot so the
       // signal rule skips it: exactly one cleanup_orch dispatch, and it must be
       // the ESCALATION (stronger-tier) one.
-      const state = baseState({
+      const state = cascadeState({
         slotEvents: [stopEvent("cleanup_orch", "no_op", "tCO")],
         signals: { orch_backfill_idle: true },
       });
@@ -402,7 +359,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
       // to deliver. decide() now hoists the usage-eligibility read ahead of the
       // escalation rule and passes dispatch_blocked in; the guard mirrors the
       // pipeline/signal dispatch rules and emits ZERO escalation dispatches.
-      const state = baseState({
+      const state = cascadeState({
         slotEvents: [stopEvent("cleanup_orch", "no_op", "tBLOCK")],
         usage_eligibility: { allow: false, reasons: { budget: "exhausted" } },
       });
@@ -437,7 +394,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
       // Symmetry check: an explicit allow=true payload must NOT suppress the
       // escalation — the guard fires ONLY on the budget hard stop, never on a
       // healthy budget. Guards against an inverted-boolean regression.
-      const state = baseState({
+      const state = cascadeState({
         slotEvents: [stopEvent("cleanup_orch", "no_op", "tALLOW")],
         usage_eligibility: { allow: true },
       });
@@ -454,7 +411,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
 
 describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   test("a realised escalation emits a cascade_routing_escalation event", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] });
     const plan = runDecide(state);
     // The dispatch AND the telemetry event must both be present.
     assert.ok(escalationFor(plan, "cleanup_orch"), "escalation dispatch present");
@@ -469,7 +426,7 @@ describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   });
 
   test("a FAILURE trigger records trigger_reason=subagent_failure", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "failure", "tF", "npm test failed")],
     });
     const plan = runDecide(state);
@@ -479,7 +436,7 @@ describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   });
 
   test("a usage-gate-blocked would-be escalation emits cascade_routing_blocked and NO escalation event", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op", "tBLOCK")],
       usage_eligibility: { allow: false, reasons: { budget: "exhausted" } },
     });
@@ -506,7 +463,7 @@ describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   });
 
   test("a SUCCESS emits NEITHER cascade event (no routing decision to report)", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "success")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "success")] });
     const plan = runDecide(state);
     assert.equal(eventOf(plan, "cascade_routing_escalation"), undefined);
     assert.equal(eventOf(plan, "cascade_routing_blocked"), undefined);
@@ -515,7 +472,7 @@ describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   test("a saturated-board no_op suppression emits NEITHER cascade event (not a routing decision)", () => {
     // Suppression here is capability-neutral (work-availability), NOT the usage
     // gate — so it is NOT a `blocked` telemetry event; nothing is reported.
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op")],
       signals: { cleanup_board_saturated: true },
     });
@@ -525,7 +482,7 @@ describe("decide.py — cascade-routing telemetry events (issue #3284)", () => {
   });
 });
 
-const DECIDE_PY = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
+const DECIDE_PY = DECIDE;
 const SELF_HEAL_PY = join(REPO_ROOT, "scripts", "autopilot", "self_heal.py");
 
 /** Import a decide.py-style script by path (it is a script, not a package). */
@@ -611,7 +568,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   // asymmetry is the substance of the design — see the no_op case below.
 
   test("a dev_orch verification FAILURE escalates to the frontier tier", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [
         stopEvent("dev_orch", "failure", "tDEV", "npm test failed in worktree"),
       ],
@@ -627,7 +584,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   });
 
   test("decide.py stays PURE — the escalation carries a HINT, never a concrete model field (invariant 1)", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "tDEV", "tsc failed")],
     });
     const plan = runDecide(state);
@@ -641,7 +598,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   });
 
   test("INV-3 (#5381): the dev_orch escalation carries a Fresh intent PLUS the escalation prompt_args", () => {
-    const plan = runDecide(baseState({ slotEvents: [stopEvent("dev_orch", "failure", "tDEV", "tsc failed")] }));
+    const plan = runDecide(cascadeState({ slotEvents: [stopEvent("dev_orch", "failure", "tDEV", "tsc failed")] }));
     const esc = escalationFor(plan, "dev_orch");
     assert.ok(esc);
     assert.deepEqual(esc.intent, { kind: "Fresh" });
@@ -649,7 +606,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   });
 
   test("sibling shape: a non-intent class escalation (cleanup_orch) keeps the legacy prompt_args shape, no intent", () => {
-    const plan = runDecide(baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] }));
+    const plan = runDecide(cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op")] }));
     const esc = escalationFor(plan, "cleanup_orch");
     assert.ok(esc, "cleanup_orch no_op escalates");
     assert.equal(esc.intent, undefined);
@@ -662,7 +619,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
     // carries an open PR, the glm-eligible partition subtracted the queue) —
     // escalating that would burn a frontier dispatch to re-discover an empty
     // board. Same saturation-vs-capability distinction, different default.
-    const state = baseState({ slotEvents: [stopEvent("dev_orch", "no_op")] });
+    const state = cascadeState({ slotEvents: [stopEvent("dev_orch", "no_op")] });
     const plan = runDecide(state);
     assert.equal(
       escalationFor(plan, "dev_orch"),
@@ -672,7 +629,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   });
 
   test("attempt cap: an escalated dev_orch failure does NOT trigger a third dispatch (invariant 4)", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "tDEV", "still failing")],
       slots: {
         dev_orch: { attempt: 2, skill: "hydra-dev", task_id: "tDEV" },
@@ -693,7 +650,7 @@ describe("decide.py — dev_orch Sonnet demotion safety net (2026-07-29)", () =>
   });
 
   test("a dev_orch SUCCESS never escalates", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "success", "tDEV")],
     });
     const plan = runDecide(state);
@@ -716,11 +673,11 @@ describe("decide.py — orch-realm weekly-share guard covers the escalation re-d
   // exactly one `cascade_routing_blocked` event with
   // block_reason=orch_realm_share_exceeded, no dispatch, no escalation event.
 
-  /** baseState() plus the share-guard inputs (cap + live share reading). */
+  /** cascadeState() plus the share-guard inputs (cap + live share reading). */
   function shareState(
     o: StateOverrides & { maxShare?: number; share?: number | string },
   ): any {
-    const s = baseState(o);
+    const s = cascadeState(o);
     if (o.maxShare !== undefined) s.limits.orch_realm_weekly_share_cap = o.maxShare;
     if (o.share !== undefined) s.signals.orch_realm_weekly_share = o.share;
     return s;
@@ -923,7 +880,7 @@ describe("decide.py — stale slot_events replay is inert for the escalation sea
   }
 
   test("a stale cleanup_orch no_op through the FULL decide() turn never escalates (no dispatch, no cascade event, still reaped)", () => {
-    const state = baseState({ slotEvents: [staleStopEvent("cleanup_orch", "no_op", "tSTALEESC")] });
+    const state = cascadeState({ slotEvents: [staleStopEvent("cleanup_orch", "no_op", "tSTALEESC")] });
     const plan = runDecide(state);
     assert.equal(escalationFor(plan, "cleanup_orch"), undefined, "a stale no_op must never escalate");
     assert.equal(eventOf(plan, "cascade_routing_escalation"), undefined);
@@ -935,7 +892,7 @@ describe("decide.py — stale slot_events replay is inert for the escalation sea
   });
 
   test("a stale dev_orch failure through the FULL decide() turn never escalates to the frontier tier", () => {
-    const state = baseState({ slotEvents: [staleStopEvent("dev_orch", "failure", "tSTALEDEV", "npm test failed")] });
+    const state = cascadeState({ slotEvents: [staleStopEvent("dev_orch", "failure", "tSTALEDEV", "npm test failed")] });
     const plan = runDecide(state);
     assert.equal(escalationFor(plan, "dev_orch"), undefined);
     assert.equal(eventOf(plan, "cascade_routing_escalation"), undefined);
@@ -962,7 +919,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   }
 
   test("shed class: a cleanup_orch no_op under shed=[cleanup_orch] is NOT re-dispatched and emits ONE cascade_routing_blocked", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op", "tSHED")],
       usage_eligibility: { allow: true, shed: ["cleanup_orch"] },
     });
@@ -994,7 +951,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   });
 
   test("non-shed class unaffected: a dev_orch failure still escalates when only cleanup_orch is shed", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "tDEVSHED", "npm test failed")],
       usage_eligibility: { allow: true, shed: ["cleanup_orch"] },
     });
@@ -1006,7 +963,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   });
 
   test("precedence: usage hard stop AND shed both present -> block_reason=usage_dispatch_blocked, one event", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op", "tBOTH")],
       usage_eligibility: {
         allow: false,
@@ -1022,7 +979,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   });
 
   test("precedence: shed AND orch-realm-share-exceeded both present -> block_reason=usage_shed", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op", "tSHEDSHARE")],
       usage_eligibility: { allow: true, shed: ["cleanup_orch"] },
       signals: { orch_realm_weekly_share: 0.9 },
@@ -1036,7 +993,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   });
 
   test("routing-only: a saturated-board no_op under a shed class emits NEITHER cascade event (not a routing decision)", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("cleanup_orch", "no_op")],
       signals: { cleanup_board_saturated: true },
       usage_eligibility: { allow: true, shed: ["cleanup_orch"] },
@@ -1047,7 +1004,7 @@ describe("decide.py — usage-shed parity for the escalation re-dispatch path (i
   });
 
   test("shed absent (default frozenset): existing no-shed-input runs escalate exactly as before", () => {
-    const state = baseState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tNOSHED")] });
+    const state = cascadeState({ slotEvents: [stopEvent("cleanup_orch", "no_op", "tNOSHED")] });
     const plan = runDecide(state);
     assert.ok(escalationFor(plan, "cleanup_orch"), "no usage_eligibility payload at all — must still escalate");
     assert.equal(blockedEvents(plan).length, 0);
@@ -1061,7 +1018,7 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
     (plan.actions ?? []).filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch");
 
   test("a burned class is not escalated; block_reason=burned", () => {
-    const state = baseState({ slotEvents: [stopEvent("dev_orch", "failure", "tBURN", "npm test failed")] });
+    const state = cascadeState({ slotEvents: [stopEvent("dev_orch", "failure", "tBURN", "npm test failed")] });
     state.burned_classes = ["dev_orch"];
     const plan = runDecide(state);
     assert.equal(devOrchDispatches(plan).length, 0);
@@ -1070,7 +1027,7 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
   });
 
   test("a scope-excluded class is not escalated; block_reason=scope_excluded", () => {
-    const state = baseState({
+    const state = cascadeState({
       scope: "target-only",
       slotEvents: [stopEvent("dev_orch", "failure", "tSCOPE", "npm test failed")],
     });
@@ -1080,7 +1037,7 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
   });
 
   test("an occupied slot is not escalated into; block_reason=slot_busy", () => {
-    const state = baseState({
+    const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "", "npm test failed")],
       slots: {
         dev_orch: { skill: "hydra-dev", task_id: "other", started: "t0", started_epoch: 1, attempt: 1 },
@@ -1135,9 +1092,6 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
 // The PIPELINE_SLOTS and signal-class sets pinned in decide.py. We pin
 // the order here as a regression: tests fail if anyone reorders the
 // pipeline or adds a new class without updating these.
@@ -1185,24 +1139,8 @@ const SIGNAL_CLASSES = [
 ] as const;
 const ALL_CLASSES = [...PIPELINE_CLASSES, ...SIGNAL_CLASSES];
 
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-events-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-function baseState(o: Partial<{
+/** The Run Ledger seed pinned to this suite's default run and turn. */
+function eventsState(o: Partial<{
   run_id: string;
   turn: number;
   started_epoch: number;
@@ -1212,53 +1150,18 @@ function baseState(o: Partial<{
   signals: Record<string, unknown>;
   slots: Record<string, unknown>;
   signal_last_fired: Record<string, number>;
-}> = {}): unknown {
-  return {
+}> = {}): any {
+  return ledgerState({
     run_id: o.run_id ?? "abcdef1234-5678-90ab-cdef-1234567890ab",
     turn: o.turn ?? 7,
-    started_epoch: o.started_epoch ?? Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      // Issue #3787 — this file's default `turn: 7` bumps to 8 (the CLI's
-      // #1769 single-writer counter), which collides with the periodic
-      // session-restart cause's own default 8-turn cadence. Disabled here so
-      // this file's turn_start/turn_end/dispatch_decision event-shape tests
-      // keep exercising what they always tested; context_compaction itself
-      // is covered by the dedicated
-      // test/decide-context-compaction-restart.test.mts suite.
-      context_compaction_turns: 0,
-      scope: o.scope ?? "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: o.cumulative_tokens ?? 12_345,
-    dispatches: 0,
-    idle_turns: 0,
-    burned_classes: o.burned_classes ?? [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: o.slots ?? {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-      scout_orch: 0,
-    },
+    ...(o.started_epoch !== undefined ? { started_epoch: o.started_epoch } : {}),
+    ...(o.cumulative_tokens !== undefined ? { cumulative_tokens: o.cumulative_tokens } : {}),
+    scope: o.scope ?? "all",
+    ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
+    ...(o.slots !== undefined ? { slots: o.slots } : {}),
+    ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),
     signals: o.signals ?? {},
-    research_force_counter: {},
-  };
+  });
 }
 
 function runDecide(
@@ -1271,32 +1174,11 @@ function runDecide(
   debug: Record<string, unknown>;
   events: Array<Record<string, string>>;
 } {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    // Important: keep HYDRA_AUTOPILOT_EMIT_TURN_EVENTS UNSET so the
-    // CLI's best-effort XADD is a no-op. We pin the plan JSON here,
-    // not the Redis side-effect (that's a manual-verification AC).
-    const r = spawnSync(
-      "python3",
-      [DECIDE, "decide", t.state, t.cands, t.events],
-      {
-        encoding: "utf-8",
-        // These fixtures carry a run_id AND (since #1352) an idle turn
-        // terminates — keep the CLI's run-end POST off so the suite never
-        // POSTs to a live orchestrator.
-        env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-      },
-    );
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
+  // HYDRA_AUTOPILOT_EMIT_TURN_EVENTS stays UNSET so the CLI's best-effort XADD
+  // is a no-op: the plan JSON is pinned here, not the Redis side-effect; the
+  // harness keeps the run-end POST off so the suite never POSTs to a live
+  // orchestrator.
+  return runDecideOn(state, candidates, events);
 }
 
 function eventsOfType(plan: { events: Array<Record<string, string>> }, kind: string): Array<Record<string, string>> {
@@ -1313,13 +1195,13 @@ function dispatchDecisionFor(plan: { events: Array<Record<string, string>> }, cl
 
 describe("decide.py — turn_start / turn_end events (issue #668)", () => {
   test("emits exactly one turn_start per turn", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const starts = eventsOfType(plan, "turn_start");
     assert.equal(starts.length, 1, "expected exactly one turn_start event");
   });
 
   test("emits exactly one turn_end per turn", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const ends = eventsOfType(plan, "turn_end");
     assert.equal(ends.length, 1, "expected exactly one turn_end event");
   });
@@ -1327,7 +1209,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
   test("turn_start carries {turn_n, epoch, run_id, ts_epoch}", () => {
     const epoch = 1_700_000_000;
     const plan = runDecide(
-      baseState({ turn: 42, run_id: "abcd1234-deadbeef", started_epoch: epoch }),
+      eventsState({ turn: 42, run_id: "abcd1234-deadbeef", started_epoch: epoch }),
     );
     const start = eventsOfType(plan, "turn_start")[0];
     assert.equal(start.turn_n, "43", "input turn 42 + the #1769 CLI bump");
@@ -1339,7 +1221,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
   test("turn_end carries {turn_n, epoch, run_id, dispatches, skipped, idle, tokens_after}", () => {
     const epoch = 1_700_000_000;
     const plan = runDecide(
-      baseState({
+      eventsState({
         turn: 9,
         run_id: "cafef00d-1234-5678",
         started_epoch: epoch,
@@ -1361,7 +1243,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
     // discover_orch seeded as fired-just-now: post-#4114 a never-fired
     // discover_orch dispatches via the staleness floor, which would flip
     // this to a dispatch-bearing turn.
-    const plan = runDecide(baseState({
+    const plan = runDecide(eventsState({
       signal_last_fired: { discover_orch: Math.floor(Date.now() / 1000) } as any,
     }));
     const end = eventsOfType(plan, "turn_end")[0];
@@ -1371,7 +1253,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
 
   test("idle=0 on turn_end when at least one dispatch fired", () => {
     const plan = runDecide(
-      baseState({
+      eventsState({
         signals: { needs_qa_orch: true },
         // fired-just-now so the #4114 staleness floor does not add a SECOND
         // dispatch (discover_orch) to this turn's count.
@@ -1385,7 +1267,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
 
   test("turn_end emitted even on termination short-circuit (budget exhaustion)", () => {
     const plan = runDecide(
-      baseState({ cumulative_tokens: 2_000_000 }),
+      eventsState({ cumulative_tokens: 2_000_000 }),
     );
     // Termination should fire — and turn_end should still be present
     // so the dashboard's turn counters close.
@@ -1402,7 +1284,7 @@ describe("decide.py — turn_start / turn_end events (issue #668)", () => {
 
 describe("decide.py — dispatch_decision per candidate class", () => {
   test("emits exactly one dispatch_decision per candidate class on an idle turn", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const decisions = eventsOfType(plan, "dispatch_decision");
     // ALL_CLASSES = 7 pipeline + 15 signal = 22 total.
     assert.equal(
@@ -1418,7 +1300,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
 
   test("every dispatch_decision has a valid outcome", () => {
     const VALID = new Set(["dispatched", "cooldown", "budget", "idle"]);
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const decisions = eventsOfType(plan, "dispatch_decision");
     for (const d of decisions) {
       assert.ok(
@@ -1430,7 +1312,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
 
   test("dispatched outcome when slot dispatches successfully", () => {
     const plan = runDecide(
-      baseState({ signals: { needs_qa_orch: true } }),
+      eventsState({ signals: { needs_qa_orch: true } }),
     );
     const decision = dispatchDecisionFor(plan, "qa_orch");
     assert.ok(decision);
@@ -1440,7 +1322,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
 
   test("cooldown outcome when slot is busy", () => {
     const plan = runDecide(
-      baseState({
+      eventsState({
         slots: {
           dev_orch: { skill: "hydra-dev", started: "t0", partial_tokens: 50_000 },
           qa_orch: null,
@@ -1460,14 +1342,14 @@ describe("decide.py — dispatch_decision per candidate class", () => {
   });
 
   test("idle outcome when no triggering signal", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const decision = dispatchDecisionFor(plan, "dev_orch");
     assert.ok(decision);
     assert.equal(decision.outcome, "idle");
   });
 
   test("idle outcome on scope exclusion (target scope blocks orch classes)", () => {
-    const plan = runDecide(baseState({ scope: "target-only" }));
+    const plan = runDecide(eventsState({ scope: "target-only" }));
     const decision = dispatchDecisionFor(plan, "dev_orch");
     assert.ok(decision);
     assert.equal(decision.outcome, "idle");
@@ -1476,7 +1358,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
 
   test("cooldown outcome when class is burned (soft-cap)", () => {
     const plan = runDecide(
-      baseState({ burned_classes: ["dev_orch"], signals: { orch_work_available: true } }),
+      eventsState({ burned_classes: ["dev_orch"], signals: { orch_work_available: true } }),
     );
     const decision = dispatchDecisionFor(plan, "dev_orch");
     assert.ok(decision);
@@ -1485,7 +1367,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
   });
 
   test("budget outcome when usage tracker blocks dispatch", () => {
-    const state = baseState({ signals: { needs_qa_orch: true } }) as Record<string, unknown>;
+    const state = eventsState({ signals: { needs_qa_orch: true } }) as Record<string, unknown>;
     state.usage_eligibility = {
       allow: false,
       shed: [],
@@ -1503,7 +1385,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
   });
 
   test("budget outcome when class is in usage tracker shed list", () => {
-    const state = baseState({ signals: { needs_triage_orch: true } }) as Record<string, unknown>;
+    const state = eventsState({ signals: { needs_triage_orch: true } }) as Record<string, unknown>;
     state.usage_eligibility = {
       allow: true,
       shed: ["sweep_orch"],
@@ -1517,7 +1399,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
   });
 
   test("dispatch_decision events carry turn_n matching the bumped state.turn", () => {
-    const plan = runDecide(baseState({ turn: 33 }));
+    const plan = runDecide(eventsState({ turn: 33 }));
     const decisions = eventsOfType(plan, "dispatch_decision");
     for (const d of decisions) {
       assert.equal(d.turn_n, "34", "input turn 33 + the #1769 CLI bump");
@@ -1531,14 +1413,14 @@ describe("decide.py — dispatch_decision per candidate class", () => {
 
 describe("decide.py — observability event ordering", () => {
   test("turn_start is the first event; turn_end is the last", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     assert.ok(plan.events.length >= 2, "must have at least turn_start + turn_end");
     assert.equal(plan.events[0].event, "turn_start");
     assert.equal(plan.events[plan.events.length - 1].event, "turn_end");
   });
 
   test("dispatch_decision events sit between turn_start and turn_end", () => {
-    const plan = runDecide(baseState());
+    const plan = runDecide(eventsState());
     const decisionIndices = plan.events
       .map((e, i) => (e.event === "dispatch_decision" ? i : -1))
       .filter((i) => i >= 0);
