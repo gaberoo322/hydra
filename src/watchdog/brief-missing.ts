@@ -27,7 +27,7 @@ export const BRIEF_MISSING_LOG_PREFIX = "hydra-brief-missing-watchdog:";
 export const BRIEF_MISSING_TIMEOUT_S = 90;
 
 export const BRIEF_MISSING_KIND = "brief:missing";
-export const DEFAULT_BRIEF_STALE_HOURS = 26;
+const DEFAULT_BRIEF_STALE_HOURS = 26;
 export const BRIEF_LAST_SENT_KEY_LABEL = "hydra:operator-channel:brief:last-sent";
 
 export interface BriefMissingConfig {
@@ -56,7 +56,7 @@ export interface BriefMissingDeps {
   log: (line: string) => void;
 }
 
-export type BriefMissingKind = "page" | "still-missing" | "resolve" | "fresh" | "grace";
+type BriefMissingKind = "page" | "still-missing" | "resolve" | "fresh" | "grace";
 
 export interface BriefMissingDecision {
   kind: BriefMissingKind;
