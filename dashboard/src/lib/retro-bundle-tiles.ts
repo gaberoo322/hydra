@@ -25,7 +25,7 @@ export type RetroCountField =
   | "frictionPatterns";
 
 /** The five count tiles, in render order. */
-export const RETRO_COUNT_FIELDS: ReadonlyArray<{ field: RetroCountField; label: string }> = [
+const RETRO_COUNT_FIELDS: ReadonlyArray<{ field: RetroCountField; label: string }> = [
   { field: "dispatches", label: "dispatches" },
   { field: "dispatchOutcomes", label: "dispatch outcomes" },
   { field: "reflections", label: "reflections" },
@@ -41,7 +41,7 @@ const ALL_FIELDS: RetroCountField[] = RETRO_COUNT_FIELDS.map((t) => t.field);
  * field this panel does not render), so its failure shows only in the
  * partial-bundle line.
  */
-export const RETRO_SOURCE_FIELDS: Readonly<Record<string, RetroCountField[]>> = {
+const RETRO_SOURCE_FIELDS: Readonly<Record<string, RetroCountField[]>> = {
   // The run record gates every per-run join (turns → dispatches → outcomes →
   // reflections); the ambient stuck-signal / friction reads do not depend on it.
   "run-record": ["dispatches", "dispatchOutcomes", "reflections"],
@@ -57,7 +57,7 @@ export const RETRO_SOURCE_FIELDS: Readonly<Record<string, RetroCountField[]>> = 
   "cross-run-trend": [],
 };
 
-export interface RetroSourceError {
+interface RetroSourceError {
   source?: unknown;
   detail?: unknown;
 }
