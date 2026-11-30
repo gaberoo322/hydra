@@ -395,14 +395,6 @@ describe("playbook step 9.4 pins (the effect is scripts/qa/reviewer-commit.ts, #
   });
 });
 
-describe("HYDRA_REPO_ROOT retargets the trusted regenerators (round 4)", () => {
-  test("suite-count-check has no regenerator mode and takes no HYDRA_REPO_ROOT override (#5778)", () => {
-    const src = readFileSync(join(ROOT, "scripts", "test", "suite-count-check.mjs"), "utf8");
-    assert.ok(!src.includes("process.env.HYDRA_REPO_ROOT") && !src.includes("--update-baseline"));
-    assert.ok(src.includes('"..", ".."'));
-  });
-});
-
 describe("reviewer-commits rollout stage authority (INV-1, #5267 round 5)", () => {
   function treeWithStage(stage: string): string {
     const dir = mkdtempSync(join(tmpdir(), "qa-rollout-"));

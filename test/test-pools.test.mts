@@ -414,13 +414,13 @@ describe("test-durations — aggregateDurations (#5275)", () => {
 });
 
 describe("test-durations — zero-row count and absent capture", () => {
-  test("zeroRows counts baselined files with no capture row and renderReport prints it", async () => {
+  test("zeroRows counts on-disk files with no capture row and renderReport prints it", async () => {
     const { aggregateDurations, renderReport } = await import("../scripts/test/test-durations.mjs");
     const manifest = { parallel: [], serialPinned: {} };
     const rows = [{ file: "test/a.test.mts", duration_ms: 5 }];
     const agg = aggregateDurations(rows, manifest, ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts"]);
     assert.equal(agg.zeroRows, 2);
-    assert.match(renderReport(agg), /2 baselined test file\(s\) with zero capture rows/);
+    assert.match(renderReport(agg), /2 on-disk test file\(s\) with zero capture rows/);
     // sibling shape: every baselined file has rows -> zero
     assert.equal(aggregateDurations(rows, manifest, ["test/a.test.mts"]).zeroRows, 0);
   });
