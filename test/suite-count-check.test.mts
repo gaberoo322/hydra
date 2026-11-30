@@ -14,8 +14,7 @@
  */
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,10 +22,10 @@ import {
   countTopLevelEntries,
   compareCapture,
   fileCoverageDiff,
+  scanExpectedCounts,
+  listTestFilesOnDisk,
+  countSuiteTotal,
   testFilesFromArgs,
-  scopedBaseline,
-  unrelatedBaselineDrift,
-  branchChangedTestFiles,
 } from "../scripts/test/suite-count-check.mjs";
 import reporter from "../scripts/test/suite-count-check.mjs";
 import {
@@ -238,16 +237,16 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     return path;
   }
 
-  test("ok=true when every relevant file meets its baseline", () => {
+  test("ok=true when every relevant file meets its expected count", () => {
     const capturePath = writeCapture([
       { file: "test/a.test.mts", name: "s1", ok: true },
       { file: "test/a.test.mts", name: "s2", ok: true },
       { file: "test/b.test.mts", name: "s1", ok: true },
     ]);
-    const baseline = { "test/a.test.mts": 2, "test/b.test.mts": 1 };
+    const expected = { "test/a.test.mts": 2, "test/b.test.mts": 1 };
     const result = compareCapture({
       capturePath,
-      baseline,
+      expected,
       testFiles: ["test/a.test.mts", "test/b.test.mts"],
     });
     assert.equal(result.ok, true);
@@ -255,15 +254,15 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     assert.equal(result.checkedFileCount, 2);
   });
 
-  test("ok=false and names the file + counts when observed is under baseline", () => {
+  test("ok=false and names the file + counts when observed is under expected", () => {
     const capturePath = writeCapture([
       { file: "test/a.test.mts", name: "s1", ok: true },
       // s2 dropped — only 1 of the expected 2 top-level entries fired.
     ]);
-    const baseline = { "test/a.test.mts": 2 };
+    const expected = { "test/a.test.mts": 2 };
     const result = compareCapture({
       capturePath,
-      baseline,
+      expected,
       testFiles: ["test/a.test.mts"],
     });
     assert.equal(result.ok, false);
@@ -283,10 +282,10 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     const capturePath = writeCapture([
       { file: "test/other.test.mts", name: "s1", ok: true },
     ]);
-    const baseline = { "test/a.test.mts": 3, "test/other.test.mts": 1 };
+    const expected = { "test/a.test.mts": 3, "test/other.test.mts": 1 };
     const result = compareCapture({
       capturePath,
-      baseline,
+      expected,
       testFiles: ["test/a.test.mts", "test/other.test.mts"],
     });
     assert.equal(result.ok, false);
@@ -301,10 +300,10 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     const capturePath = writeCapture([
       { file: "test/partial.test.mts", name: "s1", ok: true },
     ]);
-    const baseline = { "test/partial.test.mts": 4, "test/absent.test.mts": 2 };
+    const expected = { "test/partial.test.mts": 4, "test/absent.test.mts": 2 };
     const result = compareCapture({
       capturePath,
-      baseline,
+      expected,
       testFiles: ["test/partial.test.mts", "test/absent.test.mts"],
     });
     assert.equal(result.ok, false);
@@ -319,11 +318,11 @@ describe("suite-count-check — compareCapture (comparator)", () => {
   test("an out-of-run file is never a missing file — single-file runs stay safe (#4141)", () => {
     // The zero-entry verdict blocks, so a false positive here would be an
     // ambient poison pill: `npm run test:file -- one.test.mts` must not fail
-    // the other ~450 baselined files, every one of which observed zero.
+    // the other ~450 files, every one of which observed zero.
     const capturePath = writeCapture([{ file: "test/a.test.mts", name: "s1", ok: true }]);
     const result = compareCapture({
       capturePath,
-      baseline: { "test/a.test.mts": 1, "test/elsewhere.test.mts": 30 },
+      expected: { "test/a.test.mts": 1, "test/elsewhere.test.mts": 30 },
       testFiles: ["test/a.test.mts"],
     });
     assert.equal(result.ok, true);
@@ -341,53 +340,53 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     ]);
     const result = compareCapture({
       capturePath,
-      baseline: { "test/all-skipped.test.mts": 2 },
+      expected: { "test/all-skipped.test.mts": 2 },
       testFiles: ["test/all-skipped.test.mts"],
     });
     assert.equal(result.ok, true);
     assert.deepEqual(result.missingFiles, []);
   });
 
-  test("a baseline of 0 never produces a missing-file verdict", () => {
+  test("an expected count of 0 never produces a missing-file verdict", () => {
     // Guard against `expected > 0` being dropped from the condition: a file
-    // baselined at 0 observing 0 is correct, not a regression.
+    // expected at 0 observing 0 is correct, not a regression.
     const capturePath = writeCapture([{ file: "test/other.test.mts", name: "s", ok: true }]);
     const result = compareCapture({
       capturePath,
-      baseline: { "test/zero.test.mts": 0, "test/other.test.mts": 1 },
+      expected: { "test/zero.test.mts": 0, "test/other.test.mts": 1 },
       testFiles: ["test/zero.test.mts", "test/other.test.mts"],
     });
     assert.equal(result.ok, true);
     assert.deepEqual(result.missingFiles, []);
   });
 
-  test("a file with no baseline entry is never checked (new file, no manifest row yet)", () => {
+  test("a file absent from the expected map is never checked", () => {
     const capturePath = writeCapture([
       { file: "test/brand-new.test.mts", name: "s1", ok: true },
     ]);
     const result = compareCapture({
       capturePath,
-      baseline: {},
+      expected: {},
       testFiles: ["test/brand-new.test.mts"],
     });
     assert.equal(result.ok, true);
     assert.equal(result.checkedFileCount, 0);
   });
 
-  test("only checks files named in testFiles — a single-file run never flags every OTHER baselined file", () => {
+  test("only checks files named in testFiles — a single-file run never flags every OTHER file", () => {
     const capturePath = writeCapture([
       { file: "test/a.test.mts", name: "s1", ok: true },
     ]);
-    // Baseline has many files with high expected counts, but only test/a.test.mts
+    // The expected map has many files with high expected counts, but only test/a.test.mts
     // was part of THIS run.
-    const baseline = {
+    const expected = {
       "test/a.test.mts": 1,
       "test/never-ran-1.test.mts": 50,
       "test/never-ran-2.test.mts": 100,
     };
     const result = compareCapture({
       capturePath,
-      baseline,
+      expected,
       testFiles: ["test/a.test.mts"],
     });
     assert.equal(result.ok, true);
@@ -397,7 +396,7 @@ describe("suite-count-check — compareCapture (comparator)", () => {
   test("missing capture file reports a readError but does not throw", () => {
     const result = compareCapture({
       capturePath: "/nonexistent/path/capture.ndjson",
-      baseline: { "test/a.test.mts": 1 },
+      expected: { "test/a.test.mts": 1 },
       testFiles: ["test/a.test.mts"],
     });
     assert.ok(result.readError, "must surface a readError for a missing capture file");
@@ -415,10 +414,10 @@ describe("suite-count-check — compareCapture (comparator)", () => {
     );
     const result = compareCapture({
       capturePath: path,
-      baseline: { "test/a.test.mts": 1 },
+      expected: { "test/a.test.mts": 1 },
       testFiles: ["test/a.test.mts"],
     });
-    assert.equal(result.ok, true, "the one valid line already meets baseline 1");
+    assert.equal(result.ok, true, "the one valid line already meets expected 1");
   });
 });
 
@@ -427,85 +426,62 @@ describe("suite-count-check — compareCapture (comparator)", () => {
 // (issue #4141).
 //
 // The count-based verdicts consult the reporter capture, so they inherit its
-// truncation. This one compares two static lists — what the baseline says the
-// suite contains, and what the runner was told to run — and consults no
-// capture at all. Its own top-level suite with its own lifecycle.
+// truncation. This one compares two lists — the on-disk test/*.test.mts
+// listing and what the runner was told to run — and consults no capture and
+// no committed manifest (#5778). Its own top-level suite with its own lifecycle.
 // =============================================================================
 describe("suite-count-check — fileCoverageDiff (issue #4141)", () => {
   const ROOT = "/repo";
-  const baseline = { "test/a.test.mts": 3, "test/b.test.mts": 5, "test/c.test.mts": 1 };
+  const onDisk = ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts"];
 
-  test("a run that covers exactly the baselined set is clean", () => {
-    const r = fileCoverageDiff({
-      baseline,
-      testFiles: ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts"],
-      repoRoot: ROOT,
-    });
+  test("a run that covers exactly the on-disk set is clean", () => {
+    const r = fileCoverageDiff({ onDisk, testFiles: [...onDisk], repoRoot: ROOT });
     assert.equal(r.ok, true);
     assert.deepEqual(r.droppedFromRun, []);
-    assert.deepEqual(r.unbaselined, []);
   });
 
-  test("THE MOTIVATING CASE: a baselined file the runner was never told to run", () => {
-    // This is what a glob or runner-config change looks like from here, and it
-    // is exactly what compareCapture cannot see: the dropped file is absent
-    // from testFiles, so the count comparison never inspects it.
-    const r = fileCoverageDiff({
-      baseline,
-      testFiles: ["test/a.test.mts", "test/c.test.mts"],
-      repoRoot: ROOT,
-    });
+  test("THE MOTIVATING CASE: an on-disk file the runner was never told to run", () => {
+    // What a glob or runner-config change looks like from here, and exactly
+    // what compareCapture cannot see: the dropped file is absent from
+    // testFiles, so the count comparison never inspects it.
+    const r = fileCoverageDiff({ onDisk, testFiles: ["test/a.test.mts", "test/c.test.mts"], repoRoot: ROOT });
     assert.equal(r.ok, false);
     assert.deepEqual(r.droppedFromRun, ["test/b.test.mts"]);
-    assert.deepEqual(r.unbaselined, []);
   });
 
-  test("a file that ran but is not baselined is reported too — it sits outside every count verdict", () => {
-    const r = fileCoverageDiff({
-      baseline,
-      testFiles: ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts", "test/new.test.mts"],
-      repoRoot: ROOT,
-    });
-    assert.equal(r.ok, false);
-    assert.deepEqual(r.unbaselined, ["test/new.test.mts"]);
-    assert.deepEqual(r.droppedFromRun, []);
+  test("a file that ran but is not on disk (or is brand new) is never a finding", () => {
+    const r = fileCoverageDiff({ onDisk, testFiles: [...onDisk, "test/new.test.mts"], repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal("unbaselined" in r, false, "the unbaselined arm is gone: a new file needs no manifest row");
   });
 
-  test("both directions are reported together, each sorted, never one masking the other", () => {
-    const r = fileCoverageDiff({
-      baseline,
-      testFiles: ["test/c.test.mts", "test/z.test.mts", "test/n.test.mts"],
-      repoRoot: ROOT,
-    });
-    assert.equal(r.ok, false);
-    assert.deepEqual(r.droppedFromRun, ["test/a.test.mts", "test/b.test.mts"]);
-    assert.deepEqual(r.unbaselined, ["test/n.test.mts", "test/z.test.mts"]);
+  test("dropped files are reported sorted", () => {
+    const r = fileCoverageDiff({ onDisk: ["test/z.test.mts", "test/a.test.mts", "test/m.test.mts"], testFiles: ["test/m.test.mts"], repoRoot: ROOT });
+    assert.deepEqual(r.droppedFromRun, ["test/a.test.mts", "test/z.test.mts"]);
   });
 
   test("absolute and redundant relative paths normalise to the repo-relative form", () => {
     // `npm test` passes a shell-expanded glob; other callers pass absolute
     // paths. A path-shape difference must never read as a dropped file.
     const r = fileCoverageDiff({
-      baseline,
+      onDisk,
       testFiles: ["/repo/test/a.test.mts", "./test/b.test.mts", "test/./c.test.mts"],
       repoRoot: ROOT,
     });
     assert.equal(r.ok, true, `expected clean, got ${JSON.stringify(r)}`);
   });
 
-  test("an empty baseline never invents a dropped file", () => {
-    const r = fileCoverageDiff({ baseline: {}, testFiles: ["test/a.test.mts"], repoRoot: ROOT });
-    assert.deepEqual(r.droppedFromRun, []);
-    assert.deepEqual(r.unbaselined, ["test/a.test.mts"]);
-  });
-
   test("the verdict is independent of any capture — no reporter output is consulted", () => {
     // Pinning the property that makes this the only blockable verdict: the
     // function takes no capture path, so #4137's truncation has no route in.
-    const params = fileCoverageDiff.length;
-    assert.equal(params, 1, "fileCoverageDiff takes a single options object");
     const src = fileCoverageDiff.toString();
     assert.ok(!/capturePath|parseCapture|observedByFile/.test(src), "fileCoverageDiff must not read the capture");
+  });
+
+  test("the default listing is the real test/ directory", () => {
+    const listed = listTestFilesOnDisk();
+    assert.ok(listed.includes("test/suite-count-check.test.mts"));
+    assert.ok(listed.every((f) => /^test\/[^/]+\.test\.mts$/.test(f)));
   });
 });
 
@@ -704,110 +680,67 @@ describe("redis-db-launch — export surface freeze (#4292, design INV-9)", () =
   });
 });
 
-describe("suite-count-check scoped baseline regeneration (#5107)", () => {
-  const existing = { "test/a.test.mts": 1, "test/b.test.mts": 2, "test/c.test.mts": 3 };
-  const generated = { "test/a.test.mts": 2, "test/b.test.mts": 5, "test/d.test.mts": 1 };
-
-  test("scopedBaseline rewrites only the named rows and leaves ambient drift alone", () => {
-    const out = scopedBaseline({ existing, generated, only: ["test/a.test.mts", "test/d.test.mts"] });
-    assert.deepEqual(out, {
-      "test/a.test.mts": 2,
-      "test/b.test.mts": 2,
-      "test/c.test.mts": 3,
-      "test/d.test.mts": 1,
-    });
+describe("suite-count-check — scan-derived expected counts, no manifest (#5778)", () => {
+  const dirs: string[] = [];
+  after(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
   });
-
-  test("scopedBaseline drops the row of a named file that no longer exists", () => {
-    const out = scopedBaseline({ existing, generated, only: ["test/c.test.mts"] });
-    assert.equal("test/c.test.mts" in out, false);
-    assert.equal(out["test/b.test.mts"], 2);
-  });
-
-  test("unrelatedBaselineDrift reports only changed rows with no diff vs origin/master", () => {
-    const drift = unrelatedBaselineDrift({
-      existing,
-      next: generated,
-      changedFiles: ["test/a.test.mts"],
-    });
-    assert.deepEqual(drift, [
-      { file: "test/b.test.mts", from: 2, to: 5 },
-      { file: "test/c.test.mts", from: 3, to: undefined },
-      { file: "test/d.test.mts", from: undefined, to: 1 },
-    ]);
-  });
-
-  test("branchChangedTestFiles diffs against the merge-base: master-only changes excluded, untracked included", () => {
-    const dir = mkdtempSync(join(tmpdir(), "suite-count-mb-"));
-    try {
-      const git = (...a: string[]) => {
-        const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
-        assert.equal(r.status, 0, `git ${a.join(" ")}: ${r.stderr}`);
-      };
-      git("init", "-q", "-b", "base");
-      mkdirSync(join(dir, "test"));
-      writeFileSync(join(dir, "test", "seed.test.mts"), "x");
-      git("add", "-A");
-      git("commit", "-q", "-m", "seed");
-      git("checkout", "-q", "-b", "feat");
-      writeFileSync(join(dir, "test", "mine.test.mts"), "x");
-      git("add", "-A");
-      git("commit", "-q", "-m", "mine");
-      git("checkout", "-q", "base");
-      writeFileSync(join(dir, "test", "master-only.test.mts"), "x");
-      git("add", "-A");
-      git("commit", "-q", "-m", "master moves on");
-      git("checkout", "-q", "feat");
-      writeFileSync(join(dir, "test", "untracked.test.mts"), "x");
-      const res = branchChangedTestFiles(dir, "base");
-      assert.equal(res.ok, true, res.error);
-      assert.deepEqual(res.files.sort(), ["test/mine.test.mts", "test/untracked.test.mts"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("suite-count-check --update-baseline on an unreadable baseline (#5107)", () => {
-  function run(extra: string[]) {
-    const dir = mkdtempSync(join(tmpdir(), "suite-count-corrupt-"));
-    try {
-      mkdirSync(join(dir, "scripts", "test"), { recursive: true });
-      mkdirSync(join(dir, "scripts", "lib"), { recursive: true });
-      mkdirSync(join(dir, "test", "fixtures"), { recursive: true });
-      copyFileSync(
-        fileURLToPath(new URL("../scripts/lib/entrypoint.mjs", import.meta.url)),
-        join(dir, "scripts", "lib", "entrypoint.mjs"),
-      );
-      copyFileSync(
-        join(fileURLToPath(new URL("../scripts/test/suite-count-check.mjs", import.meta.url))),
-        join(dir, "scripts", "test", "suite-count-check.mjs"),
-      );
-      writeFileSync(join(dir, "test", "one.test.mts"), 'import { test } from "node:test";\ntest("a", () => {});\n');
-      writeFileSync(join(dir, "test", "fixtures", "suite-count-baseline.json"), "<<<<<<< HEAD\n{}\n=======\n");
-      const r = spawnSync("node", [join(dir, "scripts", "test", "suite-count-check.mjs"), "--update-baseline", ...extra], {
-        cwd: dir,
-        encoding: "utf8",
-      });
-      const out = readFileSync(join(dir, "test", "fixtures", "suite-count-baseline.json"), "utf8");
-      return { status: r.status, stderr: r.stderr, out };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  function fixtureRoot(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), "suite-count-scan-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, "test"), { recursive: true });
+    for (const [name, src] of Object.entries(files)) writeFileSync(join(dir, "test", name), src);
+    return dir;
   }
 
-  test("bare regen recovers: WARNs, exits 0, rewrites the baseline", () => {
-    const r = run([]);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /existing baseline unreadable/);
-    assert.deepEqual(JSON.parse(r.out), { "test/one.test.mts": 1 });
+  test("a brand-new test file gets its expected count from source, with no manifest edit", () => {
+    const root = fixtureRoot({
+      "fresh.test.mts": 'import { test } from "node:test";\ntest("a", () => {});\ntest("b", () => {});\ntest("c", () => {});\n',
+    });
+    const { counts, readErrors } = scanExpectedCounts(["test/fresh.test.mts"], root);
+    assert.deepEqual(counts, { "test/fresh.test.mts": 3 });
+    assert.deepEqual(readErrors, []);
   });
 
-  test("--only fails loudly and leaves the baseline untouched", () => {
-    const r = run(["--only", "test/one.test.mts"]);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /cannot read existing baseline for --only/);
-    assert.match(r.out, /<<<<<<< HEAD/);
+  test("a capture with fewer rows than the scanned count still yields the advisory shortfall", () => {
+    const root = fixtureRoot({
+      "fresh.test.mts": 'import { test } from "node:test";\ntest("a", () => {});\ntest("b", () => {});\ntest("c", () => {});\n',
+    });
+    const cap = join(root, "capture.ndjson");
+    writeFileSync(cap, JSON.stringify({ file: "test/fresh.test.mts", name: "a", ok: true }) + "\n");
+    const r = compareCapture({ capturePath: cap, testFiles: ["test/fresh.test.mts"], repoRoot: root });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.shortfalls, [{ file: "test/fresh.test.mts", expected: 3, observed: 1 }]);
+    assert.deepEqual(r.readErrors, []);
+  });
+
+  test("an unreadable named file is skipped and reported, never thrown (INV-7)", () => {
+    const root = fixtureRoot({});
+    const cap = join(root, "capture.ndjson");
+    writeFileSync(cap, "");
+    const r = compareCapture({ capturePath: cap, testFiles: ["test/ghost.test.mts"], repoRoot: root });
+    assert.equal(r.ok, true);
+    assert.equal(r.checkedFileCount, 0);
+    assert.equal(r.readErrors.length, 1);
+    assert.equal(r.readErrors[0].file, "test/ghost.test.mts");
+  });
+
+  test("STATIC_COUNT_OVERRIDES still applies to the data-dependent file", () => {
+    const { counts } = scanExpectedCounts(["test/hydra-dev-reflection-deposit.test.mts"]);
+    assert.equal(counts["test/hydra-dev-reflection-deposit.test.mts"], 4);
+  });
+
+  test("countSuiteTotal sums the same scan over the on-disk listing", () => {
+    const root = fixtureRoot({
+      "a.test.mts": 'test("a", () => {});\ntest("b", () => {});\n',
+      "b.test.mts": 'describe("x", () => { test("y", () => {}); });\n',
+      "notes.txt": "not a test file",
+    });
+    assert.equal(countSuiteTotal(root), 3);
+  });
+
+  test("the per-file baseline manifest is gone (INV-1)", () => {
+    assert.equal(existsSync(fileURLToPath(new URL("./fixtures/suite-count-baseline.json", import.meta.url))), false);
   });
 });
 

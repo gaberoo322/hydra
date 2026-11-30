@@ -480,7 +480,6 @@ describe("MECHANICAL_COMPANIONS", () => {
     const changed = [
       ".changelog/5528-a.md",
       "docs/generated/adrs.json",
-      "test/fixtures/suite-count-baseline.json",
       "scripts/ci/skill-size-baseline.json",
       "test/fixtures/test-pools.json",
     ];

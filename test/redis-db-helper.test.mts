@@ -790,19 +790,15 @@ describe("scripts/test/redis-db-launch.mjs — file-set coverage gate (issue #41
     assert.equal(isFullSuiteRun({ HYDRA_FULL_SUITE: "" }), false);
   });
 
-  test("a full-suite run missing baselined files FAILS, and names them", () => {
+  test("a full-suite run missing on-disk test files FAILS, and names them", () => {
     const run = runLauncher(true);
     assert.equal(run.status, 1, `expected the gate to block; stderr was: ${run.stderr}`);
     assert.match(
       run.stderr,
-      /BASELINED FILE\(S\) WERE NOT RUN \(issue #4141\)/,
+      /TEST FILE\(S\) ON DISK WERE NOT RUN \(issue #4141\)/,
       `gate must name the class it detected; stderr was: ${run.stderr}`,
     );
-    assert.match(
-      run.stderr,
-      /--update-baseline/,
-      "a blocking gate must state the deterministic way to clear it",
-    );
+    assert.doesNotMatch(run.stderr, /--update-baseline/, "there is no manifest to regenerate (#5778)");
     // It must NOT be mistaken for the truncation artifact, which is advisory
     // and means something entirely different to whoever reads the log.
     assert.match(run.stderr, /This is NOT the #4137 truncation artifact/);
@@ -1116,17 +1112,13 @@ describe("scripts/test/redis-db-launch.mjs — terminal VERDICT line (#5106)", (
     assert.ok(run.stderr.indexOf("INFRA-KILL: test child") < run.stderr.indexOf("VERDICT"));
   });
 
-  test("VERDICT reports capture-derived counts and suites-gate=advisory on a shortfall (spawn)", () => {
-    const baseline = JSON.parse(
-      readFileSync(
-        fileURLToPath(new URL("./fixtures/suite-count-baseline.json", import.meta.url)),
-        "utf8",
-      ),
-    ) as Record<string, number>;
+  test("VERDICT reports capture-derived counts and suites-gate=advisory on a shortfall (spawn)", async () => {
+    const { scanExpectedCounts } = await import("../scripts/test/suite-count-check.mjs");
     const file = "test/redis-db-helper.test.mts";
-    assert.ok(baseline[file] > 2, "fixture premise: baseline expects more than the 2 captured entries");
+    const expected = scanExpectedCounts([file]).counts[file];
+    assert.ok(expected > 2, "premise: the scanned count exceeds the 2 captured entries");
     // The child writes a 2-entry all-ok capture into its cwd, the launcher's
-    // capture location: a partial shortfall against the baseline.
+    // capture location: a partial shortfall against the scanned count.
     const script =
       "const fs=require('fs');" +
       `const e=(n,ok)=>JSON.stringify({file:'${file}',name:n,ok})+String.fromCharCode(10);` +
@@ -1167,8 +1159,8 @@ describe("scripts/test/redis-db-launch.mjs — terminal VERDICT line (#5106)", (
   });
 
   test("VERDICT exit= matches the real status on the blocking FILE-SET hard-fail (spawn)", () => {
-    const file = "test/zz-verdict-not-baselined.test.mts";
-    // Green child + unbaselined file under a full-suite run: launcher forces exit 1.
+    const file = "test/zz-verdict-not-on-disk.test.mts";
+    // Green child that was not told to run the on-disk files, under a full-suite run: launcher forces exit 1.
     const green = runLauncher("process.exit(0)", [file], { HYDRA_FULL_SUITE: "1" });
     assert.equal(green.status, 1);
     assert.match(lastLine(green.stderr), /VERDICT exit=1 outcome=FAIL .* suites-gate=blocking$/);

@@ -18,7 +18,7 @@ import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts
 import { listBaselineFixtures, registryRowFor, rowEnforcement, rowPolarity } from "../scripts/ci/ratchets.ts";
 
 const FX = "scripts/ci/skill-size-baseline.json";
-const FLOOR = "test/fixtures/suite-count-baseline.json";
+const FLOOR = "test/fixtures/suite-total-baseline.json";
 const pair = (base: unknown, head: unknown, path = FX, polarity: RatchetPolarity | "none" = "ceiling") => ({
   path,
   base: base === null ? null : JSON.stringify(base),
@@ -201,12 +201,12 @@ describe("listBaselineFixtures inventory", () => {
 describe("Ratchet registry", () => {
   test("registryRowFor finds each kind and nothing else", () => {
     assert.equal(registryRowFor("scripts/ci/skill-size-baseline.json")?.kind, "ratchet");
-    assert.equal(registryRowFor(FLOOR)?.kind, "external");
+    assert.equal(registryRowFor("test/fixtures/adr-area-baseline.json")?.kind, "external");
     assert.equal(registryRowFor("test/fixtures/qa-cohort-baseline.json")?.kind, "fixture");
     assert.equal(registryRowFor("scripts/ci/nope-baseline.json"), undefined);
   });
 
-  test("polarity and enforcement are recorded per row: suite-count is a required floor, fixtures have neither", () => {
+  test("polarity and enforcement are recorded per row: suite-total is a required floor, fixtures have neither", () => {
     const suite = registryRowFor(FLOOR)!;
     assert.equal(rowPolarity(suite), "floor");
     assert.equal(rowEnforcement(suite), "required");

@@ -71,7 +71,6 @@ describe("qa-fix-proof — classifyQaFixPath table", () => {
     [".changelog/5266-x.md", "A"],
     ["docs/generated/ci-gates.json", "A"],
     ["test/fixtures/coding-standards-baseline.json", "A"],
-    ["test/fixtures/suite-count-baseline.json", "AB"],
     ["test/fixtures/test-source-read-baseline.json", "AB"],
     ["test/foo.test.mts", "B"],
     ["./test/foo.test.mts", "B"],
@@ -130,7 +129,7 @@ describe("qa-fix-proof — evaluateQaFixProof", () => {
   });
 
   test("stage A rejects class B; A+B accepts and lists test files", () => {
-    const c = commit("b1", "QA-Fix: B", ["test/a.test.mts", "test/fixtures/suite-count-baseline.json"]);
+    const c = commit("b1", "QA-Fix: B", ["test/a.test.mts", "test/fixtures/test-source-read-baseline.json"]);
     const a = evaluateQaFixProof({ commits: [c], changedFiles: [], stage: "A" });
     assert.equal(a.ok, false);
     assert.equal(a.violations[0]?.reason, "class-b-not-permitted");
