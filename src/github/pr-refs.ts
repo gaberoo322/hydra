@@ -20,6 +20,24 @@
  * (src/autopilot/turn-snapshot/picks.ts, ADR-0043 slice 3) calls
  * {@link mergedPrReferences} directly, so `pr-refs.py --merged` is gone.
  *
+ * # What counts as a close — the GitHub-parity contract (issue #5812)
+ *
+ * For one PR body, {@link closingIssuesInBody} answers "which issues would
+ * GitHub auto-close when this PR merges to the default branch": a closing
+ * keyword, an optional colon, whitespace, then `#N` counts WHEREVER it sits in
+ * the body — mid-sentence, after a noun ("remain the primary fix: #5326"),
+ * after a modal verb ("That PR will close #4933."). GitHub closes on all of
+ * these (#4933 was really closed by PR 4943's merge on that prose), so
+ * narrowing the module to line-start would under-detect and strand an issue
+ * GitHub closes while the lifecycle seam never promotes it to needs-qa. The
+ * ONLY deliberate divergence from GitHub stays the #4767 negation guard; no
+ * second one (no modal-verb guard) is added. Accepted residuals: a prose
+ * "<noun> <closing verb>: #N" or "<modal> close #N" in a PR body is a close.
+ * They are pinned as the `prose:` rows of
+ * `test/fixtures/pr-refs-truth-table.json`. Authoring rule: reference an issue
+ * you do not close as `Refs #N`; never write `<noun>: #N` or `<modal> close #N`
+ * in a PR body. The branch channel is pinned by the fixture's `branchRows`.
+ *
  * # Family membership (CONTEXT.md: GitHub CLI Adapter)
  *
  * This module joins the `src/github/*` family as a PURE predicate sibling of
