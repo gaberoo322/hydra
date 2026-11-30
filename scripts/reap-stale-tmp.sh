@@ -161,8 +161,10 @@ declare -A by_class=()
 # `find: '<root>/<child>': No such file or directory`, exit 1. That entry is gone
 # either way, so the listing is complete; ONLY a run whose every stderr line is
 # that vanished-child ENOENT is tolerated. Any other error (EACCES, ENOMEM, an
-# ENOENT on the root itself) still fails closed.
+# ENOENT on the root itself) still fails closed. An empty-stderr failure or a
+# mktemp failure also fails closed (enum=failed, exit 1).
 enum=ok
+listing=''
 if ! enum_err=$(mktemp); then
   echo "reap-stale-tmp: mktemp failed; cannot enumerate '$ROOT' safely" >&2
   enum_err=/dev/null
@@ -172,7 +174,8 @@ if [ "$enum" = ok ]; then
   if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
     # Tolerate ONLY a non-empty stderr whose every line is the vanished-child
     # ENOENT: grep -v exits 1 when no line is left over, 0 when one is, >=2 on error.
-    grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" >/dev/null 2>&1
+    # intentional: stdout is discarded because only the exit status is read; grep's own stderr stays visible.
+    grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" >/dev/null
     grep_rc=$?
     if [ -s "$enum_err" ] && [ "$grep_rc" -eq 1 ]; then
       echo "reap-stale-tmp: tolerated vanished entries while enumerating '$ROOT'" >&2
