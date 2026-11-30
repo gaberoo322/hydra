@@ -155,11 +155,28 @@ declare -A by_class=()
 # a safe separator (a shell variable cannot hold the NULs of -print0). A partial
 # listing is still processed (every entry is individually gated below), but the
 # run reports enum=failed and exits 1.
+#
+# A busy root (the Target's entrypoint timers create and delete tmp dirs
+# constantly) makes find race an entry that vanishes between readdir and stat:
+# `find: '<root>/<child>': No such file or directory`, exit 1. That entry is gone
+# either way, so the listing is complete; ONLY a run whose every stderr line is
+# that vanished-child ENOENT is tolerated. Any other error (EACCES, ENOMEM, an
+# ENOENT on the root itself) still fails closed.
 enum=ok
-if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/'); then
-  enum=failed
-  echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
+enum_err=$(mktemp)
+if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
+  fatal_err=$(grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" || true)
+  if [ -n "$fatal_err" ]; then
+    enum=failed
+    cat "$enum_err" >&2
+    echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
+  else
+    echo "reap-stale-tmp: tolerated vanished entries while enumerating '$ROOT'" >&2
+  fi
+else
+  cat "$enum_err" >&2
 fi
+rm -f "$enum_err"
 names=()
 IFS=/ read -r -d '' -a names < <(printf '%s' "$listing") || true
 

@@ -258,6 +258,46 @@ describe("reap-stale-tmp.sh", () => {
     }
   });
 
+  describe("enumeration racing vanishing entries", () => {
+    // Stub `find` on PATH: the top-level enumeration (-maxdepth 1) runs the real
+    // find, then appends `stderrLine` and exits 1; every other call is the real find.
+    function findStub(stderrLine: string): string {
+      const bin = fixtureRoot();
+      const realFind = spawnSync("bash", ["-c", "command -v find"], { encoding: "utf8" }).stdout.trim();
+      writeFileSync(
+        join(bin, "find"),
+        `#!/usr/bin/env bash\ncase " $* " in *" -maxdepth "*) '${realFind}' "$@"; echo "${stderrLine}" >&2; exit 1 ;; esac\nexec '${realFind}' "$@"\n`,
+      );
+      chmodSync(join(bin, "find"), 0o755);
+      return bin;
+    }
+
+    test("a vanished child (ENOENT) keeps the listing: enum=ok and the reap proceeds", () => {
+      const root = fixtureRoot();
+      const leaked = makeDir(root, "pace-nudge-Ra4ceX");
+      const bin = findStub(`find: '${root}/csb-dms-entrypoint-sXpetn': No such file or directory`);
+
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(existsSync(leaked), false);
+      assert.match(r.summary, /removed=1 failed=0 .*enum=ok/);
+    });
+
+    test("any other find error still fails closed with enum=failed and exit 1", () => {
+      const root = fixtureRoot();
+      const leaked = makeDir(root, "pace-nudge-Rb5dfY");
+      const bin = findStub(`find: '${root}/locked': Permission denied`);
+
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+
+      assert.equal(r.status, 1);
+      assert.match(r.summary, /enum=failed/);
+      assert.match(r.stderr, /Permission denied/);
+      assert.match(r.stderr, /enumeration of .* failed/);
+    });
+  });
+
   test("--help prints the whole header", () => {
     const r = run(fixtureRoot(), "--help");
 
