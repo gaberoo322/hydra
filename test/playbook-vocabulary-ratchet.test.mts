@@ -30,6 +30,8 @@ const {
   measureAdrRows,
   adrVocabularyRatchet,
   LINE_SHAPES,
+  FENCE_SHAPES,
+  FILE_SHAPES,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
@@ -527,5 +529,24 @@ describe("LINE_SHAPES table", () => {
       "process-meta",
       "symbol-cite",
     ]);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: fence and file entry tables", () => {
+  test("the line, fence and file tables name every shape exactly once", () => {
+    const names = [...LINE_SHAPES, ...FENCE_SHAPES, ...FILE_SHAPES].map((e: { shape: string }) => e.shape);
+    assert.equal(new Set(names).size, names.length);
+    assert.deepEqual(new Set(names), new Set(SHAPES));
+  });
+
+  test("a trap on a Historical: line inside a bash fence still discharges that block's mktemp", () => {
+    const text = ["```bash", "A=$(mktemp)", "Historical: trap 'rm -f \"$A\"' EXIT", "```"].join("\n");
+    assert.deepEqual(hits(text, "mktemp-no-trap"), []);
+  });
+
+  test("a non-closing inner fence marker counts toward shell-lines but yields no mktemp hit", () => {
+    const text = ["````bash", "```text mktemp", "run", "````"].join("\n");
+    assert.deepEqual(hits(text, "mktemp-no-trap"), []);
+    assert.deepEqual(hits(text, "shell-lines"), ["1 shell-lines bash fence, 2 lines"]);
   });
 });

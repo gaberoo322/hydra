@@ -304,57 +304,139 @@ export const LINE_SHAPES: readonly ShapeEntry[] = [
   },
 ];
 
-/** Every banned-shape hit in one playbook, in line order. */
+/** What a fence scan is told when a fence opens: the lowercased first info word and the 1-based opener line. */
+interface FenceView {
+  info: string;
+  line: number;
+}
+
+/** One line inside an open fence; `historical` marks a `Historical:` line, `marker` a non-closing inner fence marker. */
+interface FenceLine {
+  text: string;
+  line: number;
+  historical: boolean;
+  marker: boolean;
+}
+
+/** Per-fence state of one fence entry: fed every line of the fence, then asked for its hits when the fence closes. */
+interface FenceScan {
+  line: (view: FenceLine) => void;
+  close: () => Omit<Hit, "shape">[];
+}
+
+/**
+ * One banned shape decided from a whole fenced block. `open` runs once per
+ * opened fence and returns fresh state for that fence, or null to decline it.
+ */
+interface FenceEntry {
+  shape: Shape;
+  open: (fence: FenceView) => FenceScan | null;
+  help?: string;
+}
+
+/** shell-lines: one hit per fenced shell block, weighted by its line count; every line counts. */
+function openShellLines(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  let n = 0;
+  return {
+    line: () => {
+      n++;
+    },
+    close: () => (n > 0 ? [{ line: fence.line, phrase: `${fence.info} fence, ${n} lines`, count: n }] : []),
+  };
+}
+
+/** mktemp-no-trap: a `mktemp` call in a fenced shell block with no `trap` word anywhere in the block. */
+function openMktempNoTrap(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  const mktemps: Omit<Hit, "shape">[] = [];
+  let trap = false;
+  return {
+    line: ({ text, line, historical, marker }) => {
+      if (marker) return;
+      if (TRAP_RE.test(text)) trap = true;
+      if (historical) return;
+      for (const m of text.matchAll(MKTEMP_RE)) mktemps.push({ line, phrase: m[0] });
+    },
+    close: () => (trap ? [] : mktemps),
+  };
+}
+
+/** Every shape decided from a whole fenced block, one entry each; findHits walks this table. */
+export const FENCE_SHAPES: readonly FenceEntry[] = [
+  { shape: "shell-lines", open: openShellLines },
+  {
+    shape: "mktemp-no-trap",
+    open: openMktempNoTrap,
+    help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
+  },
+];
+
+/** One banned shape decided from a whole file, called once per findHits after the line walk. */
+interface FileEntry {
+  shape: Shape;
+  scan: (file: string, text: string) => Omit<Hit, "shape">[];
+  help?: string;
+}
+
+/** Every shape decided from a whole file, one entry each; the Target token list lives in target-coupling-check.ts, which applies the Historical: exemption itself. */
+export const FILE_SHAPES: readonly FileEntry[] = [
+  {
+    shape: "target",
+    scan: (file, text) =>
+      classifyFile(file, text, "playbooks")
+        .filter((v) => v.severity === "name")
+        .map((v) => ({ line: v.line, phrase: v.token })),
+  },
+];
+
+/** Every banned-shape hit in one playbook, in line order. The scanner owns fence structure and the Historical: exemption for line shapes; it names no shape. */
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
   const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
-  let fence: { char: string; len: number; info: string; line: number; lines: number; mktemps: Hit[]; trap: boolean } | null = null;
+  let fence: { char: string; len: number; scans: { shape: Shape; scan: FenceScan }[] } | null = null;
   const closeFence = (): void => {
-    if (fence && SHELL_INFO.has(fence.info) && !fence.trap) hits.push(...fence.mktemps);
-    if (fence && SHELL_INFO.has(fence.info) && fence.lines > 0) {
-      hits.push({
-        shape: "shell-lines",
-        line: fence.line,
-        phrase: `${fence.info} fence, ${fence.lines} lines`,
-        count: fence.lines,
-      });
+    if (!fence) return;
+    for (const { shape, scan } of fence.scans) {
+      for (const h of scan.close()) hits.push({ shape, ...h });
     }
     fence = null;
   };
   text.split("\n").forEach((line, i) => {
+    const lineNo = i + 1;
+    const historical = HISTORICAL_EXEMPT_RE.test(line);
     const fm = FENCE_RE.exec(line);
     if (fm) {
       const marker = fm[1];
       const rest = fm[2].trim();
       if (fence) {
         if (marker[0] === fence.char && marker.length >= fence.len && rest === "") closeFence();
-        else fence.lines++;
+        else for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: true });
         return;
       }
       if (!(marker[0] === "`" && rest.includes("`"))) {
-        fence = { char: marker[0], len: marker.length, info: (rest.split(/\s+/)[0] ?? "").toLowerCase(), line: i + 1, lines: 0, mktemps: [], trap: false };
+        const view: FenceView = { info: (rest.split(/\s+/)[0] ?? "").toLowerCase(), line: lineNo };
+        const scans: { shape: Shape; scan: FenceScan }[] = [];
+        for (const entry of FENCE_SHAPES) {
+          const scan = entry.open(view);
+          if (scan) scans.push({ shape: entry.shape, scan });
+        }
+        fence = { char: marker[0], len: marker.length, scans };
         return;
       }
     }
     if (fence) {
-      fence.lines++;
+      for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: false });
     }
-    const inFence = fence !== null;
-    if (fence && TRAP_RE.test(line)) fence.trap = true;
-    if (HISTORICAL_EXEMPT_RE.test(line)) return;
-    if (fence) {
-      for (const m of line.matchAll(MKTEMP_RE)) fence.mktemps.push({ shape: "mktemp-no-trap", line: i + 1, phrase: m[0] });
-    }
+    if (historical) return;
     for (const entry of LINE_SHAPES) {
-      if (entry.where === "prose" && inFence) continue;
-      for (const phrase of entry.match(line, ctx)) hits.push({ shape: entry.shape, line: i + 1, phrase });
+      if (entry.where === "prose" && fence) continue;
+      for (const phrase of entry.match(line, ctx)) hits.push({ shape: entry.shape, line: lineNo, phrase });
     }
   });
   closeFence(); // an unclosed fence runs to the end of the file
-  // The Target token list lives in target-coupling-check.ts; it applies the
-  // same Historical: exemption itself.
-  for (const v of classifyFile(file, text, "playbooks")) {
-    if (v.severity === "name") hits.push({ shape: "target", line: v.line, phrase: v.token });
+  for (const entry of FILE_SHAPES) {
+    for (const h of entry.scan(file, text)) hits.push({ shape: entry.shape, ...h });
   }
   return hits.sort((a, b) => a.line - b.line || SHAPES.indexOf(a.shape) - SHAPES.indexOf(b.shape));
 }
@@ -400,7 +482,8 @@ export const vocabularyRatchet = defineRatchet({
   help: [
     `Rewrite the sentence so it states current behaviour and points at the fact's home (${STANDARD_REL}, STD-PLAYBOOK-*). A provenance note kept on one line may start it with \`Historical:\`; a wrapped continuation line is counted.`,
     ...LINE_SHAPES.flatMap((e) => (e.help ? [e.help] : [])),
-    "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
+    ...FENCE_SHAPES.flatMap((e) => (e.help ? [e.help] : [])),
+    ...FILE_SHAPES.flatMap((e) => (e.help ? [e.help] : [])),
     "To find the hit, diff the named playbook against master; findHits(file, text, avoidTerms) lists every hit with its line.",
   ],
 });
