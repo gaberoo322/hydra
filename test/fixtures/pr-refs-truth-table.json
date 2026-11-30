@@ -6,7 +6,9 @@
     "  referenced - issue numbers the body REFERENCES (closing verb OR Ref(s) #N; a negated ref still counts), in body order, de-duplicated",
     "  doesNotClose (optional) - extra issue numbers the does-this-body-close-N predicate must answer false for (digit-boundary probes)",
     "test/github-pr-refs.test.mts drives BOTH src/github/pr-refs.ts and scripts/autopilot/pr-refs.py from these rows; a row where the two disagree fails the suite.",
-    "Non-ASCII bodies are written as \\u escapes so the row is readable in any editor."
+    "Non-ASCII bodies are written as \\u escapes so the row is readable in any editor.",
+    "The prose: rows pin the accepted GitHub-parity answers for prose hits (see the module header 'What counts as a close' in src/github/pr-refs.ts).",
+    "branchRows is a second top-level array: head-branch name -> the issue the branch channel yields (null = none), driven through BOTH languages."
   ],
   "rows": [
     { "name": "verb: close", "body": "close #5", "closing": [5], "referenced": [5] },
@@ -84,6 +86,19 @@
     { "name": "engine parity: U+FEFF separates verb and number", "body": "Closes﻿#5", "closing": [5], "referenced": [5] },
     { "name": "engine parity: U+001F is not whitespace", "body": "Closes\u001f#5", "closing": [], "referenced": [], "doesNotClose": [5] },
     { "name": "engine parity: U+0085 is not whitespace", "body": "Closes\u0085#5", "closing": [], "referenced": [], "doesNotClose": [5] },
-    { "name": "engine parity: a no-break space is not the negation guard's horizontal space", "body": "Does not close #5", "closing": [5], "referenced": [5] }
+    { "name": "engine parity: a no-break space is not the negation guard's horizontal space", "body": "Does not close #5", "closing": [5], "referenced": [5] },
+    { "name": "prose: PR 5328 noun before a colon form still closes", "body": "remain the primary fix: #5326", "closing": [5326], "referenced": [5326] },
+    { "name": "prose: PR 4348 refs colon list references only the first number", "body": "- shipped-incident refs: #400, #870", "closing": [], "referenced": [400] },
+    { "name": "prose: PR 4943 modal will close still closes", "body": "That PR will close #4933.", "closing": [4933], "referenced": [4933] },
+    { "name": "prose: PR 3050 bold modal can close still closes", "body": "**operator can close #3046** after this merges.", "closing": [3046], "referenced": [3046] }
+  ],
+  "branchRows": [
+    { "name": "branch: issue-0-foo is no issue", "headRefName": "issue-0-foo", "issue": null },
+    { "name": "branch: non-ASCII letter after the digits", "headRefName": "issue-12é", "issue": 12 },
+    { "name": "branch: Arabic-Indic digits are not a number", "headRefName": "issue-١٢-foo", "issue": null },
+    { "name": "branch: letter after the digits", "headRefName": "issue-385a", "issue": null },
+    { "name": "branch: anchored at the start", "headRefName": "feat/issue-385-foo", "issue": null },
+    { "name": "branch: leading zeros", "headRefName": "issue-007-x", "issue": 7 },
+    { "name": "branch: four digits", "headRefName": "issue-3852-foo", "issue": 3852 }
   ]
 }

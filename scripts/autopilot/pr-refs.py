@@ -53,6 +53,23 @@ of pr-refs.ts's `closingIssuesInBody()` / `referencedIssuesInBody()`.
 (`test/fixtures/pr-refs-truth-table.json`) drives both languages; a row where
 they disagree fails the suite.
 
+What counts as a close — the GitHub-parity contract (issue #5812). For one PR
+body, `body_closing_issues()` answers "which issues would GitHub auto-close
+when this PR merges to the default branch": a closing keyword, an optional
+colon, whitespace, then `#N` counts WHEREVER it sits in the body — mid-sentence,
+after a noun ("remain the primary fix: #5326"), after a modal verb ("That PR
+will close #4933."). GitHub closes on all of these (#4933 was really closed by
+PR 4943's merge on that prose), so narrowing the module to line-start would
+under-detect and strand an issue GitHub closes while the lifecycle seam never
+promotes it to needs-qa. The ONLY deliberate divergence from GitHub stays the
+#4767 negation guard; no second one (no modal-verb guard) is added. Accepted
+residuals: a prose "<noun> <closing verb>: #N" or "<modal> close #N" in a PR
+body is a close. They are pinned as the `prose:` rows of
+`test/fixtures/pr-refs-truth-table.json`. Authoring rule: reference an issue
+you do not close as `Refs #N`; never write `<noun>: #N` or `<modal> close #N`
+in a PR body. `Refs: #N` after a noun is a reference (non-closing), not a
+close. The branch channel is pinned by the fixture's `branchRows`.
+
 ENGINE PARITY (issue #5763). The pattern sources are byte-identical to the
 TypeScript twin, but Python's `re` and JavaScript's RegExp read the same
 source differently on non-ASCII text, and the truth table surfaced real
@@ -86,8 +103,10 @@ import sys
 
 # `issue-<N>` head-branch prefix (the `-<slug>` tail is optional). `\b` after
 # the digits stops `issue-385` matching branch `issue-3852-foo`. `re.match`
-# anchors at the start of the head ref.
-_BRANCH_RE = re.compile(r"issue-(\d+)\b")
+# anchors at the start of the head ref. `re.ASCII` (issue #5812) makes `\d`/`\b`
+# ASCII-only as in a JS regex without the `u` flag, so `issue-12\u00e9` is 12 and
+# Arabic-Indic digits are not a number, exactly as in the TypeScript twin.
+_BRANCH_RE = re.compile(r"issue-(\d+)\b", re.ASCII)
 
 # PR-body keyword refs: GitHub closing verbs (close / fix / resolve, any tense)
 # PLUS the non-closing `Ref(s) #N` form (issue #3851). Case-insensitive.
@@ -204,7 +223,8 @@ def _prs(pr_json):
 def _branch_refs(pr):
     """The issue numbers one PR row references via its head-branch name."""
     m = _BRANCH_RE.match(pr.get("headRefName") or "")
-    return {int(m.group(1))} if m else set()
+    # Positive numbers only, as pr-refs.ts's branchRef() (`issue-0-foo` is nothing).
+    return {int(m.group(1))} if m and int(m.group(1)) > 0 else set()
 
 
 def _body_refs(pr):
