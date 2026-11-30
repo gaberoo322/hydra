@@ -1105,7 +1105,8 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "docs/adr/0043-turn-snapshot-is-a-typed-ts-module-collect-state-is-strangled.md",
-        "docs/agents/domain.md"
+        "docs/agents/domain.md",
+        "docs/reference.md"
       ],
       "source": {
         "path": "docs/adr/0038-the-test-suite-is-not-padded.md"

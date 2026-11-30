@@ -50,28 +50,28 @@
  * 2. **Comparator** (`compareCapture()`, called in-process by
  *    scripts/test/redis-db-launch.mjs AFTER the test child has fully exited —
  *    never from inside the process under measurement, which would be exposed
- *    to the identical forceExit race): reads the NDJSON capture plus the
- *    checked-in baseline manifest and reports every file whose observed
- *    top-level count fell under its expected count.
+ *    to the identical forceExit race): reads the NDJSON capture, computes each
+ *    named file's expected count with `scanExpectedCounts()` (mode 3) and
+ *    reports every file whose observed top-level count fell under it.
  *
- * 3. **Baseline generator** (`node scripts/test/suite-count-check.mjs
- *    --update-baseline`): a STATIC source scan of `test/*.test.mts`, counting
- *    top-level `describe(...)` / `test(...)` calls per file — i.e. calls whose
- *    node:test NESTING is 0. This is deliberately NOT derived from an empirical
- *    run: an empirical baseline risks baking in an unlucky drop from the very
- *    run used to generate it, silently lowering the floor for exactly the
- *    fragile files that matter most. Source structure is immune to the runtime
- *    race entirely. "Top-level" here means "not nested inside a describe/test
- *    callback" in the node:test sense, NOT "column 0" — a file may register
- *    describe() calls from inside a bare top-level `for` loop (one real
- *    instance in this repo: test/hydra-dev-reflection-deposit.test.mts, which
- *    generates one describe() per playbook) and those still count as top-level.
- *    The scanner tracks a describe/test-callback-nesting depth (via `=> {` /
+ * 3. **Static expected-count scan** (`scanExpectedCounts()`): a STATIC source
+ *    scan of the test files a run names, counting top-level `describe(...)` /
+ *    `test(...)` calls per file — i.e. calls whose node:test NESTING is 0.
+ *    There is no committed manifest of these counts: they are recomputed from
+ *    the files on disk every time the gate runs, so adding, renaming or
+ *    editing a test file never needs a companion edit. The scan is
+ *    deliberately NOT derived from an empirical run: an empirical expectation
+ *    would bake in the very truncation this gate detects. Source structure is
+ *    immune to the runtime race entirely. "Top-level" here means "not nested
+ *    inside a describe/test callback" in the node:test sense, NOT "column 0" —
+ *    a file may register describe() calls from inside a bare top-level `for`
+ *    loop (one real instance in this repo:
+ *    test/hydra-dev-reflection-deposit.test.mts, which generates one
+ *    describe() per playbook) and those still count as top-level. The scanner
+ *    tracks a describe/test-callback-nesting depth (via `=> {` /
  *    `function (...) {` immediately following a `describe(`/`test(` token,
  *    NOT raw brace depth) so a bare `for`/`if`/`.forEach(` block at depth 0
- *    does not itself introduce nesting. Deliberately raising the baseline in
- *    the same PR as a real change to a file's test count is the intended escape
- *    hatch — same convention as test/fixtures/adr-area-baseline.json.
+ *    does not itself introduce nesting.
  *
  * # Why a heuristic scanner, not a full parser
  *
@@ -85,22 +85,16 @@
  * preceded by neither. A file whose structure defeats this heuristic
  * undercounts rather than overcounts (baseline too low, not too high), so the
  * failure mode is "misses a real drop for that one file" rather than "false
- * alarm on an unrelated change" — bump the baseline by hand if that ever bites.
+ * alarm on an unrelated change" — add a STATIC_COUNT_OVERRIDES row if that ever
+ * bites.
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
-import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
-import { resolve, dirname, relative, join } from "node:path";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 
-// HYDRA_REPO_ROOT: run this (trusted) script against another checkout, e.g. the
-// QA reviewer-commit step regenerating a PR worktree's baseline (#5267).
-const REPO_ROOT = process.env.HYDRA_REPO_ROOT
-  ? resolve(process.env.HYDRA_REPO_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const TEST_DIR = resolve(REPO_ROOT, "test");
-const BASELINE_PATH = resolve(REPO_ROOT, "test/fixtures/suite-count-baseline.json");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // ---------------------------------------------------------------------------
 // Mode 1 — node:test custom reporter (used only when this module is loaded via
@@ -163,27 +157,28 @@ function parseCapture(capturePath) {
   return { entries, readError: null };
 }
 
-export function loadBaseline() {
-  if (!existsSync(BASELINE_PATH)) {
-    return {};
-  }
-  return JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+function toRepoRelative(repoRoot, f) {
+  return relative(repoRoot, resolve(repoRoot, f)).split("\\").join("/");
 }
 
 /**
- * Compare an NDJSON capture against the checked-in baseline for the set of
- * files that were actually part of THIS run (`testFiles`, repo-relative
- * paths). A file is only checked when both (a) it has a baseline entry and
- * (b) it was named in this run's file list — restricting to (b) is what makes
- * this safe to call from `npm run test:file -- test/one-file.test.mts` without
- * every OTHER baselined file reporting a false 100% drop.
+ * Compare an NDJSON capture against the expected top-level counts of the files
+ * that were actually part of THIS run (`testFiles`, repo-relative paths). The
+ * expected counts come from `scanExpectedCounts` (a static scan of those files
+ * on disk) unless a caller injects an `expected` map. Only files named in this
+ * run's file list are checked — that is what makes this safe to call from
+ * `npm run test:file -- test/one-file.test.mts` without every OTHER test file
+ * reporting a false 100% drop.
  *
  * A file present in `testFiles` with ZERO capture lines is the worst case (every
  * top-level entry dropped) and must still be caught — that's why membership is
  * driven by `testFiles`, not by "files that appear in the capture": a fully
  * dropped file produces no capture lines at all and would otherwise vanish.
+ *
+ * A named file that cannot be read is skipped and reported in `readErrors`,
+ * never thrown (the gate's tooling-failure path stays a WARN).
  */
-export function compareCapture({ capturePath, baseline, testFiles, repoRoot = REPO_ROOT }) {
+export function compareCapture({ capturePath, testFiles, expected, repoRoot = REPO_ROOT }) {
   const { entries, readError } = parseCapture(capturePath);
   const observedByFile = new Map();
   for (const entry of entries) {
@@ -191,9 +186,11 @@ export function compareCapture({ capturePath, baseline, testFiles, repoRoot = RE
     observedByFile.set(entry.file, (observedByFile.get(entry.file) ?? 0) + 1);
   }
 
+  const scan = expected ? { counts: expected, readErrors: [] } : scanExpectedCounts(testFiles, repoRoot);
+  const expectedByFile = scan.counts;
   const relevantFiles = testFiles
-    .map((f) => relative(repoRoot, resolve(repoRoot, f)).split("\\").join("/"))
-    .filter((f) => Object.prototype.hasOwnProperty.call(baseline, f));
+    .map((f) => toRepoRelative(repoRoot, f))
+    .filter((f) => Object.prototype.hasOwnProperty.call(expectedByFile, f));
 
   // Issue #4141 — TWO verdicts, because they have opposite evidential weight.
   //
@@ -214,18 +211,18 @@ export function compareCapture({ capturePath, baseline, testFiles, repoRoot = RE
   //
   // Neither verdict can catch a file DROPPED from the suite, because a file
   // absent from `testFiles` is never examined here at all. That class is
-  // covered by `fileCoverageDiff` below, which compares the baseline's file
-  // list against what the runner was told to run and never consults the
+  // covered by `fileCoverageDiff` below, which compares the on-disk test
+  // listing against what the runner was told to run and never consults the
   // capture.
   const shortfalls = [];
   const missingFiles = [];
   for (const file of relevantFiles) {
-    const expected = baseline[file];
+    const expectedCount = expectedByFile[file];
     const observed = observedByFile.get(file) ?? 0;
-    if (expected > 0 && observed === 0) {
-      missingFiles.push({ file, expected, observed });
-    } else if (observed < expected) {
-      shortfalls.push({ file, expected, observed });
+    if (expectedCount > 0 && observed === 0) {
+      missingFiles.push({ file, expected: expectedCount, observed });
+    } else if (observed < expectedCount) {
+      shortfalls.push({ file, expected: expectedCount, observed });
     }
   }
 
@@ -234,13 +231,23 @@ export function compareCapture({ capturePath, baseline, testFiles, repoRoot = RE
     shortfalls,
     missingFiles,
     readError,
+    readErrors: scan.readErrors,
     checkedFileCount: relevantFiles.length,
   };
 }
 
+/** Repo-relative `test/*.test.mts` listing of a checkout, sorted. */
+export function listTestFiles(repoRoot = REPO_ROOT) {
+  return readdirSync(resolve(repoRoot, "test"))
+    .filter((f) => f.endsWith(".test.mts"))
+    .sort()
+    .map((f) => `test/${f}`);
+}
+
 /**
- * Compare the BASELINE's file list against the files this run was told to
- * execute — the one drop-detection that does not depend on the capture.
+ * Compare the `test/*.test.mts` files ON DISK against the files this run was
+ * told to execute — the one drop-detection that does not depend on the capture
+ * and needs no committed manifest.
  *
  * `compareCapture` above cannot see a file that vanished from the suite:
  * `npm test` passes a SHELL-EXPANDED `test/*.test.mts`, so a glob or
@@ -249,29 +256,18 @@ export function compareCapture({ capturePath, baseline, testFiles, repoRoot = RE
  * invisible precisely when it matters. That is why the count-based verdicts
  * could never catch their own motivating case.
  *
- * This check reads no capture, counts nothing, and has no timing component, so
- * `--test-force-exit`'s reporter truncation cannot reach it. Both directions
- * are real regressions:
- *
- *   - `droppedFromRun` — baselined, but the runner was not told to run it. A
- *     file silently left out of the suite.
- *   - `unbaselined`    — run, but absent from the baseline, so every
- *     count-based verdict silently exempts it. Regenerating the baseline
- *     during #4137 found two such files; nothing forced the regeneration.
- *
- * Both are fixed the same way, in the same PR that caused them:
- * `node scripts/test/suite-count-check.mjs --update-baseline`.
+ * This check reads no capture, counts nothing (a directory listing, no scan),
+ * and has no timing component, so `--test-force-exit`'s reporter truncation
+ * cannot reach it. `droppedFromRun` lists files on disk the runner was not told
+ * to run. A deliberate delete or rename removes the file from disk and glob
+ * together, so it never fires on a legitimate change. The opposite direction
+ * (a file that runs but is listed nowhere) cannot occur: every file that runs
+ * gets a scanned expected count by construction.
  */
-export function fileCoverageDiff({ baseline, testFiles, repoRoot = REPO_ROOT }) {
-  const told = new Set(
-    testFiles.map((f) => relative(repoRoot, resolve(repoRoot, f)).split("\\").join("/")),
-  );
-  const baselined = Object.keys(baseline);
-  const droppedFromRun = baselined.filter((f) => !told.has(f)).sort();
-  const unbaselined = [...told]
-    .filter((f) => !Object.prototype.hasOwnProperty.call(baseline, f))
-    .sort();
-  return { ok: droppedFromRun.length === 0 && unbaselined.length === 0, droppedFromRun, unbaselined };
+export function fileCoverageDiff({ testFiles, repoRoot = REPO_ROOT }) {
+  const told = new Set(testFiles.map((f) => toRepoRelative(repoRoot, f)));
+  const droppedFromRun = listTestFiles(repoRoot).filter((f) => !told.has(f));
+  return { ok: droppedFromRun.length === 0, droppedFromRun };
 }
 
 /** Extract `test/*.test.mts`-style args from an argv-like array. */
@@ -280,7 +276,7 @@ export function testFilesFromArgs(args) {
 }
 
 // ---------------------------------------------------------------------------
-// Mode 3 — static baseline generator.
+// Mode 3 — static expected-count scan.
 // ---------------------------------------------------------------------------
 
 /**
@@ -486,8 +482,8 @@ export function countTopLevelEntries(source) {
  * DATA-dependent, not syntactic — a static text scan counts `describe(`/
  * `test(` CALL SITES, but a call site inside a runtime loop can fire more than
  * once. `countTopLevelEntries` therefore undercounts these (safe direction:
- * under, never over — a low baseline only weakens detection for that one file,
- * it never spuriously fails an unrelated PR). Verified once against the live
+ * under, never over — a low expectation only weakens detection for that one
+ * file, it never spuriously fails an unrelated PR). Verified once against the live
  * node:test reporter event stream (ground truth, immune to interpretation):
  *
  *   - test/hydra-dev-reflection-deposit.test.mts: one `describe(...)` call
@@ -496,86 +492,47 @@ export function countTopLevelEntries(source) {
  *     top-level entries elsewhere in the file = 4 true, vs. 3 counted from the
  *     3 distinct call sites in source text.
  *
- * Update this table (not the baseline JSON directly) if the file changes so
- * `--update-baseline` regenerations don't silently regress the correction.
+ * Update this table if the file changes so the correction does not silently
+ * regress.
  */
 const STATIC_COUNT_OVERRIDES = {
   "test/hydra-dev-reflection-deposit.test.mts": 4,
 };
 
-function generateBaseline(testDir = TEST_DIR) {
-  const files = readdirSync(testDir)
-    .filter((f) => f.endsWith(".test.mts"))
-    .sort();
-  const baseline = {};
+/**
+ * The ONE per-file expected-count scan (STD-DESIGN-NO-REIMPLEMENT): every
+ * consumer (compareCapture, the isolated retry, the standalone CLI and the
+ * suite-total ratchet via countSuiteTotal) reads counts through here.
+ *
+ * `files` are repo-relative (or absolute) `test/*.test.mts` paths; counts are
+ * keyed by repo-relative path with STATIC_COUNT_OVERRIDES applied. A file that
+ * cannot be read is skipped and listed in `readErrors` — never thrown.
+ */
+export function scanExpectedCounts(files, repoRoot = REPO_ROOT) {
+  const counts = {};
+  const readErrors = [];
   for (const f of files) {
-    const rel = `test/${f}`;
-    const source = readFileSync(join(testDir, f), "utf8");
-    baseline[rel] = STATIC_COUNT_OVERRIDES[rel] ?? countTopLevelEntries(source);
+    const rel = toRepoRelative(repoRoot, f);
+    try {
+      const source = readFileSync(resolve(repoRoot, rel), "utf8");
+      counts[rel] = STATIC_COUNT_OVERRIDES[rel] ?? countTopLevelEntries(source);
+    } catch (err) {
+      readErrors.push(`${rel}: ${err instanceof Error ? err.message : err}`);
+    }
   }
-  return baseline;
+  return { counts, readErrors };
 }
 
 /**
  * The scanned top-level total of a checkout (#5777): the sum of the static
- * per-file counts `generateBaseline()` computes, with STATIC_COUNT_OVERRIDES
- * applied. Deterministic and immune to --test-force-exit truncation, so it is
- * the measure behind the committed total floor
+ * per-file counts `scanExpectedCounts()` computes over every `test/*.test.mts`.
+ * Deterministic and immune to --test-force-exit truncation, so it is the
+ * measure behind the committed total floor
  * (test/fixtures/suite-total-baseline.json, scripts/ci/suite-total-ratchet.ts).
  */
 export function countSuiteTotal(repoRoot = REPO_ROOT) {
-  const counts = generateBaseline(resolve(repoRoot, "test"));
+  const { counts } = scanExpectedCounts(listTestFiles(repoRoot), repoRoot);
   return Object.values(counts).reduce((a, b) => a + b, 0);
-}
-
-/**
- * Scoped regeneration (#5107). Start from the committed `existing` baseline and
- * rewrite ONLY the rows named in `only` (repo-relative `test/*.test.mts`
- * paths) from the `generated` full scan; a named file that no longer exists in
- * `generated` has its row removed (delete/rename). Every other row is carried
- * over untouched, so a behind-master worktree never captures ambient drift.
- */
-export function scopedBaseline({ existing, generated, only }) {
-  const next = { ...existing };
-  for (const f of only) {
-    if (Object.prototype.hasOwnProperty.call(generated, f)) next[f] = generated[f];
-    else delete next[f];
-  }
-  return Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-}
-
-/**
- * Rows a regeneration would add, remove, or change whose test file has no diff
- * against origin/master (`changedFiles`) — i.e. ambient drift the PR does not
- * own (#5107). Pure; the CLI feeds it the changed-vs-origin/master file list.
- */
-export function unrelatedBaselineDrift({ existing, next, changedFiles }) {
-  const changed = new Set(changedFiles);
-  const keys = new Set([...Object.keys(existing), ...Object.keys(next)]);
-  const drift = [];
-  for (const f of [...keys].sort()) {
-    if (existing[f] === next[f] || changed.has(f)) continue;
-    drift.push({ file: f, from: existing[f], to: next[f] });
-  }
-  return drift;
-}
-
-/**
- * Test files THIS branch changed: diff against the merge-base with origin/master
- * (a diff against the tip would count every file master changed since the
- * branch point, hiding exactly the ambient drift the WARN flags), plus
- * untracked new test files. Returns { ok, files, error }.
- */
-export function branchChangedTestFiles(cwd = REPO_ROOT, base = "origin/master") {
-  const git = (a) => spawnSync("git", a, { cwd, encoding: "utf8" });
-  const mb = git(["merge-base", base, "HEAD"]);
-  if (mb.status !== 0) return { ok: false, files: [], error: (mb.stderr || "").trim() || "git merge-base failed" };
-  const diff = git(["diff", "--name-only", mb.stdout.trim(), "--", "test/"]);
-  if (diff.status !== 0) return { ok: false, files: [], error: (diff.stderr || "").trim() || "git diff failed" };
-  const untracked = git(["ls-files", "--others", "--exclude-standard", "--", "test/"]);
-  if (untracked.status !== 0) return { ok: false, files: [], error: (untracked.stderr || "").trim() || "git ls-files failed" };
-  const files = [...diff.stdout.split("\n"), ...untracked.stdout.split("\n")].filter(Boolean);
-  return { ok: true, files: [...new Set(files)], error: "" };
 }
 
 // ---------------------------------------------------------------------------
@@ -584,86 +541,24 @@ export function branchChangedTestFiles(cwd = REPO_ROOT, base = "origin/master") 
 // ---------------------------------------------------------------------------
 
 if (isEntrypoint(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args[0] === "--update-baseline") {
-    const generated = generateBaseline();
-    const onlyIdx = args.indexOf("--only");
-    // A bare regen is the recovery path for a corrupt/conflicted baseline, so
-    // an unreadable existing file must not abort it; --only needs the old rows.
-    let existing = {};
-    let existingReadable = true;
-    try {
-      existing = loadBaseline();
-    } catch (err) {
-      if (onlyIdx !== -1) {
-        console.error(`[suite-count-check] cannot read existing baseline for --only: ${err instanceof Error ? err.message : err}`);
-        process.exit(1);
-      }
-      existingReadable = false;
-      console.error(
-        `[suite-count-check] WARN: existing baseline unreadable (${err instanceof Error ? err.message : err}); regenerating in full and skipping the drift check`,
-      );
-    }
-    let baseline = generated;
-    if (onlyIdx !== -1) {
-      const only = testFilesFromArgs(args.slice(onlyIdx + 1)).map((f) =>
-        relative(REPO_ROOT, resolve(REPO_ROOT, f)).split("\\").join("/"),
-      );
-      if (only.length === 0) {
-        console.error("[suite-count-check] --only needs at least one test/<name>.test.mts path");
-        process.exit(1);
-      }
-      for (const f of only) {
-        if (!(f in existing) && !(f in generated)) {
-          console.error(
-            `[suite-count-check] WARN: --only path ${f} is in neither the baseline nor the generated set (typo? for a rename/delete pass the OLD path too)`,
-          );
-        }
-      }
-      baseline = scopedBaseline({ existing, generated, only });
-    } else if (existingReadable) {
-      const diff = branchChangedTestFiles();
-      if (!diff.ok) {
-        console.error(
-          `[suite-count-check] WARN: could not diff against the origin/master merge-base (${diff.error}); skipping the unrelated-drift check`,
-        );
-      } else {
-        const changedFiles = diff.files;
-        const drift = unrelatedBaselineDrift({ existing, next: generated, changedFiles });
-        if (drift.length > 0) {
-          console.error(
-            `[suite-count-check] WARN: ${drift.length} baseline row(s) change for test files with NO diff vs origin/master (ambient drift - merge origin/master first, or re-run scoped with --only <your test files>):`,
-          );
-          for (const d of drift) console.error(`  ${d.file}: ${d.from ?? "(absent)"} -> ${d.to ?? "(removed)"}`);
-        }
-      }
-    }
-    writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + "\n");
-    console.error(
-      `[suite-count-check] wrote ${Object.keys(baseline).length} file entries to ${relative(REPO_ROOT, BASELINE_PATH)}`,
-    );
-    process.exit(0);
-  }
-
   // Standalone comparator invocation: node suite-count-check.mjs <capture> <file...>
-  const [capturePath, ...testFiles] = args;
+  const [capturePath, ...testFiles] = process.argv.slice(2);
   if (!capturePath) {
-    console.error(
-      "[suite-count-check] usage: node scripts/test/suite-count-check.mjs --update-baseline [--only <test-file>...]\n" +
-        "                     | node scripts/test/suite-count-check.mjs <capture.ndjson> <test-file...>",
-    );
+    console.error("[suite-count-check] usage: node scripts/test/suite-count-check.mjs <capture.ndjson> <test-file...>");
     process.exit(1);
   }
-  const baseline = loadBaseline();
-  const result = compareCapture({ capturePath, baseline, testFiles });
+  const result = compareCapture({ capturePath, testFiles });
   if (result.readError) {
     console.error(`[suite-count-check] WARN: ${result.readError}`);
   }
+  for (const line of result.readErrors) {
+    console.error(`[suite-count-check] WARN: could not scan ${line}`);
+  }
   if (!result.ok) {
     console.error(
-      `[suite-count-check] FAIL — ${result.shortfalls.length} file(s) under their expected top-level suite/test count:`,
+      `[suite-count-check] FAIL — ${result.shortfalls.length + result.missingFiles.length} file(s) under their expected top-level suite/test count:`,
     );
-    for (const s of result.shortfalls) {
+    for (const s of [...result.shortfalls, ...result.missingFiles]) {
       console.error(`  ${s.file}: expected ${s.expected}, observed ${s.observed}`);
     }
     process.exit(1);
