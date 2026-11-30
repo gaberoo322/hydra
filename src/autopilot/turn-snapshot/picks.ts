@@ -17,7 +17,7 @@
  *                     (collect-state no longer pipes into pr-refs.py --merged)
  *   grill exemption   src/glm/eligibility.ts `glmGrillExemption`
  *                     (the MECHANICAL / TRIVIAL python twins are gone)
- *   GLM provenance    pr-gate.ts `isGlmProvenance` (one PR-side predicate)
+ *   GLM provenance    glm/provenance.ts `isGlmProvenance` (one PR-side predicate)
  *   in-flight sets    pr-gate.ts's outcome, taken IN-PROCESS (no exports file)
  *
  * What it computes (semantics unchanged from the bash; the history behind
@@ -52,7 +52,8 @@ import { eachValue, toInteger } from "./json-values.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { ghTimestampSeconds, parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
-import { isGlmProvenance, type InflightRefs } from "./pr-gate.ts";
+import { isGlmProvenance } from "../../glm/provenance.ts";
+import type { InflightRefs } from "./pr-gate.ts";
 
 export const PICKS_COLLECTOR = "picks";
 

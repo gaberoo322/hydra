@@ -27,19 +27,25 @@
 
 import {
   GLM_DRAINER_HEARTBEAT_TTL_SECONDS,
+  getGlmDrainerLiveness,
+  readGlmDrainerLastPick,
   type GlmDrainerLastPick,
   type GlmDrainerLiveness,
 } from "../redis/autopilot.ts";
 import {
   classifyLaunchSignal,
+  getPaceGateLastTick,
   launchFlowEpisodeKeys,
   type LaunchFlowEpisodeSignal,
   type PaceGateLastTick,
 } from "../redis/launch-flow.ts";
 import { NOTIFICATION_EVENT_TYPES as E } from "../event-bus-vocabulary.ts";
 import type { ChannelResult, OperatorChannel } from "../operator-channel/channel.ts";
-import { runEpisode, type EpisodeStore } from "./episode.ts";
-import type { WatchdogGithub } from "./ports.ts";
+import { ghBin, runExec } from "../github/exec.ts";
+import { resolveOrchestratorRepo } from "../github/repo.ts";
+import { operatorChannel } from "../operator-channel/channel.ts";
+import { isGlmProvenance } from "../glm/provenance.ts";
+import { createProductionEpisodeStore, runEpisode, type EpisodeStore } from "./episode.ts";
 
 export const LAUNCH_FLOW_LOG_PREFIX = "hydra-launch-flow-watchdog:";
 
@@ -315,4 +321,82 @@ export async function runLaunchFlow(deps: LaunchFlowDeps, config: LaunchFlowConf
   }
 
   say(`launch-flow tick processed (reason=${reason}, latency_ms=${latencyMs ?? "none"}, now_ms=${nowMs})`);
+}
+
+// ---------------------------------------------------------------------------
+// LAUNCH FLOW ports (issue #5097)
+// ---------------------------------------------------------------------------
+
+/**
+ * The watchdog's one typed GitHub read (ADR-0043 D1: one method per read,
+ * never a generic gh(args) port).
+ */
+export interface WatchdogGithub {
+  /**
+   * Number of drainer (GLM) PRs created at or after `windowStartMs`, or `null`
+   * when the query failed or was unparseable (a failed query is not zero).
+   */
+  countDrainerPrsCreatedSince(windowStartMs: number): Promise<number | null>;
+}
+
+/**
+ * Pure: count drainer PRs among raw REST `pulls` rows created in the window.
+ * The "is this drainer output" predicate is the shared `isGlmProvenance`
+ * (issue #4048) — never re-typed. Rows without a parseable `created_at` are
+ * not counted. A non-array payload is `null` (a failed measurement).
+ */
+export function countDrainerPrsInRows(rows: unknown, windowStartMs: number): number | null {
+  if (!Array.isArray(rows)) return null;
+  let n = 0;
+  for (const row of rows) {
+    if (row === null || typeof row !== "object") continue;
+    const r = row as { labels?: unknown; head?: { ref?: unknown }; created_at?: unknown };
+    const names = new Set<unknown>(
+      Array.isArray(r.labels) ? r.labels.map((l) => (l && typeof l === "object" ? (l as { name?: unknown }).name : undefined)) : [],
+    );
+    if (!isGlmProvenance(names, r.head?.ref ?? "")) continue;
+    const created = typeof r.created_at === "string" && r.created_at ? Date.parse(r.created_at) : NaN;
+    if (Number.isFinite(created) && created >= windowStartMs) n += 1;
+  }
+  return n;
+}
+
+/** Timeout for the one gh API call a launch-flow tick makes. */
+export const GH_EXEC_TIMEOUT_MS = 30_000;
+
+/** Production adapter: `gh api repos/<repo>/pulls?...` over the exec seam (REST, never GraphQL). */
+function createProductionWatchdogGithub(): WatchdogGithub {
+  return {
+    async countDrainerPrsCreatedSince(windowStartMs) {
+      const raw = await runExec(
+        ghBin(),
+        ["api", `repos/${resolveOrchestratorRepo()}/pulls?state=all&sort=created&direction=desc&per_page=100`],
+        { timeout: GH_EXEC_TIMEOUT_MS },
+      );
+      if (raw.exitCode !== 0 || raw.timedOut || raw.spawnErrorCode) return null;
+      try {
+        return countDrainerPrsInRows(JSON.parse(raw.stdout), windowStartMs);
+      } catch {
+        /* intentional: unparseable output is a failed measurement (null); the caller logs the WARN */
+        return null;
+      }
+    },
+  };
+}
+
+/** Production wiring of the launch-flow ports. */
+export function createProductionLaunchFlowDeps(log: (line: string) => void): LaunchFlowDeps {
+  return {
+    lastTick: getPaceGateLastTick,
+    store: createProductionEpisodeStore(),
+    glm: { liveness: (nowMs) => getGlmDrainerLiveness(nowMs), lastPick: async () => {
+        const r = await readGlmDrainerLastPick();
+        return r.kind === "ok" ? r.pick : r.kind === "absent" ? null : "unreadable";
+      },
+    },
+    github: createProductionWatchdogGithub(),
+    channel: operatorChannel,
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

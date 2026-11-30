@@ -373,7 +373,7 @@ describe("run_origin_identity auto-repair (#5065)", () => {
   });
 
   it("no module in src/watchdog imports node:child_process (every effect rides a seam)", () => {
-    for (const f of ["origin-identity.ts", "deploy-drift.ts", "skill-mirror.ts", "redis-backup.ts", "drift-gate.ts", "ports.ts"]) {
+    for (const f of ["origin-identity.ts", "deploy-drift.ts", "skill-mirror.ts", "redis-backup.ts", "drift-gate.ts"]) {
       const src = readFileSync(join(import.meta.dirname, "..", "src", "watchdog", f), "utf8");
       assert.doesNotMatch(src, /from "node:child_process"/, f);
     }

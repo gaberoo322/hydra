@@ -286,7 +286,7 @@ describe("issue #4608 — operator tooling resolves the Target through the seam,
     // The liveness block moved to TypeScript (issue #5096): the bash block is
     // gone, so the invariant now applies to the TS port's sources.
     assert.ok(!watchdog.includes("run_service_liveness()"), "the bash liveness block is deleted");
-    const body = ["src/watchdog/liveness.ts", "src/watchdog/ports.ts", "scripts/hydra-watchdog.ts"]
+    const body = ["src/watchdog/liveness.ts", "scripts/hydra-watchdog.ts"]
       .map((rel) => readRepoFile(rel))
       .join("\n");
     assert.doesNotMatch(body, /kalshi/i, "no venue credential probe in the liveness block");

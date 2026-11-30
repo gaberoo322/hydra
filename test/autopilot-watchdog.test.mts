@@ -3,7 +3,7 @@
  *
  *   1. the AUTOPILOT WEDGE check (issue #508, ported to TypeScript in #5095) —
  *      pure decideWedge + runWedge over an in-memory fake of the typed ports
- *      (src/watchdog/ports.ts). No PATH-shimmed binaries, no env test hooks, no
+ *      (each check module under src/watchdog/). No PATH-shimmed binaries, no env test hooks, no
  *      source-text slicing, and the fake's sleep resolves immediately so the
  *      30 s SIGKILL grace is never waited.
  *   2. the SERVICE LIVENESS check (issue #5096, ported from bash; boot-window
@@ -24,21 +24,24 @@ import {
   throwIfTimedOut,
 } from "./_helpers/watchdog-timeouts.mts";
 import { RESTART_TIMEOUT_MS } from "../src/host-probe/probe.ts";
-import { decideWedge, newestSlotActivity, runWedge, type WedgeConfig } from "../src/watchdog/wedge.ts";
 import {
   createProductionWedgeDeps,
+  createSlotEventsReader,
+  decideWedge,
+  newestSlotActivity,
   parseStatePid,
   parseStateSlots,
-  probeTunnel,
-  readPendingWork,
   readHeartbeatMtimeEpoch,
-  type LivenessDeps,
+  runWedge,
+  type WedgeConfig,
   type WedgeDeps,
   type WedgeState,
-  createSlotEventsReader,
-} from "../src/watchdog/ports.ts";
+} from "../src/watchdog/wedge.ts";
 import {
   WATCHDOG_STARTUP_GRACE_S,
+  probeTunnel,
+  readPendingWork,
+  type LivenessDeps,
   decidePendingWork,
   parseStartupGraceS,
   runLiveness,
@@ -684,8 +687,8 @@ describe("watchdog liveness verdicts (decideLiveness / runLiveness over fake por
     const src = readFileSync(join(REPO_ROOT, "src", "watchdog", "liveness.ts"), "utf-8");
     assert.equal((src.match(/work\.pendingWork\(\)/g) ?? []).length, 1);
     assert.ok(!/node:child_process/.test(src), "liveness.ts must not import node:child_process");
-    const ports = readFileSync(join(REPO_ROOT, "src", "watchdog", "ports.ts"), "utf-8");
-    assert.ok(!/from "node:child_process"/.test(ports), "ports.ts must not import node:child_process");
+    const wedge = readFileSync(join(REPO_ROOT, "src", "watchdog", "wedge.ts"), "utf-8");
+    assert.ok(!/from "node:child_process"/.test(wedge), "wedge.ts must not import node:child_process");
     const cli = readFileSync(WATCHDOG_CLI, "utf-8");
     assert.ok(!/from "node:child_process"/.test(cli), "the CLI must not import node:child_process");
   });

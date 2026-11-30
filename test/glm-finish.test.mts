@@ -19,8 +19,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
+import { GLM_LABEL_AUTHORED } from "../src/glm/provenance.ts";
+
 import {
-  GLM_LABEL_AUTHORED,
   PR_BODY_FILENAME,
   QUOTA_BLOCK_FALLBACK_SECONDS,
   QUOTA_BLOCK_MAX_SECONDS,

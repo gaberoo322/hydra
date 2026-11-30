@@ -18,8 +18,10 @@
  * fired marker is set BEFORE delivery. Every tooling failure is a WARN + return.
  */
 
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { EventBus } from "../event-bus.ts";
+import { runInstallerList } from "../host-probe/probe.ts";
 import { join } from "node:path";
-import type { EventBus } from "../event-bus.ts";
 
 export const CLAUDE_HOOKS_LOG_PREFIX = "hydra-claude-hooks-watchdog:";
 
@@ -207,4 +209,66 @@ export async function runClaudeHooks(deps: ClaudeHooksDeps, config: ClaudeHooksC
   } catch (err) {
     say(`WARN claude-hooks tick failed: ${msg(err)}`);
   }
+}
+
+function lazyBus(): Pick<EventBus, "publish"> {
+  let bus: EventBus | null = null;
+  return {
+    publish: (stream, event) => {
+      bus ??= new EventBus();
+      return bus.publish(stream, event);
+    },
+  };
+}
+
+export function createProductionClaudeHooksDeps(log: (line: string) => void): ClaudeHooksDeps {
+  const bus = lazyBus();
+  return {
+    files: {
+      exists: (path) => existsSync(path),
+      ensureStateDir(dir) {
+        try {
+          mkdirSync(dir, { recursive: true });
+          return true;
+        } catch {
+          /* intentional: the run logs the WARN for an unusable state dir */
+          return false;
+        }
+      },
+      readSettings(path) {
+        try {
+          return readFileSync(path, "utf8");
+        } catch {
+          /* intentional: absent/unreadable settings.json is the settings-unreadable reason */
+          return null;
+        }
+      },
+      hasSinceMarker: (path) => existsSync(path),
+      writeSinceMarker(path, epochS) {
+        try {
+          writeFileSync(path, `${epochS}\n`);
+        } catch (err) {
+          log(`WARN could not write ${path}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      clearSinceMarker(path) {
+        try {
+          unlinkSync(path);
+        } catch {
+          /* intentional: rm -f semantics */
+        }
+      },
+    },
+    host: {
+      async listInstaller(setupPath) {
+        const r = await runInstallerList(setupPath);
+        return r.ok ? { ok: true, exitCode: r.data.exitCode, stdout: r.data.stdout } : { ok: false, exitCode: -1, stdout: "" };
+      },
+    },
+    bus: {
+      publish: (stream, event) => bus.publish(stream as never, event),
+    },
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

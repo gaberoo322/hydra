@@ -238,13 +238,6 @@ function orEmpty(v: unknown): unknown {
 
 const ascending = (a: number, b: number) => a - b;
 
-/**
- * GLM provenance (label or worktree-branch prefix). Display / telemetry only
- * since #5058 — no selector gates on provenance any more.
- */
-export function isGlmProvenance(names: Set<unknown>, head: unknown): boolean {
-  return names.has("glm-authored") || (typeof head === "string" && head.startsWith("worktree-agent-glm-"));
-}
 
 // ---------------------------------------------------------------------------
 // #4812 — the UNKNOWN mergeStateStatus re-poll reducer (pure)

@@ -96,6 +96,7 @@ import {
 } from "../lifecycle/index.ts";
 import { setGlmDrainerHeartbeat } from "../redis/autopilot.ts";
 import { loadDrainerConfig, type DrainerConfig } from "./drainer-config.ts";
+import { GLM_BRANCH_PREFIX } from "./provenance.ts";
 import { composePrompt } from "./prompt.ts";
 import {
   buildDrainerArgs,
@@ -524,7 +525,7 @@ async function runTick(deps: DriverDeps): Promise<TickResult> {
   const ts = Math.floor(t.now() / 1000);
   const worktreeName = `agent-glm-${issue}-${ts}`;
   const worktree = join(t.config.worktreeRoot, worktreeName);
-  const branch = resumeBranch !== "" ? resumeBranch : `worktree-agent-glm-${issue}-${ts}`;
+  const branch = resumeBranch !== "" ? resumeBranch : `${GLM_BRANCH_PREFIX}${issue}-${ts}`;
   const run = `glm-drainer-${ts}`;
   const purpose = resumeBranch !== "" ? "resume" : "fresh";
   log(`claiming issue #${issue} (dispatch=${worktreeName})`);

@@ -14,8 +14,13 @@
  * BEFORE the deploy so a failed deploy re-arms the window next tick.
  */
 
-import { DEPLOY_DRIFT_GRACE_SECONDS, nextDriftFirstSeen } from "../health/deployed-sha.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { runDeployScript } from "../host-probe/probe.ts";
+import { DEPLOY_DRIFT_GRACE_SECONDS, getDeployedSha, getRemoteMasterSha, nextDriftFirstSeen } from "../health/deployed-sha.ts";
 import {
+  createFileDriftMarker,
+  createSchedulerStopPort,
   decideAutoAction,
   driftAgeSeconds,
   parseMarkerSeconds,
@@ -149,4 +154,27 @@ export async function runDeployDrift(deps: DeployDriftDeps, config: DeployDriftC
   } catch (err) {
     say(`WARN deploy-drift tick failed: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+export function createProductionDeployDriftDeps(
+  log: (line: string) => void,
+  config: { markerPath: string; baseUrl: string },
+): DeployDriftDeps {
+  return {
+    repo: {
+      hasGit: (root) => existsSync(join(root, ".git")),
+      deployedSha: () => getDeployedSha(),
+      remoteSha: () => getRemoteMasterSha(),
+    },
+    marker: createFileDriftMarker(config.markerPath, log),
+    scheduler: createSchedulerStopPort(config.baseUrl),
+    host: {
+      async deploy(root) {
+        const r = await runDeployScript(root);
+        return r.ok ? r.data.exitCode : null;
+      },
+    },
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

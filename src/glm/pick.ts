@@ -39,6 +39,7 @@ import {
 } from "../github/issues.ts";
 import { listOpenPrs, type PrRow } from "../github/prs.ts";
 import { gitExec, lsRemoteHeads } from "../github/git.ts";
+import { GLM_BRANCH_PREFIX } from "./provenance.ts";
 import { setGlmDrainerLastPick } from "../redis/autopilot.ts";
 import {
   readDispatchClaim,
@@ -371,7 +372,7 @@ export function buildDefaultPickDeps(env: NodeJS.ProcessEnv = process.env): Pick
     listResumeRows: async (issue) => {
       // Fetch failure is ignored (bash: `|| true`); listing failure -> no rows.
       await gitExec(["fetch", "origin", "--quiet"], { cwd: repoRoot });
-      const heads = await lsRemoteHeads(`worktree-agent-glm-${issue}-*`, { cwd: repoRoot });
+      const heads = await lsRemoteHeads(`${GLM_BRANCH_PREFIX}${issue}-*`, { cwd: repoRoot });
       if (!heads.ok) return [];
       const rows: ResumeRow[] = [];
       for (const h of heads.data) {

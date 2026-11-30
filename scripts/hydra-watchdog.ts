@@ -53,7 +53,12 @@ import {
 } from "../src/autopilot/stale-thresholds.ts";
 import { SCHEDULER_TICK_STALE_S } from "../src/autopilot/stale-thresholds.ts";
 import { closeTurnSnapshotRedis } from "../src/redis/turn-snapshot.ts";
-import { LIVENESS_LOG_PREFIX, parseStartupGraceS, runLiveness } from "../src/watchdog/liveness.ts";
+import {
+  LIVENESS_LOG_PREFIX,
+  parseStartupGraceS,
+  runLiveness,
+  createProductionLivenessDeps,
+} from "../src/watchdog/liveness.ts";
 import {
   DEFAULT_DISK_CRITICAL_PCT,
   DEFAULT_DISK_WARN_PCT,
@@ -62,6 +67,7 @@ import {
   parseDiskPaths,
   parsePct,
   runDisk,
+  createProductionDiskDeps,
 } from "../src/watchdog/disk.ts";
 import { closeRedisConnections } from "../src/redis/connection.ts";
 import {
@@ -76,6 +82,7 @@ import {
   LAUNCH_FLOW_FORCE_EXIT_MS,
   LAUNCH_FLOW_LOG_PREFIX,
   runLaunchFlow,
+  createProductionLaunchFlowDeps,
 } from "../src/watchdog/launch-flow.ts";
 import { join } from "node:path";
 import { resolveOrchestratorRepo } from "../src/github/repo.ts";
@@ -86,6 +93,7 @@ import {
   DEPLOY_DRIFT_MARKER_NAME,
   DEPLOY_DRIFT_TIMEOUT_S,
   runDeployDrift,
+  createProductionDeployDriftDeps,
 } from "../src/watchdog/deploy-drift.ts";
 import {
   DEFAULT_ORIGIN_FETCH_TIMEOUT_S,
@@ -94,6 +102,7 @@ import {
   ORIGIN_IDENTITY_LOG_PREFIX,
   ORIGIN_IDENTITY_TIMEOUT_S,
   runOriginIdentity,
+  createProductionOriginIdentityDeps,
 } from "../src/watchdog/origin-identity.ts";
 import {
   DEFAULT_REDIS_BACKUP_DIR,
@@ -101,6 +110,7 @@ import {
   REDIS_BACKUP_TIMEOUT_S,
   parseStaleHours,
   runRedisBackup,
+  createProductionRedisBackupDeps,
 } from "../src/watchdog/redis-backup.ts";
 import {
   DEFAULT_SKILL_MIRROR_GRACE_S,
@@ -108,28 +118,27 @@ import {
   SKILL_MIRROR_MARKER_NAME,
   SKILL_MIRROR_TIMEOUT_S,
   runSkillMirror,
+  createProductionSkillMirrorDeps,
 } from "../src/watchdog/skill-mirror.ts";
 import {
-  createProductionBriefMissingDeps,
-  createProductionClaudeHooksDeps,
-  createProductionDeployDriftDeps,
-  createProductionDiskDeps,
-  createProductionLaunchFlowDeps,
-  createProductionLivenessDeps,
-  createProductionOriginIdentityDeps,
-  createProductionRedisBackupDeps,
-  createProductionSkillMirrorDeps,
+  runWedge,
+  WEDGE_LOG_PREFIX,
   createProductionWedgeDeps,
-} from "../src/watchdog/ports.ts";
-import { runWedge, WEDGE_LOG_PREFIX } from "../src/watchdog/wedge.ts";
+} from "../src/watchdog/wedge.ts";
 import { formatWatchdogPlan } from "../src/watchdog/checks.ts";
 import {
   BRIEF_MISSING_LOG_PREFIX,
   BRIEF_MISSING_TIMEOUT_S,
   parseBriefStaleHours,
   runBriefMissing,
+  createProductionBriefMissingDeps,
 } from "../src/watchdog/brief-missing.ts";
-import { CLAUDE_HOOKS_LOG_PREFIX, CLAUDE_HOOKS_TIMEOUT_S, runClaudeHooks } from "../src/watchdog/claude-hooks.ts";
+import {
+  CLAUDE_HOOKS_LOG_PREFIX,
+  CLAUDE_HOOKS_TIMEOUT_S,
+  runClaudeHooks,
+  createProductionClaudeHooksDeps,
+} from "../src/watchdog/claude-hooks.ts";
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];

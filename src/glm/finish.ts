@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { logger } from "../logger.ts";
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
+import { GLM_LABEL_AUTHORED } from "./provenance.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { isIssueReadFailure } from "../github/issues.ts";
 import { capFilePath, providerCapFilePath, quotaBlockFilePath, parseCapCount, epochToIso } from "./gate.ts";
@@ -79,13 +80,6 @@ export const QUOTA_BLOCK_MIN_SECONDS = 900;
 export const QUOTA_BLOCK_MAX_SECONDS = 3024000;
 /** z.ai quota block fallback — 60 min (no parseable reset, or one in the past). */
 export const QUOTA_BLOCK_FALLBACK_SECONDS = 3600;
-
-/**
- * The PR-side provenance label (ADR-0032 Decision 5). Deliberately NOT in
- * `board-labels.ts`'s vocabulary (see its own comment): it labels PRs, not
- * board issues.
- */
-export const GLM_LABEL_AUTHORED = "glm-authored";
 
 const LABEL_READY = ORCH_BOARD_LABELS.ready_for_agent;
 const LABEL_IN_PROGRESS = ORCH_BOARD_LABELS.in_progress;

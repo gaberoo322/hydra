@@ -17,6 +17,13 @@
  * WARN (no extend, no clear).
  */
 
+import {
+  anchorEpisodeSince,
+  clearEpisodeKeys,
+  episodeFiredExists,
+  markEpisodeFired,
+  readEpisodeSince,
+} from "../redis/watchdog-episodes.ts";
 import type { EpisodeKeyPair } from "../redis/watchdog-episodes.ts";
 
 export type { EpisodeKeyPair };
@@ -148,4 +155,15 @@ export async function runEpisode(
     hooks.log(`WARN episode '${signal}' ${decision.kind} apply failed (${msg(err)})`);
   }
   return decision;
+}
+
+/** The production Redis-backed {@link EpisodeStore} (used by redis-backup). */
+export function createProductionEpisodeStore(): EpisodeStore {
+  return {
+    anchor: anchorEpisodeSince,
+    readSince: readEpisodeSince,
+    firedExists: episodeFiredExists,
+    markFired: markEpisodeFired,
+    clear: clearEpisodeKeys,
+  };
 }
