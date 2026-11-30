@@ -29,8 +29,8 @@ import {
 } from "../../src/qa/round-action.ts";
 import { DEFAULT_REPO, flagValue, isEntrypoint, isRecord, tryParse, UsageError, type CmdResult } from "./_lib.ts";
 
-/** The two shared baselines a class-B test edit may regenerate (class `AB`). */
-export const SHARED_AB_BASELINES = ["test/fixtures/suite-count-baseline.json", "test/fixtures/test-source-read-baseline.json"] as const;
+/** The shared baselines a class-B test edit may regenerate (class `AB`). */
+export const SHARED_AB_BASELINES = ["test/fixtures/test-source-read-baseline.json"] as const;
 
 /** The `reviewerCommit` plan route emits on pass 1 (`ReviewerCommitPlanSchema`, narrowed to the fields the effect needs). */
 export interface ReviewerCommitPlanInput {

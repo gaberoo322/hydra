@@ -14,9 +14,10 @@ import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadManifest, REPO_ROOT, splitPools } from "./test-pools.mjs";
+import { listTestFilesOnDisk } from "./suite-count-check.mjs";
 
 /** Sum duration_ms per file and label each file's pool from the manifest. */
-export function aggregateDurations(rows, manifest, baselineFiles = []) {
+export function aggregateDurations(rows, manifest, onDiskFiles = []) {
   const sums = new Map();
   for (const r of rows) {
     if (!r || typeof r.file !== "string" || typeof r.duration_ms !== "number") continue;
@@ -33,7 +34,7 @@ export function aggregateDurations(rows, manifest, baselineFiles = []) {
     totals[e.pool].files += 1;
     totals[e.pool].ms += e.ms;
   }
-  const zeroRows = baselineFiles.filter((f) => !sums.has(f)).length;
+  const zeroRows = onDiskFiles.filter((f) => !sums.has(f)).length;
   return { entries, totals, zeroRows };
 }
 
@@ -58,7 +59,7 @@ export function renderReport({ entries, totals, zeroRows = 0 }, { top = 25, pool
   for (const p of ["serial", "parallel"]) {
     lines.push(`${p.padEnd(8)} pool: ${totals[p].files} file(s), ${Math.round(totals[p].ms)} ms summed`);
   }
-  lines.push(`${zeroRows} baselined test file(s) with zero capture rows (not run, or truncated by --test-force-exit)`);
+  lines.push(`${zeroRows} on-disk test file(s) with zero capture rows (not run, or truncated by --test-force-exit)`);
   return lines.join("\n") + "\n";
 }
 
@@ -78,9 +79,7 @@ if (isEntrypoint(import.meta.url)) {
   if (!existsSync(capture)) {
     process.stdout.write(`[test-durations] no capture at ${capture}; run \`npm test\` first (nothing to report).\n`);
   } else {
-    const baselinePath = join(REPO_ROOT, "test", "fixtures", "suite-count-baseline.json");
-    const baselineFiles = existsSync(baselinePath) ? Object.keys(JSON.parse(readFileSync(baselinePath, "utf8"))) : [];
-    const agg = aggregateDurations(parseNdjson(readFileSync(capture, "utf8")), loadManifest(), baselineFiles);
+    const agg = aggregateDurations(parseNdjson(readFileSync(capture, "utf8")), loadManifest(), listTestFilesOnDisk(REPO_ROOT));
     process.stdout.write(renderReport(agg, { top: Number.isInteger(top) && top > 0 ? top : 25, pool }));
   }
 }

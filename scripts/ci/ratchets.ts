@@ -87,14 +87,6 @@ export const RATCHETS: readonly RatchetRow[] = [
   { kind: "ratchet", ratchet: zizmorRatchet },
   {
     kind: "external",
-    id: "suite-count",
-    baseline: "test/fixtures/suite-count-baseline.json",
-    polarity: "floor",
-    enforcement: "required",
-    owner: "scripts/test/suite-count-check.mjs",
-  },
-  {
-    kind: "external",
     id: "adr-area",
     baseline: "test/fixtures/adr-area-baseline.json",
     polarity: "ceiling",

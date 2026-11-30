@@ -292,7 +292,7 @@ It fails OPEN on transport misses, never reddening on downtime.
 ## Pre-PR mechanical gate (issue #4731)
 
 Process-gate failures (a missing, paraphrased or truncated reconciliation
-section, an un-regenerated suite-count or test-subject baseline, the PR's own
+section, an un-regenerated test-subject baseline, the PR's own
 new test red) each cost a dev resume plus a full re-review. A script catches
 every one of them; run all four gates yourself before `gh pr create`, in the
 FOREGROUND.
@@ -328,12 +328,6 @@ for files your PR changes, lower a row for a file you shrank, and never commit a
 blanket writer's output. A raised row needs a PR-body line
 `Baseline-raise: <fixture-path> <row-key> — <reason>`.
 
-- Added, removed, or renamed a `test/*.test.mts` file? The suite-count
-  FILE-SET verdict hard-fails the required `test` job until the baseline
-  matches. Scope the writer to your files:
-  ```bash
-  node scripts/test/suite-count-check.mjs --update-baseline --only <your test files>
-  ```
 - Added a test file that resolves to a new or already-baselined **subject**
   (`test/test-file-sprawl-guard.test.mts` fails)? First prefer extending the
   subject's existing test file — sprawl is what the ratchet exists to stop.
