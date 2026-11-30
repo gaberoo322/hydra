@@ -229,7 +229,7 @@ function avoidRegex(terms: readonly string[]): RegExp | null {
 }
 
 /** What a matcher may read besides the line: the avoid-term regex, built once per scan from CONTEXT.md. */
-export interface MatchContext {
+interface MatchContext {
   avoid: RegExp | null;
 }
 
@@ -239,7 +239,7 @@ export interface MatchContext {
  * returning the matched phrases left to right, and an optional remedy line.
  * The scanner owns fence state and the Historical: exemption; a matcher never sees them.
  */
-export interface ShapeEntry {
+interface ShapeEntry {
   shape: Shape;
   where: "all" | "prose";
   match: (line: string, ctx: MatchContext) => string[];
