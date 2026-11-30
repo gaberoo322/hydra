@@ -475,7 +475,7 @@ export function createProductionLivenessDeps(
   log: (line: string) => void,
   config: LivenessAdapterConfig,
 ): LivenessDeps {
-  const prefix = "hydra-orchestrator-watchdog:";
+  const prefix = LIVENESS_LOG_PREFIX;
   quietTurnSnapshotRedisErrors(() => {
     /* intentional: Redis errors surface as the ping/marker read failing, never as stderr noise */
   });
