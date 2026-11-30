@@ -37,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { turnSnapshot, withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 import { seedRelaunchedState } from "./_helpers/relaunch-seed.mts";
+import { decideState as baseState, makeTmp, runDecide, runDecideOnFiles, type DecideOverrides as StateOverrides, type Tmp } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
@@ -46,136 +47,6 @@ const DECIDE = join(SCRIPTS, "decide.py");
 // Test helpers
 // ---------------------------------------------------------------------------
 
-interface Tmp { dir: string; state: string; cands: string; events: string }
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-decide-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  cumulative_tokens?: number;
-  idle_turns?: number;
-  burned_classes?: string[];
-  slots?: Record<string, unknown>;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-  failure_log?: Array<Record<string, unknown>>;
-  reaped_task_ids?: string[];
-  research_force_counter?: Record<string, Record<string, number>>;
-  started_epoch?: number;
-  wall_clock_max_sec?: number;
-  token_budget?: number;
-  idle_drain_turns?: number;
-  context_compaction_turns?: number;
-  target_risk_surface?: Record<string, unknown>;
-  /** issue #5058 (ex-#4460): per-PR pinned red-CI forward-fix attempt counts. */
-  red_forward_fix_attempts?: Record<string, number>;
-  /** issue #4999: per-class zero-yield back-off ladder state. */
-  zero_yield_backoff?: Record<string, { streak: number; last_fired: number }>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: o.started_epoch ?? Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: o.token_budget ?? 2_000_000,
-      wall_clock_max_sec: o.wall_clock_max_sec ?? 28_800,
-      idle_drain_turns: o.idle_drain_turns ?? 5,
-      // Issue #3787 — this file's ~50 cases pin unrelated behaviour (dispatch
-      // selection, worktreeBranch stamping, signal classes, ...) against
-      // small hand-picked `turn` values (many tests set `turn = 7`, which
-      // bumps to 8 — the periodic-restart cause's own default cadence).
-      // Disabled here by default so those cases keep exercising what they
-      // always tested; context_compaction itself is covered by the dedicated
-      // test/decide-context-compaction-restart.test.mts suite (which
-      // explicitly opts back in via this same override).
-      context_compaction_turns: o.context_compaction_turns ?? 0,
-      scope: o.scope ?? "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: o.cumulative_tokens ?? 0,
-    dispatches: 0,
-    idle_turns: o.idle_turns ?? 0,
-    turn: 0,
-    burned_classes: o.burned_classes ?? [],
-    reaped_task_ids: o.reaped_task_ids ?? [],
-    failure_log: o.failure_log ?? [],
-    slots: o.slots ?? {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      // Issue #466 (Phase B of #437): 7th pipeline slot. Defensive
-      // selectors tolerate missing keys, but tests pin the full shape.
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: o.research_force_counter ?? {},
-    // Issue #5058 (ex-#4460) — per-PR pinned red-CI forward-fix attempt counts
-    // (in-run state; the key is ABSENT until the selector's first bump,
-    // mirroring production).
-    ...(o.red_forward_fix_attempts
-      ? { red_forward_fix_attempts: o.red_forward_fix_attempts }
-      : {}),
-    // Issue #4411 — `state.target_risk_surface` is Turn-Snapshot-owned
-    // (via `scripts/target/print-target-facts.ts`) resolved Target Manifest
-    // risk surface that `wire_or_retire_target`'s dispatch threads into
-    // `prompt_args.risk_carveout`. Defaults to a RESOLVED fixture surface so
-    // every pre-existing test in this file (which never mentions the key)
-    // keeps exercising a normal dispatch rather than tripping the #4411
-    // fail-closed withhold gate; the dedicated wire_or_retire_target suite
-    // below overrides this per-case to exercise the unresolved/withheld path.
-    target_risk_surface: o.target_risk_surface ?? {
-      ok: true,
-      appSubdir: "web",
-      surface: ["src/lib/execution/", "src/bin/"],
-      surfaceRepoRelative: ["web/src/lib/execution/", "web/src/bin/"],
-    },
-    // Issue #4999 — the key is ABSENT until the selector's first stamp,
-    // mirroring production (an absent/empty map reads as streak 0, INV-9).
-    ...(o.zero_yield_backoff ? { zero_yield_backoff: o.zero_yield_backoff } : {}),
-  };
-}
-
-// Run the decide CLI against already-written files WITHOUT rewriting them —
-// lets a test observe the issue #1666 state-file write-back accumulate
-// across consecutive turns (runDecide below would clobber the persisted
-// counter on every call).
-function runDecideOnFiles(t: Tmp): any {
-  const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-    encoding: "utf-8",
-    // Belt-and-braces: keep the CLI's run-end POST (#1352) off so a fixture
-    // that both carries a run_id and terminates can never POST to a live
-    // orchestrator from the test suite. The POST wire contract is pinned by
-    // its own dedicated test below with an explicit local server.
-    env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-  });
-  if (r.status !== 0) {
-    throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-  }
-  return JSON.parse(r.stdout);
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = [], tmp?: Tmp): any {
-  const t = tmp ?? makeTmp();
-  writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-  writeFileSync(t.cands, JSON.stringify(candidates));
-  writeFileSync(t.events, JSON.stringify(events));
-  const parsed = runDecideOnFiles(t);
-  if (!tmp) rmSync(t.dir, { recursive: true, force: true });
-  return parsed;
-}
-
 function actionTypes(plan: any): string[] {
   return (plan.actions ?? []).map((a: any) => a.type);
 }
@@ -183,6 +54,18 @@ function actionTypes(plan: any): string[] {
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
 }
+
+describe("decide harness — ledger-seeded state", () => {
+  test("an override naming a field the Run Ledger does not declare throws", () => {
+    assert.throws(() => baseState({ not_a_ledger_field: 1 }), /not a Run Ledger field or limit/);
+  });
+
+  test("the state comes from the run_ledger.py seed, not a hand-written literal", () => {
+    const state = baseState();
+    assert.equal(state.limits.schema_version, 2);
+    assert.equal(typeof state.run_id, "string");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // 1. Pipeline-protected dispatch
@@ -980,7 +863,9 @@ describe("decide.py — termination paths", () => {
   // incremented the counter, so it could never fire. A stale value in state.json
   // must NOT terminate; idle ends via the wait-only-turn rule (#1352).
   test("a stale idle_turns counter at the drain threshold does not terminate (#5070)", () => {
-    const plan = runDecide(baseState({ idle_turns: 5, idle_drain_turns: 5 }), null);
+    const stale = baseState({ idle_drain_turns: 5 });
+    stale.idle_turns = 5; // retired counter: no longer a ledger field, set directly
+    const plan = runDecide(stale, null);
     const t = findAction(plan, (a) => a.type === "terminate" && a.cause === "idle" && /idle_turns=/.test(String(a.reason)));
     assert.equal(t, undefined);
   });
@@ -2728,7 +2613,7 @@ describe("decide.py — plan shape contract", () => {
   });
 
   test("plan stamp degrades to run_id=null (turn still bumps) when state has no run_id (#1732)", () => {
-    const plan = runDecide(baseState(), null); // baseState has no run_id, turn: 0
+    const plan = runDecide(baseState({ run_id: undefined }), null); // no run_id, turn: 0
     assert.equal(plan.run_id, null, "no state.run_id → plan.run_id null");
     assert.equal(plan.turn, 1, "state.turn 0 → CLI bump → plan.turn 1");
   });
@@ -3282,8 +3167,7 @@ describe("decide.py — worktreeBranch stamping (issue #527)", () => {
     // Legacy / test callers may omit run_id; the synthesiser falls back to
     // a `local` token so the branch name stays grep-able. This protects the
     // ~50 existing decide-tests that don't seed run_id from breaking.
-    const state = baseState({ signals: { orch_work_available: true } });
-    // intentionally do NOT set run_id
+    const state = baseState({ signals: { orch_work_available: true }, run_id: undefined });
     const plan = runDecide(state, null);
     const dispatch = findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch");
     assert.ok(dispatch);
@@ -4687,7 +4571,7 @@ describe("decide.py — durable dev resume pick (issues #4518, #5058)", () => {
   test("a label-derived pick pins a dev_orch resume with no orch_work_available and no dev_resume_pending record", () => {
     const s = resumeState();
     assert.equal(s.signals.orch_work_available, undefined);
-    assert.equal(s.dev_resume_pending, undefined);
+    assert.deepEqual(s.dev_resume_pending, []);
     const d = devOrchDispatches(runDecide(s, null));
     assert.equal(d.length, 1, `expected exactly one pinned dispatch: ${JSON.stringify(d)}`);
     assert.equal(d[0].skill, "hydra-dev");
@@ -4982,7 +4866,7 @@ describe("decide.py — research_target re-fire interval (issue #4611)", () => {
       assert.notEqual(rtDecision(plan)?.outcome, "cooldown",
         "scope exclusion runs before the re-fire interval gate (#4611 INV-8)");
       const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
-      assert.equal(persisted.signal_last_fired.research_target, undefined,
+      assert.equal(persisted.signal_last_fired.research_target, 0,
         "no stamp may be written for a scope-excluded research_target");
     } finally {
       rmSync(t.dir, { recursive: true, force: true });
@@ -5200,7 +5084,7 @@ describe("decide.py — no-PR durable resume pin (issue #4808)", () => {
       const d = devOrch(runDecideOnFiles(t));
       assert.equal(d.length, 1);
       const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
-      assert.equal(persisted.dev_resume_pending, undefined, "the durable cap lives at reap time (INV-8), not in state");
+      assert.deepEqual(persisted.dev_resume_pending, [], "the durable cap lives at reap time (INV-8), not in state");
       assert.equal(persisted.red_forward_fix_attempts, undefined);
     } finally {
       rmSync(t.dir, { recursive: true, force: true });
