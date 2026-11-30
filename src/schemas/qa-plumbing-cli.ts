@@ -16,9 +16,9 @@ import { z } from "zod";
 const finalVerdict = z.enum(["PASS", "FAIL", "PASS-pending-CI", "FAIL-pending-CI"]);
 
 /** Why a preflight stopped before the review (exit 0; the playbook stub posts one comment and ends). */
-export const PREFLIGHT_STAGES = ["ready", "no-issue", "no-pr", "spec-missing-enforce"] as const;
+const PREFLIGHT_STAGES = ["ready", "no-issue", "no-pr", "spec-missing-enforce"] as const;
 
-export const CheckListSchema = z.array(
+const CheckListSchema = z.array(
   z.object({
     name: z.string(),
     status: z.string(),
@@ -97,9 +97,8 @@ export const SummariesSchema = z.object({
   standardsSummary: z.string(),
   specSummary: z.string(),
 });
-export type Summaries = z.infer<typeof SummariesSchema>;
 
-export const RouteEffectSchema = z.object({
+const RouteEffectSchema = z.object({
   kind: z.string(),
   target: z.string(),
   ok: z.boolean(),
@@ -111,7 +110,7 @@ export type RouteEffect = z.infer<typeof RouteEffectSchema>;
  * `action: 'commit-a'` it is the plan the agent-executed step-9.4 block reads; on every
  * other path it is the audit of why no reviewer commit ran.
  */
-export const ReviewerCommitPlanSchema = z.object({
+const ReviewerCommitPlanSchema = z.object({
   action: z.enum(["none", "commit-a", "commit-b", "commit-ab"]),
   reason: z.string(),
   reviewedHead: z.string().optional(),

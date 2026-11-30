@@ -320,15 +320,6 @@
       }
     },
     {
-      "name": "CheckListSchema",
-      "file": "src/schemas/qa-plumbing-cli.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/qa-plumbing-cli.ts"
-      }
-    },
-    {
       "name": "ContextTraceQuerySchema",
       "file": "src/schemas/learning.ts",
       "importedBy": [
@@ -339,15 +330,6 @@
       ],
       "source": {
         "path": "src/schemas/learning.ts"
-      }
-    },
-    {
-      "name": "ControlCheckSchema",
-      "file": "src/schemas/operator-actions.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/operator-actions.ts"
       }
     },
     {
@@ -621,15 +603,6 @@
       }
     },
     {
-      "name": "LLM_REQUEST_SPAN_NAME",
-      "file": "src/schemas/otel.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/otel.ts"
-      }
-    },
-    {
       "name": "LessonsExplorerQuerySchema",
       "file": "src/schemas/explore-page.ts",
       "importedBy": [
@@ -717,15 +690,6 @@
       "routes": [],
       "source": {
         "path": "src/schemas/today-page.ts"
-      }
-    },
-    {
-      "name": "PREFLIGHT_STAGES",
-      "file": "src/schemas/qa-plumbing-cli.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/qa-plumbing-cli.ts"
       }
     },
     {
@@ -878,24 +842,6 @@
       ],
       "source": {
         "path": "src/schemas/retro.ts"
-      }
-    },
-    {
-      "name": "ReviewerCommitPlanSchema",
-      "file": "src/schemas/qa-plumbing-cli.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/qa-plumbing-cli.ts"
-      }
-    },
-    {
-      "name": "RouteEffectSchema",
-      "file": "src/schemas/qa-plumbing-cli.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/qa-plumbing-cli.ts"
       }
     },
     {
