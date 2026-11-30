@@ -401,3 +401,69 @@ describe("ratchet: runIfCli import guard", () => {
     }
   });
 });
+
+describe("ratchet: tighten() lowers stale ceiling rows and never loosens", () => {
+  const readBaseline = (root: string): string => readFileSync(join(root, BASELINE), "utf8");
+
+  test("slack is lowered and removed in the --write-baseline on-disk form, and a second run writes nothing", async () => {
+    const root = setup({ a: 3, b: 1, gone: 2 });
+    const r = make("counted", "ceiling", "default", ["a", "b"]);
+    const first = await r.tighten(root);
+    assert.equal(first.written, true);
+    assert.deepEqual(first.lowered, [{ key: "a", from: 3, to: 1 }]);
+    assert.deepEqual(first.removed, ["gone"]);
+    assert.equal(readBaseline(root), '{\n  "a": 1,\n  "b": 1\n}\n');
+    const again = await r.tighten(root);
+    assert.equal(again.written, false);
+    assert.equal(again.lowered.length + again.removed.length, 0);
+    assert.equal(readBaseline(root), '{\n  "a": 1,\n  "b": 1\n}\n');
+  });
+
+  test("a raised or new key is left at its baseline value and named, while other stale rows still lower", async () => {
+    const root = setup({ up: 1, down: 4 });
+    const t = await make("counted", "ceiling", "default", ["up", "up", "down", "fresh"]).tighten(root);
+    assert.equal(t.written, true);
+    assert.deepEqual(t.blocked, [
+      { key: "fresh", baseline: 0, measured: 1 },
+      { key: "up", baseline: 1, measured: 2 },
+    ]);
+    assert.deepEqual(JSON.parse(readBaseline(root)), { down: 1, up: 1 });
+  });
+
+  test("a set baseline drops vanished rows and never adds a new one", async () => {
+    const root = setup(["x", "y"]);
+    const t = await make("set", "ceiling", "fail", ["x", "z"]).tighten(root);
+    assert.deepEqual(t.removed, ["y"]);
+    assert.deepEqual(t.blocked, [{ key: "z", baseline: 0, measured: 1 }]);
+    assert.deepEqual(JSON.parse(readBaseline(root)), ["x"]);
+  });
+
+  test("nothing lowerable writes no file", async () => {
+    const root = setup({ a: 1 });
+    const before = readBaseline(root);
+    const t = await make("counted", "ceiling", "default", ["a", "a"]).tighten(root);
+    assert.equal(t.written, false);
+    assert.equal(readBaseline(root), before);
+  });
+
+  test("a floor ratchet is refused as a crashed result and not written", async () => {
+    const root = setup(["a"]);
+    const t = await make("set", "floor", "hint", ["a", "b"]).tighten(root);
+    assert.equal(t.crashed, true);
+    assert.equal(t.written, false);
+    assert.deepEqual(JSON.parse(readBaseline(root)), ["a"]);
+  });
+
+  test("a measure failure and a corrupt baseline come back crashed, never thrown", async () => {
+    const root = setup({ a: 1 });
+    const boom = await make("counted", "ceiling", "default", async () => {
+      throw new Error("measure exploded");
+    }).tighten(root);
+    assert.equal(boom.crashed, true);
+    assert.match(boom.advice, /measure exploded/);
+    writeFileSync(join(root, BASELINE), "{not json");
+    const corrupt = await make("counted", "ceiling", "default", ["a"]).tighten(root);
+    assert.equal(corrupt.crashed, true);
+    assert.equal(corrupt.written, false);
+  });
+});

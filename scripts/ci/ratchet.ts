@@ -24,6 +24,8 @@
  *   --write-baseline   tighten the baseline to the measured tree; refuses to
  *                      loosen it (exit 1) unless --allow-grow is also given.
  *   --allow-grow       permit reviewed growth.
+ *   tighten()          (method, not a flag) lower every stale ceiling row to the measured tree
+ *                      and never raise or add one; `npm run ratchets:tighten` walks the registry.
  *   --init / --seed / --shrink-baseline / --update-baseline
  *                      retired spellings: exit 2 naming the replacement.
  *   exit 0 pass, 1 ratchet violation (including refused growth), 2 crash/usage.
@@ -92,9 +94,26 @@ export interface RatchetVerdict {
   baselineRows: number;
 }
 
+/** What `Ratchet.tighten` did to one baseline file. */
+export interface TightenResult {
+  /** Measure, baseline read or the never-loosen gate failed: nothing was written, `advice` says why. */
+  crashed?: true;
+  advice: string;
+  /** Rows whose count fell (written at the measured count). */
+  lowered: Array<{ key: string; from: number; to: number }>;
+  /** Rows the tree no longer has (dropped from the baseline). */
+  removed: string[];
+  /** Rows over the ceiling or new: left at their baseline value, never added or raised. */
+  blocked: Array<{ key: string; baseline: number; measured: number }>;
+  /** True when the baseline file was rewritten. */
+  written: boolean;
+}
+
 export interface Ratchet {
   policy: RatchetPolicy;
   verdict(root?: string, scope?: RatchetScope): Promise<RatchetVerdict>;
+  /** Lower stale ceiling rows to the measured tree, per row; never raises a count or adds a row. Never throws. */
+  tighten(root?: string): Promise<TightenResult>;
   main(argv: readonly string[]): Promise<number>;
 }
 
@@ -424,6 +443,48 @@ async function writeBaseline(
   return 0;
 }
 
+async function tightenBaseline(policy: RatchetPolicy, root: string): Promise<TightenResult> {
+  const result: TightenResult = { advice: "", lowered: [], removed: [], blocked: [], written: false };
+  const crash = (advice: string): TightenResult => ({ ...result, crashed: true, advice });
+  if (policy.polarity !== "ceiling") return crash(`[${policy.id}] tighten only lowers ceiling ratchets (polarity: ${policy.polarity})`);
+  try {
+    const v = await computeVerdict(policy, root, undefined);
+    if (v.crashed || !v.counts) return crash(v.advice);
+    const { measured, base } = v.counts;
+    const next: Counts = new Map();
+    for (const [key, have] of base) {
+      const now = measured.get(key) ?? 0;
+      if (now > have) {
+        result.blocked.push({ key, baseline: have, measured: now });
+        next.set(key, have);
+      } else if (now === 0) {
+        result.removed.push(key);
+      } else {
+        if (now < have) result.lowered.push({ key, from: have, to: now });
+        next.set(key, now);
+      }
+    }
+    for (const [key, now] of measured) {
+      if (!base.has(key)) result.blocked.push({ key, baseline: 0, measured: now });
+    }
+    result.blocked.sort((a, b) => a.key.localeCompare(b.key));
+    result.lowered.sort((a, b) => a.key.localeCompare(b.key));
+    result.removed.sort();
+    if (result.lowered.length + result.removed.length === 0) return result;
+    const path = resolve(root, policy.baseline);
+    const payload = serialise(next, policy.shape);
+    const d = diffBaselineJson(await readBaselineJson(path, policy.shape === "set" ? [] : {}), payload);
+    if (loosening(d, "ceiling").loosened.length > 0) {
+      return crash(`[${policy.id}] tighten refused to loosen ${policy.baseline}; nothing written`);
+    }
+    await writeBaselineJson(path, payload);
+    return { ...result, written: true };
+  } catch (err) {
+    /* intentional: STD-VERIFY-NEVER-THROW — the cause is returned as a crashed result and the walker maps it to exit 2 */
+    return crash(`[${policy.id}] tighten failed (fail closed): ${describeError(err)}`);
+  }
+}
+
 export function defineRatchet(policy: RatchetPolicy): Ratchet {
   const verdict = async (root: string = REPO_ROOT, scope?: RatchetScope): Promise<RatchetVerdict> => {
     const { counts: _counts, ...v } = await computeVerdict(policy, root, scope);
@@ -472,7 +533,9 @@ export function defineRatchet(policy: RatchetPolicy): Ratchet {
     }
   };
 
-  return { policy, verdict, main };
+  const tighten = (root: string = REPO_ROOT): Promise<TightenResult> => tightenBaseline(policy, root);
+
+  return { policy, verdict, tighten, main };
 }
 
 /** Run `ratchet.main` only when `moduleUrl` is the process entry point (importing never measures or exits). */

@@ -1,0 +1,1 @@
+- feat: add `npm run ratchets:tighten` to lower every ceiling baseline to the measured tree in one pass (#5774)
