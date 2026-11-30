@@ -24,6 +24,18 @@ export function lastKnownState(entries: readonly LifecycleJournalEntry[]): strin
   return null;
 }
 
+/**
+ * The entry clock: the latest `labeled` event time for `state`, or null when
+ * the timeline holds none (the gate then refuses `state-entry-unknown`).
+ */
+export function stateEnteredAtMs(events: readonly TimelineLabelEvent[], state: string): number | null {
+  let latest: number | null = null;
+  for (const e of events) {
+    if (e.event === "labeled" && e.label === state && (latest === null || e.tsMs > latest)) latest = e.tsMs;
+  }
+  return latest;
+}
+
 /** One replayed point in time at which the issue's state-label set changed. */
 export interface StateSnapshot {
   tsMs: number;

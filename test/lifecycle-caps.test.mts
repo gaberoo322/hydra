@@ -364,7 +364,7 @@ function world(labels: string[], env: Record<string, string> = {}) {
   const board = inMemoryBoard({ now: NOW });
   board.env = env;
   board.seedIssue({ number: ISSUE, labels });
-  const faultFor: Record<string, Fault> = { view: "view", comments: "issueComments", timeline: "timeline", prBodies: "prBodies", journal: "journalRead" };
+  const faultFor: Record<string, Fault> = { view: "view", comments: "issueComments", timeline: "timeline", qaLive: "qaLive", journal: "journalRead" };
   const writes = <K extends WriteRecord["kind"]>(kind: K) => board.writes.filter((x): x is Extract<WriteRecord, { kind: K }> => x.kind === kind);
   return {
     board,
@@ -420,6 +420,7 @@ const claimInput = (over: Record<string, unknown> = {}) => ({ issue: 42, dispatc
 describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
   test("under cap: claim opens, entry carries {dispatch,class,run,state[,pr][,purpose]}", async () => {
     const w = world(["ready-for-agent"]);
+    w.setPrBodies([]);
     const res = await openClaim(claimInput({ pr: 5, purpose: "resume" }), w.deps);
     assert.equal(res.ok, true);
     const e = w.journal.find((x) => x.kind === "claim-opened")!;
@@ -442,6 +443,7 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
   test("a park posts exactly ONE unified comment on the issue, never the PR", async () => {
     const w = world(["needs-qa"]);
     seedClaims(w, 10);
+    w.setPrBodies([], 77);
     await openClaim(claimInput({ class: "qa_orch", pr: 77 }), w.deps);
     assert.equal(w.comments.length, 1);
     assert.equal(w.comments[0].number, 42);
@@ -471,9 +473,10 @@ describe("openClaim wiring (INV-6, INV-7, INV-10, INV-12, INV-13)", () => {
   });
 
   test("a fetch failure skips the cap check: claim proceeds, entry carries cap-check=skipped:fetch-failed", async () => {
-    for (const failing of ["comments", "prBodies", "view"]) {
+    for (const failing of ["comments", "qaLive", "view"]) {
       const w = world(["ready-for-agent"]);
       seedClaims(w, 10);
+      w.setPrBodies([]);
       w.fail(failing);
       const res = await openClaim(claimInput({ pr: 5 }), w.deps);
       assert.equal(res.ok, true, failing);
@@ -704,33 +707,25 @@ describe("caps as data (#5421)", () => {
   });
 });
 
-describe("qa-fail edge with unreadable PR bodies", () => {
+describe("qa-fail edge with an unreadable live PR record", () => {
   const FAIL_TRAILER = "QA-Verdict: FAIL pr=5 round=1 sha=0123456789ab blockers=1 max_severity=high";
-  const liveWith = (extra: string[]) => async () => ({
-    ok: true as const,
-    value: {
-      number: 5, state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN", headSha: "0123456789abcdef0123456789abcdef01234567", checks: "green" as const,
-      bodies: extra,
-      timedBodies: [{ body: FAIL_TRAILER, createdAtMs: NOW + 1 }, ...extra.map((body) => ({ body, createdAtMs: NOW + 2 }))],
-    },
-  });
+  const entered = (w: World) => w.board.seedIssue({ number: 42, labels: ["needs-qa"], timeline: [{ event: "labeled", label: "needs-qa", tsMs: NOW - 60_000 }] });
 
-  test("a T4 FAIL bounce (deep-QA marker on the live record) with unreadable PR bodies fails closed: refused fetch-failed, nothing written", async () => {
+  test("a FAIL bounce with an unreadable live PR record fails closed: refused fetch-failed, nothing written", async () => {
     const w = world(["needs-qa"]);
-    w.deps.fetch.qaLive = liveWith(["Verifier-Core deep-QA: FAIL"]);
-    w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: NOW - 60_000 } });
-    w.fail("prBodies");
+    entered(w);
+    w.setPrBodies([]);
+    w.fail("qaLive");
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, false);
     assert.equal(res.code, "fetch-failed");
     assert.deepEqual(w.edits, []);
   });
 
-  test("sibling shape: a non-T4 FAIL bounce with unreadable PR bodies still bounces", async () => {
+  test("sibling shape: a FAIL bounce with a readable record and no deep-QA marker still bounces", async () => {
     const w = world(["needs-qa"]);
-    w.deps.fetch.qaLive = liveWith([]);
-    w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: NOW - 60_000 } });
-    w.fail("prBodies");
+    entered(w);
+    w.board.seedPr({ number: 5, state: "OPEN", headSha: "0123456789abcdef0123456789abcdef01234567", reviews: [{ body: FAIL_TRAILER, tsMs: NOW + 1 }] });
     const res = (await advance({ issue: 42, to: "needs-dev-resume", evidence: { pr: "5" } }, w.deps)) as any;
     assert.equal(res.ok, true);
   });

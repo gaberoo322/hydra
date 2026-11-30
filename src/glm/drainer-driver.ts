@@ -379,19 +379,11 @@ export function claimOutcomeOf(finish: FinishResult | null): ClaimOutcome {
 
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/**
- * Lifecycle-seam deps for the claim path: `defaultSeamDeps` unchanged, so
- * claim/journal keys use `resolveGithubRepo()` — the same keyspace reconcile,
- * caps and `pick.ts` read (INV-7). `config.repo` is for gh-facing reads only.
- */
-export function buildClaimSeamDeps(config: { repo: string; repoRoot: string | null }) {
-  return defaultSeamDeps();
-}
-
 /** Production tick deps for `env` (names match what bash read). */
 function buildDefaultTickDeps(env: NodeJS.ProcessEnv = process.env): TickDeps {
   const config = loadDrainerConfig(env);
-  const seamDeps = buildClaimSeamDeps(config);
+  // INV-7: claim/journal keys use `resolveGithubRepo()` (the keyspace reconcile, caps and `pick.ts` read), never `config.repo` / HYDRA_AUTOPILOT_REPO.
+  const seamDeps = defaultSeamDeps();
   return {
     config,
     repoRoot: config.repoRoot ?? DEFAULT_REPO_ROOT,

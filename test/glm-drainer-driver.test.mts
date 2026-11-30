@@ -29,7 +29,8 @@ import type { WorkerProvidersResult } from "../src/glm/providers.ts";
 import type { PickDeps } from "../src/glm/pick.ts";
 import type { FinishDeps } from "../src/glm/finish.ts";
 import { resolveGithubRepo } from "../src/github/issues.ts";
-import { buildClaimSeamDeps, claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
+import { defaultSeamDeps } from "../src/lifecycle/seam-deps.ts";
+import { claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
 import type { DispatchInput, DispatchResult } from "../src/lifecycle/index.ts";
 
 /** A spawn stub that fails loudly if it is ever actually invoked. */
@@ -749,9 +750,10 @@ describe("src/glm/drainer-driver.ts — tick mode composes gate -> pick -> claim
   });
 
   test("claim path keyspace (INV-7): the seam deps repo is resolveGithubRepo(), NOT config.repo", () => {
-    const deps = buildClaimSeamDeps({ repo: "acme/other", repoRoot: "/repo" });
+    const env = { HYDRA_AUTOPILOT_REPO: "acme/other" };
+    const deps = defaultSeamDeps();
     assert.equal(deps.repo, resolveGithubRepo());
-    assert.notEqual(deps.repo, "acme/other");
+    assert.notEqual(deps.repo, loadDrainerConfig(env).repo);
   });
 
   test("a release failure logs a WARN and the tick still completes", async () => {

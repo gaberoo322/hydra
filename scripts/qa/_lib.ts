@@ -130,7 +130,7 @@ export async function createProductionPorts(repo: string, apiBase: string): Prom
   return {
     advance: (input) => guardedSeamMove(() => advance(input, seamDeps)),
     qaBounce: (input) => qaBounce(input, seamDeps),
-    prBodiesReadable: async (pr) => (await seamDeps.fetch.prBodies(pr)).ok,
+    prBodiesReadable: async (pr) => (await seamDeps.fetch.qaLive(pr)).ok,
     async gh(args) {
       return toCmd(await ghExec(args));
     },

@@ -38,10 +38,8 @@ export type Fault =
   | "designConcept"
   | "pr"
   | "commentRecord"
-  | "stateEntry"
   | "issueComments"
   | "timeline"
-  | "prBodies"
   | "qaLive"
   | "blockers"
   | "journalAppend"
@@ -230,12 +228,6 @@ export function inMemoryBoard(opts: { repo?: string; now?: number } = {}): Board
         }
         return FAILED;
       },
-      stateEntry: async (n, state) => {
-        const rec = issues.get(n);
-        if (has("stateEntry") || !rec) return FAILED;
-        const labeled = rec.timeline.filter((e) => e.event === "labeled" && e.label === state).map((e) => e.tsMs);
-        return { ok: true, value: { enteredAtMs: labeled.length ? Math.max(...labeled) : null } };
-      },
       issueComments: async (n) => {
         if (has("issueComments")) return FAILED;
         return { ok: true, value: (commentsByNumber.get(n) ?? []).map((c) => c.body) };
@@ -244,10 +236,6 @@ export function inMemoryBoard(opts: { repo?: string; now?: number } = {}): Board
         const rec = issues.get(n);
         if (has("timeline") || !rec) return FAILED;
         return { ok: true, value: rec.timeline.map((e) => ({ ...e })) };
-      },
-      prBodies: async (n) => {
-        if (has("prBodies")) return FAILED;
-        return { ok: true, value: timed(n) };
       },
       qaLive: async (n): Promise<Fetched<QaLivePr>> => {
         const pr = prs.get(n);
