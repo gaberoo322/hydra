@@ -806,6 +806,14 @@ describe("run ledger slot record + CLI readers (#5075)", () => {
     });
   }
 
+  test("fields prints the declared top-level field and limit names", () => {
+    const r = ledger(["fields"]);
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout) as { fields: string[]; limits: string[] };
+    assert.ok(out.fields.includes("run_id") && out.fields.includes("target_risk_surface"), "seeded and unseeded top-level rows");
+    assert.ok(out.limits.includes("token_budget") && out.limits.includes("quota_week_max_pts"), "limit rows");
+  });
+
   test("INV-3: slot-fields prints the declared slot table (required core + optional provenance)", () => {
     const r = ledger(["slot-fields"]);
     assert.equal(r.status, 0, r.stderr);
