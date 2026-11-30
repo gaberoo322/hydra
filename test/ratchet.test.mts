@@ -110,6 +110,23 @@ describe("ratchet: verdict over shape x polarity x stale", () => {
     }
   });
 
+  test("the stale Tighten hint names ratchets:tighten; a clean verdict carries no such hint", async () => {
+    const root = setup({ gone: 1, kept: 1 });
+    try {
+      const stale = await make("counted", "ceiling", "hint", ["kept"]).verdict(root);
+      assert.match(stale.advice, /`npm run ratchets:tighten` lowers every registry baseline at once/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const clean = setup({ kept: 1 });
+    try {
+      const v = await make("counted", "ceiling", "hint", ["kept"]).verdict(clean);
+      assert.doesNotMatch(v.advice, /ratchets:tighten/);
+    } finally {
+      rmSync(clean, { recursive: true, force: true });
+    }
+  });
+
   test("a missing baseline is an empty baseline", async () => {
     const root = setup(undefined);
     try {

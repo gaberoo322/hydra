@@ -368,7 +368,7 @@ function renderAdvice(
     );
     for (const k of d.stale) lines.push(`  - ${rowText(k)}`);
     lines.push(
-      `Tighten: in ${policy.baseline}, ${what} — only the listed rows (\`--write-baseline\` does exactly this and never loosens).`,
+      `Tighten: in ${policy.baseline}, ${what} — only the listed rows (\`--write-baseline\` does exactly this and never loosens); \`npm run ratchets:tighten\` lowers every registry baseline at once.`,
     );
   }
   return lines.join("\n");
