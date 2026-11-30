@@ -13,7 +13,7 @@
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadManifest, REPO_ROOT, splitPools } from "./test-pools.mjs";
+import { REPO_ROOT, resolvePools, splitPools } from "./test-pools.mjs";
 import { listTestFiles } from "./suite-count-check.mjs";
 
 /** Sum duration_ms per file and label each file's pool from the manifest. */
@@ -80,7 +80,12 @@ if (isEntrypoint(import.meta.url)) {
     process.stdout.write(`[test-durations] no capture at ${capture}; run \`npm test\` first (nothing to report).\n`);
   } else {
     const testFiles = listTestFiles(REPO_ROOT);
-    const agg = aggregateDurations(parseNdjson(readFileSync(capture, "utf8")), loadManifest(), testFiles);
+    const resolved = resolvePools();
+    if (!resolved.ok) {
+      process.stderr.write(`[test-durations] ${resolved.reason}\n`);
+      process.exit(1);
+    }
+    const agg = aggregateDurations(parseNdjson(readFileSync(capture, "utf8")), resolved.pools, testFiles);
     process.stdout.write(renderReport(agg, { top: Number.isInteger(top) && top > 0 ? top : 25, pool }));
   }
 }

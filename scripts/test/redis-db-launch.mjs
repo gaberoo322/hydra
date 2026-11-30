@@ -124,7 +124,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import process from "node:process";
 import { compareCapture, fileCoverageDiff, testFilesFromArgs } from "./suite-count-check.mjs";
-import { buildPoolInvocations, loadManifest, parallelConcurrency, runPools } from "./test-pools.mjs";
+import { buildPoolInvocations, parallelConcurrency, resolvePools, runPools } from "./test-pools.mjs";
 
 const REDIS_HOST = "127.0.0.1";
 const REDIS_PORT = 6379;
@@ -911,7 +911,12 @@ function runTestCommand() {
       child.on("exit", (code, signal) => resolveRun({ code, signal }));
     });
   }
-  const invocations = buildPoolInvocations(args, loadManifest(), parallelConcurrency());
+  const resolved = resolvePools();
+  if (!resolved.ok) {
+    console.error(`[redis-db-launch] ${resolved.reason}`);
+    process.exit(1);
+  }
+  const invocations = buildPoolInvocations(args, resolved.pools, parallelConcurrency());
   return runPools({ invocations, env: spawnEnv, children: livePoolChildren });
 }
 // Issue #5106: the single exit seam for every path after the child exited.

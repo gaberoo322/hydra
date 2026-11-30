@@ -12,19 +12,19 @@
  *     neither it nor anything it transitively imports / spawns (relative
  *     imports, plus `scripts/`/`src/` paths named in string literals) mentions
  *     a Redis marker. Misclassification toward "touches Redis" is always safe.
- *   - `test/fixtures/test-pools.json` — the committed manifest
- *     `{ parallel: [...], serialPinned: { file: reason } }`, regenerated with
- *     `node scripts/test/test-pools.mjs --update` (same ratchet convention as
- *     the suite-total baseline) and drift-guarded by test/test-pools.test.mts.
- *   - `splitPools(files, manifest)` — INV-2 default-serial: a file is parallel
- *     only if listed in `parallel` and not in `serialPinned`; anything the
- *     manifest does not name (incl. every new test file) runs serial.
+ *   - `test/fixtures/test-pools.json` — human overrides only:
+ *     `{ serialPinned: { file: reason } }`. `resolvePools()` (issue #5779) runs
+ *     the scan at run time and forces pinned files serial; membership of the
+ *     parallel pool is never committed.
+ *   - `splitPools(files, pools)` — INV-2 default-serial: a file is parallel
+ *     only if the resolved pools list it in `parallel` and not in
+ *     `serialPinned`; Redis-touching files are named nowhere and run serial.
  */
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -223,9 +223,44 @@ export function scanPools(root = REPO_ROOT) {
   return { parallel, serialPinned };
 }
 
-export function loadManifest(path = MANIFEST_PATH) {
-  const m = JSON.parse(readFileSync(path, "utf8"));
-  return { parallel: m.parallel ?? [], serialPinned: m.serialPinned ?? {} };
+/**
+ * Resolve the pools at run time (issue #5779): the scan decides, the committed
+ * manifest `{ serialPinned: { file: reason } }` only forces human-pinned files
+ * serial. Never throws — returns `{ ok: true, pools } | { ok: false, reason }`.
+ * `pools.serialPinned` is the union of scan hazards and committed pins (the
+ * committed reason wins), so callers can still say WHY a file is serial.
+ */
+export function resolvePools(root = REPO_ROOT, manifestPath = MANIFEST_PATH) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    return { ok: false, reason: `cannot read ${manifestPath}: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return { ok: false, reason: `${manifestPath} must be a JSON object with a single "serialPinned" key` };
+  }
+  for (const key of Object.keys(manifest)) {
+    if (key !== "serialPinned") {
+      return { ok: false, reason: `${manifestPath} has unknown top-level key "${key}" (only "serialPinned" is allowed; parallel membership is computed)` };
+    }
+  }
+  const pins = manifest.serialPinned ?? {};
+  if (pins === null || typeof pins !== "object" || Array.isArray(pins)) {
+    return { ok: false, reason: `${manifestPath} "serialPinned" must be an object of file -> reason` };
+  }
+  for (const [file, reason] of Object.entries(pins)) {
+    if (typeof reason !== "string" || reason === "") {
+      return { ok: false, reason: `${manifestPath} serialPinned entry "${file}" needs a non-empty reason string` };
+    }
+    if (!/^test\/[^/]+\.test\.mts$/.test(file) || !existsSync(join(root, file))) {
+      return { ok: false, reason: `${manifestPath} serialPinned entry "${file}" names a file that does not exist` };
+    }
+  }
+  const scanned = scanPools(root);
+  const serialPinned = { ...scanned.serialPinned, ...pins };
+  const parallel = scanned.parallel.filter((f) => !(f in serialPinned));
+  return { ok: true, pools: { parallel, serialPinned } };
 }
 
 /**
@@ -462,14 +497,11 @@ export function runPools({ invocations, env, cwd = process.cwd(), stdout = proce
 }
 
 if (isEntrypoint(import.meta.url)) {
-  const scanned = scanPools();
-  if (process.argv.includes("--update")) {
-    writeFileSync(MANIFEST_PATH, JSON.stringify(scanned, null, 2) + "\n");
-    console.error(
-      `[test-pools] wrote ${relative(REPO_ROOT, MANIFEST_PATH)}: ${scanned.parallel.length} parallel, ` +
-        `${Object.keys(scanned.serialPinned).length} serial-pinned`,
-    );
+  const resolved = resolvePools();
+  if (resolved.ok) {
+    process.stdout.write(JSON.stringify(resolved.pools, null, 2) + "\n");
   } else {
-    process.stdout.write(JSON.stringify(scanned, null, 2) + "\n");
+    process.stderr.write(`[test-pools] ${resolved.reason}\n`);
+    process.exitCode = 1;
   }
 }
