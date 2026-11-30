@@ -4824,8 +4824,8 @@ describe("decide.py — research_target re-fire interval (issue #4611)", () => {
       assert.notEqual(rtDecision(plan)?.outcome, "cooldown",
         "scope exclusion runs before the re-fire interval gate (#4611 INV-8)");
       const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
-      assert.equal(persisted.signal_last_fired.research_target, 0,
-        "no stamp may be written for a scope-excluded research_target");
+      assert.equal(persisted.signal_last_fired.research_target, state.signal_last_fired.research_target,
+        "no stamp may be written for a scope-excluded research_target: the persisted value must equal the pre-turn seeded value");
     } finally {
       rmSync(t.dir, { recursive: true, force: true });
     }
