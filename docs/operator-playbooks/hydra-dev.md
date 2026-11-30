@@ -129,7 +129,7 @@ tail -n 25 npm-test.log
 
 Verdict: `NPM_TEST_EXIT=0` AND the launcher's final
 `[redis-db-launch] VERDICT exit=<n> outcome=<...>` line agree. `# fail 0` alone
-is not sufficient (the blocking suite-count file-set verdict reddens a `# fail 0` run).
+is not sufficient (file-set suite-count verdict reddens a `# fail 0` run).
 If the 30 min budget expires with no sentinel, take the partial-but-posted
 branch below.
 
