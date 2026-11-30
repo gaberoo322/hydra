@@ -15,7 +15,7 @@
  *   - `test/fixtures/test-pools.json` — the committed manifest
  *     `{ parallel: [...], serialPinned: { file: reason } }`, regenerated with
  *     `node scripts/test/test-pools.mjs --update` (same ratchet convention as
- *     the suite-count baseline) and drift-guarded by test/test-pools.test.mts.
+ *     the suite-total baseline) and drift-guarded by test/test-pools.test.mts.
  *   - `splitPools(files, manifest)` — INV-2 default-serial: a file is parallel
  *     only if listed in `parallel` and not in `serialPinned`; anything the
  *     manifest does not name (incl. every new test file) runs serial.

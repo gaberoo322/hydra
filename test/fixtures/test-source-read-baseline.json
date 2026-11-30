@@ -57,7 +57,6 @@
   "pins\ttest/qa-catch-rate.test.mts\tcode": 1,
   "pins\ttest/qa-merge-guard.test.mts\tcode": 2,
   "pins\ttest/qa-plumbing-scripts.test.mts\tprompt": 2,
-  "pins\ttest/qa-reviewer-commit-a.test.mts\tcode": 2,
   "pins\ttest/qa-reviewer-commit-a.test.mts\tprompt": 3,
   "pins\ttest/qa-reviewer-commit-b.test.mts\tcode": 2,
   "pins\ttest/qa-reviewer-commit-b.test.mts\tprompt": 2,
