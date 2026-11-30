@@ -140,12 +140,21 @@ export interface DecideRunOptions {
   env?: Record<string, string>;
   /** Passed as `--now=<epoch>`. */
   now?: number;
+  /** `null` omits the events positional; a string substitutes that path. */
+  eventsPath?: string | null;
 }
 
 /** Spawn args + env shared by the sync and async decide spawns. */
 export function decideSpawn(t: Tmp, opts: DecideRunOptions = {}): { args: string[]; env: NodeJS.ProcessEnv } {
   return {
-    args: [DECIDE, "decide", t.state, t.cands, t.events, ...(opts.now === undefined ? [] : [`--now=${opts.now}`])],
+    args: [
+      DECIDE,
+      "decide",
+      t.state,
+      t.cands,
+      ...(opts.eventsPath === null ? [] : [opts.eventsPath ?? t.events]),
+      ...(opts.now === undefined ? [] : [`--now=${opts.now}`]),
+    ],
     env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off", ...opts.env },
   };
 }
@@ -167,10 +176,33 @@ export function runDecideOnFiles(t: Tmp, opts: DecideRunOptions = {}): any {
 }
 
 /** Write state/candidates/events, run decide, return the parsed Plan. */
-export function runDecide(state: any, candidates: any = null, events: any[] = [], tmp?: Tmp): any {
+export function runDecide(
+  state: any,
+  candidates: any = null,
+  events: any[] = [],
+  tmp?: Tmp,
+  opts: DecideRunOptions = {},
+): any {
   const t = tmp ?? makeTmp();
   writeDecideInputs(t, state, candidates, events);
-  const parsed = runDecideOnFiles(t);
+  const parsed = runDecideOnFiles(t, opts);
   if (!tmp) rmSync(t.dir, { recursive: true, force: true });
   return parsed;
+}
+
+/** Run decide and also return the state file decide wrote back; owns the tmp dir. */
+export function runDecideReadBack(
+  state: any,
+  candidates: any = null,
+  events: any[] = [],
+  opts: DecideRunOptions = {},
+): { plan: any; stateAfter: any } {
+  const t = makeTmp();
+  try {
+    writeDecideInputs(t, state, candidates, events);
+    const plan = runDecideOnFiles(t, opts);
+    return { plan, stateAfter: JSON.parse(readFileSync(t.state, "utf-8")) };
+  } finally {
+    rmSync(t.dir, { recursive: true, force: true });
+  }
 }
