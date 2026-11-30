@@ -22,7 +22,7 @@ import {
 import { runBackfill } from "../scripts/lifecycle-legacy-backfill.ts";
 import { main as lifecycleMain } from "../scripts/lifecycle.ts";
 import type { DispatchClaim, LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
-import { inMemoryBoard } from "./_helpers/lifecycle-board.mts";
+import { boardReconcileDeps, inMemoryBoard } from "./_helpers/lifecycle-board.mts";
 
 const NOW = Date.parse("2026-11-07T12:00:00.000Z");
 
@@ -215,23 +215,12 @@ describe("release by dispatch id (INV-2, INV-4)", () => {
   });
 });
 
-function reconcileDeps(seam: SeamDeps): ReconcileDeps {
-  return {
-    seam,
-    listOpenIssues: async () => ({ ok: true, rows: [] }),
-    listOpenPrs: async () => ({ ok: true, value: [] }),
-    listRecentlyClosed: async () => ({ ok: true, rows: [] }),
-    persistJournal: async () => ({ ok: true }),
-    writeReport: async () => ({ ok: true }),
-  };
-}
-
 describe("reconcile stale-claim arm (INV-3)", () => {
   test("closes a claim at exactly STALE_CLAIM_AGE_MS with outcome stale and spares one at age-1ms", async () => {
     const { w, seam } = world();
     w.seedClaim(1, { dispatchId: "old", class: "dev_orch", run: "r", artifactHash: null, openedAt: NOW - STALE_CLAIM_AGE_MS });
     w.seedClaim(2, { dispatchId: "young", class: "dev_orch", run: "r", artifactHash: null, openedAt: NOW - STALE_CLAIM_AGE_MS + 1 });
-    const report = await runReconcile(reconcileDeps(seam));
+    const report = await runReconcile(boardReconcileDeps(w.board));
     assert.equal(w.claim(1) !== null, false);
     assert.equal(w.claim(2) !== null, true);
     assert.equal(report.staleClaims.closed, 1);
@@ -247,7 +236,7 @@ describe("reconcile stale-claim arm (INV-3)", () => {
     w.afterList = () => {
       w.seedClaim(1, { dispatchId: "fresh", class: "dev_orch", run: "r2", artifactHash: null, openedAt: NOW });
     };
-    const report = await runReconcile(reconcileDeps(seam));
+    const report = await runReconcile(boardReconcileDeps(w.board));
     assert.equal(w.claim(1)?.dispatchId, "fresh");
     assert.equal(report.staleClaims.spared, 1);
     assert.equal(report.staleClaims.closed, 0);
@@ -260,11 +249,11 @@ describe("reconcile stale-claim arm (INV-3)", () => {
     for (let i = 1; i <= MAX_STALE_CLAIM_CLOSES + 3; i++) {
       w.seedClaim(i, { dispatchId: `d${i}`, class: "dev_orch", run: "r", artifactHash: null, openedAt: 0 });
     }
-    const dry = await runReconcile(reconcileDeps(seam), { dryRun: true });
+    const dry = await runReconcile(boardReconcileDeps(w.board), { dryRun: true });
     assert.equal(w.claimCount(), MAX_STALE_CLAIM_CLOSES + 3);
     assert.equal(dry.staleClaims.closed, MAX_STALE_CLAIM_CLOSES);
     assert.equal(dry.staleClaims.deferred, 3);
-    const live = await runReconcile(reconcileDeps(seam));
+    const live = await runReconcile(boardReconcileDeps(w.board));
     assert.equal(live.staleClaims.closed, MAX_STALE_CLAIM_CLOSES);
     assert.equal(w.claimCount(), 3);
   });

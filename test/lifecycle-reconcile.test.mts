@@ -28,7 +28,7 @@ import { classifyQaPassedExit, gatePrOpen, type QaLivePr } from "../src/lifecycl
 import { foldQaLiveChecks } from "../src/lifecycle/seam-deps.ts";
 import { findTransition } from "../src/lifecycle/transitions.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
-import { inMemoryBoard, type Fault, type PrSeed } from "./_helpers/lifecycle-board.mts";
+import { boardReconcileDeps, inMemoryBoard, type Fault, type PrSeed } from "./_helpers/lifecycle-board.mts";
 
 const NOW = Date.parse("2026-11-04T12:00:00.000Z");
 const T1 = Date.parse("2026-11-04T08:00:00.000Z");
@@ -180,12 +180,8 @@ function world() {
     if (w.journalThrowFor.has(n)) throw new Error("boom");
     return read(r, n);
   };
-  w.deps = {
-    seam: board.deps,
-    listOpenIssues: async () =>
-      w.openIssuesFail
-        ? { ok: false, code: "gh-failed" }
-        : { ok: true, rows: [...numbers].filter((n) => board.issue(n).state === "OPEN").map(row) },
+  w.deps = boardReconcileDeps(board, {
+    listOpenIssues: async () => (w.openIssuesFail ? { ok: false, code: "gh-failed" } : { ok: true, rows: board.rows("OPEN") }),
     listOpenPrs: async () => ({ ok: true, value: w.prs }),
     listRecentlyClosed: async () => ({
       ok: true,
@@ -194,7 +190,7 @@ function world() {
     persistJournal: async (_r, n) =>
       w.persistFails ? { ok: false, error: "x" } : (w.persisted.push(n), { ok: true }),
     writeReport: async (report) => (w.reports.push(report), { ok: true }),
-  };
+  });
   const row0 = (n: number) => ({ number: n, title: `issue ${n}`, url: `https://github.com/o/r/issues/${n}`, createdAt: "", labels: [] as string[], body: "", state: "CLOSED" });
   const add = w.seedIssue;
   return { w, add, journal };
@@ -984,12 +980,12 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
 describe("one home for the SeamDeps fake (epic #5796)", () => {
   test("no test/*.test.mts builds its own SeamDeps: every member lives in test/_helpers/lifecycle-board.mts", () => {
     // Patterns are assembled so this file does not match itself.
-    const forbidden = [[": Seam", "Deps = {"].join(""), ["as unknown as Seam", "Deps"].join(""), ["expireOn", "Close:"].join("")];
+    const forbidden = [new RegExp([":\\s*Seam", "Deps\\s*=(?!>)"].join("")), new RegExp(["satisfies\\s+Seam", "Deps"].join("")), new RegExp(["as unknown as Seam", "Deps"].join("")), new RegExp(["expireOn", "Close:"].join(""))];
     const dir = new URL("./", import.meta.url);
     const offenders: string[] = [];
     for (const name of readdirSync(dir).filter((f) => f.endsWith(".test.mts"))) {
       const src = readFileSync(new URL(name, dir), "utf8");
-      for (const pattern of forbidden) if (src.includes(pattern)) offenders.push(`${name}: ${pattern}`);
+      for (const pattern of forbidden) if (pattern.test(src)) offenders.push(`${name}: ${pattern}`);
     }
     assert.deepEqual(offenders, []);
   });
