@@ -238,7 +238,6 @@ function orEmpty(v: unknown): unknown {
 
 const ascending = (a: number, b: number) => a - b;
 
-
 // ---------------------------------------------------------------------------
 // #4812 — the UNKNOWN mergeStateStatus re-poll reducer (pure)
 // ---------------------------------------------------------------------------

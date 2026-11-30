@@ -48,7 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { logger } from "../logger.ts";
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
-import { GLM_LABEL_AUTHORED } from "./provenance.ts";
+import { GLM_LABEL_AUTHORED, markGlmAuthored } from "./provenance.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { isIssueReadFailure } from "../github/issues.ts";
 import { capFilePath, providerCapFilePath, quotaBlockFilePath, parseCapCount, epochToIso } from "./gate.ts";
@@ -1063,7 +1063,7 @@ export function buildDefaultFinishDeps(env: NodeJS.ProcessEnv = process.env): Fi
       process.stderr.write(`hydra-glm-drainer: ${msg}\n`);
     },
     withholdIssue: (issue) => editIssueLabels(issue, { add: [LABEL_WITHHOLD] }, { repo: config.repo }),
-    markAuthored: (number) => editIssueLabels(number, { add: [GLM_LABEL_AUTHORED] }, { repo: config.repo }),
+    markAuthored: (number) => markGlmAuthored(number, config.repo),
     advanceState: async (issue, to, opts) => {
       seamDeps ??= defaultSeamDeps();
       const res = await advance(

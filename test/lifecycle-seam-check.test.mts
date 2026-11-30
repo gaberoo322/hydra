@@ -620,3 +620,17 @@ describe("lifecycle-seam-check: fails closed", () => {
     assert.deepEqual(await scanLifecycleSeam(`${REPO_ROOT}/no-such-root-5311`), {});
   });
 });
+
+describe("lifecycle-seam-check: GLM provenance label write (#5749)", () => {
+  test("the glm-authored write sits beside its const in provenance.ts and counts no site (finish.ts keeps none)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (rel: string) => readFileSync(`${REPO_ROOT}/${rel}`, "utf8");
+    assert.deepEqual(scanFileSites("src/glm/provenance.ts", read("src/glm/provenance.ts")), []);
+    assert.deepEqual(scanFileSites("src/glm/finish.ts", read("src/glm/finish.ts")), []);
+  });
+
+  test("sibling shape: an imported label const passed to editIssueLabels still counts fail-closed", () => {
+    const src = 'import { SOME_LABEL } from "./x.ts";\nawait editIssueLabels(1, { add: [SOME_LABEL] });\n';
+    assert.equal(scanFileSites("src/glm/example.ts", src).length, 1);
+  });
+});
