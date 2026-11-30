@@ -48,7 +48,7 @@
   "pins\ttest/hydra-target-wire-or-retire-emit.test.mts\tcode": 4,
   "pins\ttest/launch-flow-key-contract.test.mts\tcode": 4,
   "pins\ttest/lifecycle-dispatch-claim.test.mts\tcode": 4,
-  "pins\ttest/lifecycle-reconcile.test.mts\tcode": 5,
+  "pins\ttest/lifecycle-reconcile.test.mts\tcode": 6,
   "pins\ttest/lifecycle-state-label-guard.test.mts\tcode": 3,
   "pins\ttest/operator-actions-parity.test.mts\tcode": 3,
   "pins\ttest/operator-actions-registry.test.mts\tcode": 13,
