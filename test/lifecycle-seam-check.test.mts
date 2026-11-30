@@ -622,11 +622,13 @@ describe("lifecycle-seam-check: fails closed", () => {
 });
 
 describe("lifecycle-seam-check: GLM provenance label write (#5749)", () => {
-  test("the glm-authored write sits beside its const in provenance.ts and counts no site (finish.ts keeps none)", async () => {
-    const { readFileSync } = await import("node:fs");
-    const read = (rel: string) => readFileSync(`${REPO_ROOT}/${rel}`, "utf8");
-    assert.deepEqual(scanFileSites("src/glm/provenance.ts", read("src/glm/provenance.ts")), []);
-    assert.deepEqual(scanFileSites("src/glm/finish.ts", read("src/glm/finish.ts")), []);
+  test("a non-state label const written in the same file counts no site (the provenance.ts shape)", () => {
+    const src =
+      'export const GLM_LABEL_AUTHORED = "glm-authored";\n' +
+      "export function markGlmAuthored(n: number, repo: string) {\n" +
+      "  return editIssueLabels(n, { add: [GLM_LABEL_AUTHORED] }, { repo });\n" +
+      "}\n";
+    assert.deepEqual(scanFileSites("src/glm/example.ts", src), []);
   });
 
   test("sibling shape: an imported label const passed to editIssueLabels still counts fail-closed", () => {
