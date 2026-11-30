@@ -197,14 +197,14 @@ describe("decide.py — qa_orch needs-qa head selection (issue #3829; per-run st
     );
   });
 
-  test("a stale qa_orch_item_attempts key at the old cap no longer suppresses dispatch (the cap is the seam's qa-stall Live Cap)", () => {
+  test("a stale qa_orch_item_attempts key at the old cap no longer suppresses dispatch (the cap is the seam's qa-stall cap)", () => {
     const state = baseState({ signals: { needs_qa_orch: true, needs_qa_numbers: "3841" } });
     (state as any).qa_orch_item_attempts = { "3841": 3 };
     const { plan } = runDecide(state);
     assert.ok(findQaOrch(plan), "the selector reads no per-run count any more");
   });
 
-  test("a PARKED head (the qa-stall Live Cap's outcome) is dropped: nothing left -> no dispatch; the plan names no stalled-issue debug key", () => {
+  test("a PARKED head (the qa-stall cap's outcome) is dropped: nothing left -> no dispatch; the plan names no stalled-issue debug key", () => {
     const state = baseState({
       signals: { needs_qa_orch: true, needs_qa_numbers: "3841", orch_parked_issues: [3841] },
     });

@@ -74,7 +74,7 @@ def _select_slot_qa_orch(
         head = numbers[0]
         # #5318 INV-7/INV-8: there is no per-run attempt counter here any more.
         # A QA dispatch that ends with the anchor still `needs-qa` is released
-        # as a `stall` claim outcome (reap.py), and the seam's qa-stall Live Cap
+        # as a `stall` claim outcome (reap.py), and the seam's qa-stall cap
         # parks the issue; a parked issue is dropped above. The selector never
         # suppresses on a count and never writes a label.
         # #5382: always name the head the selector chose plus the parked-filtered
@@ -137,7 +137,7 @@ def _select_slot_qa_target(
 #
 # The head of the needs-qa set (`numbers[0]`) is the issue hydra-qa will review
 # next. The per-run attempt counter that used to cap it (#3829) is gone: the
-# qa-stall Live Cap in the lifecycle seam parks an issue whose QA dispatches
+# qa-stall cap in the lifecycle seam parks an issue whose QA dispatches
 # keep ending without a verdict (ADR-0047 D6), and parked issues are filtered
 # out of the lane by `_parked_issues`.
 

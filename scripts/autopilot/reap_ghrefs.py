@@ -380,7 +380,7 @@ def _anchor_issue_is_closed(issue_num: str, repo: str = REPO) -> bool | None:
 # Issue #5318: the lifecycle seam's CLI. Every Orchestrator-board state-label
 # write the reap path makes goes through `scripts/lifecycle.ts advance` (ADR-0047
 # D3); the no-PR resume cap that used to be counted from this issue's comment
-# history (#4808) is now the seam's Live Cap (`dev-nopr-resume`), so the comment
+# history (#4808) is now the seam's cap (`dev-nopr-resume`), so the comment
 # marker constants and the comment counter that lived here are retired.
 # HYDRA_AUTOPILOT_LIFECYCLE_CLI mirrors HYDRA_AUTOPILOT_GH_CLI: a whitespace-split
 # argv prefix tests inject a stub recorder through.

@@ -9,8 +9,6 @@
  * itself lives in `src/lifecycle/reconcile.ts`; this module only wires the
  * production deps. NEVER THROWS: any fault folds to a logged `null`.
  */
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { logger } from "../../logger.ts";
 import { listIssuesBySearch, listOpenIssues, resolveGithubRepo } from "../../github/issues.ts";
 import { listOpenPrs } from "../../github/prs.ts";
@@ -24,11 +22,9 @@ import {
 } from "../../lifecycle/reconcile.ts";
 import { persistJournal, writeReconcileReport } from "../../redis/lifecycle-journal.ts";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-
 /** Production deps: real gh, real Redis, mode from the git-tracked rollout config. */
-export function defaultReconcileDeps(repoRoot: string = REPO_ROOT): ReconcileDeps {
-  const seam = defaultSeamDeps(repoRoot);
+export function defaultReconcileDeps(): ReconcileDeps {
+  const seam = defaultSeamDeps();
   return {
     seam,
     listOpenIssues: () => listOpenIssues({ repo: seam.repo, limit: 500, timeout: 60_000 }),

@@ -1071,7 +1071,7 @@ export function buildDefaultFinishDeps(env: NodeJS.ProcessEnv = process.env): Fi
     withholdIssue: (issue) => editIssueLabels(issue, { add: [LABEL_WITHHOLD] }, { repo: config.repo }),
     markAuthored: (number) => editIssueLabels(number, { add: [GLM_LABEL_AUTHORED] }, { repo: config.repo }),
     advanceState: async (issue, to, opts) => {
-      seamDeps ??= defaultSeamDeps(repoRoot);
+      seamDeps ??= defaultSeamDeps();
       const res = await advance(
         { issue, to, from: opts.from, evidence: opts.evidence, actor: "glm-finish" },
         seamDeps,

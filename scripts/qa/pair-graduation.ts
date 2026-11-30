@@ -460,7 +460,7 @@ if (isEntrypoint(import.meta.url)) {
     try {
       const { advance, defaultSeamDeps } = await import("../../src/lifecycle/index.ts");
       const { resolveGithubRepo } = await import("../../src/github/issues.ts");
-      const seamDeps = defaultSeamDeps(repoRoot);
+      const seamDeps = defaultSeamDeps();
       const res = await applyFlipItem(plan, repo, {
         orchestratorRepo: resolveGithubRepo(),
         ensureLabel: (label, r) => {
