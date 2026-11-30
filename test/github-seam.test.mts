@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 
-import { ghExec, ghJson } from "../src/github/gh.ts";
+import { ghExec, ghJson, withRetry } from "../src/github/gh.ts";
 import { gitExec, worktreeRemove, pushBranchUpstream, deleteRemoteBranch } from "../src/github/git.ts";
 import {
   ghBin,
@@ -439,5 +439,37 @@ describe("github/git.ts write-shaped helpers — argv pinned via the injectable 
     const r = await deleteRemoteBranch("worktree-agent-glm-77-1", { transport });
     assert.deepEqual(r, { ok: false, code: "gh-failed", stderr: "remote branch not found" });
     assert.equal(calls.length, 1);
+  });
+});
+
+describe("withRetry", () => {
+  test("withRetry retries a rate-limited call with backoff, then succeeds", async () => {
+    const sleeps: number[] = [];
+    let n = 0;
+    const res = await withRetry(
+      async () => (++n < 3 ? { ok: false as const, code: "gh-rate-limited" } : { ok: true as const }),
+      { baseMs: 10, sleep: async (ms) => void sleeps.push(ms) },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(n, 3);
+    assert.deepEqual(sleeps, [10, 20]);
+  });
+
+  test("withRetry does not retry a non-transient failure", async () => {
+    let n = 0;
+    const res = await withRetry(async () => (n++, { ok: false as const, code: "gh-malformed-json" }), {
+      sleep: async () => {},
+    });
+    assert.equal(res.ok, false);
+    assert.equal(n, 1);
+  });
+
+  test("withRetry gives up after the attempt bound", async () => {
+    let n = 0;
+    await withRetry(async () => (n++, { ok: false as const, code: "gh-rate-limited" }), {
+      attempts: 3,
+      sleep: async () => {},
+    });
+    assert.equal(n, 3);
   });
 });

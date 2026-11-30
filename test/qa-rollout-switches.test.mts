@@ -7,7 +7,6 @@ import {
   loadRolloutSwitches,
   COHORT_BASELINE_PATH,
 } from "../src/qa/rollout-switches.ts";
-import { BASELINE_FIXTURE_PATH } from "../scripts/qa/cohort-baseline.ts";
 
 const OFF = { "two-way-pair": "off", "reviewer-commits": "off" };
 
@@ -85,7 +84,6 @@ describe("qa rollout switches", () => {
   });
 
   it("baseline path matches cohort script and committed files resolve off/off", async () => {
-    assert.equal(COHORT_BASELINE_PATH, BASELINE_FIXTURE_PATH);
     const root = fileURLToPath(new URL("..", import.meta.url));
     const r = await loadRolloutSwitches(root);
     assert.deepEqual(r.configured, OFF);

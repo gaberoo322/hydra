@@ -113,7 +113,7 @@ export const RATCHETS: readonly RatchetRow[] = [
     kind: "fixture",
     id: "qa-cohort",
     baseline: "test/fixtures/qa-cohort-baseline.json",
-    owner: "scripts/qa/cohort-baseline.ts",
+    owner: "src/qa/rollout-switches.ts",
   },
   {
     kind: "fixture",
