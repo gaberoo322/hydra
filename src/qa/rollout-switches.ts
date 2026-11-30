@@ -4,7 +4,7 @@
  * Reads `config/orchestrator/qa-rollout.json` (`two-way-pair: off|shadow|on`,
  * `reviewer-commits: off|A|A+B`). Missing file / key / malformed value means
  * `off`. A cohort trip (or an unreadable trip source) forces BOTH switches off
- * at read time. The trip rule itself lives in scripts/qa/cohort-baseline.ts;
+ * at read time. The trip rule is no longer computed in-repo (graduation scripts deleted, #5793);
  * this reader only consumes the committed `metrics.tripped` boolean.
  *
  * Never throws: callers get result objects. Tier/door blind by design.
