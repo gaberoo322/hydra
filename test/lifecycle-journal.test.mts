@@ -2,10 +2,11 @@
  * Lifecycle journal + dispatch-claim Redis seam (ADR-0047 D5, issue #5310).
  * Uses Redis DB 1 — never touches production (DB 0).
  */
-import { test, describe, before, beforeEach, after } from "node:test";
+import { test, describe, before, beforeEach, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
 import { readFileSync } from "node:fs";
+import { logger } from "../src/logger.ts";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
 process.env.REDIS_URL = REDIS_URL;
@@ -198,9 +199,18 @@ describe("lifecycle-journal Redis seam (issue #5310)", () => {
     // An index member written by the pre-#5771 accessor, next to a current one.
     await redis.zadd(capEventsIndexKey(REPO), now, JSON.stringify({ kind: "would-park", issue: 61, ts: now, arm: "total-claims", actor: "cli" }));
     await redis.zadd(capEventsIndexKey(REPO), now + 1, JSON.stringify({ kind: "park", issue: 62, ts: now + 1, arm: "qa-stall", actor: "cli" }));
-    const listed = await listCapEvents(REPO, now);
-    assert.ok(listed.ok);
-    assert.deepEqual(listed.events.map((x) => [x.kind, x.issue]), [["park", 62]]);
+    await redis.zadd(capEventsIndexKey(REPO), now + 2, "42");
+    const warnSpy = mock.method(logger, "warn", () => {});
+    try {
+      const listed = await listCapEvents(REPO, now);
+      assert.ok(listed.ok);
+      assert.deepEqual(listed.events.map((x) => [x.kind, x.issue]), [["park", 62]]);
+      const droppedCalls = warnSpy.mock.calls.filter((c) => (c.arguments[0] as { dropped?: number })?.dropped !== undefined);
+      assert.equal(droppedCalls.length, 1, "one aggregated line per read");
+      assert.equal((droppedCalls[0].arguments[0] as { dropped: number }).dropped, 2, "unknown kind and non-object member both counted");
+    } finally {
+      warnSpy.mock.restore();
+    }
   });
 
   test("a real parkForCap append lands a kind=park member in the cap-events index (#5324)", async () => {

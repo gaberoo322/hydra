@@ -48,11 +48,17 @@ interface TruthRow {
   referenced: number[];
   doesNotClose?: number[];
 }
-const TRUTH_TABLE: readonly TruthRow[] = (
-  JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/pr-refs-truth-table.json"), "utf-8")) as {
-    rows: TruthRow[];
-  }
-).rows;
+interface BranchRow {
+  name: string;
+  headRefName: string;
+  issue: number | null;
+}
+const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/pr-refs-truth-table.json"), "utf-8")) as {
+  rows: TruthRow[];
+  branchRows: BranchRow[];
+};
+const TRUTH_TABLE: readonly TruthRow[] = FIXTURE.rows;
+const BRANCH_ROWS: readonly BranchRow[] = FIXTURE.branchRows;
 
 /** Every issue number a row is asked "does this body close N?" about. */
 function probesOf(row: TruthRow): number[] {
@@ -161,11 +167,11 @@ describe("github/pr-refs (issue #4683)", () => {
    */
   function extractPyRegex(src: string, name: string): { source: string; ignoreCase: boolean } | null {
     const re = new RegExp(
-      String.raw`${name}\s*=\s*re\.compile\(\s*r"((?:[^"\\]|\\.)*)"\s*(,\s*re\.IGNORECASE(?:\s*\|\s*re\.ASCII)?\s*)?,?\s*\)`,
+      String.raw`${name}\s*=\s*re\.compile\(\s*r"((?:[^"\\]|\\.)*)"\s*(,\s*(?:re\.IGNORECASE(?:\s*\|\s*re\.ASCII)?|re\.ASCII)\s*)?,?\s*\)`,
     );
     const m = re.exec(src);
     if (!m) return null;
-    return { source: m[1], ignoreCase: !!m[2] };
+    return { source: m[1], ignoreCase: !!m[2] && /IGNORECASE/.test(m[2]) };
   }
 
   test("BRANCH_RE / BODY_RE / CLOSE_RE are byte-identical to pr-refs.py's _BRANCH_RE / _BODY_RE / _CLOSE_RE", () => {
@@ -490,6 +496,20 @@ describe("github/pr-refs (issue #4683)", () => {
       assert.deepEqual(py[i].closing, row.closing, `Python closing — ${row.name}`);
       assert.deepEqual(py[i].referenced, row.referenced, `Python referenced — ${row.name}`);
     });
+  });
+
+  test("branch rows: the branch channel answers identically in TypeScript and Python (engine parity)", () => {
+    assert.ok(BRANCH_ROWS.length >= 7, "fixture must carry the branch rows");
+    for (const row of BRANCH_ROWS) {
+      const want = row.issue === null ? [] : [row.issue];
+      assert.deepEqual([...referencedIssues([{ headRefName: row.headRefName }])], want, `TS — ${row.name}`);
+      const r = spawnSync("python3", [PY_SCRIPT, "--source", "branch"], {
+        input: JSON.stringify([{ headRefName: row.headRefName }]),
+        encoding: "utf-8",
+      });
+      assert.equal(r.status, 0, `pr-refs.py --source branch exited non-zero: ${r.stderr}`);
+      assert.deepEqual(r.stdout.trim().split(/\s+/).filter(Boolean).map(Number), want, `Python — ${row.name}`);
+    }
   });
 
   test("truth table: Python body_closes_issue and the row-set CLI selectors agree with the table", () => {

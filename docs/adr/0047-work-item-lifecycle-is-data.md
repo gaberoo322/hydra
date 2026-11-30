@@ -180,8 +180,8 @@ Caps are per arm, plus a total dispatch-claim budget per issue. The limits live 
 - **Switch:** `lifecycle-seam` in the git-tracked `config/orchestrator/lifecycle-rollout.json`
   (deleted by #5771) said `shadow` until 2026-11-19 and `enforce` after. While shadow ran, the seam
   always wrote, journaling `would-refuse:<reason>` / `would-park:<arm>`; dispatch claims were real.
-  Journal rows from that period can still carry those results; readers treat them as plain refusals
-  and never as parks.
+  Journal rows from that period can still carry those results (`shadow-would-refuse` rows are
+  `written: true`); readers key on `written` and `to`, never on the result string.
 - **Live arms parked in shadow:** a cap arm marked `liveInShadow` (Decision 6) parked exactly as in
   enforce, so no cap that predated the seam regressed. Only the other arms wrote the move and
   journaled `would-park`.

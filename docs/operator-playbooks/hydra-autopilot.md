@@ -367,7 +367,7 @@ completed dispatch's live agent handle is not something `decide.py` can act
 on), but reusing the branch avoids re-paying the tokens already spent on the
 committed portion of the prior attempt.
 
-> **CONTEXT POINTER:** how a resume gets queued and survives a relaunch — the reap-side no-PR-stall backstop (issue #3866) and durable dev resume (issue #4518), including the label-derived no-PR pin `orch_dev_resume_nopr_anchor` and its seam-enforced `dev-nopr-resume` Live Cap (#5318) — lives in `hydra-autopilot-dispatch-reference.md` § dev_orch resume internals (sibling of this SKILL.md). One rule from it applies at dispatch time: every forward-fix dispatch from the `orch_dev_resume_pick` pin (the `ForwardFix*` intent kinds in `render-dispatch.py`) — ANY provenance since issue #5058 — carries the forward-fix contract below verbatim; the attempt cap applies only to its red-CI arm.
+> **CONTEXT POINTER:** how a resume gets queued and survives a relaunch — the reap-side no-PR-stall backstop (issue #3866) and durable dev resume (issue #4518), including the label-derived no-PR pin `orch_dev_resume_nopr_anchor` and its seam-enforced `dev-nopr-resume` cap (#5318) — lives in `hydra-autopilot-dispatch-reference.md` § dev_orch resume internals (sibling of this SKILL.md). One rule from it applies at dispatch time: every forward-fix dispatch from the `orch_dev_resume_pick` pin (the `ForwardFix*` intent kinds in `render-dispatch.py`) — ANY provenance since issue #5058 — carries the forward-fix contract below verbatim; the attempt cap applies only to its red-CI arm.
 
 **Reap-strand follow-up.** When reap logs `dev_pr_closes_anchor anchor=issue-<N> relabelled=False` for a `dev_orch` completion whose closing PR `<M>` is OPEN, fire the one caller-side edge: `npx tsx scripts/lifecycle.ts advance <N> needs-qa --from ready-for-agent --evidence pr=<M> --rationale "<one line>" --actor autopilot`. Reap's own promotion pins `--from in-progress`, so an anchor never claimed into `in-progress` is refused `from-mismatch`: report it, never retry. The session never scans the board for `ready-for-agent` issues with open PRs; the hourly reconcile `pr-covered` arm owns every other one. Two or more open closing PRs, or a draft-only cover, means no write: report `has-open-pr: ambiguous PR #A #B` / `has-open-pr: draft PR #M` under Needs operator attention. Any exit 1 leaves the label as is and is journalled `python3 scripts/autopilot/run_ledger.py parent-exception "$STATE" unrouted-refusal --source parent --detail <code>`; never fall back to `gh issue edit` / `gh api .../labels`.
 
@@ -412,7 +412,7 @@ checks pass AND resolve the blocking findings of its latest QA FAIL.
    anchor issue by hand — reap's needs-qa promotion advances it when
    the closing PR is confirmed.
 
-The cap (red-CI arm only): the lifecycle seam's `red-ci-forward-fix` Live Cap
+The cap (red-CI arm only): the lifecycle seam's `red-ci-forward-fix` cap
 (ADR-0047 D6, #5318) counts the `forward-fix` claims opened per PR and parks the
 closing issue at the third claim, so there is no autopilot-side counter and no
 `surface-pr` exhaustion arm; a parked issue drops out of the resume pick. The

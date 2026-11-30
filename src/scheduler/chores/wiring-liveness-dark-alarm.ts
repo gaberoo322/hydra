@@ -28,8 +28,6 @@
  * is the thin coordinator that runs detection, then hands the dark verdicts here.
  */
 
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ghExec } from "../../github/gh.ts";
 import { advance, defaultSeamDeps } from "../../lifecycle/index.ts";
 import type {
@@ -220,10 +218,9 @@ async function defaultAdvanceState(
   issue: number,
   to: string,
 ): Promise<{ ok: true } | { ok: false; code: string }> {
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const res = await advance(
     { issue, to, actor: "wiring-liveness-dark-alarm" },
-    defaultSeamDeps(repoRoot),
+    defaultSeamDeps(),
   );
   return res.ok === false ? { ok: false, code: res.code } : { ok: true };
 }

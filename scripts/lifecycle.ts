@@ -131,8 +131,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const deps = defaultSeamDeps(repoRoot);
+  const deps = defaultSeamDeps();
 
   if (verb === "claim-show") {
     const read = await deps.journal.readClaim(deps.repo, issue as number);
