@@ -504,7 +504,7 @@ describe("LINE_SHAPES table", () => {
     );
   });
 
-  test("the remedy help lines come from the entries and follow entry-table order", () => {
+  test("the remedy help lines come from the entries and keep their order", () => {
     const help: readonly string[] = vocabularyRatchet.policy.help;
     const idx = (prefix: string) => help.findIndex((h) => h.startsWith(prefix));
     assert.ok(idx("symbol-cite:") < idx("invariant-cite:"));
