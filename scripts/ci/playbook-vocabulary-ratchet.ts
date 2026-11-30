@@ -228,10 +228,86 @@ function avoidRegex(terms: readonly string[]): RegExp | null {
   return new RegExp(`(?<![\\w-])(?:${alt})(?![\\w-])`, "gi");
 }
 
+/** What a matcher may read besides the line: the avoid-term regex, built once per scan from CONTEXT.md. */
+interface MatchContext {
+  avoid: RegExp | null;
+}
+
+/**
+ * One banned shape decided from a single line: its name, where it applies
+ * (`all` lines, or `prose` only, never inside a fenced block), a pure matcher
+ * returning the matched phrases left to right, and an optional remedy line.
+ * The scanner owns fence state and the Historical: exemption; a matcher never sees them.
+ */
+interface ShapeEntry {
+  shape: Shape;
+  where: "all" | "prose";
+  match: (line: string, ctx: MatchContext) => string[];
+  help?: string;
+}
+
+/** A matcher over one regex; `prep` rewrites the line before the scan (a label or token strip). */
+function fromRegex(re: RegExp, prep?: (line: string) => string): (line: string) => string[] {
+  return (line) => Array.from((prep ? prep(line) : line).matchAll(re), (m) => m[0]);
+}
+
+/** symbol-cite: constants, camelCase calls and .dotted.field paths, minus filenames and attributed symbols. */
+function matchSymbolCites(line: string): string[] {
+  const attributed = attributedSymbols(line);
+  const out: string[] = [];
+  for (const re of [CONST_TOKEN_RE, CALL_TOKEN_RE, FIELD_TOKEN_RE]) {
+    for (const m of line.matchAll(re)) {
+      const tok = m[0];
+      if (re === FIELD_TOKEN_RE && FILE_EXT_TAIL_RE.test(tok)) continue;
+      if (attributed.has(tok)) continue;
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+/** Every shape decided from one line, one entry each; findHits walks this table. */
+export const LINE_SHAPES: readonly ShapeEntry[] = [
+  { shape: "status", where: "all", match: fromRegex(STATUS_RE) },
+  { shape: "line-cite", where: "all", match: fromRegex(LINE_CITE_RE) },
+  { shape: "avoid-term", where: "all", match: (line, ctx) => (ctx.avoid ? fromRegex(ctx.avoid)(line) : []) },
+  { shape: "issue-cite", where: "prose", match: fromRegex(ISSUE_CITE_RE, (l) => l.replace(TEMPLATE_TOKEN_RE, "")) },
+  {
+    shape: "back-compat",
+    where: "prose",
+    match: (line) => [...fromRegex(BACK_COMPAT_RE)(line), ...fromRegex(PHASE_RE)(line)],
+  },
+  {
+    shape: "symbol-cite",
+    where: "prose",
+    match: matchSymbolCites,
+    help: "symbol-cite: attribute the symbol to its file with an attribution phrase (so playbook-reference-check resolves it), or name the fact's home without copying the symbol.",
+  },
+  {
+    shape: "invariant-cite",
+    where: "prose",
+    match: fromRegex(INVARIANT_RE, (l) => l.replace(INVARIANT_DEFINITION_RE, "$1")),
+    help: "invariant-cite: name the invariant's home (the design-concept artifact, or the assert_invariants.py docstring) instead of copying the invariant id.",
+  },
+  { shape: "process-meta", where: "prose", match: fromRegex(PROCESS_META_RE) },
+  {
+    shape: "step-cite",
+    where: "all",
+    match: fromRegex(STEP_CITE_RE, (l) => l.replace(STEP_DEFINITION_RE, "$1")),
+    help: "step-cite: name the step by what it does, or link its heading, instead of copying its number (a step number drifts on every insertion or retitle).",
+  },
+  {
+    shape: "count-before-const",
+    where: "prose",
+    match: fromRegex(COUNT_BEFORE_CONST_RE),
+    help: "count-before-const: drop the number (\"the VERIFIER_CORE_PATHS files\"); the constant's home owns the count (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+];
+
 /** Every banned-shape hit in one playbook, in line order. */
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
-  const avoid = avoidRegex(avoidTerms);
+  const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
   let fence: { char: string; len: number; info: string; line: number; lines: number; mktemps: Hit[]; trap: boolean } | null = null;
   const closeFence = (): void => {
     if (fence && SHELL_INFO.has(fence.info) && !fence.trap) hits.push(...fence.mktemps);
@@ -269,30 +345,9 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
     if (fence) {
       for (const m of line.matchAll(MKTEMP_RE)) fence.mktemps.push({ shape: "mktemp-no-trap", line: i + 1, phrase: m[0] });
     }
-    const scan = (shape: Shape, re: RegExp | null, subject: string = line): void => {
-      if (!re) return;
-      for (const m of subject.matchAll(re)) hits.push({ shape, line: i + 1, phrase: m[0] });
-    };
-    scan("status", STATUS_RE);
-    scan("line-cite", LINE_CITE_RE);
-    scan("avoid-term", avoid);
-    scan("step-cite", STEP_CITE_RE, line.replace(STEP_DEFINITION_RE, "$1"));
-    if (!inFence) {
-      scan("issue-cite", ISSUE_CITE_RE, line.replace(TEMPLATE_TOKEN_RE, ""));
-      scan("back-compat", BACK_COMPAT_RE);
-      scan("back-compat", PHASE_RE);
-      scan("invariant-cite", INVARIANT_RE, line.replace(INVARIANT_DEFINITION_RE, "$1"));
-      scan("process-meta", PROCESS_META_RE);
-      scan("count-before-const", COUNT_BEFORE_CONST_RE);
-      const attributed = attributedSymbols(line);
-      for (const re of [CONST_TOKEN_RE, CALL_TOKEN_RE, FIELD_TOKEN_RE]) {
-        for (const m of line.matchAll(re)) {
-          const tok = m[0];
-          if (re === FIELD_TOKEN_RE && FILE_EXT_TAIL_RE.test(tok)) continue;
-          if (attributed.has(tok)) continue;
-          hits.push({ shape: "symbol-cite", line: i + 1, phrase: tok });
-        }
-      }
+    for (const entry of LINE_SHAPES) {
+      if (entry.where === "prose" && inFence) continue;
+      for (const phrase of entry.match(line, ctx)) hits.push({ shape: entry.shape, line: i + 1, phrase });
     }
   });
   closeFence(); // an unclosed fence runs to the end of the file
@@ -344,11 +399,8 @@ export const vocabularyRatchet = defineRatchet({
   measure: async (root) => measureRows(root),
   help: [
     `Rewrite the sentence so it states current behaviour and points at the fact's home (${STANDARD_REL}, STD-PLAYBOOK-*). A provenance note kept on one line may start it with \`Historical:\`; a wrapped continuation line is counted.`,
-    "symbol-cite: attribute the symbol to its file with an attribution phrase (so playbook-reference-check resolves it), or name the fact's home without copying the symbol.",
-    "invariant-cite: name the invariant's home (the design-concept artifact, or the assert_invariants.py docstring) instead of copying the invariant id.",
-    "step-cite: name the step by what it does, or link its heading, instead of copying its number (a step number drifts on every insertion or retitle).",
+    ...LINE_SHAPES.flatMap((e) => (e.help ? [e.help] : [])),
     "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
-    "count-before-const: drop the number (\"the VERIFIER_CORE_PATHS files\"); the constant's home owns the count (STD-PLAYBOOK-POINT-DONT-RESTATE).",
     "To find the hit, diff the named playbook against master; findHits(file, text, avoidTerms) lists every hit with its line.",
   ],
 });
