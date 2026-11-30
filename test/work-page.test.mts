@@ -505,9 +505,9 @@ function seamWith(rows: any[], over: any = {}, faults: Fault[] = []) {
   return {
     board,
     deps: board.deps as any,
-    edit: { get calls() { return writes("edit").map((x) => [x.issue, { remove: x.remove, add: x.add }]); } },
-    close: { get calls() { return writes("close").map((x) => [x.issue, x.reason]); } },
-    reopen: { get calls() { return writes("reopen").map((x) => [x.issue]); } },
+    edit: { get calls(): any[][] { return writes("edit").map((x) => [x.issue, { remove: x.remove, add: x.add }]); } },
+    close: { get calls(): any[][] { return writes("close").map((x) => [x.issue, x.reason]); } },
+    reopen: { get calls(): any[][] { return writes("reopen").map((x) => [x.issue]); } },
     get journal(): any[] {
       return seeded === null ? [] : board.journal(seeded);
     },
