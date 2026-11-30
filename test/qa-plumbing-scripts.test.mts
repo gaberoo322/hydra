@@ -1766,8 +1766,8 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
           // The in-process seam re-reads the issue: needs-qa until the label edit lands, then qa-passed.
           `  *"issue view"*) if [ -f ${dir}/edited ]; then L=qa-passed; else L=needs-qa; fi; printf '{"number":5269,"title":"t","url":"https://github.com/gaberoo322/hydra/issues/5269","createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"%s"}],"body":"b","state":"OPEN"}' "$L" ;;`,
           `  *"issue edit"*) touch ${dir}/edited; exit 0 ;;`,
-          // The seam's state-entry read (#5659): the paginated+slurped issue events, one old needs-qa label.
-          `  *issues/5269/events*) echo '[[{"event":"labeled","label":{"name":"needs-qa"},"created_at":"2026-01-02T00:00:00Z"}]]' ;;`,
+          // The seam's entry clock (one fetcher per fact): the paginated+slurped issue timeline, one old needs-qa label.
+          `  *issues/5269/timeline*) echo '[[{"event":"labeled","label":{"name":"needs-qa"},"created_at":"2026-01-02T00:00:00Z"}]]' ;;`,
           '  *"pr comment"*) exit 0 ;;',
           '  *) echo "fake-gh: unmatched: $*" >&2; exit 1 ;;',
           "esac",
