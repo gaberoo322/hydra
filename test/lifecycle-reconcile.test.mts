@@ -7,7 +7,7 @@
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { advance } from "../src/lifecycle/index.ts";
 import {
   MAX_QA_EXIT_EVALS,
@@ -978,5 +978,19 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     assert.equal(singleClosingPr([...prs, { number: 3, body: "Closes #9" }], 9), null);
     assert.equal(singleClosingPr(prs, 10), null);
     assert.equal(singleClosingPr(null, 9), null);
+  });
+});
+
+describe("one home for the SeamDeps fake (epic #5796)", () => {
+  test("no test/*.test.mts builds its own SeamDeps: every member lives in test/_helpers/lifecycle-board.mts", () => {
+    // Patterns are assembled so this file does not match itself.
+    const forbidden = [[": Seam", "Deps = {"].join(""), ["as unknown as Seam", "Deps"].join(""), ["expireOn", "Close:"].join("")];
+    const dir = new URL("./", import.meta.url);
+    const offenders: string[] = [];
+    for (const name of readdirSync(dir).filter((f) => f.endsWith(".test.mts"))) {
+      const src = readFileSync(new URL(name, dir), "utf8");
+      for (const pattern of forbidden) if (src.includes(pattern)) offenders.push(`${name}: ${pattern}`);
+    }
+    assert.deepEqual(offenders, []);
   });
 });
