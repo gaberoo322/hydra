@@ -82,8 +82,7 @@ export async function runBackfill(
 
 export async function main(argv: readonly string[]): Promise<number> {
   const apply = argv.includes("--apply");
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const seam = defaultSeamDeps(repoRoot);
+  const seam = defaultSeamDeps();
   const res = await runBackfill(
     { seam, listOpenIssues: () => listOpenIssues({ repo: seam.repo, limit: 500, timeout: 60_000 }) },
     { apply },

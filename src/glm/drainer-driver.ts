@@ -359,7 +359,7 @@ interface TickResult {
 /**
  * The claim outcome a finished tick releases with (issue #5419, INV-4). Only a
  * session that actually RAN against the issue and produced no PR counts as
- * `no-pr` (a Live Cap input); lane faults and provider 429s are `released`.
+ * `no-pr` (a cap input); lane faults and provider 429s are `released`.
  */
 export function claimOutcomeOf(finish: FinishResult | null): ClaimOutcome {
   if (finish === null || finish.quotaBlockedUntil !== null) return "released";
@@ -385,7 +385,7 @@ const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..",
  * caps and `pick.ts` read (INV-7). `config.repo` is for gh-facing reads only.
  */
 export function buildClaimSeamDeps(config: { repo: string; repoRoot: string | null }) {
-  return defaultSeamDeps(config.repoRoot ?? DEFAULT_REPO_ROOT);
+  return defaultSeamDeps();
 }
 
 /** Production tick deps for `env` (names match what bash read). */

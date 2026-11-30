@@ -55,8 +55,6 @@
 import { ghExec, ghJson } from "../github/gh.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { advance, defaultSeamDeps } from "../lifecycle/index.ts";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { logger } from "../logger.ts";
 // Issue #3850 / #4073 — the rate-vs-baseline gate for steady-rate cues is
 // composed of a pure parser/decision pair in the zero-IO cue-policy leaf
@@ -382,10 +380,9 @@ export async function restoreLifecycleLabel(
   advanceFn: typeof advance = advance,
 ): Promise<void> {
   try {
-    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
     const result = await advanceFn(
       { issue: issueNumber, to: "needs-triage", actor: "escalation" },
-      defaultSeamDeps(repoRoot),
+      defaultSeamDeps(),
     );
     if (result.ok === false) {
       logger.warn(

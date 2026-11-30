@@ -41,8 +41,6 @@
  * deliberately deferred follow-on, since adding them would fork this function).
  */
 
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Router } from "express";
 
 import {
@@ -114,7 +112,6 @@ import { logger } from "../logger.ts";
 // leaf (issue #3484); the projection leaf is the sole consumer of it now.
 // ---------------------------------------------------------------------------
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** `--json` field set this projection needs — the canonical set plus `updatedAt`. */
 const BOARD_ISSUE_FIELDS = `${ISSUE_JSON_FIELDS},updatedAt`;
@@ -455,7 +452,7 @@ export function createAutopilotBoardRouter(deps: AutopilotBoardRouterDeps = {}) 
   // outcome (refusal included) is a 200 result object (never-throw); only a
   // malformed body is a 400 schema-validation-failed.
   let seamDeps: SeamDeps | undefined = deps.seam;
-  const getSeam = (): SeamDeps => (seamDeps ??= defaultSeamDeps(REPO_ROOT));
+  const getSeam = (): SeamDeps => (seamDeps ??= defaultSeamDeps());
 
   function actionResponse(
     action: BoardActionResponse["action"],

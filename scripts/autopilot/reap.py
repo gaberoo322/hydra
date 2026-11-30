@@ -1666,7 +1666,7 @@ def _claim_release_outcome(cls: str, pr_exists: bool | None, anchor_ref: str | N
     if cls == "qa_orch":
         # #5318 INV-8: a QA dispatch that ended with the anchor STILL `needs-qa`
         # posted no verdict that moved it: a `stall`, which the seam's qa-stall
-        # Live Cap counts. Moved on = verdict landed; unreadable = plain release.
+        # cap counts. Moved on = verdict landed; unreadable = plain release.
         still = _qa_anchor_still_needs_qa(anchor_ref)
         return "released" if still is None else ("stall" if still else "verdict-posted")
     return "released"

@@ -270,7 +270,7 @@ describe("decide.py — cascade-routing escalation (issue #3274)", () => {
   // a standing cap on the ORDINARY per-turn pipeline dispatch
   // (`_select_for_slot`, step 4) — so even a qa_orch policy row would not
   // have bounded the busy loop. The real fix is the separate per-issue STALL
-  // CAP: since #5318 that cap is the lifecycle seam's qa-stall Live Cap, which
+  // CAP: since #5318 that cap is the lifecycle seam's qa-stall cap, which
   // PARKS the issue, and a parked head drops out of the needs-qa lane. This
   // test pins that the two mechanisms are independent: a parked head issue
   // suppresses the ordinary pipeline dispatch on its own, with no

@@ -183,22 +183,27 @@ export type ListCapEventsResult =
 
 /**
  * Cap events with `ts >= sinceMs`, oldest first; malformed members are skipped
- * (logged). A well-formed member whose `kind` is not a current
- * {@link CapEventKind} is dropped without a log: the index kept a third kind
- * until #5771 and those members age out with the 30d retention.
+ * (logged per member). A parseable member that is not an object, or whose
+ * `kind` is not a current {@link CapEventKind}, is dropped and counted: one
+ * aggregated `dropped: n` line per read (the index kept a third kind until
+ * #5771 and those members age out with the 30d retention), so a new or mistyped
+ * kind cannot under-report park rate silently.
  */
 export async function listCapEvents(repo: string, sinceMs: number): Promise<ListCapEventsResult> {
   try {
     const raw: string[] = await getRedisConnection().zrangebyscore(capEventsIndexKey(repo), sinceMs, "+inf");
     const events: CapEventRecord[] = [];
+    let dropped = 0;
     for (const row of raw) {
       try {
         const record = JSON.parse(row) as CapEventRecord | null;
         if (record !== null && typeof record === "object" && CAP_EVENT_KINDS.has(record.kind)) events.push(record);
+        else dropped += 1;
       } catch (parseErr) {
         logger.error({ err: parseErr }, "[lifecycle-journal] skipping malformed cap-event member");
       }
     }
+    if (dropped > 0) logger.warn({ dropped }, "[lifecycle-journal] listCapEvents dropped cap-event members (unknown kind or non-object)");
     return { ok: true, events };
   } catch (err) {
     logger.error({ err }, "[lifecycle-journal] listCapEvents failed");

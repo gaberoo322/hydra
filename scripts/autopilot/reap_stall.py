@@ -65,7 +65,7 @@ import run_ledger
 from reap_state import _append_log
 
 # Issue #5318 INV-3: the durable no-PR resume cap (#4808) is NOT enforced here
-# any more. `dev-nopr-resume` is a Live Cap in the lifecycle seam: it counts the
+# any more. `dev-nopr-resume` is a cap in the lifecycle seam: it counts the
 # `claim-closed outcome=no-pr` journal entries reap's claim release writes
 # (reap.py releases BEFORE this handler runs, INV-4) and parks the issue at the
 # NEXT resume claim. This handler therefore keeps no
@@ -205,7 +205,7 @@ def _handle_dev_orch_stall(
 
     if not relabelled:
         # Refused advance (from-mismatch, an already `parked:*` issue,
-        # write-failed; the dev-nopr-resume Live Cap parks at the NEXT resume
+        # write-failed; the dev-nopr-resume cap parks at the NEXT resume
         # claim, not on this edge): the issue did NOT move, so posting
         # "Relabelled" or queueing a resume would be false (QA #5433 round 1).
         line = (
