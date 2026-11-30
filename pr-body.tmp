@@ -1,0 +1,28 @@
+Demotes 20 unused exports in `src/watchdog` (drop only the `export` keyword; each symbol is still used in its own file). Probe: `grep -rnw` over src, test, scripts, dashboard/src found no external reference for any of them. `decideLiveness` appears in `test/autopilot-watchdog.test.mts` only as a `describe` title string, not an import.
+
+## Files in scope
+
+- `src/watchdog/brief-missing.ts`
+- `src/watchdog/claude-hooks.ts`
+- `src/watchdog/disk.ts`
+- `src/watchdog/episode.ts`
+- `src/watchdog/liveness.ts`
+
+Tier: 3
+Merge danger: two-way — export-keyword removal only; `git revert` restores it.
+Glossary impact: none
+ADR impact: none
+
+## Design-concept reconciliation
+
+No design-concept artifact exists for issue-5752 (the endpoint returns 404); not applicable.
+
+## Acceptance criteria
+
+- [ ] Every checklist item resolved by demotion — verified by: `git diff origin/master...HEAD --stat` shows 20 changed lines across the 5 files
+- [ ] `npm test` passes — verified by: `NPM_TEST_EXIT=0` in the foreground run
+- [ ] Typecheck passes — verified by: `npm run typecheck` and `npm run typecheck:test` exit 0
+
+Closes #5752
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
