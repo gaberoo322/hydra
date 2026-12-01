@@ -69,7 +69,8 @@ import {
   type RouteEffect,
   type RouteResult,
 } from "../../src/schemas/qa-plumbing-cli.ts";
-import { QA_ADMISSION_SKIP_MARKER, annotateReviewerFixedReport } from "../../src/qa/round-action.ts";
+import { annotateReviewerFixedReport } from "../../src/qa/reviewer-commit.ts";
+import { QA_ADMISSION_SKIP_MARKER } from "../../src/qa/round-action.ts";
 import { QA_ROLLOUT_CONFIG_PATH, resolveReviewerCommitsStageFromTexts, type ReviewerCommitsValue } from "../../src/qa/rollout-switches.ts";
 import { parseQaFixCommitTrailer, parseQaVerdictTrailer } from "../../src/qa/verdict-trailer.ts";
 import { rowsFromFold } from "../../src/qa/review-findings-extract.ts";

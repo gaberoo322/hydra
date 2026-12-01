@@ -4,7 +4,7 @@
  *
  * `runQaVerdictPhase(phase, input, fetchers)` composes the existing phase
  * heads (admission / fanout / prior-round / fold / verdict-trailer /
- * round-action) and adds NO verdict rule (INV-8): every phase output is the
+ * round-action / reviewer-commit) and adds NO verdict rule (INV-8): every phase output is the
  * head's return value plus `degraded`.
  *
  * The only decisions made here:
@@ -37,13 +37,8 @@ import {
   type PriorRoundResult,
 } from "./prior-round.ts";
 import type { ReviewerCommitsValue } from "./rollout-switches.ts";
-import {
-  decideReviewerCommit,
-  decideRound,
-  parseFilesOutOfScope,
-  type DecideRoundResult,
-  type ReviewerCommitDecision,
-} from "./round-action.ts";
+import { decideReviewerCommit, parseFilesOutOfScope, type ReviewerCommitDecision } from "./reviewer-commit.ts";
+import { decideRound, type DecideRoundResult } from "./round-action.ts";
 import {
   QA_VERDICT_UNKNOWN_SHA,
   buildQaVerdictTrailer,
