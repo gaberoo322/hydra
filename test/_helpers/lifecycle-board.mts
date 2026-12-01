@@ -23,6 +23,7 @@ import type {
 import type { DesignConceptRecord, PrRecord } from "../../src/lifecycle/gates.ts";
 import type { TimedBody, TimelineLabelEvent } from "../../src/lifecycle/caps.ts";
 import type { IssueRow } from "../../src/github/issues.ts";
+import type { ReconcileDeps } from "../../src/lifecycle/reconcile.ts";
 import { CLAIM_OWNER_MISMATCH } from "../../src/redis/lifecycle-journal.ts";
 import type { DispatchClaim, LifecycleJournalEntry } from "../../src/redis/lifecycle-journal.ts";
 
@@ -37,10 +38,8 @@ export type Fault =
   | "designConcept"
   | "pr"
   | "commentRecord"
-  | "stateEntry"
   | "issueComments"
   | "timeline"
-  | "prBodies"
   | "qaLive"
   | "blockers"
   | "journalAppend"
@@ -126,6 +125,8 @@ export interface Board {
   seedClaim: (issue: number, claim: DispatchClaim) => void;
   seedJournal: (issue: number, entries: LifecycleJournalEntry[]) => void;
   issue: (n: number) => IssueSnapshot;
+  /** Every seeded issue as a list row, in seed order; `state` narrows to OPEN or CLOSED. */
+  rows: (state?: "OPEN" | "CLOSED") => IssueRow[];
   comments: (n: number) => BoardComment[];
   journal: (n: number) => LifecycleJournalEntry[];
   claim: (n: number) => DispatchClaim | null;
@@ -227,12 +228,6 @@ export function inMemoryBoard(opts: { repo?: string; now?: number } = {}): Board
         }
         return FAILED;
       },
-      stateEntry: async (n, state) => {
-        const rec = issues.get(n);
-        if (has("stateEntry") || !rec) return FAILED;
-        const labeled = rec.timeline.filter((e) => e.event === "labeled" && e.label === state).map((e) => e.tsMs);
-        return { ok: true, value: { enteredAtMs: labeled.length ? Math.max(...labeled) : null } };
-      },
       issueComments: async (n) => {
         if (has("issueComments")) return FAILED;
         return { ok: true, value: (commentsByNumber.get(n) ?? []).map((c) => c.body) };
@@ -241,10 +236,6 @@ export function inMemoryBoard(opts: { repo?: string; now?: number } = {}): Board
         const rec = issues.get(n);
         if (has("timeline") || !rec) return FAILED;
         return { ok: true, value: rec.timeline.map((e) => ({ ...e })) };
-      },
-      prBodies: async (n) => {
-        if (has("prBodies")) return FAILED;
-        return { ok: true, value: timed(n) };
       },
       qaLive: async (n): Promise<Fetched<QaLivePr>> => {
         const pr = prs.get(n);
@@ -382,10 +373,28 @@ export function inMemoryBoard(opts: { repo?: string; now?: number } = {}): Board
       if (!rec) throw new Error(`board has no issue #${n}`);
       return { labels: [...rec.row.labels], state: rec.row.state, body: rec.row.body, url: rec.row.url, closeReason: rec.closeReason };
     },
+    rows: (state) =>
+      [...issues.values()].filter((r) => state === undefined || r.row.state === state).map((r) => ({ ...r.row, labels: [...r.row.labels] })),
     comments: (n) => [...(commentsByNumber.get(n) ?? [])],
     journal: (n) => [...(journals.get(key(repo, n)) ?? [])],
     claim: (n) => claims.get(key(repo, n)) ?? null,
     journalExpired: (n) => expired.has(key(repo, n)),
   };
   return board;
+}
+
+/**
+ * The reconcile pass's ports over a board: the list reads come from board storage, persist and report are
+ * no-op successes. A case overrides ONE port (a list that fails, a closed-set the board cannot express).
+ */
+export function boardReconcileDeps(board: Board, over: Partial<Omit<ReconcileDeps, "seam">> = {}): ReconcileDeps {
+  return {
+    seam: board.deps,
+    listOpenIssues: async () => ({ ok: true, rows: board.rows("OPEN") }),
+    listOpenPrs: async () => ({ ok: true, value: [] }),
+    listRecentlyClosed: async () => ({ ok: true, rows: board.rows("CLOSED") }),
+    persistJournal: async () => ({ ok: true }),
+    writeReport: async () => ({ ok: true }),
+    ...over,
+  };
 }

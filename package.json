@@ -32,6 +32,7 @@
     "stryker:scan": "npx tsx scripts/ci/stryker-scan.ts",
     "biome-check": "npx tsx scripts/ci/biome-check.ts",
     "qa:catch-rate": "npx tsx scripts/ci/qa-catch-rate.ts",
+    "qa:merge": "npx tsx scripts/ci/qa-merge.ts",
     "ast-search": "npx tsx scripts/ast-search.ts",
     "ratchets:tighten": "npx tsx scripts/ci/ratchets-tighten.ts",
     "probe-search": "npx tsx scripts/probe-search.ts",

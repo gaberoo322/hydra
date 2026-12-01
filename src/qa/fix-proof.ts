@@ -6,7 +6,7 @@
  * each stamped with a `QA-Fix: <A|B>` commit trailer:
  *
  *   A — non-executable (docs, changelog, generated inventories, ratchet baselines)
- *   B — tests (`test/*.test.mts` + the suite-count / test-source-read baselines)
+ *   B — tests (`test/*.test.mts` + the test-source-read baseline)
  *
  * This module answers, without I/O: is every such commit inside its class's
  * explicit path allowlist, permitted by the `reviewer-commits` rollout stage,
@@ -30,11 +30,10 @@ const CLASS_A_PREFIXES: readonly string[] = [".changelog/", "docs/generated/"];
 /**
  * Ratchet baselines both classes may regenerate. Direction (shrink vs grow) is
  * NOT verified here: each is guarded by its own blocking ratchet check in CI
- * (suite-count FILE-SET verdict, test-source-read ratchet), so this allowlist
+ * (test-source-read ratchet), so this allowlist
  * only decides WHO may touch them, not whether the change is monotone.
  */
 const SHARED_BASELINES: readonly string[] = [
-  "test/fixtures/suite-count-baseline.json",
   "test/fixtures/test-source-read-baseline.json",
 ];
 /** Class-A-only ratchet baseline. */

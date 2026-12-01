@@ -155,11 +155,40 @@ declare -A by_class=()
 # a safe separator (a shell variable cannot hold the NULs of -print0). A partial
 # listing is still processed (every entry is individually gated below), but the
 # run reports enum=failed and exits 1.
+#
+# A busy root (the Target's entrypoint timers create and delete tmp dirs
+# constantly) makes find race an entry that vanishes between readdir and stat:
+# `find: '<root>/<child>': No such file or directory`, exit 1. That entry is gone
+# either way, so the listing is complete; ONLY a run whose every stderr line is
+# that vanished-child ENOENT is tolerated. Any other error (EACCES, ENOMEM, an
+# ENOENT on the root itself) still fails closed. An empty-stderr failure or a
+# mktemp failure also fails closed (enum=failed, exit 1).
 enum=ok
-if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/'); then
+listing=''
+if ! enum_err=$(mktemp); then
+  echo "reap-stale-tmp: mktemp failed; cannot enumerate '$ROOT' safely" >&2
+  enum_err=/dev/null
   enum=failed
-  echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
 fi
+if [ "$enum" = ok ]; then
+  if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
+    # Tolerate ONLY a non-empty stderr whose every line is the vanished-child
+    # ENOENT: grep -v exits 1 when no line is left over, 0 when one is, >=2 on error.
+    # intentional: stdout is discarded because only the exit status is read; grep's own stderr stays visible.
+    grep -v -E "^find: '${ROOT%/}/[^/]+': No such file or directory$" "$enum_err" >/dev/null
+    grep_rc=$?
+    if [ -s "$enum_err" ] && [ "$grep_rc" -eq 1 ]; then
+      echo "reap-stale-tmp: tolerated vanished entries while enumerating '$ROOT'" >&2
+    else
+      enum=failed
+      cat "$enum_err" >&2
+      echo "reap-stale-tmp: enumeration of '$ROOT' failed; the scan is incomplete" >&2
+    fi
+  else
+    cat "$enum_err" >&2
+  fi
+fi
+[ "$enum_err" = /dev/null ] || rm -f "$enum_err"
 names=()
 IFS=/ read -r -d '' -a names < <(printf '%s' "$listing") || true
 

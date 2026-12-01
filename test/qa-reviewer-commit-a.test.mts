@@ -395,44 +395,13 @@ describe("playbook step 9.4 pins (the effect is scripts/qa/reviewer-commit.ts, #
   });
 });
 
-describe("HYDRA_REPO_ROOT retargets the trusted regenerators (round 4)", () => {
-  test("suite-count-check --update-baseline writes the target checkout, not its own", () => {
-    const own = join(ROOT, "test", "fixtures", "suite-count-baseline.json");
-    const before = readFileSync(own, "utf8");
-    const dir = mkdtempSync(join(tmpdir(), "qa5267-root-"));
-    try {
-      mkdirSync(join(dir, "test", "fixtures"), { recursive: true });
-      writeFileSync(join(dir, "test", "x.test.mts"), 'import { test } from "node:test";\ntest("a", () => {});\n');
-      writeFileSync(join(dir, "test", "fixtures", "suite-count-baseline.json"), "{}\n");
-      const r = spawnSync(
-        process.execPath,
-        [join(ROOT, "scripts", "test", "suite-count-check.mjs"), "--update-baseline", "--only", "test/x.test.mts"],
-        { env: { ...process.env, HYDRA_REPO_ROOT: dir }, encoding: "utf8" },
-      );
-      assert.equal(r.status, 0, r.stderr);
-      const written = JSON.parse(readFileSync(join(dir, "test", "fixtures", "suite-count-baseline.json"), "utf8"));
-      assert.equal(written["test/x.test.mts"], 1);
-      assert.equal(readFileSync(own, "utf8"), before, "the script's own checkout is untouched");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("without HYDRA_REPO_ROOT the script still targets its own checkout (sibling shape)", () => {
-    const src = readFileSync(join(ROOT, "scripts", "test", "suite-count-check.mjs"), "utf8");
-    assert.ok(src.includes("process.env.HYDRA_REPO_ROOT") && src.includes('"..", ".."'));
-  });
-});
-
 describe("reviewer-commits rollout stage authority (INV-1, #5267 round 5)", () => {
   function treeWithStage(stage: string): string {
     const dir = mkdtempSync(join(tmpdir(), "qa-rollout-"));
     mkdirSync(join(dir, "config", "orchestrator"), { recursive: true });
-    mkdirSync(join(dir, "test", "fixtures"), { recursive: true });
-    writeFileSync(join(dir, "test", "fixtures", "qa-cohort-baseline.json"), JSON.stringify({ metrics: { tripped: false } }));
     writeFileSync(
       join(dir, "config", "orchestrator", "qa-rollout.json"),
-      JSON.stringify({ "two-way-pair": "off", "reviewer-commits": stage }),
+      JSON.stringify({ "reviewer-commits": stage }),
     );
     return dir;
   }

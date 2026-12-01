@@ -44,7 +44,7 @@
  * today's counts, so the existing clusters are grandfathered and only GROWTH
  * fails. Consolidating a cluster lowers its count, and the baseline is
  * regenerated in the same PR — the same convention as
- * `test/fixtures/suite-count-baseline.json` and
+ * `test/fixtures/suite-total-baseline.json` and
  * `test/fixtures/adr-area-baseline.json`.
  *
  * The escape hatch is STD-BASELINE-EDIT-ROWS: set exactly the printed row (or

@@ -1,0 +1,1 @@
+- refactor: playbook vocabulary ratchet fence-state and whole-file shapes become table entries (#5806)

@@ -1,14 +1,14 @@
 /**
  * Lifecycle reconcile pass (ADR-0047 D1/D2/D4/D5, issue #5316).
  *
- * Offline: every gh / Redis / clock effect is an in-memory fake. Pins the
+ * Offline: every gh / Redis / clock effect is the shared in-memory board. Pins the
  * design-concept invariants INV-1..INV-13 for src/lifecycle/reconcile.ts,
  * src/lifecycle/timeline.ts and the shared qa-passed exit predicate.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { advance, type SeamDeps } from "../src/lifecycle/index.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { advance } from "../src/lifecycle/index.ts";
 import {
   MAX_QA_EXIT_EVALS,
   MAX_TIMELINE_FETCHES,
@@ -28,6 +28,7 @@ import { classifyQaPassedExit, gatePrOpen, type QaLivePr } from "../src/lifecycl
 import { foldQaLiveChecks } from "../src/lifecycle/seam-deps.ts";
 import { findTransition } from "../src/lifecycle/transitions.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
+import { boardReconcileDeps, inMemoryBoard, type Fault, type PrSeed } from "./_helpers/lifecycle-board.mts";
 
 const NOW = Date.parse("2026-11-04T12:00:00.000Z");
 const T1 = Date.parse("2026-11-04T08:00:00.000Z");
@@ -55,113 +56,144 @@ function live(over: Partial<QaLivePr> = {}): QaLivePr {
 const PASS_TRAILER = (pr: number, sha = HEAD.slice(0, 12)) =>
   `QA-Verdict: PASS pr=${pr} round=1 sha=${sha} blockers=0 max_severity=none`;
 
+/**
+ * The reconcile test's view of the shared in-memory board (SeamDeps) plus the list/persist ports a reconcile
+ * pass takes beside it. Board state is read back through `board`; the spies below wrap a single member.
+ */
 function world() {
+  const board = inMemoryBoard({ now: NOW });
+  const numbers = new Set<number>();
+  const timelines = new Map<number, TlEvent[]>();
+  const prSeeds = new Map<number, PrSeed>();
+  const seededComments = new Set<number>();
+  const fault = (f: Fault) => ({
+    get: () => board.faults.has(f),
+    set: (on: boolean) => {
+      if (on) board.faults.add(f);
+      else board.faults.delete(f);
+    },
+  });
   const w = {
-    issues: new Map<number, Issue>(),
+    board,
     closedRows: [] as number[],
-    journals: new Map<number, LifecycleJournalEntry[]>(),
-    timelines: new Map<number, TlEvent[]>(),
-    comments: new Map<number, string[]>(),
     prs: [] as OpenPrRef[],
-    lives: new Map<number, QaLivePr>(),
-    prRecords: new Map<number, { number: number; state: string; body: string }>(),
-    edits: [] as Array<{ issue: number; remove: string[]; add: string[] }>,
-    closes: [] as number[],
-    posted: [] as Array<{ number: number; body: string }>,
     appends: [] as Array<{ issue: number; entry: LifecycleJournalEntry }>,
-    expired: [] as number[],
     persisted: [] as number[],
     reports: [] as ReconcileReport[],
     timelineFetches: 0,
     openIssuesFail: false,
     journalThrowFor: new Set<number>(),
-    editFails: false,
     persistFails: false,
-    expireFails: false,
-    postFails: false,
+    get editFails() {
+      return board.faults.has("edit");
+    },
+    set editFails(on: boolean) {
+      fault("edit").set(on);
+    },
+    get expireFails() {
+      return board.faults.has("journalExpire");
+    },
+    set expireFails(on: boolean) {
+      fault("journalExpire").set(on);
+    },
+    get postFails() {
+      return board.faults.has("comment");
+    },
+    set postFails(on: boolean) {
+      fault("comment").set(on);
+    },
+    get edits() {
+      return board.writes.filter((x) => x.kind === "edit").map(({ issue, remove, add }) => ({ issue, remove, add }));
+    },
+    get closes() {
+      return board.writes.filter((x) => x.kind === "close").map((x) => x.issue);
+    },
+    /** Comments the pass posted that landed on the board (a faulted post lands nothing). */
+    get posted() {
+      return [...numbers].flatMap((n) => board.comments(n).filter((c) => !seededComments.has(c.id)).map((c) => ({ number: n, body: c.body })));
+    },
+    /** Issues whose journal retention clock the pass started. */
+    get expired() {
+      return [...numbers].sort((x, y) => x - y).filter((n) => board.journalExpired(n));
+    },
+    seedIssue(n: number, labels: string[], over: Partial<Issue> = {}) {
+      numbers.add(n);
+      board.seedIssue({
+        number: n, labels, body: over.body ?? "", state: over.state ?? "OPEN", title: `issue ${n}`, url: `https://github.com/o/r/issues/${n}`,
+        timeline: timelines.get(n),
+      });
+    },
+    relabel(n: number, labels: string[]) {
+      const cur = board.issue(n);
+      w.seedIssue(n, labels, { body: cur.body, state: cur.state as Issue["state"] });
+    },
+    setTimeline(n: number, events: TlEvent[]) {
+      timelines.set(n, events);
+      if (numbers.has(n)) w.relabel(n, board.issue(n).labels);
+    },
+    setComments(n: number, bodies: string[]) {
+      numbers.add(n);
+      for (const body of bodies) seededComments.add(board.seedComment(n, { body }).id);
+    },
+    /** The live QA record for a PR (state, merge status, checks, bodies). */
+    livePr(pr: number, l: QaLivePr) {
+      const cur = prSeeds.get(pr);
+      const seed: PrSeed = {
+        ...cur, number: pr, state: l.state, isDraft: l.isDraft, mergeStateStatus: l.mergeStateStatus, headSha: l.headSha, checks: l.checks,
+        reviews: l.bodies.map((body) => ({ body, tsMs: null })),
+      };
+      prSeeds.set(pr, seed);
+      board.seedPr(seed);
+    },
+    /** The PR record (state + body) the closing-reference reads see. */
+    prRecord(pr: number, rec: { number: number; state: string; body: string }) {
+      const seed: PrSeed = { ...prSeeds.get(pr), number: pr, state: rec.state, body: rec.body };
+      prSeeds.set(pr, seed);
+      board.seedPr(seed);
+    },
     deps: undefined as unknown as ReconcileDeps,
   };
-  const j = (n: number): LifecycleJournalEntry[] => {
-    if (!w.journals.has(n)) w.journals.set(n, []);
-    return w.journals.get(n)!;
+  const row = (n: number) => {
+    const i = board.issue(n);
+    return { number: n, title: `issue ${n}`, url: i.url, createdAt: "", labels: i.labels, body: i.body, state: i.state };
   };
-  const row = (n: number, i: Issue) => ({
-    number: n, title: `issue ${n}`, url: `https://github.com/o/r/issues/${n}`, createdAt: "", labels: [...i.labels], body: i.body, state: i.state,
+  const journal = (n: number) => ({
+    push: (...entries: LifecycleJournalEntry[]) => {
+      numbers.add(n);
+      board.seedJournal(n, [...board.journal(n), ...entries]);
+    },
   });
-  const seam: SeamDeps = {
-    repo: "o/r",
-    view: async (n) => {
-      const i = w.issues.get(n);
-      return i ? { ok: true, row: row(n, i) } : { ok: false, code: "gh-failed" };
-    },
-    edit: async (n, l) => {
-      if (w.editFails) return { ok: false, code: "gh-failed", stderr: "x" };
-      w.edits.push({ issue: n, remove: l.remove, add: l.add });
-      const i = w.issues.get(n)!;
-      i.labels = i.labels.filter((x) => !l.remove.includes(x)).concat(l.add);
-      return { ok: true };
-    },
-    close: async (n) => {
-      w.closes.push(n);
-      w.issues.get(n)!.state = "CLOSED";
-      return { ok: true };
-    },
-    comment: async (number, body) => {
-      if (w.postFails) return { ok: false, code: "gh-failed", stderr: "x" };
-      w.posted.push({ number, body });
-      w.comments.set(number, [...(w.comments.get(number) ?? []), body]);
-      return { ok: true };
-    },
-    env: () => ({}),
-    fetch: {
-      designConcept: async () => ({ ok: true, value: { exists: true, status: "approved" } }),
-      pr: async (n) => (w.prRecords.has(n) ? { ok: true, value: w.prRecords.get(n)! } : { ok: false }),
-      comment: async () => ({ ok: false }),
-      stateEntry: async () => ({ ok: true, value: { enteredAtMs: null } }),
-      issueComments: async (n) => ({ ok: true, value: w.comments.get(n) ?? [] }),
-      timeline: async (n) => {
-        w.timelineFetches++;
-        return { ok: true, value: w.timelines.get(n) ?? [] };
-      },
-      prBodies: async () => ({ ok: true, value: [] }),
-      qaLive: async (n) => (w.lives.has(n) ? { ok: true, value: w.lives.get(n)! } : { ok: false }),
-    },
-    journal: {
-      append: async (_r, n, e) => {
-        w.appends.push({ issue: n, entry: e });
-        j(n).push(e);
-        return { ok: true };
-      },
-      expireOnClose: async (_r, n) =>
-        w.expireFails ? { ok: false, error: "x" } : (w.expired.push(n), { ok: true }),
-      openClaim: async () => ({ ok: false, code: "redis-failed", error: "n/a" }),
-      closeClaim: async () => ({ ok: true, prior: null }),
-      read: async (_r, n) => {
-        if (w.journalThrowFor.has(n)) throw new Error("boom");
-        return { ok: true, entries: [...j(n)] };
-      },
-      readClaim: async () => ({ ok: true, claim: null }),
-    },
-    now: () => NOW,
+  // Spies over one member each: what the pass appended, how many timelines it fetched, and a read that throws.
+  const append = board.deps.journal.append;
+  board.deps.journal.append = async (r, n, e, index) => {
+    w.appends.push({ issue: n, entry: e });
+    numbers.add(n);
+    return append(r, n, e, index);
   };
-  w.deps = {
-    seam,
-    listOpenIssues: async () =>
-      w.openIssuesFail
-        ? { ok: false, code: "gh-failed" }
-        : { ok: true, rows: [...w.issues].filter(([, i]) => i.state === "OPEN").map(([n, i]) => row(n, i)) },
+  const timeline = board.deps.fetch.timeline;
+  board.deps.fetch.timeline = async (n) => {
+    w.timelineFetches++;
+    return timeline(n);
+  };
+  const read = board.deps.journal.read;
+  board.deps.journal.read = async (r, n) => {
+    if (w.journalThrowFor.has(n)) throw new Error("boom");
+    return read(r, n);
+  };
+  w.deps = boardReconcileDeps(board, {
+    listOpenIssues: async () => (w.openIssuesFail ? { ok: false, code: "gh-failed" } : { ok: true, rows: board.rows("OPEN") }),
     listOpenPrs: async () => ({ ok: true, value: w.prs }),
     listRecentlyClosed: async () => ({
       ok: true,
-      rows: w.closedRows.map((n) => row(n, w.issues.get(n) ?? { labels: [], body: "", state: "CLOSED" })),
+      rows: w.closedRows.map((n) => (numbers.has(n) ? row(n) : { ...row0(n), labels: [], body: "", state: "CLOSED" })),
     }),
     persistJournal: async (_r, n) =>
       w.persistFails ? { ok: false, error: "x" } : (w.persisted.push(n), { ok: true }),
     writeReport: async (report) => (w.reports.push(report), { ok: true }),
-  };
-  const add = (n: number, labels: string[], over: Partial<Issue> = {}) =>
-    w.issues.set(n, { labels, body: "", state: "OPEN", ...over });
-  return { w, add, journal: j };
+  });
+  const row0 = (n: number) => ({ number: n, title: `issue ${n}`, url: `https://github.com/o/r/issues/${n}`, createdAt: "", labels: [] as string[], body: "", state: "CLOSED" });
+  const add = w.seedIssue;
+  return { w, add, journal };
 }
 
 describe("reconcile: external transitions (INV-1, INV-8)", () => {
@@ -169,7 +201,7 @@ describe("reconcile: external transitions (INV-1, INV-8)", () => {
     const { w, add, journal } = world();
     add(10, ["ready-for-agent"]);
     journal(10).push(je({ kind: "transition", from: "ready-for-agent", to: "in-progress" }));
-    w.timelines.set(10, [
+    w.setTimeline(10, [
       { event: "labeled", label: "in-progress", tsMs: T1 },
       { event: "unlabeled", label: "in-progress", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -184,7 +216,7 @@ describe("reconcile: external transitions (INV-1, INV-8)", () => {
     assert.equal(e.written, true);
     assert.equal(e.from, "in-progress");
     assert.equal(e.to, "ready-for-agent");
-    assert.equal(lastKnownState(w.journals.get(10)!), "ready-for-agent");
+    assert.equal(lastKnownState(w.board.journal(10)), "ready-for-agent");
   });
 
   test("reconcile.ts source never calls deps.edit, editIssueLabels or gh directly", () => {
@@ -207,7 +239,7 @@ describe("reconcile: external transitions (INV-1, INV-8)", () => {
   test("an empty journal yields no external entries and no timeline fetch", async () => {
     const { w, add } = world();
     add(12, ["in-progress"]);
-    w.timelines.set(12, [{ event: "labeled", label: "in-progress", tsMs: T1 }]);
+    w.setTimeline(12, [{ event: "labeled", label: "in-progress", tsMs: T1 }]);
     const report = await runReconcile(w.deps);
     assert.equal(w.timelineFetches, 0);
     assert.equal(report.externalEntries, 0);
@@ -221,7 +253,7 @@ describe("reconcile: external transitions (INV-1, INV-8)", () => {
     for (const n of [21, 22, 23]) {
       add(n, ["ready-for-agent"]);
       journal(n).push(je({ to: "in-progress" }));
-      w.timelines.set(n, [
+      w.setTimeline(n, [
         { event: "labeled", label: "in-progress", tsMs: T1 },
         { event: "unlabeled", label: "in-progress", tsMs: T2 },
         { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -331,17 +363,17 @@ describe("qa-passed exits (INV-3, INV-4, INV-13)", () => {
     for (const [issue, pr, l] of cases) {
       add(issue, ["qa-passed"]);
       journal(issue).push(je({ to: "qa-passed", evidence: { pr: String(pr) } }));
-      w.lives.set(pr, l);
-      w.prRecords.set(pr, { number: pr, state: l.state, body: `Closes #${issue}` });
+      w.livePr(pr, l);
+      w.prRecord(pr, { number: pr, state: l.state, body: `Closes #${issue}` });
     }
     const report = await runReconcile(w.deps);
     for (const [issue, , , target] of cases) {
       if (target === "none") {
-        assert.equal(w.issues.get(issue)!.labels.join(), "qa-passed", `#${issue}`);
+        assert.equal(w.board.issue(issue).labels.join(), "qa-passed", `#${issue}`);
       } else if (target === "closed") {
-        assert.equal(w.issues.get(issue)!.state, "CLOSED");
+        assert.equal(w.board.issue(issue).state, "CLOSED");
       } else {
-        assert.deepEqual(w.issues.get(issue)!.labels, [target], `#${issue}`);
+        assert.deepEqual(w.board.issue(issue).labels, [target], `#${issue}`);
       }
     }
     assert.deepEqual(report.qaExits, {
@@ -355,7 +387,7 @@ describe("qa-passed exits (INV-3, INV-4, INV-13)", () => {
   test("the qa-exit gate verifies the requested target against the live PR", async () => {
     const { w, add } = world();
     add(40, ["qa-passed"]);
-    w.lives.set(400, live({ number: 400, mergeStateStatus: "DIRTY" }));
+    w.livePr(400, live({ number: 400, mergeStateStatus: "DIRTY" }));
     const res = await advance({ issue: 40, to: "needs-qa", evidence: { pr: "400" }, actor: "reconcile" }, w.deps.seam);
     assert.equal(res.ok, false);
     assert.equal("code" in res ? res.code : "", "qa-exit-cause-mismatch");
@@ -416,7 +448,7 @@ describe("invalid and zero state (INV-5, INV-6)", () => {
     assert.equal(e[0].entry.written, false);
     await runReconcile(w.deps);
     assert.equal(w.appends.filter((a) => a.issue === 60).length, 1);
-    w.issues.get(60)!.labels = ["needs-qa", "blocked"];
+    w.relabel(60, ["needs-qa", "blocked"]);
     await runReconcile(w.deps);
     assert.equal(w.appends.filter((a) => a.issue === 60).length, 2);
     assert.equal(w.edits.length, 0);
@@ -445,7 +477,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
     const ctx = world();
     ctx.add(80, ["ready-for-agent"]);
     ctx.journal(80).push(je({ kind: "transition", to: "parked", reason: "cap:total-claims" }));
-    ctx.w.timelines.set(80, [
+    ctx.w.setTimeline(80, [
       { event: "labeled", label: "parked", tsMs: T1 },
       { event: "unlabeled", label: "parked", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -469,7 +501,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
     const ctx = world();
     ctx.add(81, ["ready-for-agent"]);
     ctx.journal(81).push(je({ kind: "transition", to: "ready-for-human", reason: "deep-qa" }));
-    ctx.w.timelines.set(81, [
+    ctx.w.setTimeline(81, [
       { event: "labeled", label: "ready-for-human", tsMs: T1 },
       { event: "unlabeled", label: "ready-for-human", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -482,7 +514,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
     const g = world();
     g.add(82, ["ready-for-agent"]);
     g.journal(82).push(je({ kind: "transition", to: "hitl-grill", reason: "x" }));
-    g.w.timelines.set(82, [
+    g.w.setTimeline(82, [
       { event: "labeled", label: "hitl-grill", tsMs: T1 },
       { event: "unlabeled", label: "hitl-grill", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -495,7 +527,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
     const { w, add, journal } = world();
     add(83, ["ready-for-agent"]);
     journal(83).push(je({ kind: "transition", to: "parked", reason: "cap:qa-fail-rounds" }));
-    w.timelines.set(83, [
+    w.setTimeline(83, [
       { event: "labeled", label: "parked", tsMs: T1 },
       { event: "unlabeled", label: "parked", tsMs: T2 },
       { event: "labeled", label: "ready-for-human", tsMs: T2 },
@@ -520,7 +552,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
     const open = world();
     open.add(86, ["ready-for-agent"]);
     open.journal(86).push(je({ kind: "transition", to: "ready-for-human", reason: "deep-qa" }));
-    open.w.timelines.set(86, [
+    open.w.setTimeline(86, [
       { event: "labeled", label: "ready-for-human", tsMs: T1 },
       { event: "unlabeled", label: "ready-for-human", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -530,7 +562,7 @@ describe("external un-park posts one Hydra-Cap-Reset (INV-7)", () => {
 
   test("an existing marker at or after the event suppresses a second one; a later re-park gets its own", async () => {
     const { w } = setup();
-    w.comments.set(80, [`Hydra-Cap-Reset: by=op ts=${new Date(T2).toISOString()}`]);
+    w.setComments(80, [`Hydra-Cap-Reset: by=op ts=${new Date(T2).toISOString()}`]);
     const report = await runReconcile(w.deps);
     assert.equal(report.capResetsPosted, 0);
     assert.equal(w.posted.length, 0);
@@ -617,10 +649,10 @@ describe("report, dry-run and never-throw (INV-10, INV-11)", () => {
     add(130, ["wontfix"]);
     add(131, ["qa-passed"]);
     journal(131).push(je({ to: "qa-passed", evidence: { pr: "310" } }));
-    w.lives.set(310, live({ number: 310, checks: "red" }));
+    w.livePr(310, live({ number: 310, checks: "red" }));
     add(132, ["ready-for-agent"]);
     journal(132).push(je({ to: "parked" }));
-    w.timelines.set(132, [
+    w.setTimeline(132, [
       { event: "labeled", label: "parked", tsMs: T1 },
       { event: "unlabeled", label: "parked", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -656,8 +688,8 @@ describe("report counts only written effects and surfaces failed writes (QA roun
     const { w, add, journal } = world();
     add(111, ["qa-passed"]);
     journal(111).push(je({ to: "qa-passed", evidence: { pr: "311" } }));
-    w.lives.set(311, live({ number: 311, checks: "green" }));
-    w.prRecords.set(311, { number: 311, state: "OPEN", body: "Closes #111" });
+    w.livePr(311, live({ number: 311, checks: "green" }));
+    w.prRecord(311, { number: 311, state: "OPEN", body: "Closes #111" });
     w.editFails = true;
     const refused = await runReconcile(w.deps);
     assert.equal(refused.qaExits["needs-qa"], 0);
@@ -685,7 +717,7 @@ describe("report counts only written effects and surfaces failed writes (QA roun
     const { w, add, journal } = world();
     add(114, ["ready-for-agent"]);
     journal(114).push(je({ kind: "transition", to: "parked", reason: "cap:total-claims" }));
-    w.timelines.set(114, [
+    w.setTimeline(114, [
       { event: "labeled", label: "parked", tsMs: T1 },
       { event: "unlabeled", label: "parked", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -719,11 +751,11 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     const { w, add, journal } = world();
     add(500, ["ready-for-agent"]);
     w.prs = [closing(500)];
-    w.prRecords.set(1400, { number: 1400, state: "OPEN", body: "Closes #500" });
+    w.prRecord(1400, { number: 1400, state: "OPEN", body: "Closes #500" });
     const report = await runReconcile(w.deps);
     assert.deepEqual(w.edits, [{ issue: 500, remove: ["ready-for-agent"], add: ["needs-qa"] }]);
     assert.deepEqual(report.prCovered, { promoted: 1, ambiguous: 0, claimHeld: 0, refused: 0, skippedQaFail: 0 });
-    const entry = journal(500).find((e) => e.to === "needs-qa");
+    const entry = w.board.journal(500).find((e) => e.to === "needs-qa");
     assert.equal(entry?.actor, RECONCILE_ACTOR);
     assert.equal(entry?.evidence?.pr, "1400");
   });
@@ -766,8 +798,8 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     add(540, ["ready-for-agent"]);
     add(541, ["ready-for-agent"]);
     w.prs = [closing(540), closing(541)];
-    w.prRecords.set(1440, { number: 1440, state: "OPEN", body: "Closes #540" });
-    w.prRecords.set(1441, { number: 1441, state: "OPEN", body: "Closes #541" });
+    w.prRecord(1440, { number: 1440, state: "OPEN", body: "Closes #540" });
+    w.prRecord(1441, { number: 1441, state: "OPEN", body: "Closes #541" });
     journal(540).push(je({ from: "needs-qa", to: "ready-for-agent", ts: NOW - 500 }));
     journal(541).push(je({ from: "needs-qa", to: "ready-for-agent", ts: NOW - 900 }), je({ from: "in-progress", to: "ready-for-agent", ts: NOW - 400 }));
     const report = await runReconcile(w.deps);
@@ -780,7 +812,7 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     const { w, add, journal } = world();
     add(570, ["ready-for-agent"]);
     w.prs = [closing(570)];
-    w.prRecords.set(1470, { number: 1470, state: "OPEN", body: "Closes #570" });
+    w.prRecord(1470, { number: 1470, state: "OPEN", body: "Closes #570" });
     journal(570).push(je({ from: "needs-qa", to: "ready-for-agent", ts: NOW - PR_COVERED_QA_BOUNCE_SKIP_MS - 1000 }));
     const report = await runReconcile(w.deps);
     assert.deepEqual(w.edits.map((e) => e.issue), [570]);
@@ -792,9 +824,9 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     const { w, add, journal } = world();
     add(560, ["ready-for-agent"]);
     w.prs = [closing(560)];
-    w.prRecords.set(1460, { number: 1460, state: "OPEN", body: "Closes #560" });
+    w.prRecord(1460, { number: 1460, state: "OPEN", body: "Closes #560" });
     journal(560).push(je({ from: "in-progress", to: "needs-qa", ts: NOW - 900 }));
-    w.timelines.set(560, [
+    w.setTimeline(560, [
       { event: "labeled", label: "needs-qa", tsMs: T1 },
       { event: "unlabeled", label: "needs-qa", tsMs: T2 },
       { event: "labeled", label: "ready-for-agent", tsMs: T2 },
@@ -804,14 +836,14 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     assert.equal(w.edits.length, 0);
     assert.equal(report.prCovered.promoted, 0);
     assert.equal(report.prCovered.skippedQaFail, 1);
-    assert.equal(lastKnownState(journal(560)), "ready-for-agent");
+    assert.equal(lastKnownState(w.board.journal(560)), "ready-for-agent");
   });
 
   test("a journal still at needs-qa while GitHub reads ready-for-agent is skipped even when the timeline budget is spent", async () => {
     const { w, add, journal } = world();
     add(561, ["ready-for-agent"]);
     w.prs = [closing(561)];
-    w.prRecords.set(1461, { number: 1461, state: "OPEN", body: "Closes #561" });
+    w.prRecord(1461, { number: 1461, state: "OPEN", body: "Closes #561" });
     journal(561).push(je({ from: "in-progress", to: "needs-qa", ts: NOW - 900 }));
     const report = await runReconcile(w.deps, { maxTimelineFetches: 0 });
     assert.equal(w.timelineFetches, 0);
@@ -823,7 +855,7 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     const { w, add } = world();
     add(570, ["ready-for-agent"]);
     w.prs = [closing(570)];
-    w.prRecords.set(1470, { number: 1470, state: "OPEN", body: "Closes #570" });
+    w.prRecord(1470, { number: 1470, state: "OPEN", body: "Closes #570" });
     w.deps.seam.journal.read = async () => ({ ok: false, error: "redis down" }) as never;
     const report = await runReconcile(w.deps);
     assert.equal(w.edits.length, 0);
@@ -903,7 +935,7 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     for (const n of [510, 511, 512]) {
       add(n, ["ready-for-agent"]);
       w.prs.push(closing(n));
-      w.prRecords.set(900 + n, { number: 900 + n, state: "OPEN", body: `Closes #${n}` });
+      w.prRecord(900 + n, { number: 900 + n, state: "OPEN", body: `Closes #${n}` });
     }
     const report = await runReconcile(w.deps, { maxPrCoveredPromotions: 2 });
     assert.equal(report.prCovered.promoted, 2);
@@ -915,8 +947,8 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     add(520, ["needs-dev-resume"]);
     add(521, ["in-progress"]);
     w.prs = [closing(520), closing(521)];
-    w.prRecords.set(1420, { number: 1420, state: "OPEN", body: "Closes #520" });
-    w.prRecords.set(1421, { number: 1421, state: "OPEN", body: "Closes #521" });
+    w.prRecord(1420, { number: 1420, state: "OPEN", body: "Closes #520" });
+    w.prRecord(1421, { number: 1421, state: "OPEN", body: "Closes #521" });
     const report = await runReconcile(w.deps);
     assert.equal(w.edits.length, 0);
     assert.deepEqual(report.prCovered, { promoted: 0, ambiguous: 0, claimHeld: 0, refused: 0, skippedQaFail: 0 });
@@ -942,5 +974,19 @@ describe("PR-covered ready-for-agent promotion (#5489)", () => {
     assert.equal(singleClosingPr([...prs, { number: 3, body: "Closes #9" }], 9), null);
     assert.equal(singleClosingPr(prs, 10), null);
     assert.equal(singleClosingPr(null, 9), null);
+  });
+});
+
+describe("one home for the SeamDeps fake (epic #5796)", () => {
+  test("no test/*.test.mts builds its own SeamDeps: every member lives in test/_helpers/lifecycle-board.mts", () => {
+    // Patterns are assembled so this file does not match itself.
+    const forbidden = [new RegExp([":\\s*Seam", "Deps\\s*=(?!>)"].join("")), new RegExp(["satisfies\\s+Seam", "Deps"].join("")), new RegExp(["as unknown as Seam", "Deps"].join("")), new RegExp(["expireOn", "Close:"].join(""))];
+    const dir = new URL("./", import.meta.url);
+    const offenders: string[] = [];
+    for (const name of readdirSync(dir).filter((f) => f.endsWith(".test.mts"))) {
+      const src = readFileSync(new URL(name, dir), "utf8");
+      for (const pattern of forbidden) if (pattern.test(src)) offenders.push(`${name}: ${pattern}`);
+    }
+    assert.deepEqual(offenders, []);
   });
 });

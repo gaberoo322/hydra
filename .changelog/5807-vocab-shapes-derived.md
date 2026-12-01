@@ -1,0 +1,1 @@
+- refactor: derive playbook vocabulary ratchet shapes from its entry tables (#5807)

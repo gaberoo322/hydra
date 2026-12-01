@@ -18,7 +18,7 @@ import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts
 import { listBaselineFixtures, registryRowFor, rowEnforcement, rowPolarity } from "../scripts/ci/ratchets.ts";
 
 const FX = "scripts/ci/skill-size-baseline.json";
-const FLOOR = "test/fixtures/suite-count-baseline.json";
+const FLOOR = "test/fixtures/suite-total-baseline.json";
 const pair = (base: unknown, head: unknown, path = FX, polarity: RatchetPolarity | "none" = "ceiling") => ({
   path,
   base: base === null ? null : JSON.stringify(base),
@@ -194,19 +194,19 @@ describe("listBaselineFixtures inventory", () => {
   test("lists every on-disk *-baseline.json, with no hand-kept exclusion list", async () => {
     const root = join(import.meta.dirname, "..");
     assert.deepEqual(listBaselineFixtures(root), baselinesOnDisk());
-    assert.ok(listBaselineFixtures(root).includes("test/fixtures/qa-cohort-baseline.json"));
+    assert.ok(listBaselineFixtures(root).includes("test/fixtures/turn-snapshot/pr-gate-baseline.json"));
   });
 });
 
 describe("Ratchet registry", () => {
   test("registryRowFor finds each kind and nothing else", () => {
     assert.equal(registryRowFor("scripts/ci/skill-size-baseline.json")?.kind, "ratchet");
-    assert.equal(registryRowFor(FLOOR)?.kind, "external");
-    assert.equal(registryRowFor("test/fixtures/qa-cohort-baseline.json")?.kind, "fixture");
+    assert.equal(registryRowFor("test/fixtures/adr-area-baseline.json")?.kind, "external");
+    assert.equal(registryRowFor("test/fixtures/turn-snapshot/pr-gate-baseline.json")?.kind, "fixture");
     assert.equal(registryRowFor("scripts/ci/nope-baseline.json"), undefined);
   });
 
-  test("polarity and enforcement are recorded per row: suite-count is a required floor, fixtures have neither", () => {
+  test("polarity and enforcement are recorded per row: suite-total is a required floor, fixtures have neither", () => {
     const suite = registryRowFor(FLOOR)!;
     assert.equal(rowPolarity(suite), "floor");
     assert.equal(rowEnforcement(suite), "required");
@@ -250,7 +250,7 @@ describe("polarity-aware guard", () => {
 
   test("a pair with no polarity produces no finding", () => {
     const r = evaluateBaselineRaise({
-      fixtures: [pair({ a: 1 }, { a: 9, b: 1 }, "test/fixtures/qa-cohort-baseline.json", "none")],
+      fixtures: [pair({ a: 1 }, { a: 9, b: 1 }, "test/fixtures/turn-snapshot/pr-gate-baseline.json", "none")],
       changedFiles: [],
       prBody: "",
     });

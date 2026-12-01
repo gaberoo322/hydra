@@ -1,9 +1,8 @@
 /**
  * Serial/parallel pool classification (issue #5199, amends ADR-0038).
  *
- * The manifest `test/fixtures/test-pools.json` is a ratchet: this suite
- * regenerates it with scripts/test/test-pools.mjs's static scan and fails on
- * drift. Fix = `node scripts/test/test-pools.mjs --update` in the same PR.
+ * Pools are computed at run time by scripts/test/test-pools.mjs (static scan);
+ * `test/fixtures/test-pools.json` holds only human `serialPinned` overrides.
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,33 +16,173 @@ import {
   joinTap,
   runPools,
   DEFAULT_PARALLEL_CONCURRENCY,
-  loadManifest,
+  MANIFEST_PATH,
   parallelConcurrency,
   REDIS_MARKERS,
+  REPO_ROOT,
+  resolvePools,
   scanPools,
   splitPools,
 } from "../scripts/test/test-pools.mjs";
 
-describe("test-pools — manifest drift guard (INV-3)", () => {
-  test("committed manifest equals a fresh static scan", () => {
-    const committed = loadManifest();
-    const scanned = scanPools();
-    assert.deepEqual(
-      committed,
-      scanned,
-      "test/fixtures/test-pools.json drifted from the static scan — run: node scripts/test/test-pools.mjs --update",
-    );
+describe("test-pools — pins-only manifest, pools resolved at run time", () => {
+  const mkRoot = (files: Record<string, string>, manifest: unknown): { root: string; manifestPath: string } => {
+    const root = mkdtempSync(join(tmpdir(), "pools-resolve-"));
+    mkdirSync(join(root, "test"), { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, "test", name), text);
+    const manifestPath = join(root, "manifest.json");
+    writeFileSync(manifestPath, typeof manifest === "string" ? manifest : JSON.stringify(manifest));
+    return { root, manifestPath };
+  };
+
+  test("the committed manifest holds only a serialPinned key", () => {
+    const committed = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
+    assert.deepEqual(Object.keys(committed), ["serialPinned"]);
   });
 
-  test("no parallel-listed file mentions a Redis marker in its code (comments and type-only imports excluded)", () => {
-    for (const f of loadManifest().parallel) {
+  test("the committed manifest resolves against the real tree", () => {
+    const r = resolvePools();
+    assert.equal(r.ok, true, r.ok ? "" : r.reason);
+  });
+
+  test("no resolved parallel file mentions a Redis marker in its code (comments and type-only imports excluded)", () => {
+    const r = resolvePools();
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    for (const f of r.pools.parallel) {
       assert.equal(REDIS_MARKERS.test(codeOnly(readFileSync(f, "utf8"), f)), false, `${f} reaches Redis`);
     }
   });
 
   test("a file is never both parallel and serial-pinned", () => {
-    const m = loadManifest();
-    for (const f of Object.keys(m.serialPinned)) assert.equal(m.parallel.includes(f), false, f);
+    const r = resolvePools();
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    for (const f of Object.keys(r.pools.serialPinned)) assert.equal(r.pools.parallel.includes(f), false, f);
+  });
+
+  test("a new hazard-free unpinned file resolves parallel with no manifest edit", () => {
+    const { root, manifestPath } = mkRoot({ "fresh.test.mts": "export const x = 1;\n" }, { serialPinned: {} });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.deepEqual(r.pools.parallel, ["test/fresh.test.mts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a pinned file resolves serial and keeps the committed reason", () => {
+    const { root, manifestPath } = mkRoot(
+      { "fresh.test.mts": "export const x = 1;\n" },
+      { serialPinned: { "test/fresh.test.mts": "human says serial" } },
+    );
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (!r.ok) return;
+      assert.deepEqual(r.pools.parallel, []);
+      assert.equal(r.pools.serialPinned["test/fresh.test.mts"], "human says serial");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a Redis-touching unpinned file stays serial and is listed nowhere", () => {
+    const { root, manifestPath } = mkRoot({ "r.test.mts": 'import Redis from "ioredis";\n' }, { serialPinned: {} });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.deepEqual(r.pools.parallel, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a scan hazard is merged into serialPinned, and the committed reason wins on collision", () => {
+    const { root, manifestPath } = mkRoot(
+      { "h.test.mts": 'const p = "/dev/shm/x";\n' },
+      { serialPinned: { "test/h.test.mts": "mine" } },
+    );
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.equal(r.pools.serialPinned["test/h.test.mts"], "mine");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a stray parallel key fails naming the key", () => {
+    const { root, manifestPath } = mkRoot({}, { parallel: [], serialPinned: {} });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.match(r.reason, /parallel/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a pin for a missing file fails naming the file", () => {
+    const { root, manifestPath } = mkRoot({}, { serialPinned: { "test/gone.test.mts": "why" } });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.match(r.reason, /test\/gone\.test\.mts/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a malformed manifest returns a reason and never throws", () => {
+    for (const bad of ["{not json", "[]", "null", '{"serialPinned": []}', '{"serialPinned": {"test/a.test.mts": 3}}']) {
+      const { root, manifestPath } = mkRoot({ "a.test.mts": "export {};\n" }, bad);
+      try {
+        const r = resolvePools(root, manifestPath);
+        assert.equal(r.ok, false, bad);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("the pool CLI has no --update writer: it prints the computed pools and leaves the manifest untouched", () => {
+    const before = readFileSync(MANIFEST_PATH, "utf8");
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, "scripts", "test", "test-pools.mjs"), "--update"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(MANIFEST_PATH, "utf8"), before);
+    const printed = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(printed).sort(), ["parallel", "serialPinned"]);
+  });
+
+  test("a missing manifest file returns a reason and never throws", () => {
+    const r = resolvePools(REPO_ROOT, join(tmpdir(), "no-such-manifest-5779.json"));
+    assert.equal(r.ok, false);
+  });
+
+  test("a root with no test/ dir returns a reason and never throws (INV-5)", () => {
+    const root = mkdtempSync(join(tmpdir(), "pools-notest-"));
+    const manifestPath = join(root, "manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({ serialPinned: {} }));
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.match(r.reason, /cannot scan/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("sibling: a root with an empty test/ dir still resolves ok with no files", () => {
+    const { root, manifestPath } = mkRoot({}, { serialPinned: {} });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.deepEqual(r.pools.parallel, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -420,7 +559,7 @@ describe("test-durations — zero-row count and absent capture", () => {
     const rows = [{ file: "test/a.test.mts", duration_ms: 5 }];
     const agg = aggregateDurations(rows, manifest, ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts"]);
     assert.equal(agg.zeroRows, 2);
-    assert.match(renderReport(agg), /2 baselined test file\(s\) with zero capture rows/);
+    assert.match(renderReport(agg), /2 test file\(s\) with zero capture rows/);
     // sibling shape: every baselined file has rows -> zero
     assert.equal(aggregateDurations(rows, manifest, ["test/a.test.mts"]).zeroRows, 0);
   });

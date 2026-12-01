@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Shape } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
 
 const {
   SHAPES,
@@ -30,11 +31,58 @@ const {
   measureAdrRows,
   adrVocabularyRatchet,
   LINE_SHAPES,
+  FENCE_SHAPES,
+  FILE_SHAPES,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
 const PB = "docs/operator-playbooks/hydra-example.md";
 const AVOID = ["Untouchable Core", "selectAnchor"];
+
+/** One hit and one non-hit per banned shape; adding a shape entry to the script means adding its row here. */
+interface ShapeFixture {
+  hit: string;
+  miss: string;
+}
+const SHAPE_FIXTURES = {
+  status: { hit: "It currently runs hourly.", miss: "It runs hourly." },
+  "line-cite": { hit: "See src/gate.ts:42 for the call.", miss: "See src/gate.ts for the call." },
+  target: { hit: "Build it in hydra-betting.", miss: "Build it in the Target." },
+  "avoid-term": { hit: "Read the Untouchable Core list.", miss: "Read the Verifier Core list." },
+  "issue-cite": { hit: "See #1945 for the history.", miss: "See #N for the history." },
+  "back-compat": { hit: "The flag is kept for legacy callers.", miss: "The flag is read by every caller." },
+  "shell-lines": { hit: "```bash\necho hi\n```", miss: "```text\necho hi\n```" },
+  "symbol-cite": { hit: "Read the EMIT_CAP value.", miss: "Read the cap value." },
+  "invariant-cite": { hit: "See INV-9 for the rule.", miss: "See the design-concept artifact for the rule." },
+  "process-meta": { hit: "This is tracked as a follow-up.", miss: "File a follow-up when it recurs." },
+  "step-cite": { hit: "Run Step 0.6 first.", miss: "Run the claim step first." },
+  "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
+  "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
+} satisfies Record<Shape, ShapeFixture>;
+
+describe("playbook-vocabulary-ratchet: every shape entry has a hit and a non-hit fixture", () => {
+  test("every fixture key names a live shape (no orphan rows)", () => {
+    for (const key of Object.keys(SHAPE_FIXTURES)) assert.ok((SHAPES as readonly string[]).includes(key), key);
+  });
+
+  test("every shape: a hit fixture is detected and a non-hit fixture is silent", () => {
+    const count = (text: string, shape: string) => findHits(PB, text, AVOID).filter((h: { shape: string }) => h.shape === shape).length;
+    for (const shape of SHAPES as readonly Shape[]) {
+      const fixture: ShapeFixture | undefined = (SHAPE_FIXTURES as Record<string, ShapeFixture>)[shape];
+      assert.ok(fixture && fixture.hit.length > 0 && fixture.miss.length > 0, `${shape} needs a hit and a miss fixture`);
+      assert.ok(count(fixture.hit, shape) > 0, `${shape} hit`);
+      assert.equal(count(fixture.miss, shape), 0, `${shape} miss`);
+    }
+  });
+
+  test("every line and file shape: a Historical: line is exempt", () => {
+    for (const entry of [...LINE_SHAPES, ...FILE_SHAPES]) {
+      const { hit } = (SHAPE_FIXTURES as Record<string, ShapeFixture>)[entry.shape];
+      const found = findHits(PB, `Historical: ${hit}`, AVOID).filter((h: { shape: string }) => h.shape === entry.shape);
+      assert.equal(found.length, 0, entry.shape);
+    }
+  });
+});
 
 function hits(text: string, shape?: string): string[] {
   return findHits(PB, text, AVOID)
@@ -98,15 +146,6 @@ describe("playbook-vocabulary-ratchet: each banned shape is detected", () => {
 });
 
 describe("playbook-vocabulary-ratchet: the Historical: exemption", () => {
-  test("a line marked Historical: is exempt from every shape", () => {
-    const body = "not yet at src/gate.ts:42 in hydra-betting, the Untouchable Core, see #1945, kept for legacy, six EMIT_CAP, INV-9, tracked as a follow-up, Step 0.6";
-    assert.deepEqual(
-      new Set(findHits(PB, body, AVOID).map((h: { shape: string }) => h.shape)),
-      new Set(SHAPES.filter((s: string) => s !== "shell-lines" && s !== "mktemp-no-trap")),
-    );
-    assert.deepEqual(hits(`Historical: ${body}`), []);
-  });
-
   test("the exemption covers only its own line", () => {
     assert.deepEqual(hits("Historical: formerly a cron job.\nIt currently runs hourly."), ["2 status currently"]);
   });
@@ -242,11 +281,6 @@ describe("playbook-vocabulary-ratchet: issue-cite, back-compat and shell-lines s
 
   test("the Historical: exemption does not apply to a shell block", () => {
     assert.deepEqual(hits(["```bash", "Historical: echo hi", "```"].join("\n"), "shell-lines"), ["1 shell-lines bash fence, 1 lines"]);
-  });
-
-  test("new shapes sit after the original four so existing hit order is unchanged", () => {
-    assert.deepEqual(SHAPES.slice(0, 4), ["status", "line-cite", "target", "avoid-term"]);
-    assert.deepEqual(SHAPES.slice(4), ["issue-cite", "back-compat", "shell-lines", "symbol-cite", "invariant-cite", "process-meta", "step-cite", "mktemp-no-trap", "count-before-const"]);
   });
 });
 
@@ -493,39 +527,29 @@ describe("playbook-vocabulary-ratchet: the ADR corpus", () => {
   });
 });
 
-describe("LINE_SHAPES table", () => {
-  test("one uniquely named entry per line-local shape", () => {
-    const names = LINE_SHAPES.map((e: { shape: string }) => e.shape);
-    assert.equal(new Set(names).size, names.length);
-    const fenceOrWholeFile = new Set(["target", "shell-lines", "mktemp-no-trap"]);
-    assert.deepEqual(
-      [...names].sort(),
-      SHAPES.filter((s: string) => !fenceOrWholeFile.has(s)).sort(),
-    );
-  });
-
-  test("the remedy help lines come from the entries and keep their order", () => {
+describe("playbook-vocabulary-ratchet: entry help", () => {
+  test("every entry's help string appears in the policy help", () => {
     const help: readonly string[] = vocabularyRatchet.policy.help;
-    const idx = (prefix: string) => help.findIndex((h) => h.startsWith(prefix));
-    assert.ok(idx("symbol-cite:") < idx("invariant-cite:"));
-    assert.ok(idx("invariant-cite:") < idx("step-cite:"));
-    assert.ok(idx("step-cite:") < idx("count-before-const:"));
-    assert.ok(idx("count-before-const:") < idx("mktemp-no-trap:"));
+    for (const entry of [...LINE_SHAPES, ...FENCE_SHAPES, ...FILE_SHAPES] as readonly { shape: string; help?: string }[]) {
+      if (entry.help) assert.ok(help.includes(entry.help), entry.shape);
+    }
+  });
+});
+
+describe("playbook-vocabulary-ratchet: fence and file entry tables", () => {
+  test("shape names are unique across the line, fence and file tables", () => {
+    const names = [...LINE_SHAPES, ...FENCE_SHAPES, ...FILE_SHAPES].map((e: { shape: string }) => e.shape);
+    assert.equal(new Set(names).size, names.length);
   });
 
-  test("LINE_SHAPES where partition: fence-applicable shapes are exactly status/line-cite/avoid-term/step-cite", () => {
-    const part = (w: string) =>
-      LINE_SHAPES.filter((e: { where: string }) => e.where === w)
-        .map((e: { shape: string }) => e.shape)
-        .sort();
-    assert.deepEqual(part("all"), ["avoid-term", "line-cite", "status", "step-cite"]);
-    assert.deepEqual(part("prose"), [
-      "back-compat",
-      "count-before-const",
-      "invariant-cite",
-      "issue-cite",
-      "process-meta",
-      "symbol-cite",
-    ]);
+  test("a trap on a Historical: line inside a bash fence still discharges that block's mktemp", () => {
+    const text = ["```bash", "A=$(mktemp)", "Historical: trap 'rm -f \"$A\"' EXIT", "```"].join("\n");
+    assert.deepEqual(hits(text, "mktemp-no-trap"), []);
+  });
+
+  test("a non-closing inner fence marker counts toward shell-lines but yields no mktemp hit", () => {
+    const text = ["````bash", "```text mktemp", "run", "````"].join("\n");
+    assert.deepEqual(hits(text, "mktemp-no-trap"), []);
+    assert.deepEqual(hits(text, "shell-lines"), ["1 shell-lines bash fence, 2 lines"]);
   });
 });

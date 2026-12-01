@@ -19,7 +19,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { runQaVerdictPhase, type QaVerdictFetchers } from "../src/qa/phases.ts";
+import type { QaVerdictFetchers } from "../src/qa/phases.ts";
 import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type SeamMoveInput, type SeamMoveResult } from "../scripts/qa/_lib.ts";
 import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";
@@ -727,13 +727,12 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
     const dir = mkdtempSync(join(tmpdir(), "qa-packet-test-"));
     try {
       const withCompanions = harness({
-        gitHandler: packetGit({ [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\ndocs/generated/adrs.json\ntest/fixtures/suite-count-baseline.json\ntest/fixtures/qa-cohort-baseline.json\n") }),
+        gitHandler: packetGit({ [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\ndocs/generated/adrs.json\ntest/fixtures/test-pools.json\n") }),
         ghHandler: prBodyGh("Merge danger: two-way — docs\n"),
       });
       const r1 = await runPacket(readyPre(), "gaberoo322/hydra", withCompanions.ports, { loadStandards: standardsOk, outDir: dir });
       const p1 = readFileSync(r1.reviewPacketPath, "utf8");
-      assert.match(p1, /\n\nMechanical companions in this diff \([^)]*\): docs\/generated\/adrs\.json, test\/fixtures\/suite-count-baseline\.json\n\nMerge danger check/);
-      assert.ok(!/Mechanical companions[^\n]*qa-cohort-baseline/.test(p1), "the graduation ledger is not a companion");
+      assert.match(p1, /\n\nMechanical companions in this diff \([^)]*\): docs\/generated\/adrs\.json, test\/fixtures\/test-pools\.json\n\nMerge danger check/);
 
       const without = harness({ gitHandler: packetGit(), ghHandler: prBodyGh("Merge danger: two-way — docs\n") });
       const r2 = await runPacket(readyPre(), "gaberoo322/hydra", without.ports, { loadStandards: standardsOk, outDir: dir });
@@ -1766,8 +1765,8 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
           // The in-process seam re-reads the issue: needs-qa until the label edit lands, then qa-passed.
           `  *"issue view"*) if [ -f ${dir}/edited ]; then L=qa-passed; else L=needs-qa; fi; printf '{"number":5269,"title":"t","url":"https://github.com/gaberoo322/hydra/issues/5269","createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"%s"}],"body":"b","state":"OPEN"}' "$L" ;;`,
           `  *"issue edit"*) touch ${dir}/edited; exit 0 ;;`,
-          // The seam's state-entry read (#5659): the paginated+slurped issue events, one old needs-qa label.
-          `  *issues/5269/events*) echo '[[{"event":"labeled","label":{"name":"needs-qa"},"created_at":"2026-01-02T00:00:00Z"}]]' ;;`,
+          // The seam's entry clock (one fetcher per fact): the paginated+slurped issue timeline, one old needs-qa label.
+          `  *issues/5269/timeline*) echo '[[{"event":"labeled","label":{"name":"needs-qa"},"created_at":"2026-01-02T00:00:00Z"}]]' ;;`,
           '  *"pr comment"*) exit 0 ;;',
           '  *) echo "fake-gh: unmatched: $*" >&2; exit 1 ;;',
           "esac",
@@ -1941,21 +1940,19 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
   test("the stage is read at fixedSha, never the session tree: a tree saying A while fixedSha says off decides stage-off", async () => {
     const sessionSaysA: QaVerdictFetchers = fixtureFetchers({ async rolloutStage() { return "A"; } });
     const inner = cannedPhase(FAIL_CANNED);
-    const phase: PlumbingPorts["phase"] = (p, input) => (p === "reviewer-commit" ? runQaVerdictPhase(p, input, sessionSaysA) : inner(p, input));
+    const phase: PlumbingPorts["phase"] = (p, input) => (p === "reviewer-commit" ? phaseRunner(sessionSaysA)(p, input) : inner(p, input));
     const h = harness({
       ghHandler: withState("OPEN"),
       phase,
       gitHandler: (argv) => {
         if (argv[0] !== "show") return undefined;
-        if (argv[1] === `${BASE_SHA}:config/orchestrator/qa-rollout.json`) return ok(JSON.stringify({ "two-way-pair": "off", "reviewer-commits": "off" }));
-        if (argv[1] === `${BASE_SHA}:test/fixtures/qa-cohort-baseline.json`) return ok(JSON.stringify({ metrics: { tripped: false } }));
+        if (argv[1] === `${BASE_SHA}:config/orchestrator/qa-rollout.json`) return ok(JSON.stringify({ "reviewer-commits": "off" }));
         return undefined;
       },
     });
     const r = await runRoute(ROUTE_OPTS, readyPre(), h.ports, realDeps());
     assert.deepEqual(h.git.filter((a) => a[0] === "show").map((a) => a[1]), [
       `${BASE_SHA}:config/orchestrator/qa-rollout.json`,
-      `${BASE_SHA}:test/fixtures/qa-cohort-baseline.json`,
     ]);
     assert.equal(r.reviewerCommit?.action, "none");
     assert.equal(r.reviewerCommit?.reason, "stage-off");
@@ -1963,8 +1960,8 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     // Sibling: the same fixed point saying A lets the phase proceed past the stage fence.
     const a = harness({
       ghHandler: withState("OPEN"),
-      phase: (p, input) => (p === "reviewer-commit" ? runQaVerdictPhase(p, input, fixtureFetchers({ async changedFiles() { return ["docs/guide.md"]; } })) : inner(p, input)),
-      gitHandler: (argv) => (argv[0] === "show" && String(argv[1]).endsWith("qa-rollout.json") ? ok(JSON.stringify({ "reviewer-commits": "A" })) : argv[0] === "show" ? ok(JSON.stringify({ metrics: { tripped: false } })) : undefined),
+      phase: (p, input) => (p === "reviewer-commit" ? phaseRunner(fixtureFetchers({ async changedFiles() { return ["docs/guide.md"]; } }))(p, input) : inner(p, input)),
+      gitHandler: (argv) => (argv[0] === "show" && String(argv[1]).endsWith("qa-rollout.json") ? ok(JSON.stringify({ "reviewer-commits": "A" })) : undefined),
     });
     const ra = await runRoute(ROUTE_OPTS, readyPre(), a.ports, realDeps());
     assert.notEqual(ra.reviewerCommit?.reason, "stage-off");

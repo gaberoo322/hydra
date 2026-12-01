@@ -283,25 +283,21 @@ Without `--apply` print the plan and write the artifact only.
    terminal. Caps are independent of the run pass: at most **2** check issues
    (filed through § 8's create + first-state step; body names the arm, PRs, rounds and the proposed
    deterministic check) and **1** PR (a standard or fence rung).
-3. **Cohort trip.** `loadRolloutSwitches(repoRoot)` reporting a trip yields one
-   mechanical issue via `planCohortTripIssue(baseline generatedAt, seen)`,
-   outside the 2-issue cap, filed through § 8's create + first-state step.
-4. **The PR.** A `standard` rung edits only `CODING_STANDARDS.md` (one new or
+3. **The PR.** A `standard` rung edits only `CODING_STANDARDS.md` (one new or
    edited rule with an `enforced-by:` line, plus any prunes below); a `fence`
    rung edits only a one-line fence in `CLAUDE.md`. Before `gh pr create`,
    `isReviewPrDiffAllowed(git diff --name-only origin/master)` MUST be true;
    otherwise open no PR and record the artifact note `review-pr-path-violation`.
    Run `npm run typecheck:test` AND `npm test` first. Never edit the QA
    playbook, `src/qa/fold.ts`, `src/qa/qa-verdict*.ts`,
-   `src/qa/verdict-trailer.ts`, `config/orchestrator/qa-rollout.json` or the
-   cohort baseline.
-5. **90-day prune** (standard-rung PR only): `pruneCandidates(reviewerRuleIds,
+   `src/qa/verdict-trailer.ts`, or `config/orchestrator/qa-rollout.json`.
+4. **90-day prune** (standard-rung PR only): `pruneCandidates(reviewerRuleIds,
    rows, now)` lists `enforced-by: reviewer` rules no stored finding cites in
    the 90-day window. Drop any rule younger than 90 days by
    `git log --diff-filter=A` on its heading; the rest may be removed in the
    same PR. Never prune a rule with a check-path `enforced-by:`.
-6. **Hot-spots** emit nothing on GitHub; `hydra-architecture-scan` reads them.
-7. Record each emit with the rung cue, as in step 8.
+5. **Hot-spots** emit nothing on GitHub; `hydra-architecture-scan` reads them.
+6. Record each emit with the rung cue, as in step 8.
 
 ## Summary output
 

@@ -8,7 +8,6 @@
 
 import { classifyChangeShape, type ChangeShape } from "./change-shape.ts";
 import { requiresOneWayDepth, type OneWayDoorClass, type OneWayDoorResult } from "./one-way-door.ts";
-import type { TwoWayPairValue } from "./rollout-switches.ts";
 
 /**
  * The reviewer fan-out step 7 spawns:
@@ -39,18 +38,13 @@ export interface ReversibilityInput {
   /** `null` = detector not run. */
   door: Door | null;
   classes?: readonly OneWayDoorClass[];
-  /** Effective rollout switch; defaults to `off`. */
-  twoWayPair?: TwoWayPairValue;
 }
 
-/** Shadow record P2 (#5264) keys on: `pairEligible && !reductionApplied`. */
+/** Reversibility bookkeeping returned beside the live fan-out mode (ADR-0046 D5, #5263). */
 export interface ReversibilityRecord {
   door: Door | null;
-  twoWayPair: TwoWayPairValue;
   legacyMode: ReviewerFanoutMode;
   selectedMode: ReviewerFanoutMode;
-  pairEligible: boolean;
-  reductionApplied: boolean;
   escalated: boolean;
 }
 
@@ -152,31 +146,23 @@ export function decideReviewerFanout(
     };
   }
 
-  // Reversibility axis (#5263): escalation is ungated; only the reduction needs switch=on.
+  // Reversibility axis (#5263): the axis only ever escalates, never reduces.
   const legacyMode = mode;
-  const twoWayPair = reversibility.twoWayPair ?? "off";
   const selected = selectReviewDepth({ tier: knownTier, shape, door: reversibility.door });
   const escalated = MODE_ORDER[selected.mode] > MODE_ORDER[legacyMode];
-  const pairEligible = knownTier === 3 && shape === "code" && reversibility.door === "two-way";
-  const reductionApplied = pairEligible && twoWayPair === "on";
-  const live: ReviewerFanoutMode = escalated || twoWayPair === "on" ? selected.mode : legacyMode;
+  const live: ReviewerFanoutMode = escalated ? selected.mode : legacyMode;
   const doorLabel = reversibility.door ?? "not run";
   // When the reversibility axis changed the live mode, legacy `why` would contradict it.
   const rationale = live === legacyMode ? why : selected.reason;
-  const shadowNote =
-    pairEligible && !reductionApplied ? `: pair would run, ${legacyMode} still decides` : "";
   return {
     mode: live,
     shape,
     reviewers: [...FANOUT_REVIEWERS[live]],
-    reason: `Review fan-out: ${FANOUT_LABEL[live]} — ${tierLabel}, change shape \`${shape}\`: ${rationale}; door \`${doorLabel}\`, two-way-pair \`${twoWayPair}\`${shadowNote} (issue #4733, #5263).`,
+    reason: `Review fan-out: ${FANOUT_LABEL[live]} — ${tierLabel}, change shape \`${shape}\`: ${rationale}; door \`${doorLabel}\` (issue #4733, #5263).`,
     reversibility: {
       door: reversibility.door,
-      twoWayPair,
       legacyMode,
       selectedMode: selected.mode,
-      pairEligible,
-      reductionApplied,
       escalated,
     },
   };

@@ -37,28 +37,15 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecideReadBack, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
-const DECIDE = join(SCRIPTS, "decide.py");
 const BOOTSTRAP = join(SCRIPTS, "bootstrap.sh");
 
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
-
-interface Tmp { dir: string; state: string; cands: string; events: string }
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-quota-3867-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
 
 interface UsageOverrides {
   percentLast5h?: number | null;
@@ -98,53 +85,28 @@ interface StateOverrides {
   quota_week_max_pts?: number;
   quota_baseline?: unknown;
   usage_eligibility?: unknown;
-  idle_turns?: number;
   started_epoch?: number;
   wall_clock_max_sec?: number;
   turn?: number;
   slots?: Record<string, unknown>;
 }
 
-function baseState(o: StateOverrides = {}): any {
-  const limits: any = {
+// The default scenario: the token budget is nowhere near exhausted (the whole
+// point of the issue). `undefined` overrides delete the key via the harness.
+function quotaState(o: StateOverrides = {}): any {
+  const overrides: LedgerOverrides = {
     token_budget: o.token_budget ?? 4_000_000,
     wall_clock_max_sec: o.wall_clock_max_sec ?? 28_800,
-    idle_drain_turns: 5,
-    // Disabled so the #3787 periodic-restart cause cannot pre-empt the cases
-    // below (this suite pins quota vs budget vs idle ordering, not the cadence).
-    context_compaction_turns: 0,
-    scope: "all",
-    subagent_max_tokens: 400_000,
-    subagent_hard_max_tokens: 800_000,
-  };
-  if (o.quota_week_max_pts !== undefined) limits.quota_week_max_pts = o.quota_week_max_pts;
-
-  const s: any = {
-    started_epoch: o.started_epoch ?? Math.floor(Date.now() / 1000),
-    limits,
-    // The whole point of the issue: the token budget is nowhere near exhausted.
     cumulative_tokens: o.cumulative_tokens ?? 801_000,
     dispatches: 5,
-    idle_turns: o.idle_turns ?? 0,
     turn: o.turn ?? 3,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: o.slots ?? {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals: {},
-    research_force_counter: {},
   };
-  if (o.usage_eligibility !== undefined) s.usage_eligibility = o.usage_eligibility;
-  if (o.quota_baseline !== undefined) s.quota_baseline = o.quota_baseline;
-  return s;
+  if (o.quota_week_max_pts !== undefined) overrides.quota_week_max_pts = o.quota_week_max_pts;
+  if (o.started_epoch !== undefined) overrides.started_epoch = o.started_epoch;
+  if (o.slots !== undefined) overrides.slots = o.slots;
+  if (o.usage_eligibility !== undefined) overrides.usage_eligibility = o.usage_eligibility;
+  if (o.quota_baseline !== undefined) overrides.quota_baseline = o.quota_baseline;
+  return ledgerState(overrides);
 }
 
 /** A captured baseline as `_capture_quota_baseline` writes it. */
@@ -162,28 +124,9 @@ function baseline(percentWeek: number | null): any {
 
 interface DecideResult { plan: any; persisted: any }
 
-function runDecide(state: any): DecideResult {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(null));
-    writeFileSync(t.events, JSON.stringify([]));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-      // Keep the terminate run-end POST (#1352) off — a quota terminate must
-      // never reach a live orchestrator from the test suite.
-      env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return {
-      plan: JSON.parse(r.stdout),
-      persisted: JSON.parse(readFileSync(t.state, "utf-8")),
-    };
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
+function decideAndRead(state: any): DecideResult {
+  const { plan, stateAfter } = runDecideReadBack(state);
+  return { plan, persisted: stateAfter };
 }
 
 function terminateAction(plan: any): any | undefined {
@@ -198,7 +141,7 @@ function terminateAction(plan: any): any | undefined {
  * drain on an empty candidate set is a different arm and reads as `OK` here.
  */
 function runTermCheck(state: any): { status: number; stdout: string } {
-  const term = terminateAction(runDecide(state).plan);
+  const term = terminateAction(decideAndRead(state).plan);
   if (term && ["quota", "budget", "wall_clock"].includes(term.cause)) {
     return { status: 0, stdout: `TERM:${term.cause} ${term.reason}` };
   }
@@ -214,7 +157,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   // terminates once weekly utilization has risen 10 points over its run-start
   // baseline, EVEN THOUGH cumulative_tokens is far under token_budget.
   test("fires once the weekly delta reaches the cap, with tokens far under budget", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 88 }),
@@ -228,7 +171,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("keeps iterating while the delta is below the cap", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 69 }),
@@ -238,7 +181,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("the boundary is >= : exactly-at-cap terminates", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 70 }),
@@ -249,7 +192,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   // INV-1 — the default. This is the single most important case in the file:
   // an unset cap must leave a run that has burned 30 points of quota running.
   test("INV-1: with the cap ABSENT, a 35-point burn does NOT terminate", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 95 }),
     }));
@@ -258,7 +201,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("INV-1: an explicit 0 cap is also disabled", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 0,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 95 }),
@@ -269,7 +212,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   // With no baseline yet and a cap armed, the first turn CAPTURES the baseline
   // (delta 0), so it can never terminate on that turn.
   test("no baseline yet => OK (the first turn captures; it cannot terminate)", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 1,
       usage_eligibility: usagePayload({ percentSinceReset: 95 }),
     }));
@@ -278,7 +221,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
 
   // INV-4 — a mid-run weekly-window reset.
   test("INV-4: a window reset (current < baseline) is NOT negative spend and never terminates", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(66),
       // The weekly window rolled over: 66% -> 3%. Headroom returned.
@@ -289,7 +232,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("an UNCALIBRATED meter is never used to terminate", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 1,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 95, calibrated: false }),
@@ -298,7 +241,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("a missing usage_eligibility payload degrades to OK, never a crash", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 1,
       quota_baseline: baseline(60),
     }));
@@ -307,7 +250,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("percentLast5h never gates: a huge 5h reading with a flat weekly delta stays OK", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 5,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentLast5h: 99, percentSinceReset: 61 }),
@@ -316,7 +259,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("quota outranks budget when BOTH trip on the same turn", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 88 }),
@@ -329,7 +272,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   });
 
   test("INV-1: budget still wins when the quota cap is disabled", () => {
-    const r = runTermCheck(baseState({
+    const r = runTermCheck(quotaState({
       token_budget: 100,
       cumulative_tokens: 5_000,
       quota_baseline: baseline(60),
@@ -342,7 +285,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
   // fixtures carry paceState/targetPercent; only the raw percentages differ, and
   // only they move the verdict.
   test("INV-5: the verdict tracks raw percentages, not paceState/targetPercent", () => {
-    const under = runTermCheck(baseState({
+    const under = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: {
@@ -355,7 +298,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
     }));
     assert.match(under.stdout, /^OK /);
 
-    const over = runTermCheck(baseState({
+    const over = runTermCheck(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: {
@@ -375,7 +318,7 @@ describe("decide.py TERM:quota verdict (issue #3867)", () => {
 
 describe("decide.py quota-percent termination (issue #3867)", () => {
   test("emits terminate cause=quota with cumulative_tokens far under token_budget", () => {
-    const { plan } = runDecide(baseState({
+    const { plan } = decideAndRead(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(60),
       usage_eligibility: usagePayload({ percentSinceReset: 88 }),
@@ -390,7 +333,7 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
 
   // INV-3 — lazy capture, exactly once, persisted atomically.
   test("INV-3: captures the baseline on the first calibrated turn and persists it", () => {
-    const { plan, persisted } = runDecide(baseState({
+    const { plan, persisted } = decideAndRead(quotaState({
       quota_week_max_pts: 10,
       // No baseline in the input — this IS the first turn.
       usage_eligibility: usagePayload({ percentLast5h: 12, percentSinceReset: 66 }),
@@ -407,7 +350,7 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
 
   test("INV-3: a SECOND turn does not re-capture (the baseline is per-run, not per-turn)", () => {
     const captured = baseline(60);
-    const { persisted } = runDecide(baseState({
+    const { persisted } = decideAndRead(quotaState({
       quota_week_max_pts: 100, // high enough that the delta never terminates
       quota_baseline: captured,
       usage_eligibility: usagePayload({ percentSinceReset: 66 }),
@@ -419,17 +362,17 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
 
   // INV-1 — the default leaves state.json byte-identical.
   test("INV-1: with the cap disabled NO quota_baseline key is ever written", () => {
-    const input = baseState({
+    const input = quotaState({
       usage_eligibility: usagePayload({ percentLast5h: 30, percentSinceReset: 95 }),
     });
-    const { plan, persisted } = runDecide(input);
+    const { plan, persisted } = decideAndRead(input);
     assert.equal(terminateAction(plan), undefined);
     assert.equal("quota_baseline" in persisted, false,
       "a default run's state must not grow a key the cap never reads");
   });
 
   test("an uncalibrated meter captures NOTHING (no baseline off a guess)", () => {
-    const { plan, persisted } = runDecide(baseState({
+    const { plan, persisted } = decideAndRead(quotaState({
       quota_week_max_pts: 10,
       usage_eligibility: usagePayload({ percentSinceReset: 12, calibrated: false }),
     }));
@@ -439,7 +382,7 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
 
   // INV-4 — the reset rebase, observed through the persisted state.
   test("INV-4: a window reset REBASES the baseline down and does not terminate", () => {
-    const { plan, persisted } = runDecide(baseState({
+    const { plan, persisted } = decideAndRead(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(66),
       // Weekly window rolled over: 66 -> 3.
@@ -453,13 +396,13 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
 
   test("INV-4: after a rebase, spend from the NEW window still trips the cap", () => {
     // Turn N: reset rebases 66 -> 3.
-    const afterReset = runDecide(baseState({
+    const afterReset = decideAndRead(quotaState({
       quota_week_max_pts: 10,
       quota_baseline: baseline(66),
       usage_eligibility: usagePayload({ percentSinceReset: 3 }),
     })).persisted;
     // Turn N+1: the new window has since burned 15 points (3 -> 18).
-    const { plan } = runDecide({
+    const { plan } = decideAndRead({
       ...afterReset,
       usage_eligibility: usagePayload({ percentSinceReset: 18 }),
     });
@@ -475,12 +418,12 @@ describe("decide.py quota-percent termination (issue #3867)", () => {
       usage_eligibility: usagePayload({ percentSinceReset: 62 }),
     };
 
-    const budget = runDecide(baseState({
+    const budget = decideAndRead(quotaState({
       ...quotaArmedButUnder, token_budget: 100, cumulative_tokens: 5_000,
     })).plan;
     assert.equal(terminateAction(budget)?.cause, "budget");
 
-    const wall = runDecide(baseState({
+    const wall = decideAndRead(quotaState({
       ...quotaArmedButUnder,
       started_epoch: Math.floor(Date.now() / 1000) - 40_000,
       wall_clock_max_sec: 28_800,
@@ -583,7 +526,7 @@ describe("--quota-week-max plumbing (issue #3867)", () => {
     const armed = runBootstrap({}, ["--quota-week-max=10"]);
     assert.equal("quota_baseline" in armed.state, false,
       "bootstrap must NOT seed a baseline — that is what re-arms capture per run");
-    assert.equal(terminateAction(runDecide(armed.state).plan)?.cause === "quota", false);
+    assert.equal(terminateAction(decideAndRead(armed.state).plan)?.cause === "quota", false);
   });
 
   // The caps are interpolated UNQUOTED into the state.json heredoc (they are

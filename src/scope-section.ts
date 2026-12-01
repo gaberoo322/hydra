@@ -102,8 +102,7 @@ export function hasScopeSection(body: string): boolean {
  * never scope creep (issue #5528; supersedes scope-check's `ALWAYS_IN_SCOPE`,
  * #3678). Criterion: a path is listed iff (a) a repo script produces its content
  * from other tracked files and (b) a CI drift guard fails when the committed copy
- * is stale. `test/fixtures/qa-cohort-baseline.json` is a deliberately written
- * graduation ledger, so it is excluded.
+ * is stale.
  *
  * Entry shape: a repo-root-relative directory prefix ending in `/`, or a full
  * file path. Never a bare suffix: `classifyScope`'s matcher has an `endsWith`
@@ -135,7 +134,6 @@ export const MECHANICAL_COMPANIONS: readonly string[] = [
   "test/fixtures/docs-drift-baseline.json",
   "test/fixtures/fail-loud-baseline.json",
   "test/fixtures/lifecycle-seam-baseline.json",
-  "test/fixtures/suite-count-baseline.json",
   "test/fixtures/suite-total-baseline.json",
   "test/fixtures/test-pools.json",
   "test/fixtures/test-source-read-baseline.json",

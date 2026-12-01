@@ -22,64 +22,23 @@
 
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
-
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
+import { writeFileSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { ledgerState, makeTmp, spawnDecideOnFiles, writeDecideInputs, type Tmp } from "./_helpers/decide-harness.mts";
 
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
 
-interface Tmp { dir: string; state: string; cands: string; events: string }
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-decide-events-shape-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-/** Minimal state with one BUSY dev_orch slot (task_id "t-1") — the reap target. */
+/** The Run Ledger seed with one BUSY dev_orch slot (task_id "t-1") — the reap target. */
 function busyDevOrchState(extra: Record<string, unknown> = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      context_compaction_turns: 0,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
+  return ledgerState({
     slots: {
+      ...ledgerState().slots,
       dev_orch: { skill: "hydra-dev", started: "t0", partial_tokens: 0, task_id: "t-1" },
-      qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
     },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0, discover_orch: 0, discover_target: 0,
-    },
-    signals: {},
-    research_force_counter: {},
     ...extra,
-  };
+  });
 }
 
 interface RunResult { status: number | null; stdout: string; stderr: string; plan: any | null; tmp: Tmp }
@@ -90,15 +49,9 @@ interface RunResult { status: number | null; stdout: string; stderr: string; pla
  */
 function runRaw(state: any, eventsRaw: string, opts: { eventsArg?: boolean } = {}): RunResult {
   const tmp = makeTmp();
-  writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(state)));
-  writeFileSync(tmp.cands, JSON.stringify(null));
+  writeDecideInputs(tmp, state, null);
   writeFileSync(tmp.events, eventsRaw);
-  const argv = [DECIDE, "decide", tmp.state, tmp.cands];
-  if (opts.eventsArg !== false) argv.push(tmp.events);
-  const r = spawnSync("python3", argv, {
-    encoding: "utf-8",
-    env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-  });
+  const r = spawnDecideOnFiles(tmp, opts.eventsArg === false ? { eventsPath: null } : {});
   let plan: any | null = null;
   if (r.status === 0) {
     try { plan = JSON.parse(r.stdout); } catch { plan = null; }
@@ -293,13 +246,9 @@ describe("decide.py events shape — unparseable events.json degrades, never cra
 
   test("a missing events.json file (OSError) degrades the same way", () => {
     const tmp = makeTmp();
-    writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(busyDevOrchState())));
-    writeFileSync(tmp.cands, "null");
+    writeDecideInputs(tmp, busyDevOrchState(), null);
     const missing = join(tmp.dir, "does-not-exist.json");
-    const r = spawnSync("python3", [DECIDE, "decide", tmp.state, tmp.cands, missing], {
-      encoding: "utf-8",
-      env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-    });
+    const r = spawnDecideOnFiles(tmp, { eventsPath: missing });
     try {
       assert.equal(r.status, 0, r.stderr);
       const plan = JSON.parse(r.stdout);
@@ -312,13 +261,9 @@ describe("decide.py events shape — unparseable events.json degrades, never cra
 
   test("a garbled state.json still fails hard (the catch is scoped to the events positional)", () => {
     const tmp = makeTmp();
+    writeDecideInputs(tmp, busyDevOrchState(), null);
     writeFileSync(tmp.state, "not json");
-    writeFileSync(tmp.cands, "null");
-    writeFileSync(tmp.events, "[]");
-    const r = spawnSync("python3", [DECIDE, "decide", tmp.state, tmp.cands, tmp.events], {
-      encoding: "utf-8",
-      env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-    });
+    const r = spawnDecideOnFiles(tmp);
     try {
       assert.notEqual(r.status, 0);
     } finally {

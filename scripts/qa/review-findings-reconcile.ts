@@ -20,7 +20,7 @@ import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { parseReviewFindingsComment, reconcileReviewFindings } from "../../src/qa/review-findings-extract.ts";
 import type { StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
 import { loadCodingStandards } from "../../src/qa/standards-loader.ts";
-import { withRetry } from "./cohort-baseline.ts";
+import { withRetry } from "../../src/github/gh.ts";
 
 interface RestComment {
   body: string | null;

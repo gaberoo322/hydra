@@ -48,6 +48,7 @@
  * ioredis/pino edge.
  */
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import type { QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
 export {
   compareMergeDanger,
@@ -112,7 +113,7 @@ export type {
 if (isEntrypoint(import.meta.url)) {
   const code = await (async (): Promise<number> => {
     const { readFileSync } = await import("node:fs");
-    const { QA_VERDICT_PHASES, QaVerdictCliSchemas } = await import(
+    const { QA_VERDICT_PHASES, parseQaVerdictInput } = await import(
       "../../src/schemas/qa-verdict-cli.ts"
     );
     const argv = process.argv.slice(2);
@@ -149,15 +150,14 @@ if (isEntrypoint(import.meta.url)) {
       console.error("[qa-verdict] input is not valid JSON:", err);
       return usage([{ message: "input is not valid JSON" }]);
     }
-    const key = phase as keyof typeof QaVerdictCliSchemas;
-    const parsed = QaVerdictCliSchemas[key].safeParse(json);
-    if (!parsed.success) return usage(parsed.error.issues);
+    const parsed = parseQaVerdictInput(phase as QaVerdictPhase, json);
+    if ("issues" in parsed) return usage(parsed.issues);
 
     try {
       const { createGhQaVerdictFetchers } = await import("../../src/qa/fetchers.ts");
       const { runQaVerdictPhase } = await import("../../src/qa/phases.ts");
       const fetchers = createGhQaVerdictFetchers(flag("--repo", "gaberoo322/hydra"));
-      const result = await runQaVerdictPhase(key, parsed.data, fetchers);
+      const result = await runQaVerdictPhase(phase as QaVerdictPhase, parsed.data, fetchers);
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return 0;
     } catch (err) {

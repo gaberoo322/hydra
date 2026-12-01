@@ -32,6 +32,8 @@
  * Prints the result JSON on stdout. Exit 0 = allowed, 1 = denied, 2 = usage error.
  */
 
+import { execFileSync } from "node:child_process";
+
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import {
   isFailVerdict,
@@ -275,36 +277,26 @@ export function runQaMergeGuard(
 // ---------------------------------------------------------------------------
 
 
-if (isEntrypoint(import.meta.url)) {
-  const { execFileSync } = await import("node:child_process");
+/** `gh api` returning newline-delimited JSON values (one per --jq output). */
+export function ghApiLines(path: string, jq: string, paginate: boolean): unknown[] {
+  const args = ["api", ...(paginate ? ["--paginate"] : []), path, "--jq", jq];
+  const out = execFileSync("gh", args, {
+    encoding: "utf8",
+    maxBuffer: 1024 * 1024 * 64,
+  });
+  return out
+    .split("\n")
+    .filter((l) => l.trim().length > 0)
+    .map((l) => JSON.parse(l) as unknown);
+}
 
-  const parseArg = (flag: string, fallback: string): string => {
-    const idx = process.argv.indexOf(flag);
-    if (idx === -1 || idx === process.argv.length - 1) return fallback;
-    return process.argv[idx + 1] as string;
-  };
-
-  const repo = parseArg("--repo", "gaberoo322/hydra");
-  const pr = Number.parseInt(parseArg("--pr", ""), 10);
-  if (!Number.isInteger(pr) || pr < 1) {
-    console.error("usage: qa-merge-guard.ts --pr <N> [--repo owner/name]");
-    process.exit(2);
-  }
-
-  /** `gh api` returning newline-delimited JSON values (one per --jq output). */
-  const ghApiLines = (path: string, jq: string, paginate: boolean): unknown[] => {
-    const args = ["api", ...(paginate ? ["--paginate"] : []), path, "--jq", jq];
-    const out = execFileSync("gh", args, {
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024 * 64,
-    });
-    return out
-      .split("\n")
-      .filter((l) => l.trim().length > 0)
-      .map((l) => JSON.parse(l) as unknown);
-  };
-
-  const fetcher: QaMergeGuardFetcher = (n) => {
+/**
+ * The production fetcher: REST `gh api` reads for `repo`. Exported so the
+ * merge effector (`qa-merge.ts`) judges with the very fetcher the guard CLI
+ * uses. Returns null (fail closed) when any read throws.
+ */
+export function createGhQaMergeGuardFetcher(repo: string): QaMergeGuardFetcher {
+  return (n) => {
     try {
       const head = ghApiLines(`repos/${repo}/pulls/${n}`, ".head.sha | tojson", false);
       const files = ghApiLines(
@@ -350,7 +342,23 @@ if (isEntrypoint(import.meta.url)) {
       return null;
     }
   };
+}
 
+if (isEntrypoint(import.meta.url)) {
+  const parseArg = (flag: string, fallback: string): string => {
+    const idx = process.argv.indexOf(flag);
+    if (idx === -1 || idx === process.argv.length - 1) return fallback;
+    return process.argv[idx + 1] as string;
+  };
+
+  const repo = parseArg("--repo", "gaberoo322/hydra");
+  const pr = Number.parseInt(parseArg("--pr", ""), 10);
+  if (!Number.isInteger(pr) || pr < 1) {
+    console.error("usage: qa-merge-guard.ts --pr <N> [--repo owner/name]");
+    process.exit(2);
+  }
+
+  const fetcher = createGhQaMergeGuardFetcher(repo);
   const result = runQaMergeGuard(pr, fetcher);
   console.log(JSON.stringify(result));
   process.exit(result.allowed ? 0 : 1);
