@@ -88,7 +88,7 @@ const LABEL_WITHHOLD = ORCH_BOARD_LABELS.glm_withhold;
 /**
  * The `glm-authored` PR label as a same-file literal: the lifecycle-seam checker resolves a
  * label const only within the file, so the write stays a non-state literal (empty seam
- * baseline). Pinned equal to `GLM_LABEL_AUTHORED` (glm/provenance.ts) by test/glm-finish.test.mts.
+ * baseline). Must equal `GLM_LABEL_AUTHORED` (glm/provenance.ts).
  */
 const LABEL_AUTHORED = "glm-authored";
 

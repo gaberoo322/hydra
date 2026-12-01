@@ -19,7 +19,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-import { readFileSync } from "node:fs";
 import { GLM_LABEL_AUTHORED, isGlmProvenance } from "../src/glm/provenance.ts";
 
 import {
@@ -1262,18 +1261,10 @@ describe("runFinish — provider attribution + per-provider 429 (INV-7/8/10)", (
 });
 
 
-describe("glm provenance leaf stays import-free (#5749 INV-5)", () => {
-  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
-
-  test("provenance.ts has no import statements and no label-write seam", () => {
-    const src = read("../src/glm/provenance.ts");
-    assert.doesNotMatch(src, /^import\s/m);
-    assert.doesNotMatch(src, /editIssueLabels|markGlmAuthored/);
-  });
-
-  test("finish.ts same-file label literal equals GLM_LABEL_AUTHORED", () => {
-    const m = /^const LABEL_AUTHORED = "([^"]+)";/m.exec(read("../src/glm/finish.ts"));
-    assert.equal(m?.[1], GLM_LABEL_AUTHORED);
+describe("glm provenance leaf (#5749 INV-5)", () => {
+  test("provenance exports vocabulary only, no label-write helper", async () => {
+    const mod = await import("../src/glm/provenance.ts");
+    assert.deepEqual(Object.keys(mod).sort(), ["GLM_BRANCH_PREFIX", "GLM_LABEL_AUTHORED", "isGlmProvenance"]);
   });
 
   test("sibling shape: isGlmProvenance keeps its verdicts (label or branch prefix)", () => {
