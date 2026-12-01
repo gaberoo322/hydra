@@ -257,7 +257,12 @@ export function resolvePools(root = REPO_ROOT, manifestPath = MANIFEST_PATH) {
       return { ok: false, reason: `${manifestPath} serialPinned entry "${file}" names a file that does not exist` };
     }
   }
-  const scanned = scanPools(root);
+  let scanned;
+  try {
+    scanned = scanPools(root);
+  } catch (err) {
+    return { ok: false, reason: `cannot scan ${join(root, "test")}: ${err instanceof Error ? err.message : String(err)}` };
+  }
   const serialPinned = { ...scanned.serialPinned, ...pins };
   const parallel = scanned.parallel.filter((f) => !(f in serialPinned));
   return { ok: true, pools: { parallel, serialPinned } };

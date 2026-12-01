@@ -160,6 +160,30 @@ describe("test-pools — pins-only manifest, pools resolved at run time", () => 
     const r = resolvePools(REPO_ROOT, join(tmpdir(), "no-such-manifest-5779.json"));
     assert.equal(r.ok, false);
   });
+
+  test("a root with no test/ dir returns a reason and never throws (INV-5)", () => {
+    const root = mkdtempSync(join(tmpdir(), "pools-notest-"));
+    const manifestPath = join(root, "manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({ serialPinned: {} }));
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.match(r.reason, /cannot scan/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("sibling: a root with an empty test/ dir still resolves ok with no files", () => {
+    const { root, manifestPath } = mkRoot({}, { serialPinned: {} });
+    try {
+      const r = resolvePools(root, manifestPath);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.deepEqual(r.pools.parallel, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("test-pools — splitPools default-serial (INV-2)", () => {
