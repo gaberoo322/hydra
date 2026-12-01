@@ -146,8 +146,9 @@ function detectState(labels: readonly string[]): { state: string } | { code: Mov
   const present = TARGET_STATES.filter((s) => labels.includes(s));
   if (present.length === 0) return { code: "state-missing" };
   if (present.length === 1) return { state: present[0] };
-  // The Target's reframe pair reads as `reframe` (ADR-0031 D4/D5).
-  if (present.length === 2 && present.includes(L.reframe) && present.includes(L.readyForHuman)) {
+  // The Target's reframe pair reads as `reframe` (ADR-0031 D4/D5); a fromAny reframe
+  // may also leave needs-info / needs-research beside it (human-hold companions).
+  if (present.includes(L.reframe) && present.every((s) => s === L.reframe || FROM_ANY_KEEPS.includes(s))) {
     return { state: L.reframe };
   }
   return { code: "state-ambiguous" };

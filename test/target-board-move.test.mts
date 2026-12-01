@@ -247,6 +247,23 @@ describe("fromAny reframe (normalise path)", () => {
     assert.deepEqual([...put].sort(), ["needs-info", "needs-research", "ready-for-human", "reframe"]);
   });
 
+  test("reframe beside needs-info or needs-research reads as reframe, so a later move lands", () => {
+    for (const hold of [["needs-info"], ["needs-research"], ["needs-info", "needs-research", "ready-for-human"]]) {
+      const { adapter, calls } = fake({ labels: ["reframe", ...hold, "money-critical"] });
+      const r = moveTargetBoardIssue({ issue: 9, to: "ready-for-agent" }, adapter);
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.equal(r.from, "reframe");
+      const put = (calls[1].body as { labels: string[] }).labels;
+      assert.deepEqual([...put].sort(), ["money-critical", "ready-for-agent"]);
+    }
+  });
+
+  test("sibling: reframe beside a claim label is still state-ambiguous", () => {
+    const { adapter } = fake({ labels: ["reframe", "needs-info", "in-progress"] });
+    const r = moveTargetBoardIssue({ issue: 9, to: "ready-for-agent" }, adapter);
+    assert.deepEqual(r, { ok: false, issue: 9, code: "state-ambiguous", written: false });
+  });
+
   test("sibling: without fromAny a both-claim-labels reframe is still refused", () => {
     const { adapter, calls } = fake({ labels: ["in-progress", "ready-for-agent"] });
     const r = moveTargetBoardIssue({ issue: 9, to: "reframe" }, adapter);
