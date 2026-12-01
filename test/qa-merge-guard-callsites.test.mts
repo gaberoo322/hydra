@@ -1,7 +1,7 @@
 /**
  * Every playbook merge call site goes through the merge effector, or is an
  * exempt, head-pinned exception (issues #4738, #5786; decision #4736 option 2).
- * The effector (`scripts/ci/qa-merge.ts`) runs the guard itself, so a playbook
+ * The effector (`qa-merge.ts`) runs the guard itself, so a playbook
  * never re-implements guard-then-merge.
  *
  * The 150-PR audit found GLM-authored PRs (#4427, #4435, #4440, #4536) that
@@ -143,7 +143,7 @@ const EXEMPT: ReadonlyArray<{ file: string; match: string; reason: string }> = [
   },
   {
     file: "hydra-review.md",
-    match: "--squash --repo <RREPO> --match-head-commit <HEAD_SHA>",
+    match: "--squash --repo <RREPO> --match-head-commit <head-sha>",
     reason: "Target rows: Target QA verdicts live on the linked Target issue, not in QA-Verdict trailers the guard reads",
   },
   {
@@ -186,7 +186,7 @@ describe("QA merge guard — every playbook merge call site (issue #4738)", () =
     assert.deepEqual(
       direct,
       [],
-      "these playbook merge call sites bypass the merge effector — call `scripts/ci/qa-merge.ts` (it runs the guard) or add an EXEMPT entry with a reason",
+      "these playbook merge call sites bypass the merge effector — call the effector `qa-merge.ts` (it runs the guard) or add an EXEMPT entry with a reason",
     );
   });
 
@@ -312,7 +312,7 @@ describe("autonomous merge lanes skip denied PRs and never override (issue #4738
   test("hydra-sweep never merges directly; any land goes through the effector and never overrides", () => {
     const text = read("hydra-sweep.md");
     assert.equal(mergeCallSites(text).length, 0, "the sweep must not carry a direct merge call");
-    assert.ok(text.includes("scripts/ci/qa-merge.ts"), "the sweep must name the merge effector for any land it performs");
+    assert.ok(text.includes("qa-merge.ts"), "the sweep must name the merge effector for any land it performs");
     assert.match(text, /\*\*never\*\* posts a `QA-Override:`/);
   });
 

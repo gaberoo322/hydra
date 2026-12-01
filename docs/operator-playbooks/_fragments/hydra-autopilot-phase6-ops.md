@@ -45,9 +45,8 @@ the run log and the autopilot proceeds.
 
 ## Register handoff on auto-merge
 
-The merge effector (`scripts/ci/qa-merge.ts`) runs the QA merge guard and
-writes the merge only when it allows (see the `auto-merge` action row in the main
-playbook). It merges now or arms auto-merge, so the PR may land seconds to
+The merge effector (`scripts/ci/qa-merge.ts`, see the `auto-merge` action row in
+the main playbook) may arm rather than merge, so the PR can land seconds to
 minutes later, out-of-band from the turn.
 The handler therefore **registers** the armed PR and hands both merge-coupled
 follow-ups, the Outcome-Holdback enrollment and the merged cycle-record
