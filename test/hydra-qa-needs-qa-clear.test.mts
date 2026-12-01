@@ -36,8 +36,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { runRoute, type RouteDeps, type RouteOptions } from "../scripts/qa/route.ts";
-import type { FinalVerdict } from "../src/qa/verdict-trailer.ts";
-import { cannedFold, fakePhase, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
+import { type FinalVerdict, cannedFold, fakePhase, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
 import type { CmdResult, PlumbingPorts, SeamMoveInput, SeamMoveResult } from "../scripts/qa/_lib.ts";
 /** Test-side view of a seam outcome: `rc !== 0` is a refusal named by `code`. */
 type SeamOutcome = { rc: number; code: string };

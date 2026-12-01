@@ -20,9 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { QaPhaseResult, QaVerdictFetchers } from "../src/qa/phases.ts";
-import type { FoldedFinding } from "../src/qa/fold.ts";
-import type { FinalVerdict, QaSeverity } from "../src/qa/verdict-trailer.ts";
-import { cannedFold, fakePhase, foldedFinding, priorContextResult, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
+import { type FinalVerdict, type FoldedFinding, type QaSeverity, cannedFold, fakePhase, foldedFinding, priorContextResult, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
 import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type SeamMoveInput, type SeamMoveResult } from "../scripts/qa/_lib.ts";
 import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";

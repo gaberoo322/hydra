@@ -9,9 +9,13 @@
 
 import type { PlumbingPorts } from "../../scripts/qa/_lib.ts";
 import type { QaPhaseResult } from "../../src/qa/phases.ts";
-import type { FoldedFinding } from "../../src/qa/fold.ts";
-import type { FinalVerdict, QaSeverity } from "../../src/qa/verdict-trailer.ts";
 import type { QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
+
+// Derived from the engine's result map, so test files need no src/qa import of their own.
+type FoldResult = QaPhaseResult<"fold">;
+export type FinalVerdict = FoldResult["verdict"]["verdict"];
+export type QaSeverity = FoldResult["counts"]["maxSeverity"];
+export type FoldedFinding = FoldResult["fold"]["blocking"][number];
 
 /** One canned answer per phase; each is checked against that phase's real result type. */
 export type PhaseMap = { [P in QaVerdictPhase]?: (input: unknown) => QaPhaseResult<P> };
