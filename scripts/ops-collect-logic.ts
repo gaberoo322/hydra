@@ -558,8 +558,24 @@ export interface JournalErrorsSummary {
 }
 
 const ERROR_LINE = /error|fail|reject|crash|fatal/i;
-/** A pino JSON line's numeric level; pino writes `level` as the first key. */
-const PINO_LEVEL = /"level":(\d+)/;
+/**
+ * A pino JSON line's numeric level: the journal prefix (`node[1]: `) is
+ * skipped, the rest from the first `{` must parse as a JSON object whose
+ * `level` is a number. Anything else (plain text quoting JSON, malformed
+ * JSON, a string level) is not a pino line and returns null.
+ */
+function pinoLevel(line: string): number | null {
+  const start = line.indexOf("{");
+  if (start < 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(line.slice(start));
+    const level = obj(parsed)?.level;
+    return typeof level === "number" ? level : null;
+  } catch {
+    // intentional: not JSON, so the line is plain text and is judged by its words
+    return null;
+  }
+}
 /** pino's `error` level; `fatal` is 60. Lower levels are never error lines. */
 const PINO_ERROR_LEVEL = 50;
 /**
@@ -575,8 +591,8 @@ const ZERO_COUNT = /\b0 (?:failed|failures|errors|rejected)\b/g;
  */
 function isErrorLine(line: string): boolean {
   if (line.includes("DeprecationWarning")) return false;
-  const level = PINO_LEVEL.exec(line);
-  if (level) return Number(level[1]) >= PINO_ERROR_LEVEL;
+  const level = pinoLevel(line);
+  if (level !== null) return level >= PINO_ERROR_LEVEL;
   return ERROR_LINE.test(line.replace(ZERO_COUNT, ""));
 }
 

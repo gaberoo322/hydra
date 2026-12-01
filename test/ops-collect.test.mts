@@ -423,6 +423,20 @@ describe("redis-backup, journal-errors, target-git", () => {
     assert.equal(d.matched, 3);
   });
 
+  test("journal-errors falls back to words for lines that are not parseable pino objects", () => {
+    const quoted = 'node[1]: request failed, upstream said {"level":30,"msg":"ok"} then {broken';
+    const malformed = 'node[1]: {"level":30,"msg":"error: truncated';
+    const stringLevel = 'node[1]: {"level":"30","msg":"fatal mishap"}';
+    const levelNotFirst = 'node[1]: {"time":1,"level":30,"cyclesFailed":9,"msg":"fine"}';
+    const levelNotFirstError = 'node[1]: {"time":1,"level":50,"msg":"boom"}';
+    const zeroError = "node[1]: 0 Error: boom";
+    const level50Neutral = 'node[1]: {"level":50,"msg":"all quiet"}';
+    const level30Word = 'node[1]: {"level":30,"msg":"error budget healthy"}';
+    const text = [quoted, malformed, stringLevel, levelNotFirst, levelNotFirstError, zeroError, level50Neutral, level30Word].join("\n");
+    const d = data(collectJournalErrors({ text }, "u.service", 1));
+    assert.deepEqual(d.lines, [quoted, malformed, stringLevel, levelNotFirstError, zeroError, level50Neutral]);
+  });
+
   test("target-git counts dirty files and commits in the window", () => {
     const d = data(collectTargetGit(" M a.ts\n?? b.ts\n", "abc one\ndef two\nghi three\n", 6));
     assert.equal(d.dirtyFiles, 2);
