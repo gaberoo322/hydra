@@ -12,10 +12,10 @@ import {
   buildMergeArgs,
   runQaMerge,
   type QaMergeAdapter,
+  type QaMergeGuardFetcher,
   type QaMergePrState,
   type QaMergeWriteResult,
 } from "../scripts/ci/qa-merge.ts";
-import type { QaMergeGuardFetcher } from "../scripts/ci/qa-merge-guard.ts";
 import { renderQaVerdictTrailer } from "../scripts/ci/qa-verdict.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");

@@ -27,6 +27,8 @@ import {
   type QaMergeGuardResult,
 } from "./qa-merge-guard.ts";
 
+export type { QaMergeGuardFetcher };
+
 export type QaMergeMode = "auto" | "merge" | "arm";
 
 export type QaMergeRefusalReason =
