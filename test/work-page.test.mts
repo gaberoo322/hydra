@@ -38,6 +38,7 @@
  */
 
 import { RELABEL_TARGETS } from "../src/schemas/autopilot-board.ts";
+import { inMemoryBoard, type Fault, type WriteRecord } from "./_helpers/lifecycle-board.mts";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -142,29 +143,6 @@ function parked(overrides: any = {}): any {
       "## Files in scope\n\n- `src/a.ts`",
     ...overrides,
   });
-}
-
-/** A view() seam over a scripted row sequence; the string "FAIL" fails. */
-function seqView(rows: any[]) {
-  const q = [...rows];
-  // Return-typed `any`: the scripted literals widen `ok` to boolean, which
-  // no longer matches IssueViewResult's literal arms under strict:false.
-  const view: any = async (_n: number) => {
-    const next: any = q.shift();
-    if (next === "FAIL") return { ok: false, code: "gh-failed" };
-    return { ok: true, row: next };
-  };
-  return view;
-}
-
-/** A write seam that records every call and returns the scripted result. */
-function recorder(result: any = { ok: true }) {
-  const calls: any[][] = [];
-  const fn = async (...args: any[]) => {
-    calls.push(args);
-    return result;
-  };
-  return { fn, calls };
 }
 
 // ---------------------------------------------------------------------------
@@ -502,44 +480,40 @@ describe("GET /autopilot/work-queue — the queue read", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * A recording SeamDeps over a scripted view sequence. Every board write goes
- * through `operatorAdvance` / `operatorReopen`, so the writers are the seam's
- * `edit` / `close` / `reopen` and the journal is observable.
+ * The shared in-memory board (complete SeamDeps) seeded with the FIRST scripted row as the issue's pre-state;
+ * the post state is whatever the seam's own writes leave on the board. Every board write goes through
+ * `operatorAdvance` / `operatorReopen`, so the writers are the seam's `edit` / `close` / `reopen` and the
+ * journal is observable. `"FAIL"` (or no row) seeds nothing, so the pre-write read fails. `faults` are
+ * board faults; `over` replaces ONE seam member for a shape the board cannot express.
  */
-function seamWith(rows: any[], over: any = {}) {
-  const edit = recorder();
-  const close = recorder();
-  const reopen = recorder();
-  const journal: any[] = [];
-  const holdExits: any[] = [];
+function seamWith(rows: any[], over: any = {}, faults: Fault[] = []) {
+  const board = inMemoryBoard({ now: 1_700_000_000_000 });
+  const first = rows[0];
+  const seeded = first && first !== "FAIL" ? (first.number as number) : null;
+  if (seeded !== null) {
+    board.seedIssue({ number: seeded, labels: first.labels, state: first.state, body: first.body, title: first.title, url: first.url });
+  }
+  for (const f of faults) board.faults.add(f);
+  Object.assign(board.deps, over);
   const persisted: number[] = [];
-  const deps: any = {
-    repo: "gaberoo322/hydra",
-    view: seqView(rows),
-    edit: over.edit ?? edit.fn,
-    close: over.close ?? close.fn,
-    reopen: over.reopen ?? reopen.fn,
-    fetch: {
-      designConcept: async () => ({ ok: false }),
-      pr: async () => ({ ok: false }),
-    },
-    journal: {
-      append: async (_repo: string, n: number, e: any, idx?: boolean | { holdExit?: boolean }) => {
-        journal.push(e);
-        if (idx === true || (idx && (idx as { holdExit?: boolean }).holdExit)) holdExits.push({ n, e });
-        return { ok: true };
-      },
-      expireOnClose: async () => ({ ok: true }),
-      openClaim: async () => ({ ok: false, code: "redis-failed", error: "n/a" }),
-      closeClaim: async () => ({ ok: false, error: "n/a" }),
-      persist: async (_repo: string, n: number) => {
-        persisted.push(n);
-        return { ok: true };
-      },
-    },
-    now: () => 1_700_000_000_000,
+  const persist = board.deps.journal.persist!;
+  board.deps.journal.persist = async (r, n) => {
+    persisted.push(n);
+    return persist(r, n);
   };
-  return { deps, edit, close, reopen, journal, holdExits, persisted };
+  const writes = <K extends WriteRecord["kind"]>(kind: K) => board.writes.filter((x): x is Extract<WriteRecord, { kind: K }> => x.kind === kind);
+  return {
+    board,
+    deps: board.deps as any,
+    edit: { get calls(): any[][] { return writes("edit").map((x) => [x.issue, { remove: x.remove, add: x.add }]); } },
+    close: { get calls(): any[][] { return writes("close").map((x) => [x.issue, x.reason]); } },
+    reopen: { get calls(): any[][] { return writes("reopen").map((x) => [x.issue]); } },
+    get journal(): any[] {
+      return seeded === null ? [] : board.journal(seeded);
+    },
+    holdExits: board.holdExitIndex,
+    persisted,
+  };
 }
 
 /** promote re-reads twice before the write (route gate + seam) and once after. */
@@ -615,9 +589,7 @@ describe("POST /autopilot/board/promote — confirm-gated, refusal reasons surfa
   });
 
   test("write accepted but post state lacks the label → write-unverified, never success", async () => {
-    const s = seamWith(
-      promoteRows(issue({ number: 42, labels: [] }), issue({ number: 42, labels: [] })),
-    );
+    const s = seamWith(promoteRows(issue({ number: 42, labels: [] }), null), {}, ["edit-unreflected"]);
     const router = routerWith(s.deps);
     const handler = findHandler(router, "POST", "/autopilot/board/promote");
     const res = mockRes();
@@ -630,9 +602,7 @@ describe("POST /autopilot/board/promote — confirm-gated, refusal reasons surfa
   });
 
   test("gh write failure → write-failed with the code, no success", async () => {
-    const s = seamWith(promoteRows(issue({ number: 42, labels: [] }), null), {
-      edit: recorder({ ok: false, code: "gh-failed", stderr: "label quota" }).fn,
-    });
+    const s = seamWith(promoteRows(issue({ number: 42, labels: [] }), null), {}, ["edit"]);
     const router = routerWith(s.deps);
     const handler = findHandler(router, "POST", "/autopilot/board/promote");
     const res = mockRes();
@@ -731,10 +701,8 @@ describe("POST /autopilot/board/relabel — immediate-tier lane move", () => {
   });
 
   test("a non-target state survives the write → write-unverified", async () => {
-    const s = seamWith([
-      issue({ number: 9, labels: ["needs-triage"] }),
-      issue({ number: 9, labels: ["needs-triage", "blocked"] }), // remove never landed
-    ]);
+    // The edit is accepted but never lands, so the verify re-read still sees the old state.
+    const s = seamWith([issue({ number: 9, labels: ["needs-triage"] })], {}, ["edit-unreflected"]);
     const router = createAutopilotBoardRouter({ seam: s.deps });
     const handler = findHandler(router, "POST", "/autopilot/board/relabel");
     const res = mockRes();
@@ -772,10 +740,8 @@ describe("POST /autopilot/board/close + /reopen — immediate-tier state writes"
   });
 
   test("close whose post state stays OPEN → write-unverified", async () => {
-    const s = seamWith([
-      issue({ number: 5, state: "OPEN" }),
-      issue({ number: 5, state: "OPEN" }),
-    ]);
+    // The board has no accepted-but-unreflected close, so this ONE member answers ok without closing.
+    const s = seamWith([issue({ number: 5, state: "OPEN" })], { close: async () => ({ ok: true }) });
     const router = createAutopilotBoardRouter({ seam: s.deps });
     const handler = findHandler(router, "POST", "/autopilot/board/close");
     const res = mockRes();
@@ -795,10 +761,7 @@ describe("POST /autopilot/board/close + /reopen — immediate-tier state writes"
   });
 
   test("reopen: verified against the observed OPEN state; journal persisted then written from closed", async () => {
-    const s = seamWith([
-      issue({ number: 5, state: "CLOSED" }),
-      issue({ number: 5, state: "OPEN", labels: ["needs-triage"] }),
-    ]);
+    const s = seamWith([issue({ number: 5, state: "CLOSED", labels: ["needs-triage"] })]);
     const router = createAutopilotBoardRouter({ seam: s.deps });
     const handler = findHandler(router, "POST", "/autopilot/board/reopen");
     assert.ok(handler);
@@ -959,21 +922,15 @@ describe("POST /autopilot/board/promote — hitl-grill strip is atomic + verifie
       [42, { remove: ["hitl-grill"], add: ["ready-for-agent"] }],
     ]);
     // verified carries the OBSERVED post state — no lingering park label.
-    assert.deepEqual(res._body.verified.labels, ["ready-for-agent", "architecture-scan"]);
+    assert.deepEqual(res._body.verified.labels, ["architecture-scan", "ready-for-agent"]);
     // The promote left a human-hold state via the operator route: sanctioned.
     assert.equal(s.journal[0].source, "operator-route");
     assert.equal(s.holdExits.length, 0);
   });
 
   test("post-write state where hitl-grill LINGERS alongside ready-for-agent → write-unverified", async () => {
-    const s = seamWith(
-      promoteRows(
-        parked({ number: 42, labels: ["hitl-grill", "architecture-scan"] }),
-        // The remove never landed: both labels present — the verify re-read
-        // must catch it, never report success.
-        parked({ number: 42, labels: ["ready-for-agent", "hitl-grill", "architecture-scan"] }),
-      ),
-    );
+    // The edit is accepted but never lands: the verify re-read must catch it, never report success.
+    const s = seamWith(promoteRows(parked({ number: 42, labels: ["hitl-grill", "architecture-scan"] }), null), {}, ["edit-unreflected"]);
     const router = routerWith(s.deps);
     const handler = findHandler(router, "POST", "/autopilot/board/promote");
     const res = mockRes();

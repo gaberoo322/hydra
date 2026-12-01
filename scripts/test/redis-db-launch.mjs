@@ -123,8 +123,8 @@ import { connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import process from "node:process";
-import { compareCapture, fileCoverageDiff, loadBaseline, testFilesFromArgs } from "./suite-count-check.mjs";
-import { buildPoolInvocations, loadManifest, parallelConcurrency, runPools } from "./test-pools.mjs";
+import { compareCapture, fileCoverageDiff, testFilesFromArgs } from "./suite-count-check.mjs";
+import { buildPoolInvocations, parallelConcurrency, resolvePools, runPools } from "./test-pools.mjs";
 
 const REDIS_HOST = "127.0.0.1";
 const REDIS_PORT = 6379;
@@ -338,14 +338,14 @@ export function resolveRedisUrl(env, rootPath) {
  * repo-wide.
  *
  * This toggle is deliberately KEPT rather than removed: issue #4141 re-scopes
- * the gate to block only on a baselined file contributing ZERO entries, which
+ * the gate to block only on a file contributing ZERO entries, which
  * IS immune to partial truncation (truncation loses a tail; it does not make a
  * file that ran vanish) and is therefore promotable. That work will set this.
  */
 /**
  * Is this the WHOLE suite, rather than a hand-picked subset?
  *
- * Only the full run may assert "every baselined file was executed" — a
+ * Only the full run may assert "every test file on disk was executed" — a
  * deliberate `npm run test:file -- test/one.test.mts` legitimately omits the
  * other 433 and must not be failed for it. `package.json`'s `test` script is
  * the single place that sets this, so the signal comes from the invocation
@@ -414,7 +414,7 @@ function flushDbOnce(db) {
 
 /**
  * Up to 2 isolated per-file retry attempts for files that fell short of their
- * baseline in the full multi-file run (issue #4020). Measured directly during
+ * expected count in the full multi-file run (issue #4020). Measured directly during
  * this change's development: random 30-file batches from this suite hit the
  * `--test-force-exit` drop on roughly half of runs — wiring the raw
  * comparison straight into `npm test`'s exit code with zero tolerance would
@@ -511,7 +511,7 @@ export function shortfallRetrySuffix(retried) {
         "run's exit code, #4292)";
 }
 
-async function retryShortfallsInIsolation(result, baseline, redisUrl) {
+async function retryShortfallsInIsolation(result, redisUrl) {
   launcherPhase = "isolated-retry";
   const stillShort = [];
   const inconclusive = [];
@@ -580,7 +580,6 @@ async function retryShortfallsInIsolation(result, baseline, redisUrl) {
       }
       const retryResult = compareCapture({
         capturePath: retryCapturePath,
-        baseline,
         testFiles: [shortfall.file],
       });
       try {
@@ -590,7 +589,7 @@ async function retryShortfallsInIsolation(result, baseline, redisUrl) {
       }
       if (retryResult.ok) {
         console.error(
-          `[redis-db-launch]   ${shortfall.file}: attempt ${attempt} met baseline (${shortfall.expected}) — routine jitter, not a real drop.`,
+          `[redis-db-launch]   ${shortfall.file}: attempt ${attempt} met its expected count (${shortfall.expected}) — routine jitter, not a real drop.`,
         );
         resolved = true;
         break;
@@ -716,7 +715,7 @@ export function captureTopLevelCounts(capturePath) {
  * Why this may BLOCK while the COUNT verdicts are advisory (#4062/#4137):
  * `--test-force-exit` truncation can only DROP capture rows, never fabricate
  * an `ok:false` one, so an observed not-ok row has no truncation false
- * positive. It consults no baseline and ignores isGateBlocking().
+ * positive. It consults no expected counts and ignores isGateBlocking().
  */
 export function resolveVerdict({ code, topLevelFail }) {
   if (code === 0 && typeof topLevelFail === "number" && topLevelFail > 0) {
@@ -869,7 +868,7 @@ if (resolved.db !== null) {
 // suites just never ran. scripts/test/suite-count-check.mjs's reporter mode
 // streams a durable per-entry NDJSON capture DURING the run (survives the
 // forced exit for whatever fired); this launcher compares that capture
-// against the checked-in baseline ONLY AFTER the child has fully terminated —
+// against counts scanned from the test source ONLY AFTER the child has fully terminated —
 // running the comparison inside the measured process would expose the
 // comparison itself to the identical race.
 const SUITE_COUNT_CAPTURE_FILE = ".suite-count-capture.ndjson";
@@ -912,7 +911,12 @@ function runTestCommand() {
       child.on("exit", (code, signal) => resolveRun({ code, signal }));
     });
   }
-  const invocations = buildPoolInvocations(args, loadManifest(), parallelConcurrency());
+  const resolved = resolvePools();
+  if (!resolved.ok) {
+    console.error(`[redis-db-launch] ${resolved.reason}`);
+    process.exit(1);
+  }
+  const invocations = buildPoolInvocations(args, resolved.pools, parallelConcurrency());
   return runPools({ invocations, env: spawnEnv, children: livePoolChildren });
 }
 // Issue #5106: the single exit seam for every path after the child exited.
@@ -995,28 +999,18 @@ const { code, signal } = await runTestCommand();
   // these verdicts that may block.
   if (isFullSuiteRun() && testFiles.length > 0) {
     try {
-      const coverage = fileCoverageDiff({ baseline: loadBaseline(), testFiles });
+      const coverage = fileCoverageDiff({ testFiles });
       if (!coverage.ok) {
-        if (coverage.droppedFromRun.length > 0) {
-          console.error(
-            `[redis-db-launch] SUITE-COUNT GATE FAILED — ${coverage.droppedFromRun.length} ` +
-              "BASELINED FILE(S) WERE NOT RUN (issue #4141). The suite no longer includes a file " +
-              "the baseline says it should. This is NOT the #4137 truncation artifact — no " +
-              "reporter output was consulted to reach it:",
-          );
-          for (const f of coverage.droppedFromRun) console.error(`  - ${f}`);
-        }
-        if (coverage.unbaselined.length > 0) {
-          console.error(
-            `[redis-db-launch] SUITE-COUNT GATE FAILED — ${coverage.unbaselined.length} ` +
-              "FILE(S) RAN BUT ARE NOT BASELINED (issue #4141). Every count-based verdict " +
-              "silently exempts them, so they sit outside the gate entirely:",
-          );
-          for (const f of coverage.unbaselined) console.error(`  - ${f}`);
-        }
         console.error(
-          "[redis-db-launch] If this change to the file set is intended, regenerate the baseline " +
-            "IN THIS PR: node scripts/test/suite-count-check.mjs --update-baseline",
+          `[redis-db-launch] SUITE-COUNT GATE FAILED - ${coverage.droppedFromRun.length} ` +
+            "TEST FILE(S) ON DISK WERE NOT RUN (issue #4141). The suite no longer includes a " +
+            "test/*.test.mts file that exists on disk. This is NOT the #4137 truncation artifact - no " +
+            "reporter output was consulted to reach it:",
+        );
+        for (const f of coverage.droppedFromRun) console.error(`  - ${f}`);
+        console.error(
+          "[redis-db-launch] Fix the runner glob or config that dropped the file; if the file was " +
+            "deliberately removed or renamed, make sure it is gone from disk.",
         );
         // Never mask a red suite: a genuine test failure keeps its own exit
         // code, and this verdict only decides the outcome of an otherwise
@@ -1025,7 +1019,7 @@ const { code, signal } = await runTestCommand();
         return;
       }
     } catch (err) {
-      // Tooling failure (corrupt/unreadable baseline) is not a detected drop.
+      // Tooling failure (unreadable test directory) is not a detected drop.
       // Loud, but it does not get to redden a green suite on its own — the
       // same stance the capture-side gate takes below.
       console.error(`[redis-db-launch] WARN: file-coverage gate itself failed to run: ${err.message}`);
@@ -1040,8 +1034,10 @@ const { code, signal } = await runTestCommand();
     return;
   }
   try {
-    const baseline = loadBaseline();
-    let result = compareCapture({ capturePath, baseline, testFiles });
+    let result = compareCapture({ capturePath, testFiles });
+    for (const line of result.readErrors ?? []) {
+      console.error(`[redis-db-launch] WARN: suite-count scan skipped an unreadable test file - ${line}`);
+    }
     // Issue #4292 (design INV-1/INV-3): the isolated-retry phase runs ONLY in
     // blocking mode. Advisory mode's verdict can never change this run's exit
     // code (see the advisory notice below), so re-running shortfall files was
@@ -1052,7 +1048,7 @@ const { code, signal } = await runTestCommand();
     // retry stays load-bearing exactly as before.
     let retriesRan = false;
     if (!result.ok && isGateBlocking()) {
-      result = await retryShortfallsInIsolation(result, baseline, resolved.url);
+      result = await retryShortfallsInIsolation(result, resolved.url);
       retriesRan = true;
     }
     if (!result.ok) {
@@ -1062,7 +1058,7 @@ const { code, signal } = await runTestCommand();
       if (missingFiles.length > 0) {
         console.error(
           `[redis-db-launch] SUITE-COUNT GATE FAILED — FILE NEVER RAN (issue #4141) — ` +
-            `${missingFiles.length} baselined file(s) were part of this run but produced ZERO ` +
+            `${missingFiles.length} file(s) were part of this run but produced ZERO ` +
             `top-level entries. This is NOT the #4137 reporter truncation: truncation drops a ` +
             `TAIL, and even a fully-skipped file still emits one entry per top-level ` +
             `registration. Zero means the file did not execute — a glob change, a runner-config ` +
@@ -1074,8 +1070,7 @@ const { code, signal } = await runTestCommand();
         console.error(
           "[redis-db-launch] this verdict is NOT retried in isolation on purpose: a by-name retry " +
             "bypasses the glob that dropped the file and would always pass, masking the very " +
-            "regression this catches. If the file was deliberately removed or renamed, regenerate " +
-            "the baseline in the same PR: node scripts/test/suite-count-check.mjs --update-baseline",
+            "regression this catches.",
         );
       }
       if (shortfalls.length > 0) {
@@ -1090,26 +1085,23 @@ const { code, signal } = await runTestCommand();
         console.error(
           retriesRan
             ? `[redis-db-launch] a shortfall that survives ${RETRY_ATTEMPTS} isolated single-file retries ` +
-              "is unlikely to be routine jitter. If a file's test count genuinely changed, regenerate " +
-              "the baseline: node scripts/test/suite-count-check.mjs --update-baseline"
+              "is unlikely to be routine jitter. Expected counts are scanned from the test source at run time."
             : "[redis-db-launch] this advisory shortfall was NOT re-measured in isolation (#4292): " +
               "isolated retries run only under SUITE_COUNT_GATE_BLOCKING=1. Per #4137 a shortfall is the " +
-              "parent truncating the child's reporter stream — your verification held. If a file's test " +
-              "count genuinely changed, regenerate the baseline: node scripts/test/suite-count-check.mjs --update-baseline",
+              "parent truncating the child's reporter stream — your verification held. Expected counts " +
+              "are scanned from the test source at run time, so there is no manifest to update.",
         );
       }
       if (inconclusive.length > 0) {
-        // Issue #4137: distinct from a shortfall on purpose. Regenerating the
-        // baseline here would be exactly the wrong move — the file's count was
-        // never measured, so a "fix" would just lower the floor on an
-        // unmeasured file.
+        // Issue #4137: distinct from a shortfall on purpose. The file's count
+        // was never measured, so there is nothing to "fix" in the expectation.
         console.error(
           `[redis-db-launch] SUITE-COUNT GATE INCONCLUSIVE (issue #4137) — ${inconclusive.length} ` +
             `file(s) could not be measured: every isolated retry failed to COMPLETE. This is NOT ` +
-            `evidence that the file dropped tests, and regenerating the baseline will not fix it:`,
+            `evidence that the file dropped tests:`,
         );
         for (const s of inconclusive) {
-          console.error(`  ${s.file}: ${s.reason} (baseline expects ${s.expected})`);
+          console.error(`  ${s.file}: ${s.reason} (expected ${s.expected})`);
         }
         console.error(
           `[redis-db-launch] if the file simply needs longer than ${RETRY_TIMEOUT_MS}ms standalone, ` +
@@ -1157,7 +1149,7 @@ const { code, signal } = await runTestCommand();
       );
     }
   } catch (err) {
-    // A TOOLING failure in the gate itself (corrupt baseline, unreadable
+    // A TOOLING failure in the gate itself (unreadable test source, unreadable
     // capture) is distinct from a detected drop — fail loud either way (never
     // silently claim success), but the message must not be confused with an
     // actual suite-count shortfall.

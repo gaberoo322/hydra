@@ -11,17 +11,8 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
-import { countTestCases, decideReviewerCommit, type ReviewerCommitInput } from "../src/qa/round-action.ts";
+import { countTestCases, decideReviewerCommit, type ReviewerCommitInput } from "../src/qa/reviewer-commit.ts";
 import { parseTapAssertionProof } from "../src/qa/fix-proof.ts";
-import {
-  assessCommitGraduation,
-  escapeFixtureStale,
-  GRADUATION_MIN_CLEAN_A,
-  planFlipItem,
-  FLIP_ITEM_MARKER,
-  type CommitGraduationInputs,
-  type CommitGraduationPr,
-} from "../scripts/qa/commit-graduation.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PLAYBOOK = readFileSync(join(ROOT, "docs", "operator-playbooks", "_fragments", "hydra-qa-reference.md"), "utf8");
@@ -133,10 +124,10 @@ describe("decideReviewerCommit: all-or-nothing across classes (INV-2..4)", () =>
   });
 
   test("a blocking row at an AB baseline stays in the class-A bucket", () => {
-    const d = decideReviewerCommit(input({ blocking: [{ location: "test/fixtures/suite-count-baseline.json" }] }));
+    const d = decideReviewerCommit(input({ blocking: [{ location: "test/fixtures/test-source-read-baseline.json" }] }));
     assert.equal(d.action, "commit-a");
     assert.deepEqual(d.blockingTestPaths, []);
-    assert.deepEqual(d.blockingPaths, ["test/fixtures/suite-count-baseline.json"]);
+    assert.deepEqual(d.blockingPaths, ["test/fixtures/test-source-read-baseline.json"]);
   });
 
   test("fences run before any class: Verifier Core and T4 refuse class B too", () => {
@@ -266,87 +257,6 @@ describe("class-B proof refuses a vacuous test (INV-7)", () => {
   });
 });
 
-describe("assessCommitGraduation (INV-10)", () => {
-  const A_MSG = "fix(qa): reviewer fix\n\nQA-Fix: A";
-  const mk = (n: number, over: Partial<CommitGraduationPr> = {}): CommitGraduationPr => ({
-    number: n,
-    mergedAt: "2026-10-10T00:00:00Z",
-    latestQaFixes: ["abcdef123456"],
-    commitMessages: ["feat: x", A_MSG],
-    ...over,
-  });
-  const base = (prs: CommitGraduationPr[], over: Partial<CommitGraduationInputs> = {}): CommitGraduationInputs => ({
-    prs,
-    until: "2026-11-13T00:00:00Z",
-    pending: [],
-    escapes: [],
-    switches: { configured: "A", trip: "not-tripped" },
-    ...over,
-  });
-  const many = (n: number) => Array.from({ length: n }, (_, i) => mk(100 + i));
-
-  test("the threshold is 10", () => {
-    assert.equal(GRADUATION_MIN_CLEAN_A, 10);
-  });
-
-  test("ten clean class-A fixes in stage A is ready", () => {
-    const { report } = assessCommitGraduation(base(many(10)));
-    assert.equal(report.state, "ready");
-    assert.equal(report.ready, true);
-    assert.equal(report.cleanA.count, 10);
-  });
-
-  test("nine is collecting", () => {
-    assert.equal(assessCommitGraduation(base(many(9))).report.state, "collecting");
-  });
-
-  test("a PR with a QA-Fix: B commit is not a clean class-A fix", () => {
-    const prs = [...many(9), mk(200, { commitMessages: [A_MSG, "fix: t\n\nQA-Fix: B"] })];
-    const { report } = assessCommitGraduation(base(prs));
-    assert.equal(report.cleanA.count, 9);
-    assert.equal(report.excluded.notClassA, 1);
-  });
-
-  test("a PR whose trailer has no qa-fixes is not counted", () => {
-    const prs = [...many(9), mk(200, { latestQaFixes: [] })];
-    assert.equal(assessCommitGraduation(base(prs)).report.cleanA.count, 9);
-  });
-
-  test("pending, immature and escaped PRs are excluded", () => {
-    const prs = [...many(7), mk(300), mk(301, { mergedAt: "2026-11-10T00:00:00Z" }), mk(302)];
-    const { report } = assessCommitGraduation(base(prs, { pending: [300], escapes: [302] }));
-    assert.equal(report.cleanA.count, 7);
-    assert.deepEqual(report.excluded, { immature: 2, escaped: 1, notClassA: 0 });
-  });
-
-  test("tripped, not-in-a and already-a+b states", () => {
-    assert.equal(assessCommitGraduation(base(many(10), { switches: { configured: "A", trip: "tripped" } })).report.state, "tripped");
-    assert.equal(assessCommitGraduation(base(many(10), { switches: { configured: "off", trip: "not-tripped" } })).report.state, "not-in-a");
-    assert.equal(assessCommitGraduation(base(many(10), { switches: { configured: "A+B", trip: "not-tripped" } })).report.state, "already-a+b");
-  });
-
-  test("malformed and duplicate rows warn and are skipped", () => {
-    const { warnings, report } = assessCommitGraduation(
-      base([...many(10), mk(100), { number: 0 } as unknown as CommitGraduationPr]),
-    );
-    assert.equal(warnings.length, 2);
-    assert.equal(report.cleanA.count, 10);
-  });
-
-  test("the flip item files once, carries the marker, and never repeats", () => {
-    const { report } = assessCommitGraduation(base(many(10)));
-    const plan = planFlipItem(report, []);
-    assert.equal(plan.file, true);
-    if (plan.file) {
-      assert.ok(plan.body.includes(FLIP_ITEM_MARKER));
-      assert.deepEqual(plan.labels, ["ready-for-human"]);
-    }
-    const again = planFlipItem(report, [{ number: 9, title: "x", body: FLIP_ITEM_MARKER }]);
-    assert.equal(again.file, false);
-    assert.equal(planFlipItem(assessCommitGraduation(base(many(3))).report, []).file, false);
-  });
-});
-
 describe("playbook step 9.4 class-B pins (INV-5, INV-6, INV-13; the mechanics are tested in qa-reviewer-commit.test.mts, #5712)", () => {
   const start = PLAYBOOK.indexOf("### 9.4 Reviewer commit");
   const step94 = PLAYBOOK.slice(start, PLAYBOOK.indexOf("\n### ", start + 10));
@@ -366,26 +276,3 @@ describe("playbook step 9.4 class-B pins (INV-5, INV-6, INV-13; the mechanics ar
   });
 });
 
-describe("commit graduation: harvest source (QA round 1 finding 1)", () => {
-  const FIXTURE_UNTIL = Date.parse("2026-10-28T00:48:59Z");
-  const DAY = 86_400_000;
-
-  test("a PR merged after the fixture, whose escape window has closed, makes the fixture stale", () => {
-    // Merged 2026-10-30, mature on 2026-11-13; the fixture (until 10-28) predates the whole window.
-    assert.equal(escapeFixtureStale("2026-10-30T00:00:00Z", Date.parse("2026-11-20T00:00:00Z"), FIXTURE_UNTIL), true);
-  });
-
-  test("sibling shape: a PR whose window the fixture covers keeps the fixture usable", () => {
-    assert.equal(escapeFixtureStale("2026-10-01T00:00:00Z", FIXTURE_UNTIL + DAY, FIXTURE_UNTIL), false);
-  });
-
-  test("sibling shape: an immature PR is never stale (the fold counts it as immature)", () => {
-    assert.equal(escapeFixtureStale("2026-11-10T00:00:00Z", Date.parse("2026-11-13T00:00:00Z"), FIXTURE_UNTIL), false);
-  });
-
-  test("harvest no longer reads candidate PRs from the fixture", () => {
-    const src = readFileSync(join(ROOT, "scripts", "qa", "commit-graduation.ts"), "utf8");
-    assert.ok(!src.includes("fixture?.inputs?.prs"));
-    assert.ok(!src.includes("fixture?.metrics?.pending"));
-  });
-});

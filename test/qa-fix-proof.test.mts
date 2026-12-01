@@ -71,13 +71,11 @@ describe("qa-fix-proof — classifyQaFixPath table", () => {
     [".changelog/5266-x.md", "A"],
     ["docs/generated/ci-gates.json", "A"],
     ["test/fixtures/coding-standards-baseline.json", "A"],
-    ["test/fixtures/suite-count-baseline.json", "AB"],
     ["test/fixtures/test-source-read-baseline.json", "AB"],
     ["test/foo.test.mts", "B"],
     ["./test/foo.test.mts", "B"],
     ["test/helpers/x.test.mts", "deny"],
     ["test/helpers/redis.mts", "deny"],
-    ["test/fixtures/qa-cohort-baseline.json", "deny"],
     ["config/orchestrator/qa-rollout.json", "deny"],
     ["src/qa/fold.ts", "deny"],
     ["scripts/ci/x.ts", "deny"],
@@ -130,7 +128,7 @@ describe("qa-fix-proof — evaluateQaFixProof", () => {
   });
 
   test("stage A rejects class B; A+B accepts and lists test files", () => {
-    const c = commit("b1", "QA-Fix: B", ["test/a.test.mts", "test/fixtures/suite-count-baseline.json"]);
+    const c = commit("b1", "QA-Fix: B", ["test/a.test.mts", "test/fixtures/test-source-read-baseline.json"]);
     const a = evaluateQaFixProof({ commits: [c], changedFiles: [], stage: "A" });
     assert.equal(a.ok, false);
     assert.equal(a.violations[0]?.reason, "class-b-not-permitted");
@@ -377,7 +375,6 @@ describe("qa-fix-proof — CLI against a real temp git repo (INV-9/INV-10/INV-11
       "package.json",
       JSON.stringify({ scripts: { "test:file": "node --experimental-strip-types --test --test-force-exit --test-reporter=tap" } }),
     );
-    put(dir, "test/fixtures/qa-cohort-baseline.json", JSON.stringify({ metrics: { tripped: false } }));
     put(dir, "src/mod.ts", "export const v = 1;\n");
   };
 

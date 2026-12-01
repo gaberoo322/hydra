@@ -1,0 +1,1 @@
+- refactor: suite-count gate scans expected per-file counts at run time and the per-file baseline manifest is deleted (#5778)

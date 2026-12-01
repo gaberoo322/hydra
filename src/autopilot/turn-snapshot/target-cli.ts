@@ -20,7 +20,7 @@ import { InvariantViolationError } from "../../errors.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
-import type { PrRefsAvailability } from "./pr-gate.ts";
+import type { PrRefsAvailability } from "./pr-gate-inputs.ts";
 import { collectTargetBoard, targetBoardFallbackSnapshot, TARGET_BOARD_COLLECTOR, type TargetBoardSnapshot } from "./target-board.ts";
 import {
   collectTargetRiskSurface,

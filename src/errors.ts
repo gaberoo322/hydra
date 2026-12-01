@@ -36,6 +36,7 @@
  */
 export type HydraErrorCode =
   | "invalid-argument"
+  | "schema-validation-failed" // a request/phase input failed its zod schema (UsageError, scripts/qa/_lib.ts)
   | "out-of-range"
   | "invariant-violation"
   | "not-found"

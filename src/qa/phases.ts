@@ -4,7 +4,7 @@
  *
  * `runQaVerdictPhase(phase, input, fetchers)` composes the existing phase
  * heads (admission / fanout / prior-round / fold / verdict-trailer /
- * round-action) and adds NO verdict rule (INV-8): every phase output is the
+ * round-action / reviewer-commit) and adds NO verdict rule (INV-8): every phase output is the
  * head's return value plus `degraded`.
  *
  * The only decisions made here:
@@ -24,18 +24,21 @@ import {
   classifyVerdict,
   decideAdmission,
   redRequiredChecks,
+  type AdmissionPhaseResult,
   type CheckState,
   type RawRollupEntry,
 } from "./admission.ts";
-import { decideReviewerFanout } from "./fanout.ts";
-import { foldReview } from "./fold.ts";
-import { priorRoundContext, qaVerdictHistory, type AncestryPort } from "./prior-round.ts";
-import type { ReviewerCommitsValue } from "./rollout-switches.ts";
+import { decideReviewerFanout, type ReviewerFanoutDecision } from "./fanout.ts";
+import { foldReview, type FoldReviewResult } from "./fold.ts";
 import {
-  decideReviewerCommit,
-  decideRound,
-  parseFilesOutOfScope,
-} from "./round-action.ts";
+  priorRoundContext,
+  qaVerdictHistory,
+  type AncestryPort,
+  type PriorRoundResult,
+} from "./prior-round.ts";
+import type { ReviewerCommitsValue } from "./rollout-switches.ts";
+import { decideReviewerCommit, parseFilesOutOfScope, type ReviewerCommitDecision } from "./reviewer-commit.ts";
+import { decideRound, type DecideRoundResult } from "./round-action.ts";
 import {
   QA_VERDICT_UNKNOWN_SHA,
   buildQaVerdictTrailer,
@@ -78,7 +81,7 @@ export interface QaVerdictFetchers {
 
 type QaChecksSource = "branch-protection" | "rollup-only-all-optional";
 
-interface QaChecksResult {
+export interface QaChecksResult {
   checks: CheckState[] | null;
   red: string[];
   requiredPending: number | null;
@@ -119,6 +122,8 @@ async function runChecksPhase(pr: number, f: QaVerdictFetchers): Promise<QaCheck
  */
 const UNREADABLE_CHANGED_PATHS: string[] = ["src/__changed-files-unreadable__.ts"];
 
+const NO_BODIES: Array<string | null> = [];
+
 /** Use a supplied fact verbatim; otherwise fetch it, recording a miss in `degraded`. */
 async function resolveFact<T>(
   supplied: T | undefined,
@@ -153,20 +158,36 @@ async function priorBodiesOrNull(
   return f.priorBodies(pr);
 }
 
-export async function runQaVerdictPhase(
-  phase: QaVerdictPhase,
-  input: unknown,
+/** The `trailer` phase result: the rendered trailer line plus the round it carries (null = unreadable history). */
+export interface QaTrailerResult {
+  trailer: string;
+  round: number | null;
+}
+
+/** Per-phase result type: each decision function's own result plus `degraded`. */
+interface QaPhaseResultMap {
+  checks: QaChecksResult;
+  admission: AdmissionPhaseResult & { degraded: string[] };
+  fanout: ReviewerFanoutDecision & { degraded: string[] };
+  "prior-context": PriorRoundResult & { degraded: string[] };
+  fold: FoldReviewResult & { degraded: string[] };
+  trailer: QaTrailerResult & { degraded: string[] };
+  "reviewer-commit": ReviewerCommitDecision & { degraded: string[] };
+  "round-action": DecideRoundResult & { degraded: string[] };
+}
+export type QaPhaseResult<P extends QaVerdictPhase> = QaPhaseResultMap[P];
+
+type QaPhaseRunner<P extends QaVerdictPhase> = (
+  input: QaVerdictCliInput<P>,
   f: QaVerdictFetchers,
-): Promise<Record<string, unknown>> {
-  const degraded: string[] = [];
-  switch (phase) {
-    case "checks": {
-      const i = input as QaVerdictCliInput<"checks">;
-      return { ...(await runChecksPhase(i.pr, f)) };
-    }
-    case "admission": {
-      const i = input as QaVerdictCliInput<"admission">;
-      let checks = i.checks as CheckState[] | undefined;
+) => Promise<QaPhaseResult<P>>;
+
+/** One runner per phase; each entry's `input` is contextually typed from its key, so no cast is needed. */
+const PHASE_RUNNERS: { [P in QaVerdictPhase]: QaPhaseRunner<P> } = {
+    checks: (i, f) => runChecksPhase(i.pr, f),
+    admission: async (i, f) => {
+      const degraded: string[] = [];
+      let checks: CheckState[] | undefined = i.checks;
       if (checks === undefined) {
         const r = await runChecksPhase(i.pr, f);
         degraded.push(...r.degraded.map((d) => `checks:${d}`));
@@ -179,17 +200,17 @@ export async function runQaVerdictPhase(
         i.changedPaths, () => f.changedFiles(i.pr), "changed-paths", UNREADABLE_CHANGED_PATHS, degraded);
       const result = decideAdmission({ checks, mergeStateStatus, tier: i.tier, changedPaths });
       return { ...result, degraded };
-    }
-    case "fanout": {
-      const i = input as QaVerdictCliInput<"fanout">;
+    },
+    fanout: async (i, f) => {
+      const degraded: string[] = [];
       const changedPaths = await resolveFact(
         i.changedPaths, () => f.changedFiles(i.pr), "changed-paths", UNREADABLE_CHANGED_PATHS, degraded);
       return { ...decideReviewerFanout(i.tier, changedPaths), degraded };
-    }
-    case "prior-context": {
-      const i = input as QaVerdictCliInput<"prior-context">;
+    },
+    "prior-context": async (i, f) => {
+      const degraded: string[] = [];
       const priorBodies = await resolveFact(
-        i.priorBodies, () => f.priorBodies(i.pr), "prior-bodies", [] as Array<string | null>, degraded);
+        i.priorBodies, () => f.priorBodies(i.pr), "prior-bodies", NO_BODIES, degraded);
       const headSha = await resolveFact(i.headSha, () => f.headSha(i.pr), "head-sha", "", degraded);
       // The head's AncestryPort is synchronous; resolve the one async lookup it
       // can make (the latest prior verdict's sha) up front.
@@ -203,22 +224,21 @@ export async function runQaVerdictPhase(
       };
       const result = priorRoundContext({ tier: i.tier, pr: i.pr, headSha, priorBodies, ancestry });
       return { ...result, degraded };
-    }
-    case "fold": {
-      const i = input as QaVerdictCliInput<"fold">;
+    },
+    fold: async (i) => {
       const result = foldReview({
         tier: i.tier,
         findings: i.findings,
         spawnedReviewers: i.spawnedReviewers,
-        checks: i.checks as CheckState[],
+        checks: i.checks,
         standardsSummary: i.standardsSummary,
         specSummary: i.specSummary,
         fanoutReason: i.fanoutReason,
       });
-      return { ...result, degraded };
-    }
-    case "trailer": {
-      const i = input as QaVerdictCliInput<"trailer">;
+      return { ...result, degraded: [] };
+    },
+    trailer: async (i, f) => {
+      const degraded: string[] = [];
       const priorBodies = await priorBodiesOrNull(i.priorBodies, f, i.pr);
       if (priorBodies === null) {
         console.error(`[qa-verdict] trailer: prior bodies unreadable for PR #${i.pr}, emitting QA-Verdict-Error`);
@@ -235,9 +255,9 @@ export async function runQaVerdictPhase(
         maxSeverity: i.maxSeverity, priorBodies, qaFixes: i.qaFixes,
       });
       return { trailer, round: nextQaVerdictRound(priorBodies, i.pr), degraded };
-    }
-    case "reviewer-commit": {
-      const i = input as QaVerdictCliInput<"reviewer-commit">;
+    },
+    "reviewer-commit": async (i, f) => {
+      const degraded: string[] = [];
       // Every missing fact degrades toward `none`: stage off, an empty diff
       // (door unknown), an unreadable body (no out-of-scope list).
       const readStage = i.stage ?? (f.rolloutStage ? await f.rolloutStage() : null);
@@ -278,14 +298,21 @@ export async function runQaVerdictPhase(
         outOfScope: body === null ? null : parseFilesOutOfScope(body),
       });
       return { ...decision, degraded };
-    }
-    case "round-action": {
-      const i = input as QaVerdictCliInput<"round-action">;
+    },
+    "round-action": async (i, f) => {
+      const degraded: string[] = [];
       const headSha = await resolveFact(i.headSha, () => f.headSha(i.pr), "head-sha", "", degraded);
       const result = decideRound({
         tier: i.tier, verdict: i.verdict, reviewVerdict: i.reviewVerdict, headSha,
       });
       return { ...result, degraded };
-    }
-  }
+    },
+};
+
+export function runQaVerdictPhase<P extends QaVerdictPhase>(
+  phase: P,
+  input: QaVerdictCliInput<P>,
+  f: QaVerdictFetchers,
+): Promise<QaPhaseResult<P>> {
+  return PHASE_RUNNERS[phase](input, f);
 }

@@ -101,7 +101,7 @@ export function createGhQaVerdictFetchers(repo: string): QaVerdictFetchers {
     async rolloutStage() {
       // cwd is the QA session's own master-based worktree, never the PR tree.
       const sw = await loadRolloutSwitches(process.cwd());
-      return sw.effective["reviewer-commits"];
+      return sw["reviewer-commits"];
     },
 
     async prDiff(pr) {

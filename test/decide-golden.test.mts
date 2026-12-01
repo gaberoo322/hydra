@@ -50,9 +50,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DECIDE } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
 const GOLDEN_ROOT = join(REPO_ROOT, "test", "fixtures", "decide-golden");
 const UPDATE_GOLDEN = process.env.UPDATE_DECIDE_GOLDEN === "1";
 

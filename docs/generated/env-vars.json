@@ -2252,9 +2252,6 @@
       "readSites": [
         {
           "path": "scripts/docs/generate-inventories.ts"
-        },
-        {
-          "path": "scripts/test/suite-count-check.mjs"
         }
       ],
       "inEnvExample": false,

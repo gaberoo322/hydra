@@ -104,7 +104,7 @@ Write one rules file to the scratchpad. Every build agent reads it first, which 
 - **Shared-file etiquette:** additive, localized edits only. Append, don't reorder.
 - **Repo chores:**
   - changelog fragment `.changelog/<N>-<slug>.md`;
-  - regenerate the suite-count baseline when the test-file set changes, the test-subject baseline when the sprawl guard asks, and `npm run docs:inventories`;
+  - regenerate the test-subject baseline when the sprawl guard asks, and `npm run docs:inventories`;
   - ratchet constants set to the real count;
   - pins written as ceilings (`<=`), never exact equality, so sibling slices don't conflict.
 - **PR body:**

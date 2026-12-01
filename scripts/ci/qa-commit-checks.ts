@@ -12,7 +12,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { checkBodyScopeEdit, countTestCases, diffHasHunkNearLine, reviewerCommitLocationRef } from "../../src/qa/round-action.ts";
+import { checkBodyScopeEdit, countTestCases, diffHasHunkNearLine, reviewerCommitLocationRef } from "../../src/qa/reviewer-commit.ts";
 
 const [cmd, a, b] = process.argv.slice(2);
 if (cmd === "body-scope-check" && a && b) {

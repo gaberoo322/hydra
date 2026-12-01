@@ -229,7 +229,7 @@ success outcome for the experiment, not a failure.
 
 ### Ratchet stale rows (`scripts/ci/ratchet.ts`)
 
-A ceiling Ratchet passes when a measurement falls below its baseline (or a row vanishes): the verdict stays `ok` and the advice prints a `(hint)` block naming the baseline file and each lowerable row, so an improvement PR need not edit the baseline. A count that rose or a new row still fails. `stale: "fail"` is an explicit opt-in, declarable only with a non-empty `staleReason` (enforced by the `RatchetPolicy` type and by `test/ratchets-live.test.mts`); no registry row opts in today.
+A ceiling Ratchet passes when a measurement falls below its baseline (or a row vanishes): the verdict stays `ok` and the advice prints a `(hint)` block naming the baseline file and each lowerable row, so an improvement PR need not edit the baseline. A count that rose or a new row still fails. `stale: "fail"` is an explicit opt-in, declarable only with a non-empty `staleReason` (enforced by the `RatchetPolicy` type and by `test/ratchets-live.test.mts`); no registry row opts in today. `npm run ratchets:tighten` (`scripts/ci/ratchets-tighten.ts`) lowers every ceiling baseline in the registry to the measured tree in one pass: it never raises a count or adds a row, leaves a row over its ceiling untouched while naming it (exit 1), and a second run writes nothing.
 
 ### zizmor finding ratchet (advisory — `advisory-checks.yml`, issue #5640)
 
@@ -299,8 +299,7 @@ by `scripts/ci/scope-check.ts`) is admitted by `classifyScope` through the stric
 iff a repo script generates it from other tracked files AND a CI drift guard
 forces its regeneration into the same PR (`.changelog/`, `docs/generated/`, the
 ratchet baselines). The QA packet names the companions present in a diff so
-reviewers share the same list. `test/fixtures/qa-cohort-baseline.json` (a
-deliberately written ledger) is excluded.
+reviewers share the same list.
 
 **Thresholds.**
 - `SCOPE_OUT_OF_SCOPE_THRESHOLD` env var, float `0..1`, default `0.8`

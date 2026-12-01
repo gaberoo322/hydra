@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ledgerState, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
@@ -63,30 +64,12 @@ function readRecorder(t: Tmp): string[] {
   return readFileSync(t.recordLog, "utf-8").split("\n").filter((l) => l.length > 0);
 }
 
-function baseState(patch: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
+function mirrorState(patch: LedgerOverrides = {}): any {
+  return ledgerState({
     run_id: "run-fixture-2715",
     turn: 3,
-    limits: {
-      token_budget: 2_000_000,
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-      scope: "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-    },
     signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
+      ...ledgerState().signal_last_fired,
       retro_orch: 1_780_000_000, architecture_orch: 1_780_000_100,
       cleanup_orch: 1_780_000_200, scout_orch: 1_780_000_300,
       // #4611 — research_target's plan-time pipeline re-fire stamp.
@@ -94,7 +77,7 @@ function baseState(patch: Record<string, unknown> = {}): Record<string, unknown>
     },
     research_force_counter: { "2026-07-02": { orch: 2 } },
     ...patch,
-  };
+  });
 }
 
 function runReap(t: Tmp, args: string[]): { status: number; stderr: string } {
@@ -123,7 +106,7 @@ describe("issue #2715 — reap.py mirrors the cross-run subset to Redis on compl
   });
 
   test("HSETs signal_last_fired and SETs research_force_counter on a signal-class completion", () => {
-    writeFileSync(t.state, JSON.stringify(baseState()));
+    writeFileSync(t.state, JSON.stringify(mirrorState()));
     const r = runReap(t, ["completion", "retro_orch", "task-2715-a", "5000", "hydra-retro"]);
     assert.equal(r.status, 0, `reap exited non-zero: ${r.stderr}`);
     const calls = readRecorder(t);
@@ -144,12 +127,8 @@ describe("issue #2715 — reap.py mirrors the cross-run subset to Redis on compl
   });
 
   test("mirror runs for pipeline-class completions too (reap is the universal seam)", () => {
-    writeFileSync(t.state, JSON.stringify(baseState({
-      slots: {
-        dev_orch: { skill: "hydra-dev", started: "now", partial_tokens: 0 },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-      },
+    writeFileSync(t.state, JSON.stringify(mirrorState({
+      slots: { ...ledgerState().slots, dev_orch: { skill: "hydra-dev", started: "now", partial_tokens: 0 } },
     })));
     const r = runReap(t, ["completion", "dev_orch", "task-2715-b", "5000", "hydra-dev"]);
     assert.equal(r.status, 0, `reap exited non-zero: ${r.stderr}`);
@@ -161,7 +140,7 @@ describe("issue #2715 — reap.py mirrors the cross-run subset to Redis on compl
   });
 
   test("NEVER mirrors run-scoped fields (pid/turn/slots/burned_classes stay out of Redis)", () => {
-    writeFileSync(t.state, JSON.stringify(baseState({ pid: 4242, burned_classes: ["dev_orch"] })));
+    writeFileSync(t.state, JSON.stringify(mirrorState({ pid: 4242, burned_classes: ["dev_orch"] })));
     const r = runReap(t, ["completion", "retro_orch", "task-2715-c", "5000", "hydra-retro"]);
     assert.equal(r.status, 0, `reap exited non-zero: ${r.stderr}`);
     const calls = readRecorder(t);
@@ -184,7 +163,7 @@ describe("issue #2715 — reap.py mirrors the cross-run subset to Redis on compl
   });
 
   test("a failing redis-cli never aborts the reap (fail-open)", () => {
-    writeFileSync(t.state, JSON.stringify(baseState()));
+    writeFileSync(t.state, JSON.stringify(mirrorState()));
     // Point the override at a stub that always exits 1.
     const failStub = join(t.dir, "redis-fail.sh");
     writeFileSync(failStub, "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
@@ -208,7 +187,7 @@ describe("issue #2715 — reap.py mirrors the cross-run subset to Redis on compl
   });
 
   test("dup reap does NOT re-mirror (mirror rides the first-completion write only)", () => {
-    writeFileSync(t.state, JSON.stringify(baseState()));
+    writeFileSync(t.state, JSON.stringify(mirrorState()));
     const first = runReap(t, ["completion", "retro_orch", "task-2715-e", "5000", "hydra-retro"]);
     assert.equal(first.status, 0);
     const afterFirst = readRecorder(t).length;
@@ -224,7 +203,7 @@ describe("issue #5073 — decide.py no longer mirrors research_force_counter (on
   test("a decide-stamped counter in the state file is SET by the NEXT reap of any class", () => {
     const t = makeTmp();
     try {
-      writeFileSync(t.state, JSON.stringify(baseState({ research_force_counter: { "2026-10-25": { orch: 3 } } })));
+      writeFileSync(t.state, JSON.stringify(mirrorState({ research_force_counter: { "2026-10-25": { orch: 3 } } })));
       const r = runReap(t, ["completion", "dev_orch", "task-5073-a", "5000", "hydra-dev"]);
       assert.equal(r.status, 0, `reap exited non-zero: ${r.stderr}`);
       const set = readRecorder(t).find((c) => c.startsWith("SET hydra:autopilot:research-force-counter"));
@@ -246,7 +225,7 @@ describe("issue #5073 — decide.py no longer mirrors research_force_counter (on
       // counter is unchanged and (correctly) no SET fires — so we assert the
       // NEGATIVE-safe property: any SET that DOES fire targets only the
       // research-force-counter key (never a run-scoped field).
-      const st = baseState({ turn: 0 });
+      const st = mirrorState({ turn: 0 });
       writeFileSync(t.state, JSON.stringify(st));
       const r = spawnSync(DECIDE, ["decide", t.state], {
         env: {
@@ -272,7 +251,7 @@ describe("issue #5073 — decide.py no longer mirrors research_force_counter (on
   test("decide.py mirror stays OFF when HYDRA_AUTOPILOT_RUN_END_POST is off (test isolation switch)", () => {
     const t = makeTmp();
     try {
-      writeFileSync(t.state, JSON.stringify(baseState({ turn: 0 })));
+      writeFileSync(t.state, JSON.stringify(mirrorState({ turn: 0 })));
       const r = spawnSync(DECIDE, ["decide", t.state], {
         env: {
           ...process.env,

@@ -39,65 +39,50 @@ describe("decideReviewerFanout reversibility", () => {
     assert.equal("reversibility" in d, false);
     assert.match(d.reason, /\(issue #4733\)\.$/);
   });
-  it("off and shadow keep T3 two-way code adversarial", () => {
-    for (const twoWayPair of ["off", "shadow"] as const) {
-      const d = decideReviewerFanout(3, CODE, { door: "two-way", twoWayPair });
-      assert.equal(d.mode, "adversarial");
-      assert.equal(d.reversibility?.pairEligible, true);
-      assert.equal(d.reversibility?.reductionApplied, false);
-      assert.equal(d.reversibility?.selectedMode, "standard");
-    }
-  });
-  it("omitted twoWayPair defaults to off", () => {
-    assert.equal(decideReviewerFanout(3, CODE, { door: "two-way" }).mode, "adversarial");
-  });
-  it("on lowers T3 two-way code to the pair", () => {
-    const d = decideReviewerFanout(3, CODE, { door: "two-way", twoWayPair: "on" });
-    assert.equal(d.mode, "standard");
-    assert.equal(d.reviewers.length, 2);
-    assert.equal(d.reversibility?.reductionApplied, true);
+  it("T3 two-way code stays adversarial: the axis never reduces depth", () => {
+    const d = decideReviewerFanout(3, CODE, { door: "two-way" });
+    assert.equal(d.mode, "adversarial");
+    assert.equal(d.reviewers.length, 4);
+    assert.equal(d.reversibility?.selectedMode, "standard");
+    assert.equal(d.reversibility?.escalated, false);
   });
   it("escalation is ungated, even under off", () => {
-    const d = decideReviewerFanout(2, CODE, { door: "one-way", twoWayPair: "off" });
+    const d = decideReviewerFanout(2, CODE, { door: "one-way" });
     assert.equal(d.mode, "adversarial");
     assert.equal(d.reversibility?.escalated, true);
     assert.equal(decideReviewerFanout(1, DOCS, { door: "unknown" }).mode, "adversarial");
   });
   it("T4 and unknown tier never lowered", () => {
-    assert.equal(decideReviewerFanout(4, CODE, { door: "two-way", twoWayPair: "on" }).mode, "adversarial");
-    assert.equal(decideReviewerFanout(null, CODE, { door: "two-way", twoWayPair: "on" }).mode, "adversarial");
+    assert.equal(decideReviewerFanout(4, CODE, { door: "two-way" }).mode, "adversarial");
+    assert.equal(decideReviewerFanout(null, CODE, { door: "two-way" }).mode, "adversarial");
   });
   it("door null matches legacy even under on", () => {
     for (const t of [1, 2, 3]) {
       assert.equal(
-        decideReviewerFanout(t, CODE, { door: null, twoWayPair: "on" }).mode,
+        decideReviewerFanout(t, CODE, { door: null }).mode,
         decideReviewerFanout(t, CODE).mode,
       );
     }
   });
-  it("shadow reason names door and switch", () => {
-    const d = decideReviewerFanout(3, CODE, { door: "two-way", twoWayPair: "shadow" });
-    assert.match(d.reason, /door `two-way`, two-way-pair `shadow`: pair would run/);
+  it("reason names the door and no retired switch", () => {
+    const d = decideReviewerFanout(3, CODE, { door: "two-way" });
+    assert.match(d.reason, /door `two-way` \(issue/);
+    assert.doesNotMatch(d.reason, /two-way-pair|pair would run/);
     assert.match(d.reason, /#5263/);
   });
 });
 
 describe("decideReviewerFanout reason text", () => {
   it("escalated non-code PR does not reuse the legacy single-reviewer rationale", () => {
-    const d = decideReviewerFanout(2, DOCS, { door: "one-way", twoWayPair: "off" });
+    const d = decideReviewerFanout(2, DOCS, { door: "one-way" });
     assert.equal(d.mode, "adversarial");
     assert.match(d.reason, /one-way depth/);
     assert.doesNotMatch(d.reason, /one reviewer is sized/);
   });
-  it("lowered T3 two-way pair names the two-way rationale, not the tier path", () => {
-    const d = decideReviewerFanout(3, CODE, { door: "two-way", twoWayPair: "on" });
-    assert.equal(d.mode, "standard");
-    assert.match(d.reason, /two-way door, pair floor/);
-  });
   it("unchanged live mode keeps the legacy rationale (sibling shape)", () => {
-    const d = decideReviewerFanout(3, CODE, { door: "two-way", twoWayPair: "shadow" });
+    const d = decideReviewerFanout(3, CODE, { door: "two-way" });
     assert.match(d.reason, /the diff touches code, so the tier sets the depth/);
-    const n = decideReviewerFanout(2, DOCS, { door: "two-way", twoWayPair: "off" });
+    const n = decideReviewerFanout(2, DOCS, { door: "two-way" });
     assert.match(n.reason, /one reviewer is sized/);
   });
 });
@@ -105,11 +90,11 @@ describe("decideReviewerFanout reason text", () => {
 describe("fanout purity", () => {
   it("selector is pure: repeated calls are deep-equal and inputs are not mutated", () => {
     const paths = Object.freeze([...CODE]);
-    const rev = Object.freeze({ door: "two-way" as const, twoWayPair: "on" as const });
+    const rev = Object.freeze({ door: "two-way" as const });
     const a = decideReviewerFanout(3, paths, rev);
     const b = decideReviewerFanout(3, paths, rev);
     assert.deepEqual(a, b);
-    assert.deepEqual(rev, { door: "two-way", twoWayPair: "on" });
+    assert.deepEqual(rev, { door: "two-way" });
   });
 });
 

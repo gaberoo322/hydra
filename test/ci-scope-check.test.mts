@@ -424,7 +424,7 @@ describe("isTargetRepoPath (#2175)", () => {
 
 describe("MECHANICAL_COMPANIONS", () => {
   // Classified-or-fail: a new gate-regenerated file must be listed or explicitly excluded.
-  const COMPANION_EXCLUSIONS = ["test/fixtures/qa-cohort-baseline.json"];
+  const COMPANION_EXCLUSIONS: string[] = [];
 
   test("includes the .changelog/ prefix", () => {
     assert.ok(MECHANICAL_COMPANIONS.includes(".changelog/"));
@@ -436,10 +436,9 @@ describe("MECHANICAL_COMPANIONS", () => {
     assert.equal(isMechanicalCompanion("scripts/ci/skill-size-baseline.json"), true);
   });
 
-  test("isMechanicalCompanion rejects ordinary files and the deliberate ledger", () => {
+  test("isMechanicalCompanion rejects ordinary files", () => {
     assert.equal(isMechanicalCompanion("src/scope-section.ts"), false);
     assert.equal(isMechanicalCompanion("docs/quality-gates.md"), false);
-    assert.equal(isMechanicalCompanion("test/fixtures/qa-cohort-baseline.json"), false);
   });
 
   test("isMechanicalCompanion is strict: no suffix, extension, or reverse-prefix matches", () => {
@@ -480,7 +479,6 @@ describe("MECHANICAL_COMPANIONS", () => {
     const changed = [
       ".changelog/5528-a.md",
       "docs/generated/adrs.json",
-      "test/fixtures/suite-count-baseline.json",
       "scripts/ci/skill-size-baseline.json",
       "test/fixtures/test-pools.json",
     ];
@@ -502,13 +500,13 @@ describe("MECHANICAL_COMPANIONS", () => {
     assert.deepEqual(result.outOfScope, []);
   });
 
-  test("a non-companion doc and the excluded ledger still trip as out of scope", () => {
+  test("non-companion docs still trip as out of scope", () => {
     const inScope: string[] = [];
     const result = classifyScope(
-      ["docs/quality-gates.md", "test/fixtures/qa-cohort-baseline.json", "src/a.ts", "src/b.ts", "src/c.ts"],
+      ["docs/quality-gates.md", "src/a.ts", "src/b.ts", "src/c.ts"],
       inScope,
     );
-    assert.deepEqual(result.outOfScope.sort(), ["docs/quality-gates.md", "src/a.ts", "src/b.ts", "src/c.ts", "test/fixtures/qa-cohort-baseline.json"]);
+    assert.deepEqual(result.outOfScope.sort(), ["docs/quality-gates.md", "src/a.ts", "src/b.ts", "src/c.ts"]);
   });
 });
 

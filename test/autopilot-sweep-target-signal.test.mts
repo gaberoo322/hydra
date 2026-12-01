@@ -34,33 +34,14 @@
  */
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecideReadBack, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 import { seedRelaunchedState } from "./_helpers/relaunch-seed.mts";
-
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
 
 // A short backoff so the test is independent of the production 6h default.
 // TARGET_TRIAGE_BACKOFF_SEC is resolved once at decide.py import time, and each
 // spawnSync is a fresh python process, so the override takes effect per run.
 const BACKOFF_SEC = 60;
 const NOW = 10_000_000;
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-sweep-target-test-"));
-  return { dir, state: join(dir, "state.json"), cands: join(dir, "cands.json"), events: join(dir, "events.json") };
-}
 
 interface StateOverrides {
   scope?: string;
@@ -71,51 +52,19 @@ interface StateOverrides {
   target_blocked_item_stamps?: Record<string, number>;
 }
 
-function baseState(o: StateOverrides = {}): any {
-  return {
+function sweepState(o: StateOverrides = {}): any {
+  const overrides: LedgerOverrides = {
     // started_epoch near `now` so the wall-clock termination check never trips.
     started_epoch: NOW - 1000,
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
+    scope: o.scope ?? "all",
     signals: o.signals ?? {},
-    research_force_counter: {},
-    ...(o.target_triage_item_stamps
-      ? { target_triage_item_stamps: o.target_triage_item_stamps }
-      : {}),
-    ...(o.target_stale_item_stamps
-      ? { target_stale_item_stamps: o.target_stale_item_stamps }
-      : {}),
-    ...(o.target_blocked_item_stamps
-      ? { target_blocked_item_stamps: o.target_blocked_item_stamps }
-      : {}),
   };
+  if (o.signal_last_fired) overrides.signal_last_fired = o.signal_last_fired;
+  // The seed carries empty stamp maps; these cases pin ABSENCE (undefined deletes the key).
+  overrides.target_triage_item_stamps = o.target_triage_item_stamps;
+  overrides.target_stale_item_stamps = o.target_stale_item_stamps;
+  overrides.target_blocked_item_stamps = o.target_blocked_item_stamps;
+  return ledgerState(overrides);
 }
 
 /** A candidate feed that does NOT recommend research, so only the sweep_target
@@ -132,27 +81,16 @@ interface RunResult {
   stateAfter: any;
 }
 
-function runDecide(state: any, candidates: any, events: any[] = []): RunResult {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync(
-      "python3",
-      [DECIDE, "decide", t.state, t.cands, t.events, `--now=${NOW}`],
-      {
-        encoding: "utf-8",
-        env: { ...process.env, HYDRA_TARGET_TRIAGE_BACKOFF_SEC: String(BACKOFF_SEC) },
-      },
-    );
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return { plan: JSON.parse(r.stdout), stateAfter: JSON.parse(readFileSync(t.state, "utf-8")) };
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
+function decideSweep(
+  state: any,
+  candidates: any,
+  events: any[] = [],
+  env: Record<string, string> = {},
+): RunResult {
+  return runDecideReadBack(state, candidates, events, {
+    now: NOW,
+    env: { HYDRA_TARGET_TRIAGE_BACKOFF_SEC: String(BACKOFF_SEC), ...env },
+  });
 }
 
 const sweepTarget = (a: any) => a.type === "dispatch" && a.slot === "sweep_target";
@@ -166,11 +104,11 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
     // just re-confirm the same verdict (the thrash the guard exists to stop). The
     // coarse needs_triage_target boolean stays TRUE (INV-3) — only the per-item
     // eligibility suppresses the dispatch.
-    const state = baseState({
+    const state = sweepState({
       signals: { needs_triage_target: true, target_needs_triage_items: "626 631" },
       target_triage_item_stamps: { "626": NOW - 10, "631": NOW - 5 },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     assert.equal(
       findSweep(plan),
       undefined,
@@ -188,11 +126,11 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
     // 631 is new to the lane (no stamp) → immediately eligible (INV-2), even
     // though 626 was checked moments ago. A per-item clock (not a class-wide
     // one) is the whole point: a fresh item is never starved by a sibling.
-    const state = baseState({
+    const state = sweepState({
       signals: { needs_triage_target: true, target_needs_triage_items: "626 631" },
       target_triage_item_stamps: { "626": NOW - 10 },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     const a = findSweep(plan);
     assert.ok(a, "an unstamped item in the set must dispatch sweep_target");
     assert.equal(a.skill, "hydra-target-sweep");
@@ -205,11 +143,11 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
   });
 
   test("direction b: an item with a stamp older than the backoff window → dispatches", () => {
-    const state = baseState({
+    const state = sweepState({
       signals: { needs_triage_target: true, target_needs_triage_items: "626" },
       target_triage_item_stamps: { "626": NOW - (BACKOFF_SEC + 60) },
     });
-    const { plan } = runDecide(state, feedNoResearch);
+    const { plan } = decideSweep(state, feedNoResearch);
     assert.ok(
       findSweep(plan),
       "an item whose stamp aged past the backoff window is eligible again",
@@ -219,11 +157,11 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
   test("pruning: stamps for items absent from the current set are dropped on fire (INV-5)", () => {
     // 999 left the needs-triage lane; 626 aged out and is eligible. On fire the
     // stamp map is rebuilt from the CURRENT set only, so 999 is pruned.
-    const state = baseState({
+    const state = sweepState({
       signals: { needs_triage_target: true, target_needs_triage_items: "626" },
       target_triage_item_stamps: { "626": NOW - (BACKOFF_SEC + 60), "999": NOW - 10 },
     });
-    const { stateAfter } = runDecide(state, feedNoResearch);
+    const { stateAfter } = decideSweep(state, feedNoResearch);
     assert.deepEqual(
       stateAfter.target_triage_item_stamps,
       { "626": NOW },
@@ -235,7 +173,7 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
     // An eligible (unstamped) item, but sweep_target fired 100s ago — inside its
     // 900s class cooldown. The per-item guard is AND-composed with the cooldown,
     // never a replacement, so the dispatch is suppressed by the cooldown.
-    const state = baseState({
+    const state = sweepState({
       signal_last_fired: {
         health: 0,
         sweep_orch: 0,
@@ -246,7 +184,7 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
       signals: { needs_triage_target: true, target_needs_triage_items: "626" },
       // 626 has no stamp → eligible by the per-item guard.
     });
-    const { plan } = runDecide(state, feedNoResearch);
+    const { plan } = decideSweep(state, feedNoResearch);
     assert.equal(
       findSweep(plan),
       undefined,
@@ -258,8 +196,8 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
     // A degraded board read (or a pre-#3729 playbook) emits the coarse count but
     // not the per-item list. Suppressing here would re-dead-arm sweep_target
     // (the #3709 defect class), so the guard fails OPEN on absence.
-    const state = baseState({ signals: { needs_triage_target: true } });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const state = sweepState({ signals: { needs_triage_target: true } });
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     assert.ok(
       findSweep(plan),
       "with no per-item list, sweep_target must fire on the coarse boolean alone",
@@ -272,8 +210,8 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
   });
 
   test("no needs_triage_target signal → no sweep_target dispatch", () => {
-    const state = baseState({ signals: { target_needs_triage_items: "626" } });
-    const { plan } = runDecide(state, feedNoResearch);
+    const state = sweepState({ signals: { target_needs_triage_items: "626" } });
+    const { plan } = decideSweep(state, feedNoResearch);
     assert.equal(
       findSweep(plan),
       undefined,
@@ -285,8 +223,8 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
     // the Turn Snapshot emits `target_needs_triage_items=` (empty) on a degraded
     // read. decide.py treats an empty set the same as absence: no per-item
     // granularity, so fall back to the coarse boolean (fail open).
-    const state = baseState({ signals: { needs_triage_target: true, target_needs_triage_items: "" } });
-    const { plan } = runDecide(state, feedNoResearch);
+    const state = sweepState({ signals: { needs_triage_target: true, target_needs_triage_items: "" } });
+    const { plan } = decideSweep(state, feedNoResearch);
     assert.ok(
       findSweep(plan),
       "an empty emitted item list must fail open, not dead-arm the sweep",
@@ -296,14 +234,14 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
   test("events override state.signals for the item set (precedence, like every signal)", () => {
     // state.signals says all-fresh, but the live event stream carries a new
     // unstamped item 700. Events take precedence (the _signal_present contract).
-    const state = baseState({
+    const state = sweepState({
       signals: { needs_triage_target: true, target_needs_triage_items: "626" },
       target_triage_item_stamps: { "626": NOW - 5 }, // 626 fresh
     });
     const events = [
       { type: "signal", name: "target_needs_triage_items", value: "626 700" },
     ];
-    const { plan, stateAfter } = runDecide(state, feedNoResearch, events);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch, events);
     assert.ok(findSweep(plan), "the event-supplied new item 700 makes the set eligible");
     assert.deepEqual(
       stateAfter.target_triage_item_stamps,
@@ -313,11 +251,11 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
   });
 
   test("sweep_target excluded under orch-only scope (the guard never bypasses scope)", () => {
-    const state = baseState({
+    const state = sweepState({
       scope: "orch-only",
       signals: { needs_triage_target: true, target_needs_triage_items: "626" },
     });
-    const { plan } = runDecide(state, feedNoResearch);
+    const { plan } = decideSweep(state, feedNoResearch);
     assert.equal(
       findSweep(plan),
       undefined,
@@ -330,8 +268,8 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
   test("an empty triage lane with a stale in-progress item → sweep_target dispatches", () => {
     // The CSB #297/#298 shape: nothing in needs-triage, but an issue sat
     // in-progress past 90 min with no open PR. Before #5167 this never fired.
-    const state = baseState({ signals: { target_stale_in_progress_items: "297 298" } });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const state = sweepState({ signals: { target_stale_in_progress_items: "297 298" } });
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     const a = findSweep(plan);
     assert.ok(a, "a stale in-progress item must arm sweep_target on its own");
     assert.equal(a.skill, "hydra-target-sweep");
@@ -347,34 +285,34 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
   test("every stale item inside its backoff window → no dispatch, map unchanged", () => {
     // A parent the sweep rightly leaves alone (#66, progressing via slices)
     // stays stale; the back-off stops it re-firing the class every cooldown.
-    const state = baseState({
+    const state = sweepState({
       signals: { target_stale_in_progress_items: "66" },
       target_stale_item_stamps: { "66": NOW - 10 },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     assert.equal(findSweep(plan), undefined, "a freshly-examined stale item must not re-fire the sweep");
     assert.deepEqual(stateAfter.target_stale_item_stamps, { "66": NOW - 10 }, "a suppressed turn writes nothing");
   });
 
   test("a stale item past its backoff window is eligible again, and departed items are pruned", () => {
-    const state = baseState({
+    const state = sweepState({
       signals: { target_stale_in_progress_items: "66" },
       target_stale_item_stamps: { "66": NOW - (BACKOFF_SEC + 60), "297": NOW - 10 },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     assert.ok(findSweep(plan), "an aged-out stale item re-arms the sweep");
     assert.deepEqual(stateAfter.target_stale_item_stamps, { "66": NOW }, "297 left the set and is pruned");
   });
 
   test("absent or empty stale set with no triage → no dispatch (no coarse boolean to fail open on)", () => {
     for (const signals of [{}, { target_stale_in_progress_items: "" }]) {
-      const { plan } = runDecide(baseState({ signals }), feedNoResearch);
+      const { plan } = decideSweep(sweepState({ signals }), feedNoResearch);
       assert.equal(findSweep(plan), undefined, `no sweep for signals=${JSON.stringify(signals)}`);
     }
   });
 
   test("triage suppressed by its backoff but a stale item eligible → dispatches and stamps both lanes", () => {
-    const state = baseState({
+    const state = sweepState({
       signals: {
         needs_triage_target: true,
         target_needs_triage_items: "626",
@@ -382,7 +320,7 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
       },
       target_triage_item_stamps: { "626": NOW - 5 },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     const a = findSweep(plan);
     assert.ok(a, "the stale arm fires even while the triage arm is backed off");
     assert.match(a.reason, /stranded in-progress/);
@@ -391,14 +329,14 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
   });
 
   test("a triage-driven fire keeps its reason and stamps the stale set alongside", () => {
-    const state = baseState({
+    const state = sweepState({
       signals: {
         needs_triage_target: true,
         target_needs_triage_items: "626",
         target_stale_in_progress_items: "298",
       },
     });
-    const { plan, stateAfter } = runDecide(state, feedNoResearch);
+    const { plan, stateAfter } = decideSweep(state, feedNoResearch);
     const a = findSweep(plan);
     assert.ok(a);
     assert.equal(a.reason, "target board hygiene due");
@@ -406,45 +344,27 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
   });
 
   test("the 900s class cooldown still gates the stale arm", () => {
-    const state = baseState({
+    const state = sweepState({
       signal_last_fired: { health: 0, sweep_orch: 0, sweep_target: NOW - 100, discover_orch: 0, discover_target: 0 },
       signals: { target_stale_in_progress_items: "297" },
     });
-    assert.equal(findSweep(runDecide(state, feedNoResearch).plan), undefined);
+    assert.equal(findSweep(decideSweep(state, feedNoResearch).plan), undefined);
   });
 
   test("orch-only scope excludes the stale arm too", () => {
-    const state = baseState({ scope: "orch-only", signals: { target_stale_in_progress_items: "297" } });
-    assert.equal(findSweep(runDecide(state, feedNoResearch).plan), undefined);
+    const state = sweepState({ scope: "orch-only", signals: { target_stale_in_progress_items: "297" } });
+    assert.equal(findSweep(decideSweep(state, feedNoResearch).plan), undefined);
   });
 });
 
 describe("decide.py — sweep_target blocked arm (issue #5167)", () => {
   // The blocked arm has its own (longer) back-off; the harness pins it short.
   const BLOCKED_BACKOFF_SEC = 600;
-  function runBlocked(state: any) {
-    const t = makeTmp();
-    try {
-      writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-      writeFileSync(t.cands, JSON.stringify(feedNoResearch));
-      writeFileSync(t.events, "[]");
-      const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events, `--now=${NOW}`], {
-        encoding: "utf-8",
-        env: {
-          ...process.env,
-          HYDRA_TARGET_TRIAGE_BACKOFF_SEC: String(BACKOFF_SEC),
-          HYDRA_TARGET_BLOCKED_BACKOFF_SEC: String(BLOCKED_BACKOFF_SEC),
-        },
-      });
-      if (r.status !== 0) throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-      return { plan: JSON.parse(r.stdout), stateAfter: JSON.parse(readFileSync(t.state, "utf-8")) };
-    } finally {
-      rmSync(t.dir, { recursive: true, force: true });
-    }
-  }
+  const runBlocked = (state: any) =>
+    decideSweep(state, feedNoResearch, [], { HYDRA_TARGET_BLOCKED_BACKOFF_SEC: String(BLOCKED_BACKOFF_SEC) });
 
   test("a blocked-only board arms sweep_target (Step 3 can promote a slice whose blocker closed)", () => {
-    const { plan, stateAfter } = runBlocked(baseState({ signals: { target_blocked_items: "187 305" } }));
+    const { plan, stateAfter } = runBlocked(sweepState({ signals: { target_blocked_items: "187 305" } }));
     const a = findSweep(plan);
     assert.ok(a, "open blocked items must arm the sweep on an otherwise quiet board");
     assert.match(a.reason, /blocked-lane re-check/);
@@ -453,14 +373,14 @@ describe("decide.py — sweep_target blocked arm (issue #5167)", () => {
 
   test("the blocked back-off is its own, longer window — not the triage window", () => {
     // Stamped BACKOFF_SEC+60 ago: past the triage window, inside the blocked one.
-    const state = baseState({
+    const state = sweepState({
       signals: { target_blocked_items: "187" },
       target_blocked_item_stamps: { "187": NOW - (BACKOFF_SEC + 60) },
     });
     const { plan, stateAfter } = runBlocked(state);
     assert.equal(findSweep(plan), undefined, "an operator-gated item re-checks at the blocked cadence only");
     assert.deepEqual(stateAfter.target_blocked_item_stamps, { "187": NOW - (BACKOFF_SEC + 60) });
-    const aged = runBlocked(baseState({
+    const aged = runBlocked(sweepState({
       signals: { target_blocked_items: "187" },
       target_blocked_item_stamps: { "187": NOW - (BLOCKED_BACKOFF_SEC + 60) },
     }));
@@ -468,7 +388,7 @@ describe("decide.py — sweep_target blocked arm (issue #5167)", () => {
   });
 
   test("a blocked-arm fire prunes stamps for items that left the blocked lane", () => {
-    const { plan, stateAfter } = runBlocked(baseState({
+    const { plan, stateAfter } = runBlocked(sweepState({
       signals: { target_blocked_items: "187" },
       target_blocked_item_stamps: { "187": NOW - (BLOCKED_BACKOFF_SEC + 60), "305": NOW - 10 },
     }));
@@ -478,7 +398,7 @@ describe("decide.py — sweep_target blocked arm (issue #5167)", () => {
 
   test("a suppressed turn leaves the blocked stamp map untouched, departed items included", () => {
     const stamps = { "187": NOW - 10, "305": NOW - 20 };
-    const { plan, stateAfter } = runBlocked(baseState({
+    const { plan, stateAfter } = runBlocked(sweepState({
       signals: { target_blocked_items: "187" },
       target_blocked_item_stamps: stamps,
     }));
@@ -487,7 +407,7 @@ describe("decide.py — sweep_target blocked arm (issue #5167)", () => {
   });
 
   test("a stale-driven fire also stamps the blocked set, and its reason wins over the blocked arm", () => {
-    const { plan, stateAfter } = runBlocked(baseState({
+    const { plan, stateAfter } = runBlocked(sweepState({
       signals: { target_stale_in_progress_items: "297", target_blocked_items: "187" },
     }));
     const a = findSweep(plan);
@@ -512,12 +432,12 @@ describe("decide.py — sweep_target stamp maps survive a Pace Gate relaunch (is
     };
     const quiet = seedRelaunchedState(prior, NOW - 1);
     quiet.signals = signals;
-    assert.equal(findSweep(runDecide(quiet, feedNoResearch).plan), undefined, "all three lanes suppressed across the relaunch");
+    assert.equal(findSweep(decideSweep(quiet, feedNoResearch).plan), undefined, "all three lanes suppressed across the relaunch");
 
     for (const key of Object.keys(signals).filter((k) => k !== "needs_triage_target")) {
       const fresh = seedRelaunchedState(prior, NOW - 1);
       fresh.signals = { ...signals, [key]: `${signals[key]} 999` };
-      const { plan } = runDecide(fresh, feedNoResearch);
+      const { plan } = decideSweep(fresh, feedNoResearch);
       assert.equal((plan.actions ?? []).filter(sweepTarget).length, 1, `a new item in ${key} fires exactly once`);
     }
   });

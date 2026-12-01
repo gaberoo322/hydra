@@ -16,11 +16,10 @@ import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecideReadBack, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
-const DECIDE = join(SCRIPTS, "decide.py");
 const LEDGER = join(SCRIPTS, "run_ledger.py");
 const REAP = join(SCRIPTS, "reap.py");
 const TURN = join(SCRIPTS, "turn.sh");
@@ -39,41 +38,20 @@ function tmp(): string {
 
 const BRANCH = "worktree-agent-4dfd1dc9-t3-dev_target";
 
-function baseState(over: Record<string, unknown> = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
+// A Run Ledger with one busy dev_target slot and its recorded dispatch.
+function busyState(over: LedgerOverrides = {}): any {
+  return ledgerState({
     run_id: "4dfd1dc9-e7ae-4729-af27-ab7fac74ef29",
-    limits: {
-      token_budget: 10_000_000, wall_clock_max_sec: 28_800, idle_drain_turns: 5,
-      context_compaction_turns: 0, scope: "all", subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0, dispatches: 0, turn: 3, burned_classes: [], reaped_task_ids: [], failure_log: [],
+    token_budget: 10_000_000,
+    turn: 3,
     slots: {
-      dev_orch: null, qa_orch: null, research_orch: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
       dev_target: { skill: "hydra-target-build", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH },
     },
-    signal_last_fired: {},
-    research_force_counter: {},
     last_dispatch_by_class: {
       dev_target: { turn: 2, skill: "hydra-target-build", prompt_args: { attempt: 1 }, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: BRANCH },
     },
     ...over,
-  };
-}
-
-function decide(state: any, events: any[]): { plan: any; stateAfter: any } {
-  const dir = tmp();
-  const s = join(dir, "state.json");
-  writeFileSync(s, JSON.stringify(withTurnSnapshot(state)));
-  writeFileSync(join(dir, "cands.json"), JSON.stringify(null));
-  writeFileSync(join(dir, "events.json"), JSON.stringify(events));
-  const r = spawnSync("python3", [DECIDE, "decide", s, join(dir, "cands.json"), join(dir, "events.json")], {
-    encoding: "utf-8",
-    env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
   });
-  assert.equal(r.status, 0, r.stderr);
-  return { plan: JSON.parse(r.stdout), stateAfter: JSON.parse(readFileSync(s, "utf-8")) };
 }
 
 const death = (over: Record<string, unknown> = {}) => ({
@@ -84,7 +62,7 @@ const replays = (plan: any) => plan.actions.filter((a: any) => a.type === "dispa
 
 describe("decide.py - Fable instant-death replay (#5323)", () => {
   test("replays the identical recorded dispatch once on opus, after the reap, and marks the reap", () => {
-    const { plan } = decide(baseState(), [death()]);
+    const { plan } = runDecideReadBack(busyState(), null, [death()]);
     const reap = plan.actions.find((a: any) => a.type === "reap");
     assert.equal(reap.instant_death, true);
     assert.equal(reap.notice, "You're out of usage credits. Switch to another model");
@@ -100,10 +78,10 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
   });
 
   test("a replayed dispatch (prior_attempt_status instant-death) is never replayed again", () => {
-    const st = baseState({
+    const st = busyState({
       last_dispatch_by_class: { dev_target: { turn: 3, skill: "hydra-target-build", worktreeBranch: BRANCH, prompt_args: { escalate_model: "fable", prior_attempt_status: "instant-death" } } },
     });
-    const { plan } = decide(st, [death()]);
+    const { plan } = runDecideReadBack(st, null, [death()]);
     assert.equal(replays(plan).length, 0);
     assert.ok(plan.reasons.includes("instant-death-replay-exhausted:dev_target"), plan.reasons.join());
   });
@@ -117,85 +95,85 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
     "negative duration": death({ duration_ms: -1 }),
   })) {
     test(`not an instant death: ${name}`, () => {
-      const { plan } = decide(baseState(), [ev]);
+      const { plan } = runDecideReadBack(busyState(), null, [ev]);
       assert.equal(replays(plan).length, 0);
       assert.equal(plan.actions.find((a: any) => a.type === "reap").instant_death, undefined);
     });
   }
 
   test("a non-Fable class (dev_orch / sonnet) is not replayed", () => {
-    const st = baseState({
+    const st = busyState({
       slots: { dev_orch: { skill: "hydra-dev", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH }, dev_target: null },
       last_dispatch_by_class: { dev_orch: { turn: 2, skill: "hydra-dev", prompt_args: {}, worktreeBranch: BRANCH } },
     });
-    const { plan } = decide(st, [death({ slot: "dev_orch" })]);
+    const { plan } = runDecideReadBack(st, null, [death({ slot: "dev_orch" })]);
     assert.equal(plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch").length, 0);
   });
 
   test("missing record or a dispatch_id/worktreeBranch mismatch -> no replay, named reason", () => {
-    const noRecord = decide(baseState({ last_dispatch_by_class: {} }), [death()]);
+    const noRecord = runDecideReadBack(busyState({ last_dispatch_by_class: {} }), null, [death()]);
     assert.equal(replays(noRecord.plan).length, 0);
     assert.ok(noRecord.plan.reasons.includes("instant-death-unjoinable:dev_target"));
-    const st = baseState();
+    const st = busyState();
     st.slots.dev_target.dispatch_id = "worktree-agent-someone-else";
-    const mismatch = decide(st, [death()]);
+    const mismatch = runDecideReadBack(st, null, [death()]);
     assert.equal(replays(mismatch.plan).length, 0);
     assert.ok(mismatch.plan.reasons.includes("instant-death-unjoinable:dev_target"));
   });
 
   test("a pre-intent (prompt_args-only) dev_target record is unjoinable, never replayed intent-less (#5383)", () => {
-    const st = baseState({
+    const st = busyState({
       last_dispatch_by_class: {
         dev_target: { turn: 2, skill: "hydra-target-build", prompt_args: { anchor: "issue-9", attempt: 1 }, worktreeBranch: BRANCH },
       },
     });
-    const { plan } = decide(st, [death()]);
+    const { plan } = runDecideReadBack(st, null, [death()]);
     assert.equal(replays(plan).length, 0);
     assert.ok(plan.reasons.includes("instant-death-unjoinable:dev_target"), plan.reasons.join());
   });
 
   test("a null slot or a slot without dispatch_id is unjoinable -> no replay (INV-3 fail-closed)", () => {
-    const nullSlot = baseState();
+    const nullSlot = busyState();
     nullSlot.slots.dev_target = null;
-    const a = decide(nullSlot, [death()]);
+    const a = runDecideReadBack(nullSlot, null, [death()]);
     assert.equal(replays(a.plan).length, 0);
     assert.ok(a.plan.reasons.includes("instant-death-unjoinable:dev_target"), a.plan.reasons.join());
-    const noId = baseState();
+    const noId = busyState();
     delete noId.slots.dev_target.dispatch_id;
-    const b = decide(noId, [death()]);
+    const b = runDecideReadBack(noId, null, [death()]);
     assert.equal(replays(b.plan).length, 0);
     assert.ok(b.plan.reasons.includes("instant-death-unjoinable:dev_target"), b.plan.reasons.join());
   });
 
   test("a signal class with no slot entry still replays on the recorded dispatch (INV-3)", () => {
-    const st = baseState({
+    const st = busyState({
       slots: { dev_target: null },
       last_dispatch_by_class: { retro_orch: { turn: 2, skill: "hydra-retro", prompt_args: {}, worktreeBranch: BRANCH } },
     });
-    const { plan } = decide(st, [death({ slot: "retro_orch" })]);
+    const { plan } = runDecideReadBack(st, null, [death({ slot: "retro_orch" })]);
     const [d] = plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "retro_orch");
     assert.ok(d, plan.reasons.join());
     assert.equal(d.prompt_args.escalate_model, "opus");
   });
 
   test("usage hard stop suppresses the replay with a named reason", () => {
-    const st = baseState({ usage_eligibility: { allow: false, reasons: ["weekly"], shed: [] } });
-    const { plan } = decide(st, [death()]);
+    const st = busyState({ usage_eligibility: { allow: false, reasons: ["weekly"], shed: [] } });
+    const { plan } = runDecideReadBack(st, null, [death()]);
     assert.equal(replays(plan).length, 0);
     assert.ok(plan.reasons.includes("instant-death-replay-suppressed:dev_target:usage_dispatch_blocked"), plan.reasons.join());
   });
 
   test("a burned class is not replayed; the skip names the burned gate and the reap survives (#5479)", () => {
-    const { plan } = decide(baseState({ burned_classes: ["dev_target"] }), [death()]);
+    const { plan } = runDecideReadBack(busyState({ burned_classes: ["dev_target"] }), null, [death()]);
     assert.equal(replays(plan).length, 0);
     assert.ok(plan.reasons.includes("instant-death-replay-suppressed:dev_target:burned"), plan.reasons.join());
     assert.ok(plan.actions.some((a: any) => a.type === "reap" && a.slot === "dev_target"), "the reap is still emitted");
   });
 
   test("a scope-excluded class is not replayed; the skip names the scope_excluded gate (#5479)", () => {
-    const st = baseState();
+    const st = busyState();
     st.limits.scope = "orch-only";
-    const { plan } = decide(st, [death()]);
+    const { plan } = runDecideReadBack(st, null, [death()]);
     assert.equal(replays(plan).length, 0);
     assert.ok(plan.reasons.includes("instant-death-replay-suppressed:dev_target:scope_excluded"), plan.reasons.join());
     assert.ok(plan.actions.some((a: any) => a.type === "reap" && a.slot === "dev_target"), "the reap is still emitted");
@@ -203,7 +181,7 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
 
   test("an orch-realm class over its weekly share is not replayed; the skip names orch_realm_share_exceeded and the reap survives (#5479 INV-3)", () => {
     const mk = (share: number) => {
-      const st = baseState({
+      const st = busyState({
         slots: { dev_target: null },
         signals: { orch_realm_weekly_share: share },
         last_dispatch_by_class: { retro_orch: { turn: 2, skill: "hydra-retro", prompt_args: {}, worktreeBranch: BRANCH } },
@@ -211,21 +189,21 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
       st.limits.orch_realm_weekly_share_cap = 0.5;
       return st;
     };
-    const over = decide(mk(0.9), [death({ slot: "retro_orch" })]).plan;
+    const over = runDecideReadBack(mk(0.9), null, [death({ slot: "retro_orch" })]).plan;
     assert.equal(over.actions.filter((a: any) => a.type === "dispatch" && a.slot === "retro_orch").length, 0);
     assert.ok(over.reasons.includes("instant-death-replay-suppressed:retro_orch:orch_realm_share_exceeded"), over.reasons.join());
     assert.ok(over.actions.some((a: any) => a.type === "reap" && a.slot === "retro_orch"), "the reap is still emitted");
     // Sibling shape: under the cap the same orch class still replays.
-    const under = decide(mk(0.1), [death({ slot: "retro_orch" })]).plan;
+    const under = runDecideReadBack(mk(0.1), null, [death({ slot: "retro_orch" })]).plan;
     assert.equal(under.actions.filter((a: any) => a.type === "dispatch" && a.slot === "retro_orch").length, 1, under.reasons.join());
   });
 
   test("an `inherit` class has no dispatch_model on the reap action", () => {
-    const st = baseState({
+    const st = busyState({
       slots: { dev_target: null },
       last_dispatch_by_class: { wayfinder_orch: { turn: 2, skill: "hydra-wayfinder", prompt_args: {}, worktreeBranch: BRANCH } },
     });
-    const { plan } = decide(st, [death({ slot: "wayfinder_orch" })]);
+    const { plan } = runDecideReadBack(st, null, [death({ slot: "wayfinder_orch" })]);
     const reap = plan.actions.find((a: any) => a.type === "reap");
     assert.equal(reap.instant_death, true);
     assert.equal("dispatch_model" in reap, false);
@@ -233,13 +211,13 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
 
   test("an INTENT-shaped dev_orch dispatch is replayed THROUGH its intent, not stranded without one (#5381)", () => {
     const intent = { kind: "ResumeBranch", anchor: "issue-9", branch: "feat/9-x" };
-    const st = baseState({
+    const st = busyState({
       slots: { dev_orch: { skill: "hydra-dev", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH }, dev_target: null },
       last_dispatch_by_class: {
         dev_orch: { turn: 2, skill: "hydra-dev", prompt_args: { escalate_model: "fable" }, intent, worktreeBranch: BRANCH },
       },
     });
-    const { plan, stateAfter } = decide(st, [death({ slot: "dev_orch" })]);
+    const { plan, stateAfter } = runDecideReadBack(st, null, [death({ slot: "dev_orch" })]);
     const [d] = plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch");
     assert.ok(d, "replayed");
     assert.deepEqual(d.intent, intent);
@@ -249,31 +227,31 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
   });
 
   test("a recorded dev_orch intent that no longer parses is unjoinable, never replayed blind (#5381)", () => {
-    const st = baseState({
+    const st = busyState({
       slots: { dev_orch: { skill: "hydra-dev", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH }, dev_target: null },
       last_dispatch_by_class: {
         dev_orch: { turn: 2, skill: "hydra-dev", prompt_args: { escalate_model: "fable" }, intent: { kind: "Bogus" }, worktreeBranch: BRANCH },
       },
     });
-    const { plan } = decide(st, [death({ slot: "dev_orch" })]);
+    const { plan } = runDecideReadBack(st, null, [death({ slot: "dev_orch" })]);
     assert.equal(plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch").length, 0);
     assert.ok(plan.reasons.includes("instant-death-unjoinable:dev_orch"), plan.reasons.join());
   });
 
   test("a pre-intent dev_orch record (no intent) is unjoinable, never replayed intent-less (#5381)", () => {
-    const st = baseState({
+    const st = busyState({
       slots: { dev_orch: { skill: "hydra-dev", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH }, dev_target: null },
       last_dispatch_by_class: {
         dev_orch: { turn: 2, skill: "hydra-dev", prompt_args: { anchor: "issue-9", escalate_model: "fable" }, worktreeBranch: BRANCH },
       },
     });
-    const { plan } = decide(st, [death({ slot: "dev_orch" })]);
+    const { plan } = runDecideReadBack(st, null, [death({ slot: "dev_orch" })]);
     assert.equal(plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch").length, 0);
     assert.ok(plan.reasons.includes("instant-death-unjoinable:dev_orch"), plan.reasons.join());
   });
 
   test("decide records every emitted dispatch in state.last_dispatch_by_class", () => {
-    const { plan, stateAfter } = decide(baseState(), [death()]);
+    const { plan, stateAfter } = runDecideReadBack(busyState(), null, [death()]);
     const [d] = replays(plan);
     assert.deepEqual(stateAfter.last_dispatch_by_class.dev_target.worktreeBranch, d.worktreeBranch);
     assert.equal(stateAfter.last_dispatch_by_class.dev_target.prompt_args.prior_attempt_status, "instant-death");
@@ -281,11 +259,11 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
 });
 
 describe("decide.py - route-prs-to-review carries pr_numbers (#5323)", () => {
-  const brake = (engaged: boolean) => baseState({ emergency_brake: { engaged }, slots: {}, last_dispatch_by_class: {} });
+  const brake = (engaged: boolean) => busyState({ emergency_brake: { engaged }, slots: {}, last_dispatch_by_class: {} });
   const verdict = (n: number) => ({ type: "qa-verdict", pr_number: n, tier: 3, verdict: "PASS" });
 
   test("sorted, de-duplicated sweep set; still exactly one action and zero auto-merge", () => {
-    const { plan } = decide(brake(true), [verdict(12), verdict(7), verdict(12)]);
+    const { plan } = runDecideReadBack(brake(true), null, [verdict(12), verdict(7), verdict(12)]);
     const routes = plan.actions.filter((a: any) => a.type === "route-prs-to-review");
     assert.equal(routes.length, 1);
     assert.deepEqual(routes[0].pr_numbers, [7, 12]);
@@ -293,7 +271,7 @@ describe("decide.py - route-prs-to-review carries pr_numbers (#5323)", () => {
   });
 
   test("no sweep set -> an empty list", () => {
-    const { plan } = decide(brake(true), []);
+    const { plan } = runDecideReadBack(brake(true), null, []);
     assert.deepEqual(plan.actions.find((a: any) => a.type === "route-prs-to-review").pr_numbers, []);
   });
 });
@@ -399,7 +377,7 @@ describe("turn.sh journals its own exceptions, best-effort (#5323)", () => {
     });
     return { sb, r, doc: () => JSON.parse(readFileSync(sb.state, "utf-8")) };
   }
-  const turnState = () => baseState({ slots: { dev_orch: null, qa_orch: null }, last_dispatch_by_class: {}, slot_events_last_id: "0-0", usage_eligibility: { allow: true } });
+  const turnState = () => busyState({ slots: { dev_orch: null, qa_orch: null }, last_dispatch_by_class: {}, slot_events_last_id: "0-0", usage_eligibility: { allow: true } });
 
   test("assert_invariants rejection -> invariant-reject (first stderr line), exit stays 1", () => {
     const st = turnState();
@@ -449,7 +427,7 @@ describe("reap.py reports the instant-death notice (#5323)", () => {
   const run = (base: string, flags: string[]) => {
     const dir = tmp();
     const s = join(dir, "state.json");
-    writeFileSync(s, JSON.stringify(baseState({ slots: { dev_target: null } })));
+    writeFileSync(s, JSON.stringify(busyState({ slots: { dev_target: null } })));
     return new Promise<number | null>((done) => {
       import("node:child_process").then(({ spawn }) => {
         const c = spawn("python3", [REAP, "completion", "dev_target", "abc123", "0", "hydra-target-build", ...flags], {

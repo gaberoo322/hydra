@@ -10,27 +10,30 @@ import { QA_OWNED_CONTEXTS } from "../github/check-rollup.ts";
 import { isPromptOnlyChange } from "./change-shape.ts";
 import type { FinalVerdict } from "./verdict-trailer.ts";
 
-/** Conclusion strings GitHub returns for a completed check. */
-type CheckConclusion =
-  | "success"
-  | "failure"
-  | "cancelled"
-  | "skipped"
-  | "timed_out"
-  | "action_required"
-  | "neutral"
-  | "stale"
-  | "startup_failure"
-  | null;
+/** Conclusion strings GitHub returns for a completed check (canonical lowercase; `null` is added by the type). */
+export const CHECK_CONCLUSIONS = [
+  "success",
+  "failure",
+  "cancelled",
+  "skipped",
+  "timed_out",
+  "action_required",
+  "neutral",
+  "stale",
+  "startup_failure",
+] as const;
+type CheckConclusion = (typeof CHECK_CONCLUSIONS)[number] | null;
 
 /** Status strings GitHub returns. `queued` / `in_progress` / `pending` mean "not yet decided". */
-type CheckStatus =
-  | "queued"
-  | "in_progress"
-  | "pending"
-  | "completed"
-  | "waiting"
-  | "requested";
+export const CHECK_STATUSES = [
+  "queued",
+  "in_progress",
+  "pending",
+  "completed",
+  "waiting",
+  "requested",
+] as const;
+type CheckStatus = (typeof CHECK_STATUSES)[number];
 
 export interface CheckState {
   name: string;

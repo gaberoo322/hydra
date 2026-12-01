@@ -858,7 +858,7 @@ describe("research-exit gate", () => {
       timeline: typeof o.entry === "number" ? [{ event: "labeled", label: "needs-research", tsMs: o.entry }] : [],
     });
     if (o.comment) b.seedComment(10, { id: o.comment.id, body: o.comment.body, createdAtMs: o.comment.createdAtMs });
-    if (o.entryFails) b.faults.add("stateEntry");
+    if (o.entryFails) b.faults.add("timeline");
     return b;
   }
 

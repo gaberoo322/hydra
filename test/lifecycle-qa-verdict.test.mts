@@ -16,11 +16,11 @@ import {
   recordsNeeded,
   type GateInput,
   type QaLivePr,
-  type SeamDeps,
   type TimedBody,
 } from "../src/lifecycle/index.ts";
 import { isPassVerdict } from "../src/qa/verdict-trailer.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
+import { inMemoryBoard, type WriteRecord } from "./_helpers/lifecycle-board.mts";
 
 /** Untimed strings count as newer than any reset (the fail-toward-counting rule). */
 const timedBodies = (bs: Array<string | TimedBody>): TimedBody[] =>
@@ -158,51 +158,45 @@ describe("transition table rows (INV-4)", () => {
 // Seam wiring
 // ---------------------------------------------------------------------------
 
-interface World {
-  deps: SeamDeps;
-  journal: LifecycleJournalEntry[];
-  edits: Array<{ issue: number; remove: string[]; add: string[] }>;
-  comments: Array<{ number: number; body: string }>;
-  labels: string[];
-  pr: QaLivePr;
-  prBodies: Array<string | TimedBody>;
-}
+const ISSUE = 10;
 
-function world(pr: QaLivePr, prBodies: Array<string | TimedBody> = []): World {
-  const w: World = { journal: [], edits: [], comments: [], labels: ["needs-qa"], pr, prBodies, deps: undefined as unknown as SeamDeps };
-  w.deps = {
-    repo: "o/r",
-    view: async (n) => ({ ok: true, row: { number: n, title: "t", url: "", createdAt: "", labels: [...w.labels], body: "", state: "OPEN" } }),
-    edit: async (issue, l) => {
-      w.edits.push({ issue, remove: l.remove, add: l.add });
-      w.labels = w.labels.filter((x) => !l.remove.includes(x)).concat(l.add);
-      return { ok: true };
+/**
+ * Issue #10 sitting in `needs-qa` with PR #7 on the shared in-memory board. `pr` is the live record the
+ * board serves; `prBodies` are extra review bodies the live record does not carry (an untimed string counts
+ * as newer than any reset), seeded as untimed reviews unless the live record already holds the same body.
+ */
+function world(pr: QaLivePr, prBodies: Array<string | TimedBody> = []) {
+  const board = inMemoryBoard({ now: NOW });
+  board.seedIssue({ number: ISSUE, labels: ["needs-qa"], timeline: [{ event: "labeled", label: "needs-qa", tsMs: ENTERED }] });
+  const reviews: Array<{ body: string; tsMs: number | null }> = pr.timedBodies.map((t) => ({ body: t.body, tsMs: t.createdAtMs }));
+  const unmatched = [...reviews];
+  for (const extra of timedBodies(prBodies)) {
+    const at = unmatched.findIndex((r) => r.body === extra.body);
+    if (at >= 0) unmatched.splice(at, 1);
+    else reviews.push({ body: extra.body, tsMs: extra.tsMs });
+  }
+  board.seedPr({
+    number: pr.number, state: pr.state, isDraft: pr.isDraft, mergeStateStatus: pr.mergeStateStatus, headSha: pr.headSha, checks: pr.checks, reviews,
+  });
+  const writes = <K extends WriteRecord["kind"]>(kind: K) => board.writes.filter((x): x is Extract<WriteRecord, { kind: K }> => x.kind === kind);
+  return {
+    board,
+    deps: board.deps,
+    get journal(): LifecycleJournalEntry[] {
+      return board.journal(ISSUE);
     },
-    close: async () => ({ ok: true }),
-    comment: async (number, body) => (w.comments.push({ number, body }), { ok: true }),
-    env: () => ({}),
-    fetch: {
-      designConcept: async () => ({ ok: true, value: { exists: true, status: "approved" } }),
-      pr: async () => ({ ok: false }),
-      comment: async () => ({ ok: false }),
-      stateEntry: async () => ({ ok: true, value: { enteredAtMs: ENTERED } }),
-      issueComments: async () => ({ ok: true, value: [] }),
-      timeline: async () => ({ ok: true, value: [] }),
-      prBodies: async () => ({ ok: true, value: timedBodies(w.prBodies) }),
-      qaLive: async () => ({ ok: true, value: w.pr }),
+    get edits() {
+      return writes("edit").map(({ issue, remove, add }) => ({ issue, remove, add }));
     },
-    journal: {
-      append: async (_r, _i, e) => (w.journal.push(e), { ok: true }),
-      expireOnClose: async () => ({ ok: true }),
-      openClaim: async (_r, _i, c) => ({ ok: true, claim: c }),
-      closeClaim: async () => ({ ok: true, prior: null }),
-      read: async () => ({ ok: true, entries: [...w.journal] }),
-      readClaim: async () => ({ ok: true, claim: null }),
+    get comments() {
+      return writes("comment").map(({ issue, body }) => ({ number: issue, body }));
     },
-    now: () => NOW,
+    get labels() {
+      return board.issue(ISSUE).labels;
+    },
   };
-  return w;
 }
+type World = ReturnType<typeof world>;
 
 describe("advance needs-qa -> verdict targets", () => {
   test("PASS in enforce: writes qa-passed (never in-progress)", async () => {
@@ -228,17 +222,16 @@ describe("advance needs-qa -> verdict targets", () => {
 
   const T4_MARK = "Verifier-Core deep-QA: FAIL";
 
-  test("a T4 FAIL (deep-QA marker on the live PR record) with unreadable PR bodies refuses fetch-failed and writes nothing", async () => {
+  test("a FAIL with an unreadable live PR record refuses fetch-failed and writes nothing", async () => {
     const w = world(live({ bodies: [T4_MARK], timedBodies: [timed(failBody(1)), timed(T4_MARK)] }), [failBody(1)]);
-    w.deps.fetch.prBodies = async () => ({ ok: false });
+    w.board.faults.add("qaLive");
     const res = (await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7" } }, w.deps)) as { ok: boolean; code?: string };
     assert.deepEqual({ ok: res.ok, code: res.code }, { ok: false, code: "fetch-failed" });
     assert.deepEqual(w.edits, []);
   });
 
-  test("sibling shape: non-T4 (no marker on the live record), unreadable PR bodies still bounces", async () => {
+  test("sibling shape: a readable live record with no deep-QA marker still bounces", async () => {
     const w = world(live({ timedBodies: [timed(failBody(1))] }), [failBody(1)]);
-    w.deps.fetch.prBodies = async () => ({ ok: false });
     const res = await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7" } }, w.deps);
     assert.equal(res.ok, true);
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-qa"], add: ["needs-dev-resume"] }]);
@@ -246,7 +239,6 @@ describe("advance needs-qa -> verdict targets", () => {
 
   test("a caller-supplied t4 evidence flag has no effect: the seam decides T4 from the record", async () => {
     const w = world(live({ timedBodies: [timed(failBody(1))] }), [failBody(1)]);
-    w.deps.fetch.prBodies = async () => ({ ok: false });
     const res = await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7", t4: "1" } }, w.deps);
     assert.equal(res.ok, true);
   });
@@ -277,7 +269,7 @@ describe("the 3rd reviewed FAIL parks through the seam (INV-5, INV-6)", () => {
 
   test("an explicit follow-up park (needs-dev-resume -> parked, cap: reason) is a legal transition", async () => {
     const w = world(liveThree(), three);
-    w.labels = ["needs-dev-resume"];
+    w.board.seedIssue({ number: ISSUE, labels: ["needs-dev-resume"] });
     const res = await advance({ issue: 10, to: "parked", reason: "cap:qa-fail-rounds", rationale: "3 reviewed FAIL rounds" }, w.deps);
     assert.equal(res.ok, true);
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-dev-resume"], add: ["parked"] }]);
@@ -373,21 +365,16 @@ describe("QA-FAIL round-3 fixes (#5317 PR #5377)", () => {
     assert.equal(gateQaVerdict(base, records).code, "defer-actor-not-allowed");
   });
 
-  test("missing needs-qa entry time falls back to the timeline (red without the fallback)", async () => {
+  test("the needs-qa entry time is read off the seeded timeline", async () => {
     const w = world(live({ timedBodies: [timed(trailer("PASS"))] }));
-    w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: null } });
-    w.deps.fetch.timeline = async () => ({
-      ok: true,
-      value: [{ event: "labeled", label: "needs-qa", tsMs: ENTERED }],
-    });
     const res = await advance({ issue: 10, to: "qa-passed", evidence: { pr: "7" }, actor: "hydra-qa" }, w.deps);
     assert.equal(res.ok, true);
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-qa"], add: ["qa-passed"] }]);
   });
 
-  test("sibling: no entry time anywhere (journal AND timeline) still refuses state-entry-unknown", async () => {
+  test("sibling: no entry time anywhere (the timeline holds none) still refuses state-entry-unknown", async () => {
     const w = world(live({ timedBodies: [timed(trailer("PASS"))] }));
-    w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: null } });
+    w.board.seedIssue({ number: ISSUE, labels: ["needs-qa"] });
     const res = await advance({ issue: 10, to: "qa-passed", evidence: { pr: "7" }, actor: "hydra-qa" }, w.deps);
     assert.equal((res as { code?: string }).code, "state-entry-unknown");
     assert.deepEqual(w.edits, []);
@@ -398,10 +385,12 @@ describe("qaBounce: the seam picks a QA FAIL's exit from one live read (#5659)",
   /** Counts every qaLive fetch; `states` is served one per read, the last repeating. */
   function counted(w: World, states: string[]): { reads: () => number } {
     let n = 0;
-    w.deps.fetch.qaLive = async () => {
+    const served = w.deps.fetch.qaLive!;
+    w.deps.fetch.qaLive = async (pr) => {
       const state = states[Math.min(n, states.length - 1)] as string;
       n += 1;
-      return { ok: true, value: { ...w.pr, state } };
+      const rec = await served(pr);
+      return rec.ok ? { ok: true, value: { ...rec.value, state } } : rec;
     };
     return { reads: () => n };
   }
@@ -449,7 +438,7 @@ describe("qaBounce: the seam picks a QA FAIL's exit from one live read (#5659)",
     const w = world(live());
     assert.deepEqual(await qaBounce({ ...input, defer: true }, w.deps), { ok: true, to: "needs-dev-resume" });
     const wf = world(failed(), [failBody(1)]);
-    wf.deps.fetch.qaLive = async () => ({ ok: false });
+    wf.board.faults.add("qaLive");
     assert.deepEqual(await qaBounce(input, wf.deps), { ok: false, code: "fetch-failed" });
     wf.deps.fetch.qaLive = async () => {
       throw new Error("boom");
@@ -475,7 +464,7 @@ describe("the 2nd T4 deep-QA FAIL escalates through the deep-qa-fails Cap Arm (#
 
   test("the second escalates to ready-for-human with one unified cap comment, journaled cap:deep-qa-fails", async () => {
     const two = [deepFail(1, shaOf(1)), deepFail(2, shaOf(2))];
-    const w = world(live({ timedBodies: [timed(deepFail(2))] }), two);
+    const w = world(live({ timedBodies: [timed(deepFail(2, shaOf(2)))] }), two);
     const res = await qaBounce(input, w.deps);
     assert.equal(res.ok, false);
     const out = res as { code: string; counts?: ReadonlyArray<{ arm: string; count: number }> };
@@ -495,7 +484,7 @@ describe("the 2nd T4 deep-QA FAIL escalates through the deep-qa-fails Cap Arm (#
       { body: deepFail(1, shaOf(1)), tsMs: resetTs - 2000 },
       { body: deepFail(2, shaOf(2)), tsMs: resetTs - 1000 },
       { body: "Hydra-Cap-Reset: by=op ts=2026-11-04T09:00:00Z", tsMs: resetTs },
-      { body: deepFail(3, shaOf(3)), tsMs: resetTs + 1000 },
+      { body: deepFail(3), tsMs: resetTs + 1000 },
     ];
     const w = world(live({ timedBodies: [timed(deepFail(3))] }), bodies);
     assert.deepEqual(await qaBounce(input, w.deps), { ok: true, to: "needs-dev-resume" });
@@ -504,7 +493,7 @@ describe("the 2nd T4 deep-QA FAIL escalates through the deep-qa-fails Cap Arm (#
 
   test("with both arms over their limits, the escalate row wins over the park row", async () => {
     const three = [deepFail(1, shaOf(1)), deepFail(2, shaOf(2)), deepFail(3, shaOf(3))];
-    const w = world(live({ timedBodies: [timed(deepFail(3))] }), three);
+    const w = world(live({ timedBodies: [timed(deepFail(3, shaOf(3)))] }), three);
     const res = await qaBounce(input, w.deps);
     assert.equal((res as { code?: string }).code, "escalated:deep-qa-fails");
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-qa"], add: ["ready-for-human"] }]);

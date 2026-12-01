@@ -33,10 +33,8 @@ export type QaBounceResult =
 
 export async function qaBounce(input: QaBounceInput, deps: SeamDeps): Promise<QaBounceResult> {
   try {
-    const fetchLive = deps.fetch.qaLive;
-    if (fetchLive === undefined) return { ok: false, code: "fetch-failed" };
     // The ONE live read: taken here, replayed to the gate by the wrapped dep.
-    const live: Fetched<QaLivePr> = await fetchLive(input.pr);
+    const live: Fetched<QaLivePr> = await deps.fetch.qaLive(input.pr);
     if (live.ok === false) return { ok: false, code: "fetch-failed" };
     const to = qaBounceTargetOf(live.value.state);
     if (to === null) return { ok: false, code: live.value.state === "MERGED" ? "pr-merged" : "pr-not-open" };

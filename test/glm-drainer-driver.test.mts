@@ -29,7 +29,8 @@ import type { WorkerProvidersResult } from "../src/glm/providers.ts";
 import type { PickDeps } from "../src/glm/pick.ts";
 import type { FinishDeps } from "../src/glm/finish.ts";
 import { resolveGithubRepo } from "../src/github/issues.ts";
-import { buildClaimSeamDeps, claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
+import { openDispatchClaim, closeDispatchClaim, readDispatchClaim } from "../src/redis/lifecycle-journal.ts";
+import { buildDefaultTickDeps, claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
 import type { DispatchInput, DispatchResult } from "../src/lifecycle/index.ts";
 
 /** A spawn stub that fails loudly if it is ever actually invoked. */
@@ -748,10 +749,30 @@ describe("src/glm/drainer-driver.ts — tick mode composes gate -> pick -> claim
     assert.ok(r.logs.some((l) => /^WARN claim release threw for issue #77/.test(l)));
   });
 
-  test("claim path keyspace (INV-7): the seam deps repo is resolveGithubRepo(), NOT config.repo", () => {
-    const deps = buildClaimSeamDeps({ repo: "acme/other", repoRoot: "/repo" });
-    assert.equal(deps.repo, resolveGithubRepo());
-    assert.notEqual(deps.repo, "acme/other");
+  test("claim path keyspace (INV-7): the real default wiring releases claims in resolveGithubRepo()'s keyspace, never config.repo's", async () => {
+    const saved = { auto: process.env.HYDRA_AUTOPILOT_REPO, gh: process.env.HYDRA_GITHUB_REPO };
+    const ISSUE = 987655;
+    const claim = { dispatchId: "inv7-d1", class: "dev_orch", run: "r", artifactHash: null, openedAt: 1 };
+    try {
+      process.env.HYDRA_AUTOPILOT_REPO = "acme/other";
+      delete process.env.HYDRA_GITHUB_REPO;
+      const deps = buildDefaultTickDeps(process.env);
+      assert.equal(deps.config.repo, "acme/other");
+      const seamRepo = resolveGithubRepo();
+      assert.notEqual(seamRepo, deps.config.repo);
+      await openDispatchClaim(seamRepo, ISSUE, claim);
+      await openDispatchClaim(deps.config.repo, ISSUE, claim);
+      await deps.lifecycle.release(ISSUE, "inv7-d1", "released");
+      const inSeam = await readDispatchClaim(seamRepo, ISSUE);
+      const inConfig = await readDispatchClaim(deps.config.repo, ISSUE);
+      assert.deepEqual(inSeam, { ok: true, claim: null }, "claim in the resolveGithubRepo() keyspace was released");
+      assert.equal(inConfig.ok === true && inConfig.claim?.dispatchId, "inv7-d1", "claim under config.repo is untouched");
+    } finally {
+      await closeDispatchClaim("acme/other", ISSUE, "inv7-d1");
+      await closeDispatchClaim(resolveGithubRepo(), ISSUE, "inv7-d1");
+      if (saved.auto === undefined) delete process.env.HYDRA_AUTOPILOT_REPO; else process.env.HYDRA_AUTOPILOT_REPO = saved.auto;
+      if (saved.gh === undefined) delete process.env.HYDRA_GITHUB_REPO; else process.env.HYDRA_GITHUB_REPO = saved.gh;
+    }
   });
 
   test("a release failure logs a WARN and the tick still completes", async () => {

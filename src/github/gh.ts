@@ -190,3 +190,25 @@ export async function ghJson<T = unknown>(
     return { ok: false, code: "gh-malformed-json", stderr: raw.stderr };
   }
 }
+
+const RETRYABLE_CODES = new Set(["gh-rate-limited", "gh-timeout"]);
+
+/**
+ * Bounded retry with exponential backoff for a gh result-object call. Retries
+ * only transient codes; returns the last result. `sleep` is injectable for tests.
+ */
+export async function withRetry<R extends { ok: boolean; code?: string }>(
+  fn: () => Promise<R>,
+  opts: { attempts?: number; baseMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<R> {
+  const attempts = opts.attempts ?? 4;
+  const baseMs = opts.baseMs ?? 2000;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let res = await fn();
+  for (let i = 1; i < attempts; i++) {
+    if (res.ok || !res.code || !RETRYABLE_CODES.has(res.code)) return res;
+    await sleep(baseMs * 2 ** (i - 1));
+    res = await fn();
+  }
+  return res;
+}

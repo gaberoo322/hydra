@@ -17,7 +17,7 @@
  *                     (collect-state no longer pipes into pr-refs.py --merged)
  *   grill exemption   src/glm/eligibility.ts `glmGrillExemption`
  *                     (the MECHANICAL / TRIVIAL python twins are gone)
- *   GLM provenance    glm/provenance.ts `isGlmProvenance` (one PR-side predicate)
+ *   GLM provenance    pr-gate.ts `isGlmProvenance` (one PR-side predicate)
  *   in-flight sets    pr-gate.ts's outcome, taken IN-PROCESS (no exports file)
  *
  * What it computes (semantics unchanged from the bash; the history behind
@@ -48,12 +48,12 @@ import { mergedPrReferences, type PrRefRow } from "../../github/pr-refs.ts";
 import { glmGrillExemption, type GlmGrillExemption } from "../../glm/eligibility.ts";
 import { ORCH_BOARD_LABELS } from "../../board-labels.ts";
 import { DESIGN_CONCEPT_MAX_AGE_MS } from "../../design-concept-gate.ts";
-import { eachValue, toInteger } from "./json-values.ts";
+import { eachValue, isSet, toInteger } from "./json-values.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { ghTimestampSeconds, parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
 import { isGlmProvenance } from "../../glm/provenance.ts";
-import type { InflightRefs } from "./pr-gate.ts";
+import type { InflightRefs } from "./pr-gate-classify.ts";
 
 export const PICKS_COLLECTOR = "picks";
 
@@ -108,16 +108,6 @@ type Dict = Record<string, unknown>;
 
 function isDict(v: unknown): v is Dict {
   return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-/**
- * Whether a decoded JSON field carries a value — the pick blocks' `x or
- * default` reading: `null`, `false`, `0`, `""` and an EMPTY list or object
- * read as unset; a non-empty list or object does not. (Python truthiness: a
- * naive JS truthiness check would call `[]` and `{}` set.)
- */
-function isSet(v: unknown): boolean {
-  return v !== null && typeof v === "object" ? Object.keys(v).length > 0 : Boolean(v);
 }
 
 /** Is the value an integer? (JSON decoding cannot tell `5.0` from `5`.) */

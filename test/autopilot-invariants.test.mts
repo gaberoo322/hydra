@@ -32,54 +32,21 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { readBrainSource } from "../scripts/ci/brain-source.ts";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, makeTmp, spawnDecideOnFiles, writeDecideInputs, type Tmp } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
 const ASSERTS = join(SCRIPTS, "assert_invariants.py");
-const DECIDE = join(SCRIPTS, "decide.py");
 const DECIDE_TESTS = join(REPO_ROOT, "test", "autopilot-decide.test.mts");
 
-interface Tmp { dir: string; plan: string; state: string }
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-inv-test-"));
-  return { dir, plan: join(dir, "plan.json"), state: join(dir, "state.json") };
-}
-
-function baseState(o: Partial<{
-  scope: string;
-  cumulative_tokens: number;
-  burned_classes: string[];
-  slots: Record<string, unknown>;
-  reaped_task_ids: string[];
-  token_budget: number;
-}> = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: o.token_budget ?? 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: o.cumulative_tokens ?? 0,
-    dispatches: 0,
-    idle_turns: 0,
-    burned_classes: o.burned_classes ?? [],
-    reaped_task_ids: o.reaped_task_ids ?? [],
-    failure_log: [],
-    slots: o.slots ?? {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-    },
-    signal_last_fired: { health: 0, sweep_orch: 0, sweep_target: 0, discover_orch: 0, discover_target: 0 },
-  };
+// The harness Tmp plus the plan file assert_invariants.py reads.
+function makePlanTmp(): Tmp & { plan: string } {
+  const t = makeTmp();
+  return { ...t, plan: join(t.dir, "plan.json") };
 }
 
 function runAsserts(plan: any, state: any): { status: number; stdout: string; stderr: string } {
-  const tmp = makeTmp();
+  const tmp = makePlanTmp();
   try {
     writeFileSync(tmp.plan, JSON.stringify(plan));
     writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(state)));
@@ -100,7 +67,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     // with a PASS verdict must pass the invariant set. The T4 depth backstop
     // relocated to the base-ref `deep-qa-gate` CI check; INV-001 is gone.
     const plan = { actions: [{ type: "auto-merge", pr_number: 42, tier: 4, qa_verdict: "PASS" }] };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, `expected OK (INV-001 retired), got: ${r.stderr}`);
     assert.doesNotMatch(r.stderr, /INV-001/, "INV-001 must no longer fire");
   });
@@ -110,7 +77,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     // shape) is now governed only by INV-007 (which is silent without a
     // non-PASS verdict). It must not raise INV-001.
     const plan = { actions: [{ type: "auto-merge", pr_number: 7, tier: 4 }] };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, `expected OK, got: ${r.stderr}`);
     assert.doesNotMatch(r.stderr, /INV-001/);
   });
@@ -123,17 +90,15 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "auto-merge", pr_number: 3, tier: 3 },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, `expected OK, got: ${r.stderr}`);
   });
 
   test("INV-002: dispatch into busy slot is rejected", () => {
     const plan = { actions: [{ type: "dispatch", slot: "dev_orch", skill: "hydra-dev" }] };
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: { skill: "hydra-dev", started: "t0", partial_tokens: 0 },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
       },
     });
     const r = runAsserts(plan, state);
@@ -142,34 +107,28 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   });
 
   describe("INV-002: a same-plan reap frees the slot it reaps (#5477)", () => {
-    const busy = () => baseState({ slots: {
-      dev_orch: null, qa_orch: null, research_orch: null, qa_target: null, research_target: null,
+    const busy = () => ledgerState({ slots: {
       dev_target: { skill: "x", task_id: "abc123" },
     } });
     const dispatch = { type: "dispatch", slot: "dev_target", skill: "x" };
 
     test("the instant-death replay plan from decide.py passes against the post-decide state", () => {
       const BRANCH = "worktree-agent-4dfd1dc9-t3-dev_target";
-      const state = baseState({ slots: {
-        dev_orch: null, qa_orch: null, research_orch: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
+      const state = ledgerState({ slots: {
+          design_concept_orch: null,
         dev_target: { skill: "hydra-target-build", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: BRANCH },
       } });
       Object.assign(state, {
         run_id: "4dfd1dc9-e7ae-4729-af27-ab7fac74ef29", turn: 3, research_force_counter: {},
         last_dispatch_by_class: { dev_target: { turn: 2, skill: "hydra-target-build", prompt_args: { attempt: 1 }, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: BRANCH } },
       });
-      const tmp = makeTmp();
+      const tmp = makePlanTmp();
       try {
-        writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(state)));
-        writeFileSync(join(tmp.dir, "cands.json"), "null");
-        writeFileSync(join(tmp.dir, "events.json"), JSON.stringify([{
+        writeDecideInputs(tmp, state, null, [{
           type: "completion", slot: "dev_target", task_id: "abc123", total_tokens: 0, tool_uses: 0, duration_ms: 800,
           notice: "You're out of usage credits. Switch to another model",
-        }]));
-        const d = spawnSync("python3", [DECIDE, "decide", tmp.state, join(tmp.dir, "cands.json"), join(tmp.dir, "events.json")], {
-          encoding: "utf-8", env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-        });
+        }]);
+        const d = spawnDecideOnFiles(tmp);
         assert.equal(d.status, 0, d.stderr);
         const plan = JSON.parse(d.stdout);
         assert.equal(plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_target").length, 1);
@@ -221,7 +180,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "dispatch", slot: "dev_orch", skill: "hydra-dev" },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-002/);
   });
@@ -233,7 +192,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   // double-dispatches when the slot key is initially absent.
   test("INV-002: empty slots dict does not crash and permits a fresh dispatch", () => {
     const plan = { actions: [{ type: "dispatch", slot: "dev_orch", skill: "hydra-dev" }] };
-    const state = baseState({ slots: {} });
+    const state = ledgerState({ slots: {} });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, `expected OK on empty slots dict, got: ${r.stderr}`);
   });
@@ -241,7 +200,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   test("INV-002: partially-initialized slots — dispatch into missing-key slot is allowed", () => {
     const plan = { actions: [{ type: "dispatch", slot: "qa_orch", skill: "hydra-qa" }] };
     // Only dev_orch present; qa_orch key absent entirely.
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: { skill: "hydra-dev", started: "t0", partial_tokens: 0 },
       },
@@ -260,7 +219,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "dispatch", slot: "qa_orch", skill: "hydra-qa" },
       ],
     };
-    const state = baseState({ slots: {} });
+    const state = ledgerState({ slots: {} });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-002/);
@@ -268,7 +227,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-003: dispatch into burned class is rejected", () => {
     const plan = { actions: [{ type: "dispatch", slot: "qa_orch", skill: "hydra-qa" }] };
-    const state = baseState({ burned_classes: ["qa_orch"] });
+    const state = ledgerState({ burned_classes: ["qa_orch"] });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-003/);
@@ -276,7 +235,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-004: re-reap of known task_id is rejected", () => {
     const plan = { actions: [{ type: "reap", slot: "dev_orch", task_id: "task-A", total_tokens: 1000 }] };
-    const state = baseState({ reaped_task_ids: ["task-A"] });
+    const state = ledgerState({ reaped_task_ids: ["task-A"] });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-004/);
@@ -289,14 +248,14 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "reap", slot: "qa_orch", task_id: "task-A", total_tokens: 2000 },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-004/);
   });
 
   test("INV-005: budget exhausted but no terminate is rejected", () => {
     const plan = { actions: [{ type: "wait", seconds: 10 }] };
-    const state = baseState({ cumulative_tokens: 2_500_000 });
+    const state = ledgerState({ cumulative_tokens: 2_500_000 });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-005/);
@@ -304,7 +263,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-005: budget exhausted WITH terminate is allowed", () => {
     const plan = { actions: [{ type: "terminate", cause: "budget", merged_prs: 0 }] };
-    const state = baseState({ cumulative_tokens: 2_500_000 });
+    const state = ledgerState({ cumulative_tokens: 2_500_000 });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0);
   });
@@ -318,7 +277,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "terminate", cause: "budget", merged_prs: 0 },
       ],
     };
-    const state = baseState({ cumulative_tokens: 2_500_000 });
+    const state = ledgerState({ cumulative_tokens: 2_500_000 });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, r.stderr);
   });
@@ -330,7 +289,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "reap", slot: "dev_orch", task_id: "task-Z", total_tokens: 1000 },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-006/);
   });
@@ -342,11 +301,9 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
         { type: "dispatch", slot: "qa_orch", skill: "hydra-qa" },
       ],
     };
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: { skill: "hydra-dev", started: "t0", partial_tokens: 0 },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
       },
     });
     const r = runAsserts(plan, state);
@@ -357,7 +314,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     const plan = {
       actions: [{ type: "auto-merge", pr_number: 5, tier: 1, qa_verdict: "FAIL" }],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-007/);
   });
@@ -365,10 +322,8 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   // Issue #466 (Phase B of #437): design_concept_orch slot test cases.
   test("INV-002 (design_concept_orch): dispatch into busy slot is rejected", () => {
     const plan = { actions: [{ type: "dispatch", slot: "design_concept_orch", skill: "hydra-grill" }] };
-    const state = baseState({
+    const state = ledgerState({
       slots: {
-        dev_orch: null, qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
         design_concept_orch: { skill: "hydra-grill", started: "t0", partial_tokens: 1000 },
       },
     });
@@ -379,7 +334,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-008 (design_concept_orch): target-only scope excludes design_concept_orch", () => {
     const plan = { actions: [{ type: "dispatch", slot: "design_concept_orch", skill: "hydra-grill" }] };
-    const state = baseState({ scope: "target-only" });
+    const state = ledgerState({ scope: "target-only" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-008/);
@@ -388,7 +343,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-008 (design_concept_orch): orch-only scope allows design_concept_orch", () => {
     const plan = { actions: [{ type: "dispatch", slot: "design_concept_orch", skill: "hydra-grill" }] };
-    const state = baseState({ scope: "orch-only" });
+    const state = ledgerState({ scope: "orch-only" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, `expected OK under orch-only scope, got: ${r.stderr}`);
   });
@@ -401,7 +356,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-008 (scout_orch): target-only scope excludes scout_orch (issue #485)", () => {
     const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = baseState({ scope: "target-only" });
+    const state = ledgerState({ scope: "target-only" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-008/);
@@ -410,14 +365,14 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-008 (scout_orch): orch-only scope allows scout_orch (issue #485)", () => {
     const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = baseState({ scope: "orch-only" });
+    const state = ledgerState({ scope: "orch-only" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, `expected OK under orch-only scope, got: ${r.stderr}`);
   });
 
   test("INV-008 (scout_orch): all scope allows scout_orch (issue #485)", () => {
     const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = baseState({ scope: "all" });
+    const state = ledgerState({ scope: "all" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, `expected OK under all scope, got: ${r.stderr}`);
   });
@@ -434,7 +389,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
           intent: { kind: "Fresh", anchor: "issue-777" } },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     // Warn-only: status must be 0 (no raise); exactly one stderr WARN for the
     // conflicting anchor, and no `warnings` key is ever written to state.
     assert.equal(r.status, 0,
@@ -451,7 +406,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
           intent: { kind: "Fresh", anchor: "issue-412" }, anchor: "issue-412" },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, r.stderr);
     assert.equal((r.stderr.match(/WARN INV-009 .*issue-412/g) ?? []).length, 1);
   });
@@ -465,14 +420,14 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
           intent: { kind: "Fresh", anchor: "issue-12" } },
       ],
     };
-    const r = runAsserts(plan, baseState());
+    const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, "different anchors must not trip INV-009");
     assert.doesNotMatch(r.stderr, /WARN INV-009/);
   });
 
   test("INV-008: dispatch dev_target under orch-only scope is rejected", () => {
     const plan = { actions: [{ type: "dispatch", slot: "dev_target", skill: "hydra-target-build" }] };
-    const state = baseState({ scope: "orch-only" });
+    const state = ledgerState({ scope: "orch-only" });
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-008/);
@@ -480,8 +435,8 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-008: dispatch health under any scope is allowed", () => {
     const plan = { actions: [{ type: "dispatch", slot: "health", skill: "hydra-doctor" }] };
-    const stateOrch = baseState({ scope: "orch-only" });
-    const stateTarget = baseState({ scope: "target-only" });
+    const stateOrch = ledgerState({ scope: "orch-only" });
+    const stateTarget = ledgerState({ scope: "target-only" });
     assert.equal(runAsserts(plan, stateOrch).status, 0);
     assert.equal(runAsserts(plan, stateTarget).status, 0);
   });
@@ -500,7 +455,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
 
   test("INV-010: forced research dispatch with an unstamped counter is rejected (write half unwired, #1666)", () => {
     const plan = { actions: [FORCED_RESEARCH] };
-    const state = { ...baseState(), research_force_counter: {} };
+    const state = { ...ledgerState(), research_force_counter: {} };
     const r = runAsserts(plan, state);
     assert.equal(r.status, 1, "an uncounted forced research dispatch is the #1666 bug class and must raise");
     assert.match(r.stderr, /INV-010/);
@@ -510,7 +465,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   test("INV-010: forced research dispatch with today's counter over the cap is rejected", () => {
     const plan = { actions: [FORCED_RESEARCH] };
     const state = {
-      ...baseState(),
+      ...ledgerState(),
       research_force_counter: { [TODAY_UTC]: { research_target: 5 } },
     };
     const r = runAsserts(plan, state);
@@ -525,7 +480,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     // (post-stamp counter = cap exactly) must both pass — `>` not `>=`.
     for (const count of [1, 4]) {
       const state = {
-        ...baseState(),
+        ...ledgerState(),
         research_force_counter: { [TODAY_UTC]: { research_target: count } },
       };
       const r = runAsserts(plan, state);
@@ -538,7 +493,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     const plan = {
       actions: [{ type: "dispatch", slot: "research_target", skill: "hydra-target-research", prompt_args: {} }],
     };
-    const state = { ...baseState(), research_force_counter: {} };
+    const state = { ...ledgerState(), research_force_counter: {} };
     const r = runAsserts(plan, state);
     assert.equal(r.status, 0, `unforced research dispatch must not trip INV-010: ${r.stderr}`);
   });
@@ -546,7 +501,7 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   test("INV-010: over-cap counter with NO forced dispatch in the plan passes (suppression working)", () => {
     const plan = { actions: [{ type: "dispatch", slot: "dev_orch", skill: "hydra-dev" }] };
     const state = {
-      ...baseState(),
+      ...ledgerState(),
       research_force_counter: { [TODAY_UTC]: { research_target: 9 } },
     };
     const r = runAsserts(plan, state);
@@ -554,13 +509,13 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
   });
 
   test("happy path: empty plan passes all invariants", () => {
-    const r = runAsserts({ actions: [] }, baseState());
+    const r = runAsserts({ actions: [] }, ledgerState());
     assert.equal(r.status, 0);
     assert.match(r.stdout, /OK/);
   });
 
   test("plan without an `actions` array is rejected with INV-000", () => {
-    const r = runAsserts({ foo: "bar" }, baseState());
+    const r = runAsserts({ foo: "bar" }, ledgerState());
     assert.equal(r.status, 1);
     assert.match(r.stderr, /INV-000/);
   });
@@ -657,7 +612,7 @@ describe("decide.py INV-label namespaces (issue #4520)", () => {
 
 describe("assert_invariants.py loads the state document strictly (#5075)", () => {
   test("a wrong-typed declared field exits 2 with a type-mismatch message", () => {
-    const state: any = baseState();
+    const state: any = ledgerState();
     state.failure_log = "x";
     const r = runAsserts({ actions: [] }, state);
     assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
@@ -666,7 +621,7 @@ describe("assert_invariants.py loads the state document strictly (#5075)", () =>
     assert.doesNotMatch(r.stdout, /OK/);
   });
   test("a well-typed state document still runs the checks and exits 0", () => {
-    const r = runAsserts({ actions: [] }, baseState());
+    const r = runAsserts({ actions: [] }, ledgerState());
     assert.equal(r.status, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.match(r.stdout, /OK/);
   });

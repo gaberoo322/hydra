@@ -1,0 +1,1 @@
+- refactor: compute the parallel test pool at run time; test-pools.json keeps only serial pins (#5779)

@@ -87,6 +87,11 @@ the cohort starts at the `on` flip). Depth-lowering flips are operator-merged `r
 Slice order: S0 measurement+baseline, S1 detector, S2 `Merge danger:` field, S3 config+trip, then the
 independent pair (P1-P3) and commit (C1-C3) tracks.
 
+**Amendment 2026-12-01 (epic #5792, #5795):** the two-way pair is retired. One switch remains,
+`reviewer-commits: off|A|A+B`, in `config/orchestrator/qa-rollout.json`; missing or malformed = off. There is
+no cohort trip and no cohort baseline; stage flips are operator-merged PRs. Fan-out depth under the
+reversibility axis only ever escalates.
+
 ### Decision 7 — Playbook plumbing moves into scripts (#5187)
 
 About 55% of hydra-qa.md is deterministic plumbing. Five script contracts (preflight, packet, fold,
@@ -100,8 +105,8 @@ A zero-token extractor (new `review-findings` Redis seam; rows appended by QA's 
 reconcile from GitHub trailers) plus a `hydra-retro` review-findings mode that `retro_orch` dispatches
 on a Redis-only `review_retro_due` signal; no new class. Arms count distinct PRs: a rule or file on 3+
 PRs in 30 days, the same rule or file in 3+ rounds of one PR, any medium/high pair-miss, 2+ same-class
-detector gaps. Mechanical emits: the `architecture_orch` hot-spot feed (3+ low design follow-ups per
-file in 30 days) and one issue per cohort trip. Review mode emits at most 2 `needs-triage` check
+detector gaps. Mechanical emit: the `architecture_orch` hot-spot feed (3+ low design follow-ups per
+file in 30 days) (no cohort-trip emit). Review mode emits at most 2 `needs-triage` check
 issues and 1 PR limited to `CODING_STANDARDS.md` (incl. 90-day prune) or production-code fences; it
 never edits QA prompts, the fold, `qa-verdict.ts` or rollout config. Cues are namespaced `review:` in
 `retro-seen`; re-trip only after the emit closes, climbing one rung of the ladder.
