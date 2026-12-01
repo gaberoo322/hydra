@@ -21,9 +21,13 @@ In a playbook body, a line of exactly:
 @include _fragments/<name>.md
 ```
 
-(leading/trailing whitespace allowed; the path is relative to
-`docs/operator-playbooks/`) is **replaced verbatim** by the fragment's content
-during sync. The directive must be the whole line.
+(trailing whitespace allowed; the path is relative to
+`docs/operator-playbooks/`) is replaced by the fragment's content during sync.
+The directive must be the whole line. A column-0 include inlines at column 0. An
+indented include must sit at its enclosing list item's content column (marker
+indent + marker width + following spaces) and every non-empty fragment line is
+re-indented to it, so the fragment nests inside that item; any other indent, a
+tab, or no enclosing list item fails the sync with `include-indent-mismatch`.
 
 - **`{{SKILL_NAME}}` substitution.** Any occurrence of `{{SKILL_NAME}}` in the
   fragment is replaced with the including skill's frontmatter `name`

@@ -26,6 +26,7 @@
  *   adr     an `ADR-NNNN` cite                              → docs/generated/adrs.json
  *   superseded-adr  the same cite, when the inventory marks that ADR `superseded`
  *   symbol  a code identifier attributed to a cited file    → that file's text
+ *   json-key  a key attributed to a cited `.json` file      → that file's parsed keys
  *
  * A symbol is attributed only by an attribution phrase ("`sym` in `file`",
  * "`file`'s `sym`"); two code spans joined by a comma or "and" are a list.
@@ -70,7 +71,14 @@ const FRAGMENTS_REL = `${PLAYBOOKS_REL}/_fragments`;
 // Types
 // ---------------------------------------------------------------------------
 
-export type ReferenceKind = "path" | "route" | "npm" | "adr" | "superseded-adr" | "symbol";
+export type ReferenceKind =
+  | "path"
+  | "route"
+  | "npm"
+  | "adr"
+  | "superseded-adr"
+  | "symbol"
+  | "json-key";
 
 /** One thing a playbook cites. */
 export interface Reference {
@@ -163,6 +171,16 @@ const SYMBOL_GAP = " (?:\\((?:in |from )?|(?:[a-z]+ ){0,2}(?:in|from|of|inside) 
 const PATH_GAP = "(?:'s | (?:\\(|— |: )?(?:the |its |exports |imports |defines )?)";
 const SYMBOL_THEN_PATH = new RegExp(`\`(${IDENT})\`${SYMBOL_GAP}\`(${CODE_PATH})\``, "g");
 const PATH_THEN_SYMBOL = new RegExp(`\`(${CODE_PATH})\`${PATH_GAP}\`(${IDENT})\``, "g");
+
+/**
+ * A JSON key is attributed only by the key-then-path phrase ("`key` in
+ * `file.json`") or the possessive ("`file.json`'s `key`"). The paren / em-dash /
+ * colon path-then-symbol forms are excluded: they attribute a command, not a key.
+ * No looksLikeSymbol filter: JSON keys are often bare lowercase words.
+ */
+const JSON_PATH = `(?:${ROOTS})/[\\w./-]+\\.json`;
+const KEY_THEN_JSON = new RegExp(`\`(${IDENT})\`${SYMBOL_GAP}\`(${JSON_PATH})\``, "g");
+const JSON_THEN_KEY = new RegExp(`\`(${JSON_PATH})\`'s \`(${IDENT})\``, "g");
 
 /** Paths that are templates or placeholders, not cites. */
 function isTemplatePath(path: string, next: string): boolean {
@@ -279,6 +297,13 @@ export function extractReferences(file: string, text: string): Reference[] {
         add("symbol", `${m[1]}#${m[2].replace("()", "")}`, lineNo);
       }
     }
+
+    for (const m of line.matchAll(KEY_THEN_JSON)) {
+      add("json-key", `${m[2]}#${m[1].replace("()", "")}`, lineNo);
+    }
+    for (const m of line.matchAll(JSON_THEN_KEY)) {
+      add("json-key", `${m[1]}#${m[2].replace("()", "")}`, lineNo);
+    }
   }
   return refs;
 }
@@ -305,6 +330,13 @@ export function routeResolves(cited: string, routes: readonly string[]): boolean
   });
 }
 
+/** True when `key` is an object key at any depth of `value` (keys only, through arrays). */
+function hasJsonKey(value: unknown, key: string): boolean {
+  if (Array.isArray(value)) return value.some((v) => hasJsonKey(v, key));
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([k, v]) => k === key || hasJsonKey(v, key));
+}
+
 /** True when the reference resolves against the repository. */
 export function resolves(ref: Reference, world: World): boolean {
   switch (ref.kind) {
@@ -326,6 +358,20 @@ export function resolves(ref: Reference, world: World): boolean {
       // A missing file is reported once, as the `path` reference.
       if (text === null) return true;
       return new RegExp(`(?<![\\w$])${escapeRegExp(symbol)}(?![\\w$])`).test(text);
+    }
+    case "json-key": {
+      const hash = ref.ref.lastIndexOf("#");
+      const path = ref.ref.slice(0, hash);
+      const key = ref.ref.slice(hash + 1);
+      const text = world.fileText(path);
+      // A missing file is reported once, as the `path` reference.
+      if (text === null) return true;
+      try {
+        return hasJsonKey(JSON.parse(text), key);
+      } catch {
+        // intentional: unparseable JSON (e.g. JSONC) falls back to the symbol kind's whole-word match
+        return new RegExp(`(?<![\\w$])${escapeRegExp(key)}(?![\\w$])`).test(text);
+      }
     }
   }
 }
@@ -421,7 +467,7 @@ export const referenceRatchet = defineRatchet({
   help: [
     "Update the playbook to cite what exists now (or delete the cite).",
     `If the reference is an illustrative placeholder, mark the line with \`${EXAMPLE_MARKER}\` (see the header of scripts/ci/playbook-reference-check.ts).`,
-    "By kind: path = no such file or directory; route = not in docs/generated/routes.json; npm = not in package.json scripts; adr = not in docs/generated/adrs.json; superseded-adr = cite the ADR that replaced it, or mark a deliberate historical cite as an example; symbol = the named file does not contain the identifier.",
+    "By kind: path = no such file or directory; route = not in docs/generated/routes.json; npm = not in package.json scripts; adr = not in docs/generated/adrs.json; superseded-adr = cite the ADR that replaced it, or mark a deliberate historical cite as an example; symbol = the named file does not contain the identifier; json-key = the cited JSON file has no such key at any depth.",
     "The row names the playbook, kind and reference, not the line: grep the playbook for the reference to find it.",
   ],
 });

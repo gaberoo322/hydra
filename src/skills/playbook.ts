@@ -30,6 +30,7 @@ export type PlaybookErrorCode =
   | "include-escape"
   | "include-unresolved"
   | "include-nested"
+  | "include-indent-mismatch"
   | "supersedes-without-compose"
   | "compose-base-escape"
   | "compose-base-unresolved"
@@ -54,7 +55,8 @@ export interface RenderInput {
 }
 
 const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
-const INCLUDE_RE = /^[ \t]*@include[ \t]+(\S+)[ \t]*$/;
+const INCLUDE_RE = /^([ \t]*)@include[ \t]+(\S+)[ \t]*$/;
+const LIST_MARKER_RE = /^( *)([-*+]|\d{1,9}[.)])( +)\S/;
 const HEADING_RE = /^(#{1,6})[ \t]+([^\n]*?)[ \t]*$/;
 const SUPERSEDE_MARKER = "<!-- compose-seam-supersede -->";
 const DEFAULT_ALLOWED_TOOLS = "Read(*) Glob(*) Grep(*) Bash(*) Edit(*) Write(*)";
@@ -208,18 +210,54 @@ export interface IncludeContext {
 }
 
 /**
+ * Content column of the list item enclosing line `idx` (which sits at `indent`
+ * columns), or null when none encloses it. Walks up skipping blank lines and
+ * lines indented at or past the include, to the nearest list-marker line with a
+ * smaller marker indent; a shallower non-marker line first means no item.
+ */
+function enclosingItemColumn(lines: readonly string[], idx: number, indent: number): number | null {
+  for (let i = idx - 1; i >= 0; i--) {
+    const ln = lines[i];
+    if (pyStrip(ln) === "") continue;
+    const lead = /^ */.exec(ln)![0].length;
+    if (lead >= indent) continue;
+    const m = LIST_MARKER_RE.exec(ln);
+    if (m && m[1].length < indent) return m[1].length + m[2].length + m[3].length;
+    return null;
+  }
+  return null;
+}
+
+/**
  * Resolve `@include <path>` lines in a body. Returns the resolved body, or a
- * failure for the first (top-down) offending include.
+ * failure for the first (top-down) offending include. A column-0 include inlines
+ * at column 0; an indented include must sit at its enclosing list item's content
+ * column and every non-empty fragment line is re-indented by that indent.
  */
 export function resolveIncludes(body: string, ctx: IncludeContext): string | PlaybookFailure {
   const out: string[] = [];
-  for (const line of body.split("\n")) {
+  const lines = body.split("\n");
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
     const mm = INCLUDE_RE.exec(line);
     if (!mm) {
       out.push(line);
       continue;
     }
-    const fragRel = mm[1];
+    const indentStr = mm[1];
+    const fragRel = mm[2];
+    if (indentStr !== "") {
+      const expected = enclosingItemColumn(lines, idx, indentStr.length);
+      const hasTab = indentStr.includes("\t");
+      if (hasTab || expected === null || expected !== indentStr.length) {
+        const want = expected === null ? "none (no enclosing list item)" : String(expected);
+        const got = hasTab ? "a tab indent" : String(indentStr.length);
+        return new PlaybookFailure(
+          "include-indent-mismatch",
+          `sync-skills: indented @include ${fragRel} (in ${ctx.fileName}) must sit at its enclosing list item's content column: expected column ${want}, actual ${got}`,
+        );
+      }
+    }
     const resolved = containedPath(ctx.playbooksDir, fragRel);
     if (!resolved) {
       return new PlaybookFailure(
@@ -244,7 +282,14 @@ export function resolveIncludes(body: string, ctx: IncludeContext): string | Pla
         );
       }
     }
-    out.push(frag);
+    out.push(
+      indentStr === ""
+        ? frag
+        : frag
+            .split("\n")
+            .map(fl => (fl === "" ? fl : indentStr + fl))
+            .join("\n"),
+    );
   }
   return out.join("\n");
 }

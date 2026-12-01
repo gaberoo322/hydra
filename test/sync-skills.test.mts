@@ -395,6 +395,23 @@ describe("scripts/sync-skills.sh — @include fragment mechanism (issue #2552)",
     }
   });
 
+  test("an indented @include outside any list item FAILS LOUD before any write", () => {
+    const repo = makeFragRepo();
+    try {
+      writeFileSync(join(repo.fragments, "x.md"), "frag content\n");
+      writeFileSync(
+        join(repo.playbooks, "demo.md"),
+        "---\nname: demo\ndescription: demo\n---\n\npara\n  @include _fragments/x.md\n",
+      );
+      const r = runSync(repo);
+      assert.notEqual(r.status, 0, "an indent-mismatched include must abort the sync");
+      assert.match(r.stderr + r.stdout, /core plan failed — no skills written/);
+      assert.match(r.stderr + r.stdout, /include-indent|enclosing list item/i);
+    } finally {
+      rmSync(repo.dir, { recursive: true, force: true });
+    }
+  });
+
   test("the live hydra-dev + hydra-target-build playbooks resolve their reflection-telemetry-deposit include cleanly", () => {
     // Golden check against the REAL repo: sync the real playbooks, then assert
     // both build skills inlined the shared deposit fragment with their own log

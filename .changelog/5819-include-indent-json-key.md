@@ -1,0 +1,1 @@
+- fix: playbook @include now nests fragments at the enclosing list item and refuses mismatched indents; reference check verifies cited JSON keys (#5819)

@@ -195,6 +195,35 @@ describe("playbook-reference-check: what is deliberately not a reference", () =>
     assert.deepEqual(unresolved("`GONE_CONSTANT` in `src/gone.ts`"), ["path src/gone.ts"]);
   });
 
+  test("a JSON key the cited file lacks fails, in either attribution order; present keys pass", () => {
+    const jw = {
+      ...world,
+      fileText: (p: string) =>
+        p === "config/rows.json" ? JSON.stringify({ rows: [{ model: "x", nested: { cooldownSeconds: 1 } }] }) : FILES[p] ?? null,
+      pathExists: (p: string) => p === "config/rows.json" || world.pathExists(p),
+    };
+    const run = (t: string) => findUnresolved(PB, t, jw).map((r) => `${r.kind} ${r.ref}`);
+    assert.deepEqual(run("the `model` column in `config/rows.json`, `cooldownSeconds` in `config/rows.json`"), []);
+    assert.deepEqual(run("the `body` count in `config/rows.json`"), ["json-key config/rows.json#body"]);
+    assert.deepEqual(run("`config/rows.json`'s `body`"), ["json-key config/rows.json#body"]);
+  });
+
+  test("a JSON key is not extracted from the paren form or from a values-only match", () => {
+    const jw = { ...world, fileText: () => "{}", pathExists: () => true };
+    assert.deepEqual(findUnresolved(PB, "`config/rows.json` (`jq` over the row)", jw), []);
+  });
+
+  test("an unparseable JSON file falls back to a whole-word text match", () => {
+    const jw = { ...world, fileText: () => "{ // c\n \"present\": 1 }", pathExists: () => true };
+    const run = (t: string) => findUnresolved(PB, t, jw).map((r) => `${r.kind} ${r.ref}`);
+    assert.deepEqual(run("`present` in `config/x.json`"), []);
+    assert.deepEqual(run("`absent` in `config/x.json`"), ["json-key config/x.json#absent"]);
+  });
+
+  test("a JSON key attributed to a missing file is reported once, as the path", () => {
+    assert.deepEqual(unresolved("`body` in `config/gone.json`"), ["path config/gone.json"]);
+  });
+
   test("a repeated cite is one reference", () => {
     assert.equal(extractReferences(PB, "`src/a.ts` `src/a.ts`\n`src/a.ts`").length, 1);
   });
@@ -214,7 +243,7 @@ describe("playbook-reference-check: ratchet policy", () => {
   test("the remedy the module prints names the example marker and every reference kind", () => {
     const help = (referenceRatchet.policy.help ?? []).join("\n");
     assert.ok(help.includes(EXAMPLE_MARKER));
-    for (const kind of ["path", "route", "npm", "adr", "superseded-adr", "symbol"]) assert.ok(help.includes(kind), kind);
+    for (const kind of ["path", "route", "npm", "adr", "superseded-adr", "symbol", "json-key"]) assert.ok(help.includes(kind), kind);
   });
 });
 
