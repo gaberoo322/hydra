@@ -104,8 +104,10 @@ export const RATCHETS: readonly RatchetRow[] = [
   {
     kind: "fixture",
     id: "qa-cohort",
+    // Hand-maintained by the operator since the graduation scripts were deleted (#5793);
+    // `owner` is the sole reader, not a generator. Header rewrite deferred to #5795.
     baseline: "test/fixtures/qa-cohort-baseline.json",
-    owner: "scripts/qa/cohort-baseline.ts",
+    owner: "src/qa/rollout-switches.ts",
   },
   {
     kind: "fixture",

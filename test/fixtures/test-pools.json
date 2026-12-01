@@ -99,6 +99,7 @@
     "test/qa-fold.test.mts",
     "test/qa-merge-danger-field.test.mts",
     "test/qa-prior-round.test.mts",
+    "test/qa-rollout-switches.test.mts",
     "test/qa-verdict-trailer.test.mts",
     "test/query-seam-check.test.mts",
     "test/ratchet.test.mts",
