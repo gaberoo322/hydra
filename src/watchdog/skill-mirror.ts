@@ -11,7 +11,13 @@
  * grace/deliberate-stop gate and clears its marker BEFORE running.
  */
 
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runSyncSkillsScript } from "../host-probe/probe.ts";
 import {
+  createFileDriftMarker,
+  createSchedulerStopPort,
   decideAutoAction,
   driftAgeSeconds,
   parseMarkerSeconds,
@@ -162,4 +168,57 @@ export async function runSkillMirror(deps: SkillMirrorDeps, config: SkillMirrorC
       }
     }
   }
+}
+
+function toSyncRun(r: Awaited<ReturnType<typeof runSyncSkillsScript>>): SyncRun {
+  return r.ok ? { ran: true, exitCode: r.data.exitCode, stderrTail: r.data.stderrTail } : { ran: false };
+}
+
+export function createProductionSkillMirrorDeps(
+  log: (line: string) => void,
+  config: { markerPath: string; baseUrl: string },
+): SkillMirrorDeps {
+  return {
+    files: {
+      syncScriptExists: (root) => existsSync(join(root, "scripts", "sync-skills.sh")),
+      makeScratch() {
+        try {
+          return mkdtempSync(join(process.env.TMPDIR || tmpdir(), "hydra-skill-mirror-drift."));
+        } catch {
+          /* intentional: the run logs the WARN for a null scratch dir */
+          return null;
+        }
+      },
+      removeScratch(dir) {
+        rmSync(dir, { recursive: true, force: true });
+      },
+      listSkills(dir) {
+        try {
+          return readdirSync(dir, { withFileTypes: true })
+            .filter((d) => d.isDirectory())
+            .map((d) => d.name)
+            .sort();
+        } catch {
+          /* intentional: a regenerated dir that does not exist has no skills to compare */
+          return [];
+        }
+      },
+      readSkill(dir, name) {
+        try {
+          return readFileSync(join(dir, name, "SKILL.md"), "latin1");
+        } catch {
+          /* intentional: an absent SKILL.md is the (missing-live) / skip arm */
+          return null;
+        }
+      },
+    },
+    host: {
+      regenerate: async (root, skillsDir) => toSyncRun(await runSyncSkillsScript(root, { skillsDir })),
+      resync: async (root) => toSyncRun(await runSyncSkillsScript(root)),
+    },
+    marker: createFileDriftMarker(config.markerPath, log),
+    scheduler: createSchedulerStopPort(config.baseUrl),
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

@@ -3584,7 +3584,7 @@
           "path": "scripts/zizmor-scan.sh"
         },
         {
-          "path": "src/watchdog/ports.ts"
+          "path": "src/watchdog/skill-mirror.ts"
         }
       ],
       "inEnvExample": false,

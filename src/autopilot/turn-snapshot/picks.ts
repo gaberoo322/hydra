@@ -52,7 +52,7 @@ import { eachValue, isSet, toInteger } from "./json-values.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { ghTimestampSeconds, parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
-import { isGlmProvenance } from "./pr-gate.ts";
+import { isGlmProvenance } from "../../glm/provenance.ts";
 import type { InflightRefs } from "./pr-gate-classify.ts";
 
 export const PICKS_COLLECTOR = "picks";

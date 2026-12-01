@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { WATCHDOG_SPAWN_TIMEOUT_MS } from "./_helpers/watchdog-timeouts.mts";
 import { decideClaudeHooks, parseHookListing, runClaudeHooks } from "../src/watchdog/claude-hooks.ts";
-import { createProductionClaudeHooksDeps } from "../src/watchdog/ports.ts";
+import { createProductionClaudeHooksDeps } from "../src/watchdog/claude-hooks.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SETUP = join(REPO_ROOT, "scripts", "setup-claude-hooks.sh");

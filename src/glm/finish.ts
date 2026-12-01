@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { logger } from "../logger.ts";
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
+import { GLM_LABEL_AUTHORED } from "./provenance.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { isIssueReadFailure } from "../github/issues.ts";
 import { capFilePath, providerCapFilePath, quotaBlockFilePath, parseCapCount, epochToIso } from "./gate.ts";
@@ -80,17 +81,16 @@ export const QUOTA_BLOCK_MAX_SECONDS = 3024000;
 /** z.ai quota block fallback — 60 min (no parseable reset, or one in the past). */
 export const QUOTA_BLOCK_FALLBACK_SECONDS = 3600;
 
-/**
- * The PR-side provenance label (ADR-0032 Decision 5). Deliberately NOT in
- * `board-labels.ts`'s vocabulary (see its own comment): it labels PRs, not
- * board issues.
- */
-export const GLM_LABEL_AUTHORED = "glm-authored";
-
 const LABEL_READY = ORCH_BOARD_LABELS.ready_for_agent;
 const LABEL_IN_PROGRESS = ORCH_BOARD_LABELS.in_progress;
 const LABEL_NEEDS_QA = ORCH_BOARD_LABELS.needs_qa;
 const LABEL_WITHHOLD = ORCH_BOARD_LABELS.glm_withhold;
+/**
+ * The `glm-authored` PR label as a same-file literal: the lifecycle-seam checker resolves a
+ * label const only within the file, so the write stays a non-state literal (empty seam
+ * baseline). Must equal `GLM_LABEL_AUTHORED` (glm/provenance.ts).
+ */
+export const LABEL_AUTHORED = "glm-authored";
 
 /**
  * The timeout disclosure (issue #4337 INV-3), appended to the salvaged
@@ -1069,7 +1069,7 @@ export function buildDefaultFinishDeps(env: NodeJS.ProcessEnv = process.env): Fi
       process.stderr.write(`hydra-glm-drainer: ${msg}\n`);
     },
     withholdIssue: (issue) => editIssueLabels(issue, { add: [LABEL_WITHHOLD] }, { repo: config.repo }),
-    markAuthored: (number) => editIssueLabels(number, { add: [GLM_LABEL_AUTHORED] }, { repo: config.repo }),
+    markAuthored: (number) => editIssueLabels(number, { add: [LABEL_AUTHORED] }, { repo: config.repo }),
     advanceState: async (issue, to, opts) => {
       seamDeps ??= defaultSeamDeps();
       const res = await advance(

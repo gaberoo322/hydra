@@ -138,14 +138,6 @@ export interface PrGateSnapshot {
   readonly parkedPrs: ReadonlySet<number>;
 }
 
-/**
- * GLM provenance (label or worktree-branch prefix). Display / telemetry only
- * since #5058 — no selector gates on provenance any more.
- */
-export function isGlmProvenance(names: Set<unknown>, head: unknown): boolean {
-  return names.has("glm-authored") || (typeof head === "string" && head.startsWith("worktree-agent-glm-"));
-}
-
 /** Raw env-window strings (the bash read them from HYDRA_ORCH_*; unset/empty = default). */
 export interface PrGateEnv {
   readonly uncheckedGraceSeconds?: string;

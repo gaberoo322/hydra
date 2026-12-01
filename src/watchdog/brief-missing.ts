@@ -19,6 +19,18 @@
  * a missing brief).
  */
 
+import { operatorChannel } from "../operator-channel/channel.ts";
+import { getBriefLastSent } from "../redis/operator-channel.ts";
+import {
+  anchorEpisodeSince,
+  briefMissingEpisodeKeys,
+  clearEpisodeFired,
+  clearEpisodeSince,
+  episodeFiredExists,
+  episodeSinceExists,
+  markEpisodeFired,
+  readEpisodeSince,
+} from "../redis/watchdog-episodes.ts";
 import type { OperatorChannel } from "../operator-channel/channel.ts";
 
 export const BRIEF_MISSING_LOG_PREFIX = "hydra-brief-missing-watchdog:";
@@ -166,4 +178,23 @@ export async function runBriefMissing(deps: BriefMissingDeps, config: BriefMissi
   } catch (err) {
     say(`WARN brief-missing tick failed: ${msg(err)}`);
   }
+}
+
+export function createProductionBriefMissingDeps(log: (line: string) => void): BriefMissingDeps {
+  const keys = briefMissingEpisodeKeys();
+  return {
+    store: {
+      readLastSent: () => getBriefLastSent(),
+      anchorExists: () => episodeSinceExists(keys),
+      anchor: (nowMs) => anchorEpisodeSince(keys, nowMs),
+      readAnchor: () => readEpisodeSince(keys),
+      deleteAnchor: () => clearEpisodeSince(keys),
+      firedExists: () => episodeFiredExists(keys),
+      markFired: () => markEpisodeFired(keys),
+      deleteFired: () => clearEpisodeFired(keys),
+    },
+    channel: operatorChannel,
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

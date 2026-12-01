@@ -20,6 +20,10 @@
  * After a repair both checks are re-verified against real git.
  */
 
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fetchOrigin, hasGitConfigKey, readGitConfig, refResolves, setGitConfig } from "../github/git.ts";
+import { operatorChannel } from "../operator-channel/channel.ts";
 import { NOTIFICATION_EVENT_TYPES as E } from "../event-bus-vocabulary.ts";
 import type { FetchOriginResult, GitConfigRead } from "../github/git.ts";
 import { normaliseRemoteRepo, redactUrlUserinfo, redactUrlUserinfoText, remoteHost } from "../github/remote-url.ts";
@@ -353,4 +357,89 @@ async function deliverResolve(deps: OriginIdentityDeps, say: (line: string) => v
   } catch (err) {
     say(`WARN operator-channel resolve FAILED for '${ORIGIN_IDENTITY_PAGE_KIND}' (best-effort — detection state is unchanged): ${msg(err)}`);
   }
+}
+
+export function createProductionOriginIdentityDeps(
+  log: (line: string) => void,
+  config: { stateDir: string },
+): OriginIdentityDeps {
+  const sincePath = join(config.stateDir, "hydra-origin-identity.since");
+  const mtimePath = join(config.stateDir, "hydra-origin-identity.config-mtime");
+  return {
+    files: {
+      ensureStateDir() {
+        try {
+          mkdirSync(config.stateDir, { recursive: true });
+          return true;
+        } catch {
+          /* intentional: the run logs the WARN for an unusable state dir */
+          return false;
+        }
+      },
+      configMtimeS(root) {
+        try {
+          const st = statSync(join(root, ".git", "config"));
+          return st.isFile() ? Math.floor(st.mtimeMs / 1000) : null;
+        } catch {
+          /* intentional: no .git/config (worktree gitfile, bare) == no breadcrumb */
+          return null;
+        }
+      },
+      readMtimeMarker() {
+        try {
+          return readFileSync(mtimePath, "utf8");
+        } catch {
+          /* intentional: first run has no breadcrumb marker */
+          return null;
+        }
+      },
+      writeMtimeMarker(mtimeS) {
+        try {
+          writeFileSync(mtimePath, String(mtimeS));
+        } catch (err) {
+          log(`WARN could not write ${mtimePath}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      readSince() {
+        try {
+          return readFileSync(sincePath, "utf8");
+        } catch {
+          /* intentional: no since-marker == no alarm episode in flight */
+          return null;
+        }
+      },
+      writeSince(line) {
+        try {
+          writeFileSync(sincePath, `${line}\n`);
+        } catch (err) {
+          log(`WARN could not write ${sincePath}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      clearSince() {
+        try {
+          unlinkSync(sincePath);
+        } catch {
+          /* intentional: rm -f semantics */
+        }
+      },
+      hasGitDir: (root) => existsSync(join(root, ".git")),
+    },
+    git: {
+      readOriginUrl: (root) => readGitConfig(root, "remote.origin.url"),
+      masterResolves: (root) => refResolves(root, "refs/remotes/origin/master"),
+      async setOriginUrl(root, url) {
+        const r = await setGitConfig(root, "remote.origin.url", url);
+        return r.ok;
+      },
+      hasFetchRefspec: (root) => hasGitConfigKey(root, "remote.origin.fetch"),
+      async setFetchRefspec(root) {
+        const r = await setGitConfig(root, "remote.origin.fetch", ORIGIN_FETCH_REFSPEC);
+        return r.ok;
+      },
+      fetchOrigin: (root, timeoutMs) => fetchOrigin(root, timeoutMs),
+    },
+    channel: operatorChannel,
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

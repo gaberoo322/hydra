@@ -15,7 +15,20 @@
  */
 
 import { isSchedulerTickStale, schedulerTickAgeS } from "../health/tick-liveness.ts";
-import type { LivenessDeps } from "./ports.ts";
+import { readFileSync } from "node:fs";
+import {
+  isProbeFailure,
+  probeFileLockFree,
+  readServiceActiveEnterMonotonicUs,
+  readServiceStatus,
+  restartService,
+} from "../host-probe/probe.ts";
+import { countOpenBoard } from "../autopilot/turn-snapshot/board-saturation.ts";
+import { createTurnSnapshotGithub, type TurnSnapshotGithub } from "../autopilot/turn-snapshot/github-port.ts";
+import { pingRedis } from "../redis/utility.ts";
+import { closeTurnSnapshotRedis, quietTurnSnapshotRedisErrors } from "../redis/turn-snapshot.ts";
+import { parseDeliberateStopMarker, readDeliberateStop } from "../scheduler/stop-marker.ts";
+import { HTTP_TIMEOUT_MS, fetchJson } from "./fetch-json.ts";
 
 export const LIVENESS_LOG_PREFIX = "hydra-orchestrator-watchdog:";
 
@@ -333,4 +346,222 @@ export async function runLiveness(deps: LivenessDeps, config: LivenessConfig): P
       say(verdict.log);
       return verdict;
   }
+}
+
+// ---------------------------------------------------------------------------
+// SERVICE LIVENESS ports (issue #5096)
+// ---------------------------------------------------------------------------
+
+interface LivenessHost {
+  /** `true`/`false` for the unit's active state; `null` when the probe itself failed. */
+  serviceActive(unit: string): Promise<boolean | null>;
+  /** Seconds since the unit's current activation; `null` when either clock read failed. */
+  activationAgeS(unit: string): Promise<number | null>;
+  /** `true` when another process holds the lock; `null` when the probe failed (fail-open: not held). */
+  deployLockHeld(path: string): Promise<boolean | null>;
+  restartService(unit: string): Promise<boolean>;
+  sleep(ms: number): Promise<void>;
+}
+
+interface LivenessHttp {
+  health(): Promise<HealthRead>;
+  schedulerStatus(): Promise<SchedulerRead>;
+  /** POST /api/scheduler/start (NOT a service restart). */
+  startScheduler(): Promise<boolean>;
+  tunnelReachable(url: string): Promise<boolean>;
+}
+
+interface LivenessRedis {
+  ping(): Promise<boolean>;
+  deliberateStop(): Promise<DeliberateStopRead>;
+  close(): void;
+}
+
+interface LivenessWork {
+  pendingWork(): Promise<PendingWorkRead>;
+}
+
+interface LivenessClock {
+  nowMs(): number;
+}
+
+export interface LivenessDeps {
+  host: LivenessHost;
+  http: LivenessHttp;
+  redis: LivenessRedis;
+  work: LivenessWork;
+  clock: LivenessClock;
+  log: (line: string) => void;
+}
+
+const REDIS_TIMEOUT_MS = 3_000;
+
+/** Race `p` against a timeout; rejects with `label timed out` so callers fail closed. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/** Seconds since boot from /proc/uptime, or `null` when unreadable. */
+function readProcUptimeUs(): number | null {
+  try {
+    const first = readFileSync("/proc/uptime", "utf8").split(/\s+/)[0];
+    const s = Number(first);
+    return Number.isFinite(s) ? Math.floor(s * 1_000_000) : null;
+  } catch {
+    /* intentional: unreadable uptime -> activation age unknown -> the grace guard fails open */
+    return null;
+  }
+}
+
+/**
+ * Tunnel reachability: ANY completed HTTP response (2xx, 3xx Access redirect,
+ * 4xx, 5xx) counts as reachable — the replaced bash `curl -sS` (no `-f`) did
+ * the same; only a transport error/timeout (fetch rejects) is unreachable.
+ */
+export async function probeTunnel(url: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  await fetchImpl(url, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS), redirect: "manual" });
+  return true;
+}
+
+/** `gh issue list --limit` for each per-label pending-work read (the bash limit). */
+const PENDING_WORK_LIST_LIMIT = 100;
+
+export interface PendingWorkDeps {
+  github: Pick<TurnSnapshotGithub, "openIssueLabelsWithLabel">;
+  log: (line: string) => void;
+}
+
+/**
+ * Pending-work signal: ready-for-agent / needs-research / needs-triage are each
+ * read with their OWN label-filtered listing (limit 100 each, as the bash did),
+ * so a board with >100 unrelated open issues cannot hide actionable ones. A
+ * failed read is `ok:false` — "could not read" is never "no work" (#3794).
+ */
+export async function readPendingWork(deps: PendingWorkDeps): Promise<PendingWorkRead> {
+  try {
+    const [rfa, research, triage] = await Promise.all([
+      deps.github.openIssueLabelsWithLabel("ready-for-agent", PENDING_WORK_LIST_LIMIT),
+      deps.github.openIssueLabelsWithLabel("needs-research", PENDING_WORK_LIST_LIMIT),
+      deps.github.openIssueLabelsWithLabel("needs-triage", PENDING_WORK_LIST_LIMIT),
+    ]);
+    const a = countOpenBoard(rfa);
+    const b = countOpenBoard(research);
+    const c = countOpenBoard(triage);
+    for (const counts of [a, b, c]) {
+      if ("reason" in counts) {
+        deps.log(`WARN board read FAILED (${counts.reason}) — cannot prove no work pending`);
+        return { ok: false };
+      }
+    }
+    if ("reason" in a || "reason" in b || "reason" in c) return { ok: false };
+    return { ok: true, total: a.value.readyForAgent + b.value.needsResearch + c.value.needsTriage };
+  } catch (err) {
+    deps.log(`WARN work-signal read FAILED: ${err instanceof Error ? err.message : String(err)} — cannot prove no work pending`);
+    return { ok: false };
+  }
+}
+
+export interface LivenessAdapterConfig {
+  baseUrl: string;
+}
+
+export function createProductionLivenessDeps(
+  log: (line: string) => void,
+  config: LivenessAdapterConfig,
+): LivenessDeps {
+  const prefix = LIVENESS_LOG_PREFIX;
+  quietTurnSnapshotRedisErrors(() => {
+    /* intentional: Redis errors surface as the ping/marker read failing, never as stderr noise */
+  });
+  const github = createTurnSnapshotGithub();
+  return {
+    host: {
+      async serviceActive(unit) {
+        const r = await readServiceStatus(unit);
+        if (isProbeFailure(r)) {
+          log(`${prefix} WARN systemctl is-active ${unit} failed (${r.code})`);
+          return null;
+        }
+        return r.data === "active";
+      },
+      async activationAgeS(unit) {
+        const r = await readServiceActiveEnterMonotonicUs(unit);
+        const nowUs = readProcUptimeUs();
+        if (!r.ok || nowUs === null) return null;
+        return Math.max(0, Math.floor((nowUs - r.data) / 1_000_000));
+      },
+      async deployLockHeld(path) {
+        const r = await probeFileLockFree(path);
+        return r.ok ? r.data.held : null;
+      },
+      async restartService(unit) {
+        return (await restartService(unit)).ok;
+      },
+      sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    },
+    http: {
+      async health() {
+        const body = (await fetchJson(`${config.baseUrl}/api/health`)) as Record<string, unknown> | null;
+        if (body === null || typeof body !== "object") return { ok: false };
+        return {
+          ok: true,
+          status: typeof body.status === "string" ? body.status : "",
+          redis: body.redis === true,
+          uptimeS: Math.floor(Number(body.uptime) || 0),
+          cycleRunning: body.cycle === "running",
+        };
+      },
+      async schedulerStatus() {
+        const body = (await fetchJson(`${config.baseUrl}/api/scheduler/status`)) as Record<string, unknown> | null;
+        if (body === null || typeof body !== "object") return { ok: false };
+        const tick = body.lastTickAt;
+        return { ok: true, running: body.running === true, lastTickAt: typeof tick === "string" && tick ? tick : null };
+      },
+      async startScheduler() {
+        return (
+          (await fetchJson(`${config.baseUrl}/api/scheduler/start`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          })) !== null
+        );
+      },
+      async tunnelReachable(url) {
+        try {
+          return await probeTunnel(url);
+        } catch {
+          /* intentional: an unreachable tunnel is the verdict input, not an error */
+          return false;
+        }
+      },
+    },
+    redis: {
+      ping: () => withTimeout(pingRedis(), REDIS_TIMEOUT_MS, "redis ping").catch(() => false),
+      async deliberateStop() {
+        try {
+          const raw = await withTimeout(readDeliberateStop(), REDIS_TIMEOUT_MS, "deliberate-stop read");
+          return parseDeliberateStopMarker(raw) !== null ? "present" : "absent";
+        } catch (err) {
+          log(`${prefix} WARN deliberate-stop marker read failed: ${err instanceof Error ? err.message : String(err)}`);
+          return "unreadable";
+        }
+      },
+      close: closeTurnSnapshotRedis,
+    },
+    work: {
+      pendingWork: () =>
+        readPendingWork({
+          github,
+          log: (line) => log(`${prefix} ${line}`),
+        }),
+    },
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

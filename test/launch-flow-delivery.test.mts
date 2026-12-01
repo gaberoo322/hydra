@@ -35,7 +35,7 @@ import {
   runLaunchFlow,
   type LaunchFlowConfig,
 } from "../src/watchdog/launch-flow.ts";
-import { countDrainerPrsInRows } from "../src/watchdog/ports.ts";
+import { countDrainerPrsInRows } from "../src/watchdog/launch-flow.ts";
 import { T0, firedOf, makeHarness, seedFired, seedSince, sinceOf } from "./_helpers/launch-flow-fakes.mts";
 
 const HOUR = 3_600_000;

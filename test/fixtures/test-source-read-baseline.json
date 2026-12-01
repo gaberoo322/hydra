@@ -16,7 +16,7 @@
   "pins\ttest/autopilot-scripts.test.mts\tcode": 14,
   "pins\ttest/autopilot-turn-runner.test.mts\tcode": 6,
   "pins\ttest/autopilot-turn-runner.test.mts\tprompt": 3,
-  "pins\ttest/autopilot-watchdog.test.mts\tcode": 5,
+  "pins\ttest/autopilot-watchdog.test.mts\tcode": 4,
   "pins\ttest/class-state.test.mts\tcode": 1,
   "pins\ttest/dashboard-today-polling.test.mts\tcode": 6,
   "pins\ttest/decide-guards.test.mts\tprompt": 2,
