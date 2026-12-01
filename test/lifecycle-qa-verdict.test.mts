@@ -222,17 +222,16 @@ describe("advance needs-qa -> verdict targets", () => {
 
   const T4_MARK = "Verifier-Core deep-QA: FAIL";
 
-  test("a T4 FAIL (deep-QA marker on the live PR record) with unreadable PR bodies refuses fetch-failed and writes nothing", async () => {
+  test("a FAIL with an unreadable live PR record refuses fetch-failed and writes nothing", async () => {
     const w = world(live({ bodies: [T4_MARK], timedBodies: [timed(failBody(1)), timed(T4_MARK)] }), [failBody(1)]);
-    w.board.faults.add("prBodies");
+    w.board.faults.add("qaLive");
     const res = (await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7" } }, w.deps)) as { ok: boolean; code?: string };
     assert.deepEqual({ ok: res.ok, code: res.code }, { ok: false, code: "fetch-failed" });
     assert.deepEqual(w.edits, []);
   });
 
-  test("sibling shape: non-T4 (no marker on the live record), unreadable PR bodies still bounces", async () => {
+  test("sibling shape: a readable live record with no deep-QA marker still bounces", async () => {
     const w = world(live({ timedBodies: [timed(failBody(1))] }), [failBody(1)]);
-    w.board.faults.add("prBodies");
     const res = await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7" } }, w.deps);
     assert.equal(res.ok, true);
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-qa"], add: ["needs-dev-resume"] }]);
@@ -240,7 +239,6 @@ describe("advance needs-qa -> verdict targets", () => {
 
   test("a caller-supplied t4 evidence flag has no effect: the seam decides T4 from the record", async () => {
     const w = world(live({ timedBodies: [timed(failBody(1))] }), [failBody(1)]);
-    w.board.faults.add("prBodies");
     const res = await advance({ issue: 10, to: "needs-dev-resume", evidence: { pr: "7", t4: "1" } }, w.deps);
     assert.equal(res.ok, true);
   });
@@ -367,16 +365,14 @@ describe("QA-FAIL round-3 fixes (#5317 PR #5377)", () => {
     assert.equal(gateQaVerdict(base, records).code, "defer-actor-not-allowed");
   });
 
-  test("missing needs-qa entry time falls back to the timeline (red without the fallback)", async () => {
+  test("the needs-qa entry time is read off the seeded timeline", async () => {
     const w = world(live({ timedBodies: [timed(trailer("PASS"))] }));
-    // The board derives both reads from one timeline, so the journal-side miss is the one overridden member.
-    w.deps.fetch.stateEntry = async () => ({ ok: true, value: { enteredAtMs: null } });
     const res = await advance({ issue: 10, to: "qa-passed", evidence: { pr: "7" }, actor: "hydra-qa" }, w.deps);
     assert.equal(res.ok, true);
     assert.deepEqual(w.edits, [{ issue: 10, remove: ["needs-qa"], add: ["qa-passed"] }]);
   });
 
-  test("sibling: no entry time anywhere (journal AND timeline) still refuses state-entry-unknown", async () => {
+  test("sibling: no entry time anywhere (the timeline holds none) still refuses state-entry-unknown", async () => {
     const w = world(live({ timedBodies: [timed(trailer("PASS"))] }));
     w.board.seedIssue({ number: ISSUE, labels: ["needs-qa"] });
     const res = await advance({ issue: 10, to: "qa-passed", evidence: { pr: "7" }, actor: "hydra-qa" }, w.deps);

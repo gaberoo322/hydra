@@ -364,7 +364,7 @@ export async function runReconcile(deps: ReconcileDeps, opts: ReconcileOptions =
           report.qaExits.unresolved++;
           return;
         }
-        const live = deps.seam.fetch.qaLive ? await deps.seam.fetch.qaLive(pr) : ({ ok: false } as const);
+        const live = await deps.seam.fetch.qaLive(pr);
         if (live.ok === false) {
           report.errors.push(`qa-live-failed:#${issue.number}`);
           return;
