@@ -512,6 +512,14 @@ describe("qa-verdict CLI (spawned)", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(caught.issues)), envelope.issues);
   });
 
+  test("the in-process path does not tighten fold.findings: malformed findings still reach foldReview and fail closed", async () => {
+    const { phaseRunner } = await import("../scripts/qa/_lib.ts");
+    const out = await phaseRunner(fixtureFetchers())("fold", {
+      tier: 3, findings: "not-an-object", spawnedReviewers: ["reviewer-A-standards"], checks: green, standardsSummary: "s", specSummary: "s",
+    });
+    assert.match(JSON.stringify(out), /reviewer-output-malformed/);
+  });
+
   test("the in-process path runs a valid input to the same result as the typed runner", async () => {
     const { phaseRunner } = await import("../scripts/qa/_lib.ts");
     const viaPort = await phaseRunner(fixtureFetchers())("checks", { pr: 4754 });
