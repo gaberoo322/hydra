@@ -141,7 +141,7 @@ export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
   }
 }
 
-/** Production adapter: `gh api` read, `gh pr merge` write (execFileSync, no ioredis/pino). */
+/** Production adapter: `gh api` read, `gh pr merge` write (execFileSync, no Redis or logger deps). */
 export function createGhQaMergeAdapter(repo: string): QaMergeAdapter {
   return {
     readPr(pr) {
