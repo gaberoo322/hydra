@@ -8,11 +8,9 @@ import assert from "node:assert/strict";
 
 import {
   armSlug,
-  cohortTripSlug,
   deriveReviewRetroDue,
   hotSpotSlug,
   isReviewPrDiffAllowed,
-  planCohortTripIssue,
   planReviewEmit,
   pruneCandidates,
   reviewCue,
@@ -62,7 +60,6 @@ describe("review cue grammar and slugs", () => {
     assert.equal(armSlug({ arm: "pair-miss", prs: [1], count: 1 }), "pair-miss");
     assert.equal(armSlug({ arm: "detector-gap", key: "Gap_Class", prs: [] }), "detector-gap-gap-class");
     assert.equal(hotSpotSlug("src/x.ts"), "hot-spot-src-x-ts");
-    assert.equal(cohortTripSlug("2026-11-03T00:00:00Z"), "cohort-trip-2026-11-03t00-00-00z");
     assert.ok(REVIEW_CUE.test(reviewCue("fence", armSlug(ruleArm("STD-A")))));
   });
 
@@ -158,13 +155,6 @@ describe("planReviewEmit ladder and caps", () => {
     const q = planReviewEmit([ruleArm("D"), ruleArm("E")], seen, new Set(["1", "2"]));
     assert.equal(q.pr?.slug, "rule-cross-pr-d");
     assert.deepEqual(q.skipped, [{ slug: "rule-cross-pr-e", reason: "review-pr-cap-reached" }]);
-  });
-
-  test("cohort trip issue is mechanical and not double-filed", () => {
-    const first = planCohortTripIssue("2026-11-03T00:00:00Z", {});
-    assert.equal(first?.cue, "review:mechanical:cohort-trip-2026-11-03t00-00-00z");
-    assert.equal(planCohortTripIssue("2026-11-03T00:00:00Z", seenOf(entry(first!.cue, "1", 1))), null);
-    assert.equal(planCohortTripIssue(null, {}), null);
   });
 });
 

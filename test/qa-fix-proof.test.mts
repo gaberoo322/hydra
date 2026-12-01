@@ -76,7 +76,6 @@ describe("qa-fix-proof — classifyQaFixPath table", () => {
     ["./test/foo.test.mts", "B"],
     ["test/helpers/x.test.mts", "deny"],
     ["test/helpers/redis.mts", "deny"],
-    ["test/fixtures/qa-cohort-baseline.json", "deny"],
     ["config/orchestrator/qa-rollout.json", "deny"],
     ["src/qa/fold.ts", "deny"],
     ["scripts/ci/x.ts", "deny"],
@@ -376,7 +375,6 @@ describe("qa-fix-proof — CLI against a real temp git repo (INV-9/INV-10/INV-11
       "package.json",
       JSON.stringify({ scripts: { "test:file": "node --experimental-strip-types --test --test-force-exit --test-reporter=tap" } }),
     );
-    put(dir, "test/fixtures/qa-cohort-baseline.json", JSON.stringify({ metrics: { tripped: false } }));
     put(dir, "src/mod.ts", "export const v = 1;\n");
   };
 

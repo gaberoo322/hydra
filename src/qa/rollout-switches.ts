@@ -1,11 +1,9 @@
 /**
- * QA rollout switches (S3, #5259; ADR-0046 Decision 6).
+ * QA rollout switch (ADR-0046 Decision 6).
  *
- * Reads `config/orchestrator/qa-rollout.json` (`two-way-pair: off|shadow|on`,
- * `reviewer-commits: off|A|A+B`). Missing file / key / malformed value means
- * `off`. A cohort trip (or an unreadable trip source) forces BOTH switches off
- * at read time. The trip rule itself lives in scripts/qa/cohort-baseline.ts;
- * this reader only consumes the committed `metrics.tripped` boolean.
+ * Reads `config/orchestrator/qa-rollout.json` (`reviewer-commits: off|A|A+B`).
+ * A missing file / key, an unparsable file, or a malformed value means `off`.
+ * Stage flips are operator-merged PRs; there is no automatic trip.
  *
  * Never throws: callers get result objects. Tier/door blind by design.
  */
@@ -13,21 +11,14 @@ import { readFile as fsReadFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const QA_ROLLOUT_CONFIG_PATH = "config/orchestrator/qa-rollout.json";
-/** Re-declared (src/ cannot import scripts/); the test pins it equal to BASELINE_FIXTURE_PATH. */
-export const COHORT_BASELINE_PATH = "test/fixtures/qa-cohort-baseline.json";
 
-const TWO_WAY_PAIR_VALUES = ["off", "shadow", "on"] as const;
 export const REVIEWER_COMMITS_VALUES = ["off", "A", "A+B"] as const;
 
-export type TwoWayPairValue = (typeof TWO_WAY_PAIR_VALUES)[number];
 export type ReviewerCommitsValue = (typeof REVIEWER_COMMITS_VALUES)[number];
-export type TripState = "tripped" | "not-tripped" | "unknown";
 
 export interface RolloutSwitches {
-  configured: { "two-way-pair": TwoWayPairValue; "reviewer-commits": ReviewerCommitsValue };
-  effective: { "two-way-pair": TwoWayPairValue; "reviewer-commits": ReviewerCommitsValue };
-  trip: { state: TripState };
-  /** Machine-readable reasons a value fell back to off or was overridden. */
+  "reviewer-commits": ReviewerCommitsValue;
+  /** Machine-readable reasons a value fell back to off. */
   reasons: string[];
 }
 
@@ -48,7 +39,7 @@ function narrow<T extends string>(
 }
 
 /** Pure and total over unknown input. */
-export function resolveRolloutSwitches(raw: unknown, trip: TripState): RolloutSwitches {
+export function resolveRolloutSwitches(raw: unknown): RolloutSwitches {
   const reasons: string[] = [];
   let obj: Record<string, unknown> | null = null;
   if (raw === undefined) {
@@ -56,46 +47,20 @@ export function resolveRolloutSwitches(raw: unknown, trip: TripState): RolloutSw
   } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
     obj = raw as Record<string, unknown>;
     for (const k of Object.keys(obj)) {
-      if (k !== "two-way-pair" && k !== "reviewer-commits") reasons.push(`key-unknown:${k}`);
+      if (k !== "reviewer-commits") reasons.push(`key-unknown:${k}`);
     }
   } else {
     reasons.push("config-malformed");
   }
-  const configured = {
-    "two-way-pair": narrow(obj, "two-way-pair", TWO_WAY_PAIR_VALUES, reasons),
-    "reviewer-commits": narrow(obj, "reviewer-commits", REVIEWER_COMMITS_VALUES, reasons),
-  };
-  if (trip === "tripped") reasons.push("cohort-tripped");
-  if (trip === "unknown") reasons.push("trip-unreadable");
-  const effective =
-    trip === "not-tripped"
-      ? { ...configured }
-      : { "two-way-pair": "off" as TwoWayPairValue, "reviewer-commits": "off" as ReviewerCommitsValue };
-  return { configured, effective, trip: { state: trip }, reasons };
-}
-
-function tripFromBaseline(text: string): TripState {
-  try {
-    const doc = JSON.parse(text) as { metrics?: { tripped?: unknown } };
-    const t = doc?.metrics?.tripped;
-    if (t === true) return "tripped";
-    if (t === false) return "not-tripped";
-    return "unknown";
-  } catch {
-    /* intentional: unparsable baseline is the "unknown" trip state, which forces off */
-    return "unknown";
-  }
+  return { "reviewer-commits": narrow(obj, "reviewer-commits", REVIEWER_COMMITS_VALUES, reasons), reasons };
 }
 
 /**
- * The single fixed-point `reviewer-commits` stage reader: given the config + baseline texts as read at a
- * fixed ref (undefined when unreadable), resolve the effective stage. Shared by scripts/ci/qa-fix-proof.ts
- * and scripts/qa/route.ts so the two gates that decide whether a reviewer commit may stand cannot drift.
+ * The single fixed-point `reviewer-commits` stage reader: given the config text as read at a fixed ref
+ * (undefined when unreadable), resolve the stage. Shared by scripts/ci/qa-fix-proof.ts and
+ * scripts/qa/route.ts so the two gates that decide whether a reviewer commit may stand cannot drift.
  */
-export function resolveReviewerCommitsStageFromTexts(
-  cfgText: string | undefined,
-  baselineText: string | undefined,
-): ReviewerCommitsValue {
+export function resolveReviewerCommitsStageFromTexts(cfgText: string | undefined): ReviewerCommitsValue {
   let raw: unknown = undefined;
   if (cfgText !== undefined) {
     try {
@@ -105,8 +70,7 @@ export function resolveReviewerCommitsStageFromTexts(
       raw = "malformed";
     }
   }
-  const trip: TripState = baselineText === undefined ? "unknown" : tripFromBaseline(baselineText);
-  return resolveRolloutSwitches(raw, trip).effective["reviewer-commits"];
+  return resolveRolloutSwitches(raw)["reviewer-commits"];
 }
 
 export interface RolloutDeps {
@@ -123,7 +87,6 @@ export async function loadRolloutSwitches(
 ): Promise<RolloutSwitches> {
   const read = deps.readFile ?? ((p: string) => fsReadFile(p, "utf8"));
   let readFailed = false;
-  let tripReadFailed = false;
 
   let raw: unknown = undefined;
   const cfgPath = join(repoRoot, QA_ROLLOUT_CONFIG_PATH);
@@ -142,19 +105,7 @@ export async function loadRolloutSwitches(
     }
   }
 
-  let trip: TripState = "unknown";
-  const basePath = join(repoRoot, COHORT_BASELINE_PATH);
-  try {
-    trip = tripFromBaseline(await read(basePath));
-  } catch (err) {
-    if (!isEnoent(err)) {
-      console.error(`[rollout-switches] failed to read ${basePath}:`, err);
-      tripReadFailed = true;
-    }
-  }
-
-  const res = resolveRolloutSwitches(raw, trip);
-  if (tripReadFailed) res.reasons.push("trip-read-failed");
+  const res = resolveRolloutSwitches(raw);
   if (readFailed) {
     res.reasons = res.reasons.filter((r) => r !== "config-missing").concat("config-read-failed");
   }
