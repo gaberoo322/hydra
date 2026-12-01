@@ -4,8 +4,9 @@
  * Steps 3.1 / 3.2 call it instead of repeating the relabel + event block).
  *
  * Contract (ADR-0031 Decisions 4/5/6): the Target board is GitHub Issues on
- * `$TARGET_GH_REPO`, driven by labels over REST. A reframe clears the build's
- * `in-progress` claim and the `ready-for-agent` label and stamps `reframe`,
+ * `$TARGET_GH_REPO`, driven by labels over REST. A reframe clears every board-state
+ * label (`in-progress`, `ready-for-agent`, or whatever the anchor carries) and
+ * stamps `reframe` (through the Target board move command's `fromAny` path, #5781),
  * then publishes a `target:reframe-save` event. Both writes are fail-soft: a
  * failed `gh` or `hydra` call warns and the script still exits 0, because a
  * grounding preflight must never turn a stop into a build failure.
@@ -22,9 +23,12 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { moveTargetBoardIssue, type GhAdapter, type MoveRequest } from "../../src/target/board-move.ts";
+import { ghApiAdapter } from "./target-board-move.ts";
 
 export interface ReframeInput {
-  repo: string;
+  /** Accepted and ignored: the repo comes from the Target seam (#5781). */
+  repo?: string;
   /** The Target issue number; empty/undefined for a failing-test / priorities anchor. */
   anchorNum?: string;
   anchorRef?: string;
@@ -34,20 +38,15 @@ export interface ReframeInput {
 }
 
 export interface ReframePlan {
-  /** `gh` argv for the relabel, or null when there is no board issue to relabel. */
-  ghArgs: string[] | null;
+  /** The board move to perform, or null when there is no board issue to move. */
+  move: MoveRequest | null;
   event: { type: "target:reframe-save"; payload: { anchorRef: string; reason: string; hits: string } };
 }
 
 export function buildReframePlan(input: ReframeInput): ReframePlan {
   const anchorNum = (input.anchorNum ?? "").trim();
   return {
-    ghArgs: anchorNum
-      ? [
-          "issue", "edit", anchorNum, "--repo", input.repo,
-          "--remove-label", "in-progress", "--remove-label", "ready-for-agent", "--add-label", "reframe",
-        ]
-      : null,
+    move: /^[1-9][0-9]*$/.test(anchorNum) ? { issue: Number(anchorNum), to: "reframe", fromAny: true } : null,
     event: {
       type: "target:reframe-save",
       payload: {
@@ -60,11 +59,13 @@ export function buildReframePlan(input: ReframeInput): ReframePlan {
 }
 
 /** Run the plan. Never throws and never returns non-zero: every failure is a warning. */
-export function runReframe(plan: ReframePlan): number {
-  if (plan.ghArgs) {
-    const gh = spawnSync("gh", plan.ghArgs, { encoding: "utf8" });
-    if (gh.error || gh.status !== 0) {
-      console.error(`warn: reframe relabel failed (non-fatal): ${gh.error?.message ?? gh.stderr?.trim() ?? ""}`);
+export function runReframe(plan: ReframePlan, adapter: GhAdapter = ghApiAdapter): number {
+  if (plan.move) {
+    const moved = moveTargetBoardIssue(plan.move, adapter);
+    if ("code" in moved) {
+      console.error(
+        `warn: reframe relabel failed (non-fatal): issue=${moved.issue} code=${moved.code} written=${moved.written}`,
+      );
     }
   }
   const pub = spawnSync("hydra", ["raw", "POST", "/events/publish", JSON.stringify(plan.event)], {
@@ -96,7 +97,6 @@ function main(): number {
   const args = parseArgs(process.argv.slice(2));
   const hits = args["hits-stdin"] === true ? readFileSync(0, "utf8") : String(args.hits ?? "");
   const plan = buildReframePlan({
-    repo: String(args.repo ?? ""),
     anchorNum: typeof args.anchor === "string" ? args.anchor : "",
     anchorRef: typeof args["anchor-ref"] === "string" ? args["anchor-ref"] : "",
     reason: String(args.reason ?? ""),
