@@ -16,6 +16,8 @@ import { resolveGithubRepo } from "../github/issues.ts";
 import { TARGET_BOARD_LABELS } from "../target-board-labels.ts";
 import { getTargetGithubRepo } from "../target-config.ts";
 
+// needs-dev-resume comes from the Orchestrator manifest: Target issues carry it
+// too (QA FAIL bounce) but TARGET_BOARD_LABELS has no entry for it.
 const L = {
   needsTriage: TARGET_BOARD_LABELS.needs_triage,
   needsInfo: TARGET_BOARD_LABELS.needs_info,
@@ -106,6 +108,13 @@ export interface MoveRequest {
   to: string;
   /** state_reason for a `closed` move; defaults to `completed`. */
   closeReason?: "completed" | "not_planned";
+  /**
+   * Normalise path, honoured ONLY for `to: "reframe"`: skip state detection and
+   * the table, strip every state label and stamp `reframe`. Reframe is a STOP
+   * signal from a grounding preflight and must land from any open state (the
+   * old script's unconditional clear-and-stamp). Closed issues stay refused.
+   */
+  fromAny?: true;
 }
 
 export type MoveResult =
@@ -169,16 +178,25 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
       : fail("issue-closed");
   }
 
-  const detected = detectState(current);
-  if ("code" in detected) return fail(detected.code);
-  const from = detected.state;
-  if (from === to) return { ok: true, issue, from, to, labels: current, noop: true };
+  let from: string;
+  let adds: readonly string[];
+  if (req.fromAny === true && to === L.reframe) {
+    const present = TARGET_STATES.filter((s) => current.includes(s));
+    from = present.length === 0 ? NONE_STATE : present.join("+");
+    adds = [L.reframe];
+  } else {
+    const detected = detectState(current);
+    if ("code" in detected) return fail(detected.code);
+    from = detected.state;
+    if (from === to) return { ok: true, issue, from, to, labels: current, noop: true };
 
-  const row = TARGET_TRANSITIONS.find((r) => r.from === from && r.to === to);
-  if (!row) return fail("illegal-transition");
-
-  const adds = row.add ?? (to === NONE_STATE || to === CLOSED_STATE ? [] : [to]);
+    const row = TARGET_TRANSITIONS.find((r) => r.from === from && r.to === to);
+    if (!row) return fail("illegal-transition");
+    adds = row.add ?? (to === NONE_STATE || to === CLOSED_STATE ? [] : [to]);
+  }
   // Derived from the GET set; only state labels are filtered, flags survive.
+  // Known race: GET-then-PUT of the whole set drops a label another writer adds
+  // between the two calls; accepted because one lane owns a Target issue at a time.
   const next = [...current.filter((l) => !TARGET_STATES.includes(l)), ...adds];
 
   const put = adapter.api("PUT", `${base}/labels`, { labels: next });

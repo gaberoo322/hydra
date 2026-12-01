@@ -16,7 +16,7 @@ const SCRIPT = resolve(import.meta.dirname, "..", "scripts", "target", "target-r
 describe("buildReframePlan", () => {
   test("a board anchor plans a move to reframe through the board move command", () => {
     const plan = buildReframePlan({ anchorNum: "431", anchorRef: "issue-431", reason: "r", hits: "a\nb\n" });
-    assert.deepEqual(plan.move, { issue: 431, to: "reframe" });
+    assert.deepEqual(plan.move, { issue: 431, to: "reframe", fromAny: true });
     assert.deepEqual(plan.event.payload, { anchorRef: "issue-431", reason: "r", hits: "a;b;" });
     assert.equal(plan.event.type, "target:reframe-save");
   });

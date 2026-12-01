@@ -43,9 +43,11 @@ export const ghApiAdapter: GhAdapter = {
 export function parseMoveArgs(argv: readonly string[]): MoveRequest | { error: string } {
   const positional: string[] = [];
   let closeReason: string | undefined;
-  // Narrowed below by the explicit check; the CLI value is a free string until then.
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--close-reason") closeReason = argv[++i];
+    if (argv[i] === "--close-reason") {
+      closeReason = argv[++i];
+      if (closeReason === undefined) return { error: "--close-reason requires a value" };
+    }
     else if (argv[i].startsWith("--")) return { error: `unknown flag ${argv[i]}` };
     else positional.push(argv[i]);
   }

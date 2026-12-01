@@ -4,9 +4,9 @@
  * Steps 3.1 / 3.2 call it instead of repeating the relabel + event block).
  *
  * Contract (ADR-0031 Decisions 4/5/6): the Target board is GitHub Issues on
- * `$TARGET_GH_REPO`, driven by labels over REST. A reframe clears the build's
- * `in-progress` claim or `ready-for-agent` label and stamps `reframe` (through
- * the Target board move command, #5781),
+ * `$TARGET_GH_REPO`, driven by labels over REST. A reframe clears every board-state
+ * label (`in-progress`, `ready-for-agent`, or whatever the anchor carries) and
+ * stamps `reframe` (through the Target board move command's `fromAny` path, #5781),
  * then publishes a `target:reframe-save` event. Both writes are fail-soft: a
  * failed `gh` or `hydra` call warns and the script still exits 0, because a
  * grounding preflight must never turn a stop into a build failure.
@@ -46,7 +46,7 @@ export interface ReframePlan {
 export function buildReframePlan(input: ReframeInput): ReframePlan {
   const anchorNum = (input.anchorNum ?? "").trim();
   return {
-    move: /^[1-9][0-9]*$/.test(anchorNum) ? { issue: Number(anchorNum), to: "reframe" } : null,
+    move: /^[1-9][0-9]*$/.test(anchorNum) ? { issue: Number(anchorNum), to: "reframe", fromAny: true } : null,
     event: {
       type: "target:reframe-save",
       payload: {
@@ -63,7 +63,9 @@ export function runReframe(plan: ReframePlan, adapter: GhAdapter = ghApiAdapter)
   if (plan.move) {
     const moved = moveTargetBoardIssue(plan.move, adapter);
     if ("code" in moved) {
-      console.error(`warn: reframe relabel failed (non-fatal): ${moved.code}`);
+      console.error(
+        `warn: reframe relabel failed (non-fatal): issue=${moved.issue} code=${moved.code} written=${moved.written}`,
+      );
     }
   }
   const pub = spawnSync("hydra", ["raw", "POST", "/events/publish", JSON.stringify(plan.event)], {

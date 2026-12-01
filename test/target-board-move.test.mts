@@ -209,7 +209,59 @@ describe("moveTargetBoardIssue", () => {
   });
 });
 
+describe("fromAny reframe (normalise path)", () => {
+  let savedTarget: string | undefined;
+  beforeEach(() => {
+    savedTarget = process.env.HYDRA_TARGET_GITHUB_REPO;
+    process.env.HYDRA_TARGET_GITHUB_REPO = REPO;
+  });
+  afterEach(() => {
+    if (savedTarget === undefined) delete process.env.HYDRA_TARGET_GITHUB_REPO;
+    else process.env.HYDRA_TARGET_GITHUB_REPO = savedTarget;
+  });
+
+  for (const labels of [
+    ["in-progress", "ready-for-agent", "money-critical"],
+    ["needs-triage"],
+    ["blocked"],
+    ["needs-dev-resume"],
+    ["money-critical"],
+  ]) {
+    test(`reframe lands from [${labels.join(",")}] and keeps flag labels`, () => {
+      const { adapter, calls } = fake({ labels });
+      const r = moveTargetBoardIssue({ issue: 9, to: "reframe", fromAny: true }, adapter);
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+      const put = (calls[1].body as { labels: string[] }).labels;
+      assert.ok(put.includes("reframe"));
+      assert.ok(!put.some((l) => ["in-progress", "ready-for-agent", "needs-triage", "blocked", "needs-dev-resume"].includes(l)));
+      assert.equal(put.includes("money-critical"), labels.includes("money-critical"));
+    });
+  }
+
+  test("sibling: without fromAny a both-claim-labels reframe is still refused", () => {
+    const { adapter, calls } = fake({ labels: ["in-progress", "ready-for-agent"] });
+    const r = moveTargetBoardIssue({ issue: 9, to: "reframe" }, adapter);
+    assert.deepEqual(r, { ok: false, issue: 9, code: "state-ambiguous", written: false });
+    assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+  });
+
+  test("sibling: fromAny is not honoured for other targets, nor on a closed issue", () => {
+    const a = fake({ labels: ["needs-qa"] });
+    const r = moveTargetBoardIssue({ issue: 9, to: "ready-for-agent", fromAny: true }, a.adapter);
+    assert.deepEqual(r, { ok: false, issue: 9, code: "illegal-transition", written: false });
+    const b = fake({ labels: ["in-progress"], state: "closed" });
+    const c = moveTargetBoardIssue({ issue: 9, to: "reframe", fromAny: true }, b.adapter);
+    assert.deepEqual(c, { ok: false, issue: 9, code: "issue-closed", written: false });
+  });
+});
+
 describe("target-board-move CLI parsing", () => {
+  test("a trailing --close-reason without a value is a usage error", () => {
+    assert.ok("error" in parseMoveArgs(["12", "closed", "--close-reason"]));
+    assert.equal(runMove(["12", "closed", "--close-reason"]).exit, 2);
+  });
+
   test("usage errors exit 2", () => {
     assert.ok("error" in parseMoveArgs(["12"]));
     assert.ok("error" in parseMoveArgs(["x", "needs-qa"]));
