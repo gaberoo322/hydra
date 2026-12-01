@@ -14,19 +14,16 @@ import { buildReframePlan } from "../scripts/target/target-reframe.ts";
 const SCRIPT = resolve(import.meta.dirname, "..", "scripts", "target", "target-reframe.ts");
 
 describe("buildReframePlan", () => {
-  test("a board anchor swaps in-progress/ready-for-agent for reframe", () => {
-    const plan = buildReframePlan({ repo: "o/t", anchorNum: "431", anchorRef: "issue-431", reason: "r", hits: "a\nb\n" });
-    assert.deepEqual(plan.ghArgs, [
-      "issue", "edit", "431", "--repo", "o/t",
-      "--remove-label", "in-progress", "--remove-label", "ready-for-agent", "--add-label", "reframe",
-    ]);
+  test("a board anchor plans a move to reframe through the board move command", () => {
+    const plan = buildReframePlan({ anchorNum: "431", anchorRef: "issue-431", reason: "r", hits: "a\nb\n" });
+    assert.deepEqual(plan.move, { issue: 431, to: "reframe" });
     assert.deepEqual(plan.event.payload, { anchorRef: "issue-431", reason: "r", hits: "a;b;" });
     assert.equal(plan.event.type, "target:reframe-save");
   });
 
   test("no anchor number means no relabel, and a missing ref reads as unknown", () => {
-    const plan = buildReframePlan({ repo: "o/t", reason: "r", hits: "x" });
-    assert.equal(plan.ghArgs, null);
+    const plan = buildReframePlan({ reason: "r", hits: "x" });
+    assert.equal(plan.move, null);
     assert.equal(plan.event.payload.anchorRef, "unknown");
   });
 });
@@ -38,14 +35,19 @@ function runCli(opts: { ghExit: number; hydraExit: number; anchor: string; hits:
     mkdirSync(bin);
     for (const [name, code] of [["gh", opts.ghExit], ["hydra", opts.hydraExit]] as const) {
       const p = join(bin, name);
-      writeFileSync(p, `#!/usr/bin/env bash\nprintf '${name} %s\\n' "$*" >> "\${LOG_DIR:?}/${name}.log"\nexit ${code}\n`);
+      // gh answers the board move's GET (an in-progress issue) and PUT (echoes the new label set).
+      const body =
+        name === "gh"
+          ? `case "$*" in\n*"-X GET"*) echo '{"state":"open","labels":[{"name":"in-progress"},{"name":"money-critical"}]}';;\n*"-X PUT"*) echo '[{"name":"money-critical"},{"name":"reframe"}]';;\nesac\n`
+          : "";
+      writeFileSync(p, `#!/usr/bin/env bash\nprintf '${name} %s\\n' "$*" >> "\${LOG_DIR:?}/${name}.log"\n${body}exit ${code}\n`);
       chmodSync(p, 0o755);
     }
     const res = spawnSync(
       process.execPath,
       ["--no-warnings", "--experimental-strip-types", SCRIPT, "--repo", "o/t", "--anchor", opts.anchor,
         "--anchor-ref", "issue-431", "--reason", "why", "--hits-stdin"],
-      { input: opts.hits, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG_DIR: dir } },
+      { input: opts.hits, encoding: "utf8", env: { ...process.env, HYDRA_TARGET_GITHUB_REPO: "o/t", PATH: `${bin}:${process.env.PATH}`, LOG_DIR: dir } },
     );
     const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
     return { status: res.status, stderr: res.stderr, gh: read("gh.log"), hydra: read("hydra.log") };
@@ -58,7 +60,8 @@ describe("target-reframe CLI", () => {
   test("relabels the anchor and publishes the reframe event", () => {
     const r = runCli({ ghExit: 0, hydraExit: 0, anchor: "431", hits: "mod-a\nmod-b\n" });
     assert.equal(r.status, 0);
-    assert.match(r.gh, /issue edit 431 --repo o\/t --remove-label in-progress --remove-label ready-for-agent --add-label reframe/);
+    assert.match(r.gh, /api -X GET .* repos\/o\/t\/issues\/431/);
+    assert.match(r.gh, /api -X PUT .* repos\/o\/t\/issues\/431\/labels --input -/);
     assert.match(r.hydra, /raw POST \/events\/publish .*target:reframe-save/);
     assert.match(r.hydra, /mod-a;mod-b;/);
   });
