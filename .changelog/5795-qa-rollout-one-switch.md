@@ -1,0 +1,1 @@
+- refactor: retire the two-way-pair QA rollout switch and the cohort trip; one reviewer-commits switch remains (#5795)

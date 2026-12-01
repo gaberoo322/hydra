@@ -87,6 +87,11 @@ the cohort starts at the `on` flip). Depth-lowering flips are operator-merged `r
 Slice order: S0 measurement+baseline, S1 detector, S2 `Merge danger:` field, S3 config+trip, then the
 independent pair (P1-P3) and commit (C1-C3) tracks.
 
+**Amendment 2026-12-01 (epic #5792, #5795):** the two-way pair is retired. One switch remains,
+`reviewer-commits: off|A|A+B`, in `config/orchestrator/qa-rollout.json`; missing or malformed = off. There is
+no cohort trip and no cohort baseline; stage flips are operator-merged PRs. Fan-out depth under the
+reversibility axis only ever escalates.
+
 ### Decision 7 — Playbook plumbing moves into scripts (#5187)
 
 About 55% of hydra-qa.md is deterministic plumbing. Five script contracts (preflight, packet, fold,
