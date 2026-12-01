@@ -70,7 +70,7 @@ function parseInlineList(value: string | undefined): string[] {
 function includeTargets(body: string): string[] {
   const out: string[] = [];
   for (const line of body.split(/\r?\n/)) {
-    const m = line.match(/^@include\s+(\S+)\s*$/);
+    const m = line.match(/^ *@include\s+(\S+)\s*$/);
     if (m) out.push(m[1]);
   }
   return out;
