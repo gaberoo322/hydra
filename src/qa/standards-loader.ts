@@ -339,8 +339,8 @@ export async function runStandardsCli(
   const repoRoot = i >= 0 ? argv[i + 1] : undefined;
   if (!repoRoot) return { exitCode: 2, output: { error: "usage: standards-loader.ts --repo-root <dir>" } };
   const r = await loadCodingStandards(repoRoot, deps);
-  if (!r.ok) return { exitCode: 1, output: { error: `${r.code}: ${r.message}` } };
-  if (!r.found) return { exitCode: 0, output: { found: false, path: r.path, ruleIds: [] } };
+  if (r.ok === false) return { exitCode: 1, output: { error: `${r.code}: ${r.message}` } };
+  if (r.found === false) return { exitCode: 0, output: { found: false, path: r.path, ruleIds: [] } };
   const ruleIds = r.parsed.rules.map((x) => x.id).filter(isStandardsRuleId);
   return { exitCode: 0, output: { found: true, path: r.path, ruleIds, text: r.text } };
 }
