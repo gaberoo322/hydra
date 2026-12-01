@@ -16,7 +16,7 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { WATCHDOG_CHECKS } from "../src/watchdog/checks.ts";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -686,9 +686,12 @@ describe("watchdog liveness verdicts (decideLiveness / runLiveness over fake por
   test("the pending-work read has exactly one call site in src/watchdog (never on the hot tick); no child_process", () => {
     const src = readFileSync(join(REPO_ROOT, "src", "watchdog", "liveness.ts"), "utf-8");
     assert.equal((src.match(/work\.pendingWork\(\)/g) ?? []).length, 1);
-    assert.ok(!/node:child_process/.test(src), "liveness.ts must not import node:child_process");
-    const wedge = readFileSync(join(REPO_ROOT, "src", "watchdog", "wedge.ts"), "utf-8");
-    assert.ok(!/from "node:child_process"/.test(wedge), "wedge.ts must not import node:child_process");
+    const wdDir = join(REPO_ROOT, "src", "watchdog");
+    const wdFiles = readdirSync(wdDir).filter((f) => f.endsWith(".ts"));
+    assert.ok(wdFiles.length >= 10, "enumerated the watchdog modules");
+    for (const f of wdFiles) {
+      assert.ok(!/node:child_process/.test(readFileSync(join(wdDir, f), "utf-8")), `${f} must not import node:child_process`);
+    }
     const cli = readFileSync(WATCHDOG_CLI, "utf-8");
     assert.ok(!/from "node:child_process"/.test(cli), "the CLI must not import node:child_process");
   });

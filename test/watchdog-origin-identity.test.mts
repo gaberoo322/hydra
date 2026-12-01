@@ -8,7 +8,7 @@
 import { WATCHDOG_CHECKS } from "../src/watchdog/checks.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -373,8 +373,11 @@ describe("run_origin_identity auto-repair (#5065)", () => {
   });
 
   it("no module in src/watchdog imports node:child_process (every effect rides a seam)", () => {
-    for (const f of ["origin-identity.ts", "deploy-drift.ts", "skill-mirror.ts", "redis-backup.ts", "drift-gate.ts"]) {
-      const src = readFileSync(join(import.meta.dirname, "..", "src", "watchdog", f), "utf8");
+    const dir = join(import.meta.dirname, "..", "src", "watchdog");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
+    assert.ok(files.length >= 10, "enumerated the watchdog modules");
+    for (const f of files) {
+      const src = readFileSync(join(dir, f), "utf8");
       assert.doesNotMatch(src, /from "node:child_process"/, f);
     }
   });
