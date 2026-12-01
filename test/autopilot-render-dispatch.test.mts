@@ -35,6 +35,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -73,18 +74,17 @@ assert.ok(DEFAULT_GUARD && SELF_GUARD && NEVER_DEV_ORCH && NEVER_DEV_TARGET && N
 
 const RUN_ID = "4dfd1dc9-e7ae-4729-af27-ab7fac74ef29";
 
-function baseState(extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+function renderState(extra: LedgerOverrides = {}): Record<string, unknown> {
+  return ledgerState({
     run_id: RUN_ID,
     turn: 4,
-    slots: { dev_orch: null, qa_orch: null, research_orch: null, dev_target: null, qa_target: null, research_target: null, design_concept_orch: null },
     signals: {
       needs_qa_numbers: "4700 4825 4821",
       target_needs_qa_pr_head: "feature/aeb984cb-t1-dev_target",
     },
     usage_eligibility: { allow: true, reasons: {} },
     ...extra,
-  };
+  });
 }
 
 function action(slot: string, skill: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -189,7 +189,7 @@ interface Rendered {
 function run(
   slot: string,
   actions: Record<string, unknown>[],
-  state: Record<string, unknown> = baseState(),
+  state: Record<string, unknown> = renderState(),
   args: string[] = [],
   opts: { env?: Record<string, string>; input?: string } = {},
 ) {
@@ -257,7 +257,7 @@ describe("render-dispatch.py — preamble blocks come from the playbook fences (
   });
 
   test("qa_target purity (#5383): the PR head comes from the intent, never the Turn Snapshot signal", () => {
-    // baseState() carries target_needs_qa_pr_head = feature/aeb984cb-t1-dev_target.
+    // renderState() carries target_needs_qa_pr_head = feature/aeb984cb-t1-dev_target.
     const out = render(
       "qa_target",
       qaTargetAction({ kind: "TargetReviewPr", pr_ref: "https://github.com/example/target/pull/235", head: "feature/from-intent" }),
@@ -756,7 +756,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
   });
 
   test("qa_orch ReviewSelfSelect renders the unpinned text", () => {
-    const out = render("qa_orch", qaAction({ kind: "ReviewSelfSelect" }), baseState({ signals: {} }));
+    const out = render("qa_orch", qaAction({ kind: "ReviewSelfSelect" }), renderState({ signals: {} }));
     assert.match(out.prompt, /Resolve the needs-qa lane head yourself\. Find its open PR/);
     assert.match(out.prompt, /move on to the next needs-qa issue instead\./);
   });
@@ -768,7 +768,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
   });
 
   test("qa_orch renders head and rest from the intent alone (no lane in the snapshot, no prompt_args)", () => {
-    const out = render("qa_orch", qaAction(), baseState({ signals: {} }));
+    const out = render("qa_orch", qaAction(), renderState({ signals: {} }));
     assert.match(out.prompt, /issue #4700/);
     assert.match(out.prompt, /#4825, #4821/);
   });
@@ -864,14 +864,14 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
 
   test("dispatcher notes are appended verbatim, after the skeleton", () => {
     const notes = "- PR #4826 is at head fc7a492c\n- skip #4700, it already has a verdict\n";
-    const r = run("qa_orch", [qaAction()], baseState(), ["--notes", "-"], { input: notes });
+    const r = run("qa_orch", [qaAction()], renderState(), ["--notes", "-"], { input: notes });
     assert.equal(r.status, 0, r.stderr);
     const out: Rendered = JSON.parse(r.stdout);
     assert.ok(out.prompt.endsWith(`Notes from the dispatcher:\n${notes.trim()}\n`), out.prompt.slice(-300));
-    const viaFile = run("qa_orch", [qaAction()], baseState(), ["--notes-file", join(r.dir, "notes.md")]);
+    const viaFile = run("qa_orch", [qaAction()], renderState(), ["--notes-file", join(r.dir, "notes.md")]);
     assert.equal(viaFile.status, 2, "missing notes file → exit 2");
     writeFileSync(join(r.dir, "notes.md"), notes);
-    const ok = run("qa_orch", [qaAction()], baseState(), ["--notes-file", join(r.dir, "notes.md")]);
+    const ok = run("qa_orch", [qaAction()], renderState(), ["--notes-file", join(r.dir, "notes.md")]);
     assert.equal(ok.status, 0, ok.stderr);
     assert.ok((JSON.parse(ok.stdout) as Rendered).prompt.includes(notes.trim()));
   });
@@ -940,7 +940,7 @@ describe("render-dispatch.py — model resolution (#1093, #3274, #4585)", () => 
   });
 
   test("purity: an admission verdict ONLY in the state file (not on the action) is never read (#5384 INV-3)", () => {
-    const stateOnly = baseState({
+    const stateOnly = renderState({
       usage_eligibility: {
         allow: true,
         reasons: {},
@@ -973,7 +973,7 @@ describe("render-dispatch.py — CLI contract", () => {
   });
 
   test("--prompt-only prints the prompt text, nothing else", () => {
-    const r = run("dev_orch", [devAction()], baseState(), ["--prompt-only"]);
+    const r = run("dev_orch", [devAction()], renderState(), ["--prompt-only"]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.startsWith("<!-- hydra-dispatch v1"));
     assert.ok(r.stdout.includes("## Task"));
@@ -984,7 +984,7 @@ describe("render-dispatch.py — CLI contract", () => {
     const noArgs = spawnSync("python3", [SCRIPT], { encoding: "utf-8" });
     assert.equal(noArgs.status, 2);
     assert.match(noArgs.stderr, /usage:/);
-    const badFlag = run("dev_orch", [devAction()], baseState(), ["--bogus"]);
+    const badFlag = run("dev_orch", [devAction()], renderState(), ["--bogus"]);
     assert.equal(badFlag.status, 2);
     const r = spawnSync("python3", [SCRIPT, "dev_orch"], {
       encoding: "utf-8",

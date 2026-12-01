@@ -49,6 +49,7 @@ import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ledgerState } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
@@ -60,11 +61,10 @@ const FIXTURE = join(REPO_ROOT, "test", "fixtures", "autopilot-turn-snapshot-sam
 const ALL_DEGRADED_HEALTH = { slot: "health", skill: "hydra-doctor" };
 const PLAYBOOK = join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md");
 
-/** A bootstrap-shaped state (every field the live Phase 0 writes that the
- *  scripts read). `turn` 3, every slot empty, generous limits. */
-function baseState(): Record<string, unknown> {
+/** A mid-run Run Ledger: `turn` 3, every slot empty, generous limits. */
+function turnState(): Record<string, unknown> {
   const now = Math.floor(Date.now() / 1000);
-  return {
+  return ledgerState({
     started: new Date((now - 600) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
     started_epoch: now - 600,
     pid: 4242,
@@ -72,42 +72,15 @@ function baseState(): Record<string, unknown> {
     turn: 3,
     dispatches: 5,
     cumulative_tokens: 656630,
-    idle_turns: 0,
-    research_force_counter: {},
-    burned_classes: [],
-    failure_log: [],
-    reaped_task_ids: [],
-    dev_resume_pending: [],
-    // The live bootstrap.sh shape (keys decide.py reads).
-    limits: {
-      token_budget: 10_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      context_compaction_turns: 8,
-      quota_week_max_pts: 0,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-      unattended: true,
-      schema_version: 2,
-      daily_spend_cap_usd: 0,
-    },
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
+    token_budget: 10_000_000,
+    context_compaction_turns: 8,
     signal_last_fired: { health: 0, retro_orch: 1790683820 },
     slot_events_last_id: "1790000000000-0",
     // last turn's snapshot — every turn REPLACES it
     turn_snapshot: { schema_version: 1, generated_at: "last-turn", signals: { orch_work_available: false }, blobs: {}, degraded: [], validation: { ok: true } },
     usage_eligibility: { allow: true, reasons: {}, usage: { percentLast5h: 10, percentSinceReset: 20 } },
     quota_baseline: { percent_5h: 10, percent_week: 20, captured_epoch: now - 600, rebased_epoch: null },
-  };
+  });
 }
 
 interface Sandbox {
@@ -121,7 +94,7 @@ interface Sandbox {
   env: Record<string, string>;
 }
 
-function sandbox(state: Record<string, unknown> | null = baseState()): Sandbox {
+function sandbox(state: Record<string, unknown> | null = turnState()): Sandbox {
   const dir = mkdtempSync(join(tmpdir(), "autopilot-turn-"));
   const sb: Sandbox = {
     dir,
@@ -256,7 +229,7 @@ describe("turn.sh — Phases 1–4 as one command (issue #4831)", () => {
   test("an occupied slot flows through: decide.py skips it (INV-002) and the usage line names it", () => {
     // The fixture board always wants qa_orch (needs_qa 1); with that slot
     // occupied the plan must not dispatch it and the summary must say so.
-    const st = baseState();
+    const st = turnState();
     (st.slots as any).qa_orch = {
       skill: "hydra-qa",
       task_id: "deadbeefdeadbeef0",
@@ -273,7 +246,7 @@ describe("turn.sh — Phases 1–4 as one command (issue #4831)", () => {
   });
 
   test("a pre-existing state.json still carrying the retired limits.scout_cost_share loads (unknown limit keys are ignored, #5561)", () => {
-    const st = baseState();
+    const st = turnState();
     (st.limits as any).scout_cost_share = 0.04;
     const sb2 = sandbox(st);
     sandboxes.push(sb2);
@@ -283,7 +256,7 @@ describe("turn.sh — Phases 1–4 as one command (issue #4831)", () => {
   });
 
   test("a terminate-worthy state still yields a plan (exit 0) — termination is an ACTION the session executes, not a turn.sh failure", () => {
-    const st = baseState();
+    const st = turnState();
     st.cumulative_tokens = 10_000_001; // >= limits.token_budget → INV-005 terminate
     const sb2 = sandbox(st);
     sandboxes.push(sb2);
@@ -344,7 +317,7 @@ describe("stamp-slot.py — the dispatch stamp read off the plan (issue #4831)",
   };
 
   function stampSandbox(): Sandbox {
-    const st = baseState();
+    const st = turnState();
     st.turn = 4;
     const sb = sandbox(st);
     sandboxes.push(sb);
@@ -672,7 +645,7 @@ describe("turn.sh — a failed LIVE emit plans on the TS all-degraded snapshot, 
 
   /** A sandbox whose `node` on PATH is `script` (standing in for `turn-snapshot.ts`). */
   function shimSandbox(script: string): Sandbox {
-    const sb = sandbox({ ...baseState(), turn_snapshot: readJson(FIXTURE) });
+    const sb = sandbox({ ...turnState(), turn_snapshot: readJson(FIXTURE) });
     sandboxes.push(sb);
     const shims = join(sb.dir, "shims");
     mkdirSync(shims);
@@ -742,7 +715,7 @@ describe("turn_snapshot.py apply — a type-invalid state document is stored len
   }
 
   test("a wrong-typed declared field (failure_log:\"x\"): exit 0 and this turn's snapshot is stored", () => {
-    const st = baseState();
+    const st = turnState();
     st.failure_log = "x";
     const sb = sandbox(st);
     sandboxes.push(sb);
@@ -765,7 +738,7 @@ describe("turn_snapshot.py apply — a type-invalid state document is stored len
 describe("turn.sh — Phase 1.5 stale-recovery pass (issue #5344)", () => {
   /** A replay doc copy carrying the two orch stale lists, plus a stub recover script that records its argv. */
   function recoverySandbox(opts: { inProgress?: number[]; blocked?: number[]; stub?: string; override?: boolean; occupied?: Record<string, unknown> } = {}) {
-    const st = baseState();
+    const st = turnState();
     if (opts.occupied) Object.assign(st.slots as Record<string, unknown>, opts.occupied);
     const sb = sandbox(st);
     sandboxes.push(sb);
@@ -830,7 +803,7 @@ describe("turn.sh — Phase 1.5 stale-recovery pass (issue #5344)", () => {
 
   test("the accessor reads a marker document fail-safe, never raising in replay mode", () => {
     const TURN_SNAPSHOT = join(SCRIPTS, "turn_snapshot.py");
-    const st = baseState();
+    const st = turnState();
     st.turn_snapshot = { schema_version: 1, degraded: [{ field: "*" }] };
     const sb = sandbox(st);
     sandboxes.push(sb);
@@ -872,7 +845,7 @@ describe("turn.sh — prior-turn back-fill (issue #5488)", () => {
   }
 
   test("a turn-0 state posts nothing; the next run back-fills the prior turn with the marker", async () => {
-    const st = { ...baseState(), turn: 0 };
+    const st = { ...turnState(), turn: 0 };
     const sb = sandbox(st);
     sandboxes.push(sb);
     const first = await runWithCapture(sb);

@@ -45,72 +45,11 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { BRAIN_BASE, brainFunctionSource, readBrainSource } from "../scripts/ci/brain-source.ts";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { DECIDE, ledgerState, runDecide } from "./_helpers/decide-harness.mts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
-const DECIDE = join(SCRIPTS, "decide.py");
-
-interface Tmp { dir: string; state: string; cands: string; events: string }
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-dc-seq-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-function baseState(signals: Record<string, unknown> = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals,
-  };
-}
-
-function runDecide(state: any, candidates: any | null, events: any[] = []): any {
-  const tmp = makeTmp();
-  try {
-    writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(tmp.cands, JSON.stringify(candidates ?? { candidates: [], research_recommended: false }));
-    writeFileSync(tmp.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", tmp.state, tmp.cands, tmp.events], { encoding: "utf-8" });
-    assert.equal(r.status, 0, `decide.py exited non-zero: ${r.stderr}`);
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(tmp.dir, { recursive: true, force: true });
-  }
-}
+// A fresh Run Ledger whose Turn Snapshot signals are `signals`.
+const stateWithSignals = (signals: Record<string, unknown> = {}): any => ledgerState({ signals });
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -124,7 +63,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   // The pre-#751 tests below used orch-shaped anchorRefs ("issue-NNN") and
   // so asserted the buggy path fired; they now assert it does NOT.
   test("does NOT grill via legacy best.designConcept path when artifact missing (#751)", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [
         {
@@ -146,7 +85,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   });
 
   test("does NOT grill via legacy path when artifact is stale (#751)", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [
         {
@@ -165,7 +104,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   });
 
   test("dispatches dev_orch (not grill) when artifact is fresh AND approved", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [
         {
@@ -186,7 +125,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
     // Phase B intentionally treats a draft / warn-only artifact (gateOk:false
     // but present + fresh) as "fresh present". Phase C will flip this to
     // require gateOk:true.
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [
         {
@@ -208,7 +147,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   test("legacy candidates without designConcept field are no-ops (additive Phase B)", () => {
     // Before the candidates API is extended to surface artifact metadata,
     // Phase B must remain a no-op so this PR can land independently.
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [{ anchorRef: "issue-legacy", score: 0.85 }],  // no designConcept block
     };
@@ -225,9 +164,9 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
     // ISSUE #3870: this case is retained but its RATIONALE was corrected.
     // It passes because `orch_pending_grill_anchor` is absent (the #751
     // single-source-of-truth path), NOT because `orch_work_available` is —
-    // that precondition no longer gates this selector at all. `baseState()`
+    // that precondition no longer gates this selector at all. `stateWithSignals()`
     // sets neither signal, so the case pins the anchor-absent path only.
-    const state = baseState();  // no signals
+    const state = stateWithSignals();  // no signals
     const cands = {
       candidates: [
         {
@@ -244,7 +183,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   });
 
   test("does NOT fire grill when slot is busy (INV-002)", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     state.slots.design_concept_orch = { skill: "hydra-grill", started: "t0", partial_tokens: 1000 };
     const cands = {
       candidates: [
@@ -261,7 +200,7 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
   });
 
   test("scope=target-only excludes design_concept_orch (orch-scope class)", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     state.limits.scope = "target-only";
     const cands = {
       candidates: [
@@ -294,7 +233,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
     // orch-board ready-for-agent issue that lacks a fresh DC artifact,
     // and decide.py grills it directly. This is the path that lets the
     // gate fire on real orch work post-#458; pre-#628 it never could.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-628",
     });
@@ -311,7 +250,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
     // INV: design_concept_orch and dev_orch must not co-fire on the
     // same anchor. The signal path must enforce this exactly the way
     // the legacy `best.designConcept` path does.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-628",
     });
@@ -327,7 +266,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
   test("signal=\"none\" is treated as absent (no grill, dev_orch proceeds)", () => {
     // the Turn Snapshot emits the literal string "none" when no orch
     // anchor needs grilling. decide.py MUST treat this as "no signal".
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "none",
     });
@@ -346,7 +285,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
     // returns None (no grill) and dev_orch proceeds — even when the best
     // candidate carries a missing/stale designConcept block (that block
     // describes target-product work, never an orch-scope grill anchor).
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     const cands = {
       candidates: [
         {
@@ -378,7 +317,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
     // ready-for-agent, non-target-backlog issue lacking a fresh artifact), so
     // it alone is sufficient. dev_orch's own `orch_work_available` gate is
     // UNCHANGED.
-    const state = baseState({ orch_pending_grill_anchor: "issue-999" });
+    const state = stateWithSignals({ orch_pending_grill_anchor: "issue-999" });
     const cands = { candidates: [] };
     const plan = runDecide(state, cands);
     const grill = findAction(plan, (a) => a.type === "dispatch" && a.slot === "design_concept_orch");
@@ -391,7 +330,7 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
 
   test("scope=target-only still excludes design_concept_orch (orch-scope class)", () => {
     // The new signal path must not bypass the scope filter.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-628",
     });
@@ -419,7 +358,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
   test("builds the grill-clear anchor while a DIFFERENT anchor is grilled (same turn)", () => {
     // THE headline regression: grill fires on issue-3730, and dev_orch
     // dispatches on issue-3707 in the same plan instead of yielding.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-3730",
       orch_dev_ready_anchor: "issue-3707",
@@ -445,7 +384,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
   test("still yields when the ONLY grill-clear anchor IS the pending-grill anchor", () => {
     // dev_orch must never build the anchor design_concept_orch is grilling
     // this very turn — that is the #628 sequencing rule and it survives intact.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-3730",
       orch_dev_ready_anchor: "issue-3730",
@@ -460,7 +399,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
 
   test("still yields when a grill is pending and NO grill-clear anchor exists", () => {
     // Every ready-for-agent anchor is un-grilled → today's yield is correct.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-3730",
       orch_dev_ready_anchor: "none",
@@ -475,7 +414,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
     // An older autopilot turn — or a Turn Snapshot board read that failed —
     // omits `orch_dev_ready_anchor` entirely. That must behave exactly like the
     // pre-#3711 gate: yield. Fail CLOSED, never dispatch onto an un-grilled anchor.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-3730",
     });
@@ -488,7 +427,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
   test("malformed dev-ready signal (not a positive issue number) fails closed to a yield", () => {
     // The snapshot holds an anchor as a positive int (#4934); anything else —
     // here 0 — must never be mistaken for a real anchor ref.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "issue-3730",
       orch_dev_ready_anchor: 0,
@@ -504,7 +443,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
     // grill pending, hydra-dev keeps picking its own issue off the orch board
     // (the issue #458 contract) — #3711 must not quietly narrow dev_orch to
     // whatever single anchor the Turn Snapshot happened to resolve first.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "none",
       orch_dev_ready_anchor: "issue-3707",
@@ -590,7 +529,7 @@ describe("decide.py — design_concept_orch never grills a target candidate unde
   // wasting a subagent and persisting a cross-scope artifact. The fix
   // removes the fallback: no orch grill fires, and dev_orch proceeds.
   test("target-shaped best candidate (item-<N>) + missing artifact → NO orch grill", () => {
-    const state = baseState({ orch_work_available: true });
+    const state = stateWithSignals({ orch_work_available: true });
     // orch_pending_grill_anchor intentionally UNSET.
     const cands = {
       candidates: [
@@ -625,7 +564,7 @@ describe("decide.py — design_concept_orch never grills a target candidate unde
     // the Turn Snapshot emits the literal "none" when the orch board has no
     // grill-pending anchor. Combined with a target best candidate, this is
     // the steady-state repro: must be a no-op for the grill, dev_orch fires.
-    const state = baseState({
+    const state = stateWithSignals({
       orch_work_available: true,
       orch_pending_grill_anchor: "none",
     });

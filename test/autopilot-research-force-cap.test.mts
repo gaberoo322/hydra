@@ -30,11 +30,11 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecideOnFiles, writeDecideInputs } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
 const BOOTSTRAP = join(SCRIPTS, "bootstrap.sh");
-const DECIDE = join(SCRIPTS, "decide.py");
 
 interface Tmp { dir: string; state: string; heartbeat: string; log: string; cands: string; events: string }
 
@@ -66,51 +66,6 @@ function runBootstrap(tmp: Tmp): { status: number; stderr: string } {
     encoding: "utf-8",
   });
   return { status: r.status ?? -1, stderr: r.stderr ?? "" };
-}
-
-// Minimal decide()-compatible state, mirroring baseState() in
-// test/autopilot-decide.test.mts. pid is omitted so bootstrap's
-// concurrent-run guard (`.pid // 0`) treats it as recoverable.
-function decideState(): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals: {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(tmp: Tmp): any {
-  const r = spawnSync("python3", [DECIDE, "decide", tmp.state, tmp.cands, tmp.events], {
-    encoding: "utf-8",
-  });
-  if (r.status !== 0) {
-    throw new Error(`decide.py exited ${r.status}: ${r.stderr}`);
-  }
-  return JSON.parse(r.stdout);
 }
 
 function forcedResearchDispatch(plan: any): any | undefined {
@@ -201,12 +156,10 @@ describe("bootstrap.sh — research_force_counter seeding (issue #1666 / PR #167
     const tmp = makeTmp();
     try {
       const today = todayUtc();
-      writeFileSync(tmp.state, JSON.stringify(withTurnSnapshot(decideState())));
-      writeFileSync(tmp.cands, JSON.stringify({ candidates: [], research_recommended: true }));
-      writeFileSync(tmp.events, JSON.stringify([]));
+      writeDecideInputs(tmp, ledgerState(), { candidates: [], research_recommended: true }, []);
 
       // (a) decide() no longer forces research_target from the retired feed.
-      const d = forcedResearchDispatch(runDecide(tmp));
+      const d = forcedResearchDispatch(runDecideOnFiles(tmp));
       assert.equal(d, undefined,
         "the retired candidate feed must not force research_target (#3832)");
       const afterDecide = JSON.parse(readFileSync(tmp.state, "utf-8"));

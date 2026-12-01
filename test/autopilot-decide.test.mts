@@ -66,6 +66,37 @@ describe("decide harness — ledger-seeded state", () => {
   });
 });
 
+describe("one home for the decide test harness (epic #5800)", () => {
+  // Assembled from fragments so this file never matches its own scan.
+  const NAMES = ["base" + "State", "run" + "Decide"].join("|");
+  const FN = "func" + "tion";
+  const PATTERNS = [
+    new RegExp(`(async\\s+)?${FN}\\s*\\*?\\s*(${NAMES})\\b`),
+    new RegExp(`(const|let|var)\\s+(${NAMES})\\s*[=:]`),
+  ];
+  const declares = (src: string): boolean => src.split("\n").some((line) => PATTERNS.some((re) => re.test(line)));
+
+  test("no test file outside test/_helpers declares its own baseState or runDecide", () => {
+    const dir = join(REPO_ROOT, "test");
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith(".test.mts"))
+      .filter((f) => declares(readFileSync(join(dir, f), "utf-8")))
+      .sort();
+    assert.deepEqual(offenders, []);
+  });
+
+  test("the declaration patterns match declarations and not calls or imports", () => {
+    const decl = (name: string) => `${FN} ${name}(state) {`;
+    const constDecl = (name: string) => `const ${name} = (state) => state;`;
+    assert.ok(declares(decl("base" + "State")));
+    assert.ok(declares(decl("run" + "Decide")));
+    assert.ok(declares(constDecl("run" + "Decide")));
+    assert.ok(declares(`async ${decl("run" + "Decide")}`));
+    assert.ok(!declares("const plan = run" + "Decide(state);"));
+    assert.ok(!declares("import { run" + "Decide } from \"./_helpers/decide-harness.mts\";"));
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 1. Pipeline-protected dispatch
 // ---------------------------------------------------------------------------
