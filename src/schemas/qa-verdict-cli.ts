@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { CHECK_CONCLUSIONS, CHECK_STATUSES } from "../qa/admission.ts";
 import { REVIEWER_COMMITS_VALUES } from "../qa/rollout-switches.ts";
 
 const pr = z.number().int().positive();
@@ -18,8 +19,8 @@ const bodies = z.array(z.string().nullable()).optional();
 const checks = z.array(
   z.object({
     name: z.string(),
-    status: z.string(),
-    conclusion: z.string().nullable(),
+    status: z.enum(CHECK_STATUSES),
+    conclusion: z.enum(CHECK_CONCLUSIONS).nullable(),
     required: z.boolean(),
   }),
 );
@@ -98,3 +99,25 @@ export const QaVerdictCliSchemas = {
 } as const satisfies Record<QaVerdictPhase, z.ZodType>;
 
 export type QaVerdictCliInput<P extends QaVerdictPhase> = z.infer<(typeof QaVerdictCliSchemas)[P]>;
+
+/** Outcome of {@link parseQaVerdictInput}; never throws (STD-VERIFY-NEVER-THROW). */
+export type QaVerdictInputParse<P extends QaVerdictPhase> =
+  | { ok: true; data: QaVerdictCliInput<P> }
+  | { ok: false; code: "schema-validation-failed"; issues: z.core.$ZodIssue[] };
+
+/**
+ * The ONE place a phase input is validated: the CLI path and the in-process
+ * path (`scripts/qa/_lib.ts` phaseRunner) both call it.
+ */
+export function parseQaVerdictInput<P extends QaVerdictPhase>(
+  phase: P,
+  raw: unknown,
+): QaVerdictInputParse<P> {
+  // The one cast of this change: under the repo's strict:false, zod 4 infers
+  // `.nullable()` fields as optional, so a cast-free `{[K]: ZodType<Input<K>>}`
+  // table does not typecheck (design concept prototype Q4).
+  const schema = QaVerdictCliSchemas[phase] as unknown as z.ZodType<QaVerdictCliInput<P>>;
+  const parsed = schema.safeParse(raw);
+  if (parsed.success) return { ok: true, data: parsed.data };
+  return { ok: false, code: "schema-validation-failed", issues: parsed.error.issues };
+}

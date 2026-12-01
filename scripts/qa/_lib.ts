@@ -16,7 +16,7 @@ import { isEntrypoint as rawIsEntrypoint } from "../lib/entrypoint.mjs";
 import type { CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../../src/qa/phases.ts";
-import type { QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
+import { parseQaVerdictInput, type QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
 export const DEFAULT_REPO = "gaberoo322/hydra";
 export const DEFAULT_API_BASE = "http://localhost:4000";
@@ -79,9 +79,12 @@ export function hasFlag(argv: readonly string[], name: string): boolean {
 /** A bad invocation: exit 2 with the engine's `schema-validation-failed` envelope. */
 export class UsageError extends Error {
   readonly code = "schema-validation-failed";
-  constructor(message: string) {
+  /** The zod issues of a malformed phase input, when the failure came from a schema. */
+  readonly issues: readonly unknown[] | undefined;
+  constructor(message: string, issues?: readonly unknown[]) {
     super(message);
     this.name = "UsageError";
+    this.issues = issues;
   }
 }
 
@@ -97,7 +100,15 @@ export function intFlag(argv: readonly string[], name: string): number | undefin
 
 /** Build the in-process phase runner over a fetcher set. */
 export function phaseRunner(fetchers: QaVerdictFetchers): PlumbingPorts["phase"] {
-  return (phase, input) => runQaVerdictPhase(phase, input, fetchers);
+  return async (phase, input) => {
+    // The in-process path validates exactly as the CLI path does (one parse home).
+    const parsed = parseQaVerdictInput(phase, input);
+    if ("issues" in parsed) {
+      throw new UsageError(`invalid '${phase}' phase input`, parsed.issues);
+    }
+    // Spread: an interface-based result has no implicit index signature (flips to the typed map in #5790).
+    return { ...(await runQaVerdictPhase(phase, parsed.data, fetchers)) };
+  };
 }
 
 /**
@@ -166,7 +177,7 @@ export async function runCli(name: string, body: () => Promise<unknown>): Promis
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (err) {
     if (err instanceof UsageError) {
-      console.error(JSON.stringify({ code: err.code, issues: [{ message: err.message }] }));
+      console.error(JSON.stringify({ code: err.code, issues: err.issues ?? [{ message: err.message }] }));
       code = 2;
     } else {
       console.error(`[${name}] failed, no result produced:`, err);

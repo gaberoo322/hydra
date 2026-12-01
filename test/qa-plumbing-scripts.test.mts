@@ -19,7 +19,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { runQaVerdictPhase, type QaVerdictFetchers } from "../src/qa/phases.ts";
+import type { QaVerdictFetchers } from "../src/qa/phases.ts";
 import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type SeamMoveInput, type SeamMoveResult } from "../scripts/qa/_lib.ts";
 import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";
@@ -1941,7 +1941,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
   test("the stage is read at fixedSha, never the session tree: a tree saying A while fixedSha says off decides stage-off", async () => {
     const sessionSaysA: QaVerdictFetchers = fixtureFetchers({ async rolloutStage() { return "A"; } });
     const inner = cannedPhase(FAIL_CANNED);
-    const phase: PlumbingPorts["phase"] = (p, input) => (p === "reviewer-commit" ? runQaVerdictPhase(p, input, sessionSaysA) : inner(p, input));
+    const phase: PlumbingPorts["phase"] = (p, input) => (p === "reviewer-commit" ? phaseRunner(sessionSaysA)(p, input) : inner(p, input));
     const h = harness({
       ghHandler: withState("OPEN"),
       phase,
@@ -1963,7 +1963,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     // Sibling: the same fixed point saying A lets the phase proceed past the stage fence.
     const a = harness({
       ghHandler: withState("OPEN"),
-      phase: (p, input) => (p === "reviewer-commit" ? runQaVerdictPhase(p, input, fixtureFetchers({ async changedFiles() { return ["docs/guide.md"]; } })) : inner(p, input)),
+      phase: (p, input) => (p === "reviewer-commit" ? phaseRunner(fixtureFetchers({ async changedFiles() { return ["docs/guide.md"]; } }))(p, input) : inner(p, input)),
       gitHandler: (argv) => (argv[0] === "show" && String(argv[1]).endsWith("qa-rollout.json") ? ok(JSON.stringify({ "reviewer-commits": "A" })) : argv[0] === "show" ? ok(JSON.stringify({ metrics: { tripped: false } })) : undefined),
     });
     const ra = await runRoute(ROUTE_OPTS, readyPre(), a.ports, realDeps());

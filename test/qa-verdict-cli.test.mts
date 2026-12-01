@@ -44,7 +44,7 @@ function fixtureFetchers(over: Partial<QaVerdictFetchers> = {}): QaVerdictFetche
   return Object.assign(f, { calls });
 }
 
-const green = [
+const green: Array<{ name: string; status: "completed"; conclusion: "success"; required: boolean }> = [
   { name: "test", status: "completed", conclusion: "success", required: true },
   { name: "tier-gate", status: "completed", conclusion: "success", required: true },
 ];
@@ -228,7 +228,7 @@ describe("qa-verdict phases over the fixture fetcher", () => {
   });
 
   test("admission: skipCiSummary is renderCiSummary(skipVerdict) on the skip path, null otherwise", async () => {
-    const red = [{ name: "test", status: "completed", conclusion: "failure", required: true }];
+    const red: Array<{ name: string; status: "completed"; conclusion: "failure"; required: boolean }> = [{ name: "test", status: "completed", conclusion: "failure", required: true }];
     const skip = (await runQaVerdictPhase(
       "admission", { pr: 1, tier: 3, checks: red, mergeStateStatus: "CLEAN", changedPaths: ["src/a.ts"] }, fixtureFetchers(),
     )) as any;
@@ -294,7 +294,7 @@ describe("qa-verdict phases over the fixture fetcher", () => {
   });
 
   test("fold: T3 medium + a red required check => FAIL, blockers from the table plus CI", async () => {
-    const red = [{ name: "test", status: "completed", conclusion: "failure", required: true }];
+    const red: Array<{ name: string; status: "completed"; conclusion: "failure"; required: boolean }> = [{ name: "test", status: "completed", conclusion: "failure", required: true }];
     const out = (await runQaVerdictPhase(
       "fold", foldIn(3, { "reviewer-A-standards": [row({ severity: "medium" })] }, { checks: red }), fixtureFetchers(),
     )) as any;
@@ -493,6 +493,30 @@ describe("qa-verdict CLI (spawned)", () => {
       assert.equal(r.stdout, "");
       assert.equal(JSON.parse(r.stderr.trim().split("\n").pop() as string).code, "schema-validation-failed");
     }
+  });
+
+  test("the in-process path rejects a malformed input with the same envelope the CLI emits", async () => {
+    const bad = { pr: 1, tier: 3, checks: [{ name: "x", status: "COMPLETED", conclusion: null, required: true }], standardsSummary: "s", specSummary: "s" };
+    const cli = run(["fold"], JSON.stringify(bad));
+    assert.equal(cli.status, 2);
+    const envelope = JSON.parse(cli.stderr.trim().split("\n").pop() as string);
+    const { phaseRunner, UsageError } = await import("../scripts/qa/_lib.ts");
+    let caught: unknown;
+    try {
+      await phaseRunner(fixtureFetchers())("fold", bad);
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught instanceof UsageError);
+    assert.equal(caught.code, envelope.code);
+    assert.deepEqual(JSON.parse(JSON.stringify(caught.issues)), envelope.issues);
+  });
+
+  test("the in-process path runs a valid input to the same result as the typed runner", async () => {
+    const { phaseRunner } = await import("../scripts/qa/_lib.ts");
+    const viaPort = await phaseRunner(fixtureFetchers())("checks", { pr: 4754 });
+    const direct = await runQaVerdictPhase("checks", { pr: 4754 }, fixtureFetchers());
+    assert.deepEqual(viaPort, { ...direct });
   });
 
   test("golden: the spawned trailer phase over the PR-4754 fixture thread equals renderQaVerdictTrailer byte-for-byte", () => {
