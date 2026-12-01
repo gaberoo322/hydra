@@ -31,7 +31,7 @@ import {
   type LifecycleJournalEntry,
 } from "../src/redis/lifecycle-journal.ts";
 import { parkForCap } from "../src/lifecycle/park.ts";
-import type { SeamDeps } from "../src/lifecycle/index.ts";
+import { inMemoryBoard } from "./_helpers/lifecycle-board.mts";
 import type { CapCount } from "../src/lifecycle/caps.ts";
 
 const REPO = "test-owner/lifecycle-journal-test";
@@ -215,18 +215,11 @@ describe("lifecycle-journal Redis seam (issue #5310)", () => {
 
   test("a real parkForCap append lands a kind=park member in the cap-events index (#5324)", async () => {
     const now = 1_760_000_000_000;
-    let labels = ["ready-for-agent"];
-    const deps = {
-      repo: REPO,
-      view: async (n: number) => ({ ok: true, row: { number: n, title: "t", url: "", createdAt: "", labels: [...labels], body: "", state: "OPEN" } }),
-      edit: async (_n: number, l: { remove: string[]; add: string[] }) => {
-        labels = labels.filter((x) => !l.remove.includes(x)).concat(l.add);
-        return { ok: true };
-      },
-      comment: async () => ({ ok: true }),
-      journal: { append: appendLifecycleEntry, readClaim: readDispatchClaim, closeClaim: closeDispatchClaim },
-      now: () => now,
-    } as unknown as SeamDeps;
+    const board = inMemoryBoard({ repo: REPO, now });
+    board.seedIssue({ number: 51, labels: ["ready-for-agent"] });
+    // The one member under test is the real Redis append; the rest of the seam is the in-memory board.
+    board.deps.journal.append = appendLifecycleEntry;
+    const deps = board.deps;
     const over = { arm: "qa-stall", unit: "claims", count: 3, limit: 3, source: "journal", applicable: true } as unknown as CapCount;
     const res = await parkForCap({ issue: 51, from: "ready-for-agent", over, counts: [over], pr: 77 }, deps);
     assert.equal(res.written, true);

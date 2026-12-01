@@ -1,0 +1,1 @@
+- refactor: express line-local playbook vocabulary shapes as table entries (#5805)

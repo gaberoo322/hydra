@@ -124,10 +124,10 @@ describe("decideReviewerCommit: all-or-nothing across classes (INV-2..4)", () =>
   });
 
   test("a blocking row at an AB baseline stays in the class-A bucket", () => {
-    const d = decideReviewerCommit(input({ blocking: [{ location: "test/fixtures/suite-count-baseline.json" }] }));
+    const d = decideReviewerCommit(input({ blocking: [{ location: "test/fixtures/test-source-read-baseline.json" }] }));
     assert.equal(d.action, "commit-a");
     assert.deepEqual(d.blockingTestPaths, []);
-    assert.deepEqual(d.blockingPaths, ["test/fixtures/suite-count-baseline.json"]);
+    assert.deepEqual(d.blockingPaths, ["test/fixtures/test-source-read-baseline.json"]);
   });
 
   test("fences run before any class: Verifier Core and T4 refuse class B too", () => {

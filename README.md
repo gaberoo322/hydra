@@ -115,7 +115,7 @@ npm run typecheck
 npx tsx src/index.ts      # dev service — check port 4000 is free first
 ```
 
-- All changes to `master` go through a PR; branch protection enforces CI. The suite is the `test/*.test.mts` files; the per-file floor is `test/fixtures/suite-count-baseline.json`.
+- All changes to `master` go through a PR; branch protection enforces CI. The suite is the `test/*.test.mts` files; per-file expected counts are scanned from the test source at run time, and the total floor is `test/fixtures/suite-total-baseline.json`.
 - Runtime dependencies are operator-approved only: `express`, `ioredis`, `ws`, `@sentry/node`, `zod`, `pino` — Node stdlib for everything else ([ADR-0005](./docs/adr/0005-operator-escalation-is-narrow.md) is the operator-approval rule; `pino` is the logger seam, [ADR-0027](./docs/adr/0027-pino-structured-logger.md); simplicity discipline: [ADR-0014](./docs/adr/0014-simplicity-discipline.md)).
 - Coding conventions, common pitfalls, and agent contracts: [`CLAUDE.md`](./CLAUDE.md).
 

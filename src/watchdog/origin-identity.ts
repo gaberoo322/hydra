@@ -37,7 +37,7 @@ export const DEFAULT_ORIGIN_FETCH_TIMEOUT_S = 60;
 export const DEFAULT_ORIGIN_REPAIR_BACKOFF_S = 600;
 export const ORIGIN_FETCH_REFSPEC = "+refs/heads/*:refs/remotes/origin/*";
 
-export type OriginOutcome = "alarm" | "repaired" | "failed";
+type OriginOutcome = "alarm" | "repaired" | "failed";
 
 export interface OriginIdentityConfig {
   root: string;
@@ -95,7 +95,7 @@ export interface OriginIdentityDeps {
 }
 
 /** What to do about the findings, before any git call. */
-export type RepairPlan =
+type RepairPlan =
   | { kind: "skip"; outcome: "alarm"; note: string }
   | { kind: "backoff"; outcome: "failed"; note: string }
   | { kind: "attempt"; rewriteUrl: boolean };

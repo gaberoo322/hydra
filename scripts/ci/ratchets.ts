@@ -9,7 +9,7 @@
  *             holds the `Ratchet`, so baseline / polarity / enforcement are read
  *             from `ratchet.policy` and the live `verdict()` stays reachable.
  *   external  a check that owns a baseline but does not run on the module
- *             (suite-count floor, adr-area and coding-standards ceilings); the
+ *             (adr-area and coding-standards ceilings); the
  *             row declares the same facts by hand.
  *   fixture   a committed snapshot or cohort ledger, not a ratchet: no polarity.
  *
@@ -85,14 +85,6 @@ export const RATCHETS: readonly RatchetRow[] = [
   { kind: "ratchet", ratchet: typecheckRatchet },
   { kind: "ratchet", ratchet: vocabularyRatchet },
   { kind: "ratchet", ratchet: zizmorRatchet },
-  {
-    kind: "external",
-    id: "suite-count",
-    baseline: "test/fixtures/suite-count-baseline.json",
-    polarity: "floor",
-    enforcement: "required",
-    owner: "scripts/test/suite-count-check.mjs",
-  },
   {
     kind: "external",
     id: "adr-area",

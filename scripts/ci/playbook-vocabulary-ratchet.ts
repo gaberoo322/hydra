@@ -15,48 +15,15 @@
  * ADR-0037 Decision 7), exported below with its own baseline; the CLI entry
  * runs the playbook ratchet.
  *
- * Thirteen banned shapes:
- *
- *   status      a status or history phrase: "not yet", "currently", "formerly",
- *               "no longer", "used to", "until #N", a rollout label
- *   line-cite   a file-and-line-number cite into a source file
- *   target      a hardcoded Target name; detection is delegated to
- *               target-coupling-check.ts, which owns the token list
- *   avoid-term  a term CONTEXT.md lists under _Avoid_ and marks retired; the
- *               list is parsed from CONTEXT.md at run time, never restated here
- *   issue-cite  a bare `#NNN` issue or PR number in prose (not in a fenced
- *               block; a `Closes #N`-style template token is exempt by token)
- *   back-compat a retention or back-compat phrase: "kept for", "legacy",
- *               "retained", "previously", "back-compat", "Phase B"
- *   shell-lines the lines inside fenced shell blocks (bash, sh, zsh, shell),
- *               one hit per block carrying its line count
- *   symbol-cite a code symbol copied into prose: a SCREAMING_SNAKE constant, a
- *               camelCase() call or a .dotted.field path (not in a fenced
- *               block; a `$VAR`/`${VAR}` shell read, a filename or glob, and a
- *               symbol tied to its file by an attribution phrase are exempt)
- *   invariant-cite an `INV-<n>` or `INV-<A>` invariant id in prose (not in a
- *               fenced block; the label that opens a definition bullet is
- *               exempt by token: that bullet is the invariant's home)
- *   process-meta PR-process meta-commentary: a closed list of phrases such as
- *               "tracked as a follow-up" or "out of scope for this PR" (not in
- *               a fenced block)
- *   step-cite   a step or gate number copied into prose: `Step 0.6`,
- *               `child-step 7a`, `Gate 1`. Scanned on every line, fenced or
- *               not; the label that opens a heading or definition bullet is
- *               exempt by token and the rest of that line is still scanned
- *   mktemp-no-trap a `mktemp` call inside a fenced shell block (bash, sh, zsh,
- *               shell) that has no `trap` word anywhere in the block: a trailing
- *               `rm -f` is skipped by an early `|| exit`, so only a `trap ... EXIT`
- *               cleans up on every path. One hit per `mktemp` call
- *   count-before-const a cardinal word (one to twelve) or digit run directly
- *               before a SCREAMING_SNAKE constant (not in a fenced block): the
- *               count restates the constant's home and drifts when it changes
+ * The banned shapes are the entries of the three tables below (LINE_SHAPES,
+ * FENCE_SHAPES, FILE_SHAPES); each entry carries its own description in the
+ * comment above it. Adding a shape is one entry in one table plus its hit and
+ * non-hit fixture rows in the test.
  *
  * A line that starts with `Historical:` (the existing playbook provenance
  * convention, HISTORICAL_EXEMPT_RE) is exempt from every shape. The exemption
  * covers that physical line only: the continuation lines of a hard-wrapped note
- * are counted, so a provenance note is written on one line. It does not apply
- * to shell-lines, which counts a whole fenced block, not a line.
+ * are counted, so a provenance note is written on one line.
  *
  * The baseline (scripts/ci/playbook-vocabulary-baseline.json) holds one count
  * per file per shape. A count above its baseline fails; a count below it fails
@@ -76,16 +43,17 @@ import { HISTORICAL_EXEMPT_RE, classifyFile } from "./target-coupling-check.ts";
 
 export const STANDARD_REL = "CODING_STANDARDS.md";
 
-export const SHAPES = ["status", "line-cite", "target", "avoid-term", "issue-cite", "back-compat", "shell-lines", "symbol-cite", "invariant-cite", "process-meta", "step-cite", "mktemp-no-trap", "count-before-const"] as const;
-export type Shape = (typeof SHAPES)[number];
-
-/** One banned-shape occurrence. `line` is 1-based. */
-export interface Hit {
-  shape: Shape;
+/** One occurrence before its shape is attached: what an entry's scan returns. `line` is 1-based. */
+export interface ScanHit {
   line: number;
   phrase: string;
   /** Weight of this hit in the per-shape count; absent means 1 (shell-lines sets the block size). */
   count?: number;
+}
+
+/** One banned-shape occurrence. */
+export interface Hit extends ScanHit {
+  shape: Shape;
 }
 
 export type ShapeCounts = Partial<Record<Shape, number>>;
@@ -228,78 +196,232 @@ function avoidRegex(terms: readonly string[]): RegExp | null {
   return new RegExp(`(?<![\\w-])(?:${alt})(?![\\w-])`, "gi");
 }
 
-/** Every banned-shape hit in one playbook, in line order. */
+/** What a matcher may read besides the line: the avoid-term regex, built once per scan from CONTEXT.md. */
+interface MatchContext {
+  avoid: RegExp | null;
+}
+
+/**
+ * One banned shape decided from a single line: its name, where it applies
+ * (`all` lines, or `prose` only, never inside a fenced block), a pure matcher
+ * returning the matched phrases left to right, and an optional remedy line.
+ * The scanner owns fence state and the Historical: exemption; a matcher never sees them.
+ */
+interface LineEntry {
+  shape: string;
+  where: "all" | "prose";
+  match: (line: string, ctx: MatchContext) => string[];
+  help?: string;
+}
+
+/** A matcher over one regex; `prep` rewrites the line before the scan (a label or token strip). */
+function fromRegex(re: RegExp, prep?: (line: string) => string): (line: string) => string[] {
+  return (line) => Array.from((prep ? prep(line) : line).matchAll(re), (m) => m[0]);
+}
+
+/** symbol-cite: constants, camelCase calls and .dotted.field paths, minus filenames and attributed symbols. */
+function matchSymbolCites(line: string): string[] {
+  const attributed = attributedSymbols(line);
+  const out: string[] = [];
+  for (const re of [CONST_TOKEN_RE, CALL_TOKEN_RE, FIELD_TOKEN_RE]) {
+    for (const m of line.matchAll(re)) {
+      const tok = m[0];
+      if (re === FIELD_TOKEN_RE && FILE_EXT_TAIL_RE.test(tok)) continue;
+      if (attributed.has(tok)) continue;
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+/** Every shape decided from one line, one entry each; findHits walks this table. */
+export const LINE_SHAPES = [
+  /** status: a status or history phrase: "not yet", "currently", "formerly", "no longer", "used to", "until #N", a rollout label. */
+  { shape: "status", where: "all", match: fromRegex(STATUS_RE) },
+  /** line-cite: a file-and-line-number cite into a source file. */
+  { shape: "line-cite", where: "all", match: fromRegex(LINE_CITE_RE) },
+  /** avoid-term: a term CONTEXT.md lists under _Avoid_ and marks retired; the list is parsed from CONTEXT.md at run time, never restated here. */
+  { shape: "avoid-term", where: "all", match: (line, ctx) => (ctx.avoid ? fromRegex(ctx.avoid)(line) : []) },
+  /** issue-cite: a bare `#NNN` issue or PR number in prose (not in a fenced block; a `Closes #N`-style template token is exempt by token). */
+  { shape: "issue-cite", where: "prose", match: fromRegex(ISSUE_CITE_RE, (l) => l.replace(TEMPLATE_TOKEN_RE, "")) },
+  /** back-compat: a retention or back-compat phrase: "kept for", "legacy", "retained", "previously", "back-compat", "Phase B". */
+  {
+    shape: "back-compat",
+    where: "prose",
+    match: (line) => [...fromRegex(BACK_COMPAT_RE)(line), ...fromRegex(PHASE_RE)(line)],
+  },
+  /** symbol-cite: a code symbol copied into prose: a SCREAMING_SNAKE constant, a camelCase() call or a .dotted.field path (not in a fenced block; a `$VAR`/`${VAR}` shell read, a filename or glob, and a symbol tied to its file by an attribution phrase are exempt). */
+  {
+    shape: "symbol-cite",
+    where: "prose",
+    match: matchSymbolCites,
+    help: "symbol-cite: attribute the symbol to its file with an attribution phrase (so playbook-reference-check resolves it), or name the fact's home without copying the symbol.",
+  },
+  /** invariant-cite: an `INV-<n>` or `INV-<A>` invariant id in prose (not in a fenced block; the label that opens a definition bullet is exempt by token: that bullet is the invariant's home). */
+  {
+    shape: "invariant-cite",
+    where: "prose",
+    match: fromRegex(INVARIANT_RE, (l) => l.replace(INVARIANT_DEFINITION_RE, "$1")),
+    help: "invariant-cite: name the invariant's home (the design-concept artifact, or the assert_invariants.py docstring) instead of copying the invariant id.",
+  },
+  /** process-meta: PR-process meta-commentary, a closed list of phrases such as "tracked as a follow-up" or "out of scope for this PR" (not in a fenced block). */
+  { shape: "process-meta", where: "prose", match: fromRegex(PROCESS_META_RE) },
+  /** step-cite: a step or gate number copied into prose: `Step 0.6`, `child-step 7a`, `Gate 1`. Scanned on every line, fenced or not; the label that opens a heading or definition bullet is exempt by token and the rest of that line is still scanned. */
+  {
+    shape: "step-cite",
+    where: "all",
+    match: fromRegex(STEP_CITE_RE, (l) => l.replace(STEP_DEFINITION_RE, "$1")),
+    help: "step-cite: name the step by what it does, or link its heading, instead of copying its number (a step number drifts on every insertion or retitle).",
+  },
+  /** count-before-const: a cardinal word (one to twelve) or digit run directly before a SCREAMING_SNAKE constant (not in a fenced block); the count restates the constant's home and drifts when it changes. */
+  {
+    shape: "count-before-const",
+    where: "prose",
+    match: fromRegex(COUNT_BEFORE_CONST_RE),
+    help: "count-before-const: drop the number (\"the VERIFIER_CORE_PATHS files\"); the constant's home owns the count (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+] as const satisfies readonly LineEntry[];
+
+/** What a fence scan is told when a fence opens: the lowercased first info word and the 1-based opener line. */
+interface FenceView {
+  info: string;
+  line: number;
+}
+
+/** One line inside an open fence; `historical` marks a `Historical:` line, `marker` a non-closing inner fence marker. */
+interface FenceLine {
+  text: string;
+  line: number;
+  historical: boolean;
+  marker: boolean;
+}
+
+/** Per-fence state of one fence entry: fed every line of the fence, then asked for its hits when the fence closes. */
+interface FenceScan {
+  line: (view: FenceLine) => void;
+  close: () => ScanHit[];
+}
+
+/**
+ * One banned shape decided from a whole fenced block. `open` runs once per
+ * opened fence and returns fresh state for that fence, or null to decline it.
+ */
+interface FenceEntry {
+  shape: string;
+  open: (fence: FenceView) => FenceScan | null;
+  help?: string;
+}
+
+/** shell-lines: one hit per fenced shell block, weighted by its line count; every line counts. */
+function openShellLines(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  let n = 0;
+  return {
+    line: () => {
+      n++;
+    },
+    close: () => (n > 0 ? [{ line: fence.line, phrase: `${fence.info} fence, ${n} lines`, count: n }] : []),
+  };
+}
+
+/** mktemp-no-trap: a `mktemp` call in a fenced shell block with no `trap` word anywhere in the block. */
+function openMktempNoTrap(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  const mktemps: ScanHit[] = [];
+  let trap = false;
+  return {
+    line: ({ text, line, historical, marker }) => {
+      if (marker) return;
+      if (TRAP_RE.test(text)) trap = true;
+      if (historical) return;
+      for (const m of text.matchAll(MKTEMP_RE)) mktemps.push({ line, phrase: m[0] });
+    },
+    close: () => (trap ? [] : mktemps),
+  };
+}
+
+/** Every shape decided from a whole fenced block, one entry each; findHits walks this table. */
+export const FENCE_SHAPES = [
+  /** shell-lines: the lines inside fenced shell blocks (bash, sh, zsh, shell), one hit per block carrying its line count. The `Historical:` exemption does not apply: this shape counts a whole fenced block, not a line. */
+  { shape: "shell-lines", open: openShellLines },
+  /** mktemp-no-trap: a `mktemp` call inside a fenced shell block (bash, sh, zsh, shell) with no `trap` word anywhere in the block: a trailing `rm -f` is skipped by an early `|| exit`, so only a `trap ... EXIT` cleans up on every path. One hit per `mktemp` call. */
+  {
+    shape: "mktemp-no-trap",
+    open: openMktempNoTrap,
+    help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
+  },
+] as const satisfies readonly FenceEntry[];
+
+/** One banned shape decided from a whole file, called once per findHits after the line walk. */
+interface FileEntry {
+  shape: string;
+  scan: (file: string, text: string) => ScanHit[];
+  help?: string;
+}
+
+/** Every shape decided from a whole file, one entry each; the Target token list lives in target-coupling-check.ts, which applies the Historical: exemption itself. */
+export const FILE_SHAPES = [
+  /** target: a hardcoded Target name; detection is delegated to target-coupling-check.ts, which owns the token list. */
+  {
+    shape: "target",
+    scan: (file, text) =>
+      classifyFile(file, text, "playbooks")
+        .filter((v) => v.severity === "name")
+        .map((v) => ({ line: v.line, phrase: v.token })),
+  },
+] as const satisfies readonly FileEntry[];
+
+/** Every banned shape, derived from the three entry tables: an entry is the only place a shape is named. */
+export type Shape = (typeof LINE_SHAPES)[number]["shape"] | (typeof FENCE_SHAPES)[number]["shape"] | (typeof FILE_SHAPES)[number]["shape"];
+export const SHAPES: readonly Shape[] = [...LINE_SHAPES, ...FENCE_SHAPES, ...FILE_SHAPES].map((e) => e.shape);
+
+/** Every banned-shape hit in one playbook, in line order. The scanner owns fence structure and the Historical: exemption for line shapes; it names no shape. */
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
-  const avoid = avoidRegex(avoidTerms);
-  let fence: { char: string; len: number; info: string; line: number; lines: number; mktemps: Hit[]; trap: boolean } | null = null;
+  const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
+  let fence: { char: string; len: number; scans: { shape: Shape; scan: FenceScan }[] } | null = null;
   const closeFence = (): void => {
-    if (fence && SHELL_INFO.has(fence.info) && !fence.trap) hits.push(...fence.mktemps);
-    if (fence && SHELL_INFO.has(fence.info) && fence.lines > 0) {
-      hits.push({
-        shape: "shell-lines",
-        line: fence.line,
-        phrase: `${fence.info} fence, ${fence.lines} lines`,
-        count: fence.lines,
-      });
+    if (!fence) return;
+    for (const { shape, scan } of fence.scans) {
+      for (const h of scan.close()) hits.push({ shape, ...h });
     }
     fence = null;
   };
   text.split("\n").forEach((line, i) => {
+    const lineNo = i + 1;
+    const historical = HISTORICAL_EXEMPT_RE.test(line);
     const fm = FENCE_RE.exec(line);
     if (fm) {
       const marker = fm[1];
       const rest = fm[2].trim();
       if (fence) {
         if (marker[0] === fence.char && marker.length >= fence.len && rest === "") closeFence();
-        else fence.lines++;
+        else for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: true });
         return;
       }
       if (!(marker[0] === "`" && rest.includes("`"))) {
-        fence = { char: marker[0], len: marker.length, info: (rest.split(/\s+/)[0] ?? "").toLowerCase(), line: i + 1, lines: 0, mktemps: [], trap: false };
+        const view: FenceView = { info: (rest.split(/\s+/)[0] ?? "").toLowerCase(), line: lineNo };
+        const scans: { shape: Shape; scan: FenceScan }[] = [];
+        for (const entry of FENCE_SHAPES) {
+          const scan = entry.open(view);
+          if (scan) scans.push({ shape: entry.shape, scan });
+        }
+        fence = { char: marker[0], len: marker.length, scans };
         return;
       }
     }
     if (fence) {
-      fence.lines++;
+      for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: false });
     }
-    const inFence = fence !== null;
-    if (fence && TRAP_RE.test(line)) fence.trap = true;
-    if (HISTORICAL_EXEMPT_RE.test(line)) return;
-    if (fence) {
-      for (const m of line.matchAll(MKTEMP_RE)) fence.mktemps.push({ shape: "mktemp-no-trap", line: i + 1, phrase: m[0] });
-    }
-    const scan = (shape: Shape, re: RegExp | null, subject: string = line): void => {
-      if (!re) return;
-      for (const m of subject.matchAll(re)) hits.push({ shape, line: i + 1, phrase: m[0] });
-    };
-    scan("status", STATUS_RE);
-    scan("line-cite", LINE_CITE_RE);
-    scan("avoid-term", avoid);
-    scan("step-cite", STEP_CITE_RE, line.replace(STEP_DEFINITION_RE, "$1"));
-    if (!inFence) {
-      scan("issue-cite", ISSUE_CITE_RE, line.replace(TEMPLATE_TOKEN_RE, ""));
-      scan("back-compat", BACK_COMPAT_RE);
-      scan("back-compat", PHASE_RE);
-      scan("invariant-cite", INVARIANT_RE, line.replace(INVARIANT_DEFINITION_RE, "$1"));
-      scan("process-meta", PROCESS_META_RE);
-      scan("count-before-const", COUNT_BEFORE_CONST_RE);
-      const attributed = attributedSymbols(line);
-      for (const re of [CONST_TOKEN_RE, CALL_TOKEN_RE, FIELD_TOKEN_RE]) {
-        for (const m of line.matchAll(re)) {
-          const tok = m[0];
-          if (re === FIELD_TOKEN_RE && FILE_EXT_TAIL_RE.test(tok)) continue;
-          if (attributed.has(tok)) continue;
-          hits.push({ shape: "symbol-cite", line: i + 1, phrase: tok });
-        }
-      }
+    if (historical) return;
+    for (const entry of LINE_SHAPES) {
+      if (entry.where === "prose" && fence) continue;
+      for (const phrase of entry.match(line, ctx)) hits.push({ shape: entry.shape, line: lineNo, phrase });
     }
   });
   closeFence(); // an unclosed fence runs to the end of the file
-  // The Target token list lives in target-coupling-check.ts; it applies the
-  // same Historical: exemption itself.
-  for (const v of classifyFile(file, text, "playbooks")) {
-    if (v.severity === "name") hits.push({ shape: "target", line: v.line, phrase: v.token });
+  for (const entry of FILE_SHAPES) {
+    for (const h of entry.scan(file, text)) hits.push({ shape: entry.shape, ...h });
   }
   return hits.sort((a, b) => a.line - b.line || SHAPES.indexOf(a.shape) - SHAPES.indexOf(b.shape));
 }
@@ -335,6 +457,11 @@ export function measureRows(root: string = REPO_ROOT): Record<string, number> {
   return rows;
 }
 
+/** The optional remedy lines of a table's entries, in table order. */
+function entryHelp(entries: readonly object[]): string[] {
+  return entries.flatMap((e) => ("help" in e && typeof e.help === "string" ? [e.help] : []));
+}
+
 export const vocabularyRatchet = defineRatchet({
   id: "playbook-vocabulary-ratchet",
   baseline: "scripts/ci/playbook-vocabulary-baseline.json",
@@ -344,11 +471,9 @@ export const vocabularyRatchet = defineRatchet({
   measure: async (root) => measureRows(root),
   help: [
     `Rewrite the sentence so it states current behaviour and points at the fact's home (${STANDARD_REL}, STD-PLAYBOOK-*). A provenance note kept on one line may start it with \`Historical:\`; a wrapped continuation line is counted.`,
-    "symbol-cite: attribute the symbol to its file with an attribution phrase (so playbook-reference-check resolves it), or name the fact's home without copying the symbol.",
-    "invariant-cite: name the invariant's home (the design-concept artifact, or the assert_invariants.py docstring) instead of copying the invariant id.",
-    "step-cite: name the step by what it does, or link its heading, instead of copying its number (a step number drifts on every insertion or retitle).",
-    "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
-    "count-before-const: drop the number (\"the VERIFIER_CORE_PATHS files\"); the constant's home owns the count (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+    ...entryHelp(LINE_SHAPES),
+    ...entryHelp(FENCE_SHAPES),
+    ...entryHelp(FILE_SHAPES),
     "To find the hit, diff the named playbook against master; findHits(file, text, avoidTerms) lists every hit with its line.",
   ],
 });

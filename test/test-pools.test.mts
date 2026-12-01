@@ -420,7 +420,7 @@ describe("test-durations — zero-row count and absent capture", () => {
     const rows = [{ file: "test/a.test.mts", duration_ms: 5 }];
     const agg = aggregateDurations(rows, manifest, ["test/a.test.mts", "test/b.test.mts", "test/c.test.mts"]);
     assert.equal(agg.zeroRows, 2);
-    assert.match(renderReport(agg), /2 baselined test file\(s\) with zero capture rows/);
+    assert.match(renderReport(agg), /2 test file\(s\) with zero capture rows/);
     // sibling shape: every baselined file has rows -> zero
     assert.equal(aggregateDurations(rows, manifest, ["test/a.test.mts"]).zeroRows, 0);
   });

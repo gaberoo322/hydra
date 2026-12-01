@@ -1,0 +1,1 @@
+- fix: tolerate vanished tmp entries when the tmp reaper enumerates /tmp (#5849)

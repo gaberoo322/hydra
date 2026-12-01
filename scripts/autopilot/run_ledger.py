@@ -41,6 +41,7 @@ CLI (bash callers never touch the file directly):
   run_ledger.py get <path> <dotted.key> [--prior] [--default <v>]
   run_ledger.py project <path> [--prior] <key>...
   run_ledger.py slot-fields
+  run_ledger.py fields
   run_ledger.py parent-exception <path> <cause> [--source turn.sh|parent] [--detail TEXT]
 
 `get --default <v>` prints <v> (exit 0) when the key is absent or null, the
@@ -891,6 +892,9 @@ def _main(argv):
         return _parent_exception_cmd(rest)
     if cmd == "slot-fields":
         print(json.dumps(SLOT_FIELDS))
+        return 0
+    if cmd == "fields":
+        print(json.dumps({"fields": [f["name"] for f in FIELDS], "limits": [f["name"] for f in LIMITS]}))
         return 0
     if cmd in ("get", "project"):
         prior = "--prior" in rest

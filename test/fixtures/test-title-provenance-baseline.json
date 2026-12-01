@@ -92,7 +92,6 @@
   "title\ttest/qa-one-way-door.test.mts\twalker hunk attribution and coverage (QA round 1, #5257)": 1,
   "title\ttest/qa-plumbing-scripts.test.mts\tpacket: a re-review round appends the prior findings and the incremental diff to the packet (context only)": 1,
   "title\ttest/qa-prior-round.test.mts\tdecideReReviewContext — re-review context fails CLOSED to none (issues #4735 + #4758)": 1,
-  "title\ttest/qa-reviewer-commit-a.test.mts\tHYDRA_REPO_ROOT retargets the trusted regenerators (round 4)": 1,
   "title\ttest/qa-reviewer-commit-a.test.mts\treviewer-commits rollout stage authority (INV-1, #5267 round 5)": 1,
   "title\ttest/qa-verdict-cli.test.mts\ttrailer + round-action: unreadable prior bodies degrade (no round-1 reset of the cap)": 1,
   "title\ttest/retro-bundle.test.mts\taction status completed + durable record merged + under 5 min is upgraded to merged and unflagged (INV-5, #4856 QA round 1)": 1,

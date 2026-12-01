@@ -25,10 +25,28 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { DECIDE, ledgerState, runDecide, runDecideReadBack } from "./_helpers/decide-harness.mts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+
+interface StateOverrides {
+  scope?: string;
+  burned_classes?: string[];
+  signal_last_fired?: Record<string, number>;
+  signals?: Record<string, unknown>;
+}
+
+/** The Run Ledger seed with this file's typed options translated to flat ledger overrides. */
+function classState(o: StateOverrides = {}): any {
+  return ledgerState({
+    ...(o.scope !== undefined ? { scope: o.scope } : {}),
+    ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
+    ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),
+    signals: o.signals ?? {},
+  });
+}
 
 // ===========================================================================
 // Merged from test/decide-cleanup-target-class.test.mts (issue #4136) — every test verbatim.
@@ -71,86 +89,6 @@ import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-cleanup-target-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -160,7 +98,7 @@ const cleanupTarget = (a: any) => a.type === "dispatch" && a.slot === "cleanup_t
 
 describe("decide.py — cleanup_target signal class (Target mirror of cleanup_orch)", () => {
   test("fires on target_backfill_idle and invokes hydra-target-cleanup with apply:true", () => {
-    const state = baseState({ signals: { target_backfill_idle: true } });
+    const state = classState({ signals: { target_backfill_idle: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, cleanupTarget);
     assert.ok(a, "cleanup_target must dispatch on target_backfill_idle");
@@ -171,7 +109,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
   });
 
   test("does NOT fire without target_backfill_idle", () => {
-    const plan = runDecide(baseState(), null);
+    const plan = runDecide(classState(), null);
     assert.equal(
       findAction(plan, cleanupTarget),
       undefined,
@@ -180,7 +118,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
   });
 
   test("target_cleanup_board_saturated suppresses the dispatch even when idle (checked FIRST)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { target_backfill_idle: true, target_cleanup_board_saturated: true },
     });
     const plan = runDecide(state, null);
@@ -192,7 +130,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
   });
 
   test("excluded under orch-only scope (target-scope by definition)", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { target_backfill_idle: true },
     });
@@ -205,7 +143,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
   });
 
   test("allowed under target-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { target_backfill_idle: true },
     });
@@ -218,7 +156,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
 
   test("suppressed when recently fired (within the 1h cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { target_backfill_idle: true },
       signal_last_fired: { cleanup_target: now - 10 * 60 } as any, // 10 min ago
     });
@@ -232,7 +170,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
 
   test("fires after the 1h cooldown elapses", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { target_backfill_idle: true },
       signal_last_fired: { cleanup_target: now - 2 * 60 * 60 } as any, // 2h ago
     });
@@ -248,7 +186,7 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
     // available the board is not idle, so cleanup_target stays silent — but
     // even with both signals present (a stale-idle race), the dev_target
     // dispatch must still appear; the signal class only rides alongside.
-    const state = baseState({
+    const state = classState({
       signals: { target_board_work_available: true, target_backfill_idle: true },
     });
     const plan = runDecide(state, null);
@@ -310,86 +248,6 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-design-qa-target-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -400,7 +258,7 @@ const designQaTarget = (a: any) =>
 
 describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2739)", () => {
   test("fires on design_qa_target_due and invokes hydra-design-qa with apply:true + max_items:3", () => {
-    const state = baseState({ signals: { design_qa_target_due: true } });
+    const state = classState({ signals: { design_qa_target_due: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, designQaTarget);
     assert.ok(a, "design_qa_target must dispatch on design_qa_target_due");
@@ -421,7 +279,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
   });
 
   test("OMITS the model param (judgment work inherits the parent, #1093)", () => {
-    const state = baseState({ signals: { design_qa_target_due: true } });
+    const state = classState({ signals: { design_qa_target_due: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, designQaTarget);
     assert.ok(a, "design_qa_target must dispatch on design_qa_target_due");
@@ -434,7 +292,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
   });
 
   test("does NOT fire without design_qa_target_due", () => {
-    const plan = runDecide(baseState(), null);
+    const plan = runDecide(classState(), null);
     assert.equal(
       findAction(plan, designQaTarget),
       undefined,
@@ -446,7 +304,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
     // A healthy UI with a full triage pile: even if the due signal is present,
     // a saturated design-QA board must suppress the pass before anything else —
     // exactly the cleanup_target / target_cleanup_board_saturated discipline.
-    const state = baseState({
+    const state = classState({
       signals: { design_qa_target_due: true, design_qa_target_saturated: true },
     });
     const plan = runDecide(state, null);
@@ -460,7 +318,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
   test("healthy UI (not due, not saturated) files nothing", () => {
     // The saturation backstop pinned above plus this case together encode the
     // AC "healthy UI files nothing": with no due signal there is no dispatch.
-    const plan = runDecide(baseState({ signals: {} }), null);
+    const plan = runDecide(classState({ signals: {} }), null);
     assert.equal(
       findAction(plan, designQaTarget),
       undefined,
@@ -469,7 +327,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
   });
 
   test("excluded under orch-only scope (target-scope by definition)", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { design_qa_target_due: true },
     });
@@ -482,7 +340,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
   });
 
   test("allowed under target-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { design_qa_target_due: true },
     });
@@ -495,7 +353,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
 
   test("suppressed when recently fired (within the 7d calendar cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { design_qa_target_due: true },
       // fired 2 days ago — inside the 7d window
       signal_last_fired: { design_qa_target: now - 2 * 24 * 60 * 60 } as any,
@@ -510,7 +368,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
 
   test("fires after the 7d calendar cooldown elapses", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { design_qa_target_due: true },
       // fired 8 days ago — past the 7d window
       signal_last_fired: { design_qa_target: now - 8 * 24 * 60 * 60 } as any,
@@ -526,7 +384,7 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
     // Pipeline slots dispatch BEFORE the signal loop. Even with both the
     // target-work and design-QA-due signals present, the dev_target dispatch
     // must still appear; design_qa_target only rides alongside spare capacity.
-    const state = baseState({
+    const state = classState({
       signals: { target_board_work_available: true, design_qa_target_due: true },
     });
     const plan = runDecide(state, null);
@@ -577,87 +435,6 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-retro-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  burned_classes?: string[];
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: o.burned_classes ?? [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -665,7 +442,7 @@ function findAction(plan: any, predicate: (a: any) => boolean): any | undefined 
 
 describe("decide.py — retro_orch signal class (issue #920)", () => {
   test("retro_orch fires on retro_run_available signal and invokes hydra-retro", () => {
-    const state = baseState({ signals: { retro_run_available: true } });
+    const state = classState({ signals: { retro_run_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "retro_orch");
     assert.ok(a, "retro_orch must dispatch on retro_run_available");
@@ -677,7 +454,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
     // invoked with no argument, so decide.py must NOT thread a run_id —
     // mirroring architecture_orch's argument-free dispatch and avoiding a
     // hard coupling to the run-id resolution path.
-    const state = baseState({ signals: { retro_run_available: true } });
+    const state = classState({ signals: { retro_run_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "retro_orch");
     assert.ok(a, "retro_orch dispatch must be present");
@@ -694,7 +471,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
     // autopilot forwards `--apply` (the playbook maps `apply=true` →
     // `--apply`). This pins the emit-mode contract — without it the retro
     // signal class's entire purpose (≤2 issues + ≤1 gated PR/run) never fires.
-    const state = baseState({ signals: { retro_run_available: true } });
+    const state = classState({ signals: { retro_run_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "retro_orch");
     assert.ok(a, "retro_orch dispatch must be present");
@@ -707,7 +484,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
   });
 
   test("retro_orch DOES NOT fire without retro_run_available signal", () => {
-    const state = baseState(); // no signals
+    const state = classState(); // no signals
     const plan = runDecide(state, null);
     assert.equal(
       findAction(plan, (a) => a.type === "dispatch" && a.slot === "retro_orch"),
@@ -717,7 +494,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
   });
 
   test("retro_orch is excluded by target-only scope (orch-scope by definition)", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { retro_run_available: true },
     });
@@ -730,7 +507,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
   });
 
   test("retro_orch is allowed under orch-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { retro_run_available: true },
     });
@@ -743,7 +520,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
 
   test("retro_orch suppressed when recently fired (within 24h cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { retro_run_available: true },
       // Fired 1h ago → inside the 24h cooldown.
       signal_last_fired: { retro_orch: now - 60 * 60 } as any,
@@ -758,7 +535,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
 
   test("retro_orch fires after 24h cooldown elapses, when the run is drillable", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       // Issue #3871 narrowed this class: an elapsed cooldown is necessary but
       // no longer sufficient — the SAME run's retro bundle must also carry
       // something to drill (`retro_run_drillable`). This case pins the
@@ -777,7 +554,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
 
   test("retro_orch does NOT fire on an elapsed cooldown when the run is not drillable", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       // The negative arm of the same conjunction (issue #3871): a completed
       // run whose bundle carries no flagged dispatch / reflection / stuck
       // signal / recommendation is not worth a ~115k-token /hydra-retro
@@ -806,7 +583,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
     // override ever fired. If this assertion regresses to the override
     // reason, the promotion hop has gone dark again.
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { retro_run_available: true, retro_run_drillable: true },
       // 25h ago → past the 24h cooldown, far inside the 7d weekly floor, so
       // the override is NOT eligible and cannot mask a dead daily branch.
@@ -827,7 +604,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
     // loop, so when both an orch dev candidate and a retro are eligible the
     // dev_orch dispatch still appears. retro_orch is the lowest-priority
     // signal class and rides alongside — it never displaces pipeline work.
-    const state = baseState({
+    const state = classState({
       signals: { orch_work_available: true, retro_run_available: true },
     });
     const plan = runDecide(state, null);
@@ -844,7 +621,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
 
   test("review mode (#5271): drillable + due carries review:true; drillable alone stays {apply:true}", () => {
     const dispatchArgs = (signals: Record<string, unknown>, signal_last_fired: Record<string, number> = {}) => {
-      const plan = runDecide(baseState({ signals, signal_last_fired }), null);
+      const plan = runDecide(classState({ signals, signal_last_fired }), null);
       return findAction(plan, (x) => x.type === "dispatch" && x.slot === "retro_orch")?.prompt_args;
     };
     const now = Math.floor(Date.now() / 1000);
@@ -857,7 +634,7 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
     const now = Math.floor(Date.now() / 1000);
     const fired = { retro_orch: now - 25 * 60 * 60 };
     for (const signals of [{ review_retro_due: true }, { retro_run_available: true, review_retro_due: true }]) {
-      const plan = runDecide(baseState({ signals, signal_last_fired: fired as any }), null);
+      const plan = runDecide(classState({ signals, signal_last_fired: fired as any }), null);
       const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "retro_orch");
       assert.ok(a, "a due review signal must dispatch retro_orch");
       assert.deepEqual(a.prompt_args, { apply: true, review: true });
@@ -865,16 +642,16 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
   });
 
   test("review mode (#5271): the weekly override always carries review:true; a non-due skip stamps nothing", () => {
-    const state = baseState({ signals: { retro_run_available: true } });
+    const state = classState({ signals: { retro_run_available: true } });
     const a = findAction(runDecide(state, null), (x) => x.type === "dispatch" && x.slot === "retro_orch");
     assert.deepEqual(a?.prompt_args, { apply: true, review: true });
     const now = Math.floor(Date.now() / 1000);
-    const quiet = baseState({ signals: { retro_run_available: true }, signal_last_fired: { retro_orch: now - 25 * 60 * 60 } as any });
+    const quiet = classState({ signals: { retro_run_available: true }, signal_last_fired: { retro_orch: now - 25 * 60 * 60 } as any });
     assert.equal(findAction(runDecide(quiet, null), (x) => x.type === "dispatch" && x.slot === "retro_orch"), undefined);
   });
 
   test("retro_orch in burned_classes is NOT re-dispatched (mirrors #432)", () => {
-    const state = baseState({
+    const state = classState({
       burned_classes: ["retro_orch"],
       signals: { retro_run_available: true },
     });
@@ -936,86 +713,6 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-skill-prune-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -1026,7 +723,7 @@ const skillPrune = (a: any) =>
 
 describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949)", () => {
   test("fires on orch_backfill_idle and invokes hydra-skill-prune with apply:true", () => {
-    const state = baseState({ signals: { orch_backfill_idle: true } });
+    const state = classState({ signals: { orch_backfill_idle: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, skillPrune);
     assert.ok(a, "skill_prune must dispatch on orch_backfill_idle");
@@ -1041,7 +738,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
   });
 
   test("OMITS the model param (judgment work inherits the parent, #1093)", () => {
-    const state = baseState({ signals: { orch_backfill_idle: true } });
+    const state = classState({ signals: { orch_backfill_idle: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, skillPrune);
     assert.ok(a, "skill_prune must dispatch on orch_backfill_idle");
@@ -1054,7 +751,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
   });
 
   test("does NOT fire without orch_backfill_idle", () => {
-    const plan = runDecide(baseState(), null);
+    const plan = runDecide(classState(), null);
     assert.equal(
       findAction(plan, skillPrune),
       undefined,
@@ -1066,7 +763,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
     // A board already holding enough open skill-prune proposal work: even with
     // the idle signal present, saturation must suppress the pass before anything
     // else — exactly the cleanup_orch / cleanup_board_saturated discipline.
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, skill_prune_board_saturated: true },
     });
     const plan = runDecide(state, null);
@@ -1078,7 +775,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
   });
 
   test("healthy board (not idle, not saturated) files nothing", () => {
-    const plan = runDecide(baseState({ signals: {} }), null);
+    const plan = runDecide(classState({ signals: {} }), null);
     assert.equal(
       findAction(plan, skillPrune),
       undefined,
@@ -1087,7 +784,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
   });
 
   test("excluded under target-only scope (orch-scope by definition)", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { orch_backfill_idle: true },
     });
@@ -1100,7 +797,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
   });
 
   test("allowed under orch-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { orch_backfill_idle: true },
     });
@@ -1113,7 +810,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
 
   test("suppressed when recently fired (within the 7d calendar cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       // fired 2 days ago — inside the 7d window
       signal_last_fired: { skill_prune: now - 2 * 24 * 60 * 60 } as any,
@@ -1128,7 +825,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
 
   test("fires after the 7d calendar cooldown elapses", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       // fired 8 days ago — past the 7d window
       signal_last_fired: { skill_prune: now - 8 * 24 * 60 * 60 } as any,
@@ -1144,7 +841,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
     // Pipeline slots dispatch BEFORE the signal loop. Even with both the
     // orch-work and idle signals present, the dev_orch dispatch must still
     // appear; skill_prune only rides alongside spare capacity.
-    const state = baseState({
+    const state = classState({
       signals: { orch_work_available: true, orch_backfill_idle: true },
     });
     const plan = runDecide(state, null);
@@ -1196,86 +893,6 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-tickets-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
 
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
@@ -1286,7 +903,7 @@ const ticketsDispatch = (a: any) =>
 
 describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () => {
   test("fires on tickets_available and invokes the composed hydra-tickets skill", () => {
-    const state = baseState({ signals: { tickets_available: true } });
+    const state = classState({ signals: { tickets_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, ticketsDispatch);
     assert.ok(a, "tickets_orch must dispatch on tickets_available");
@@ -1298,7 +915,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   });
 
   test("OMITS the model param (producer work inherits the parent, #1093)", () => {
-    const state = baseState({ signals: { tickets_available: true } });
+    const state = classState({ signals: { tickets_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, ticketsDispatch);
     assert.ok(a, "tickets_orch must dispatch on tickets_available");
@@ -1311,7 +928,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   });
 
   test("does NOT fire without the tickets_available signal", () => {
-    const plan = runDecide(baseState(), null);
+    const plan = runDecide(classState(), null);
     assert.equal(
       findAction(plan, ticketsDispatch),
       undefined,
@@ -1320,7 +937,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   });
 
   test("healthy board (no ticketing work) files nothing", () => {
-    const plan = runDecide(baseState({ signals: {} }), null);
+    const plan = runDecide(classState({ signals: {} }), null);
     assert.equal(
       findAction(plan, ticketsDispatch),
       undefined,
@@ -1329,7 +946,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   });
 
   test("excluded under target-only scope (orch-scope by definition)", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { tickets_available: true },
     });
@@ -1342,7 +959,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   });
 
   test("allowed under orch-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { tickets_available: true },
     });
@@ -1355,7 +972,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
 
   test("suppressed when recently fired (within the 1h cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { tickets_available: true },
       // fired 10 minutes ago — inside the 1h window
       signal_last_fired: { tickets_orch: now - 10 * 60 } as any,
@@ -1370,7 +987,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
 
   test("fires after the 1h cooldown elapses", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = classState({
       signals: { tickets_available: true },
       // fired 2h ago — past the 1h window
       signal_last_fired: { tickets_orch: now - 2 * 60 * 60 } as any,
@@ -1386,7 +1003,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
     // Pipeline slots dispatch BEFORE the signal loop. Even with both the
     // orch-work and ticketing signals present, the dev_orch dispatch must still
     // appear; tickets_orch is a producer that rides alongside spare capacity.
-    const state = baseState({
+    const state = classState({
       signals: { orch_work_available: true, tickets_available: true },
     });
     const plan = runDecide(state, null);
@@ -1407,7 +1024,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
   // ---------------------------------------------------------------------------
 
   test("threads tickets_orch_pending_spec into prompt_args.spec_issue (#4014)", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         tickets_available: true,
         tickets_orch_pending_spec: "issue-1234",
@@ -1427,7 +1044,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
     // tickets_available=true but tickets_orch_pending_spec absent — decide.py
     // must not invent a ref; hydra-tickets dispatches with no target and relies
     // on its own board read (fail-open, never fabricate issue-N).
-    const state = baseState({ signals: { tickets_available: true } });
+    const state = classState({ signals: { tickets_available: true } });
     const plan = runDecide(state, null);
     const a = findAction(plan, ticketsDispatch);
     assert.ok(a, "tickets_orch must still dispatch on tickets_available alone");
@@ -1442,7 +1059,7 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
     // The boolean is the gate; a stale/echoed pending_spec string alone must
     // NOT wake tickets_orch. Pins that the two signals are decoupled: the ref
     // is advisory context, the boolean is authoritative.
-    const state = baseState({
+    const state = classState({
       signals: {
         tickets_available: false,
         tickets_orch_pending_spec: "issue-1234",
@@ -1511,68 +1128,6 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
 
 
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-target-board-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
 
 /**
  * A candidate feed that explicitly does NOT recommend research. Post-#3832 the
@@ -1587,44 +1142,8 @@ const feedNoResearch = {
   research_recommended: false,
 };
 
-function runDecide(state: any, candidates: any, events: any[] = []): any {
-  return runDecideKeepState(state, candidates, events).plan;
-}
-
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
-}
-
-/**
- * Issue #4795 — a runDecide variant that also reads the STATE FILE back after
- * the CLI run: the (m)/(o) stamp cases must prove main()'s snapshot/compare
- * writeback persisted `dev_target_resume_inflight` to disk, not just to the
- * in-memory plan. Same CLI invocation contract as runDecide.
- */
-function runDecideKeepState(
-  state: any,
-  candidates: any,
-  events: any[] = [],
-): { plan: any; stateFile: any } {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-      env: { ...process.env, HYDRA_AUTOPILOT_RUN_END_POST: "off" },
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return {
-      plan: JSON.parse(r.stdout),
-      stateFile: JSON.parse(readFileSync(t.state, "utf-8")),
-    };
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
 }
 
 const devTarget = (a: any) => a.type === "dispatch" && a.slot === "dev_target";
@@ -1634,7 +1153,7 @@ const sweepTarget = (a: any) => a.type === "dispatch" && a.slot === "sweep_targe
 
 describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-0031)", () => {
   test("target_board_work_available → dev_target dispatches hydra-target-build", () => {
-    const state = baseState({ signals: { target_board_work_available: true } });
+    const state = classState({ signals: { target_board_work_available: true } });
     const plan = runDecide(state, feedNoResearch);
     const a = findAction(plan, devTarget);
     assert.ok(a, "dev_target must dispatch when the target GH board has ready-for-agent work");
@@ -1642,13 +1161,13 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("the retired Redis target_work_available signal no longer drives dev_target", () => {
-    const state = baseState({ signals: { target_work_available: true } });
+    const state = classState({ signals: { target_work_available: true } });
     const plan = runDecide(state, feedNoResearch);
     assert.equal(findAction(plan, devTarget), undefined, "only target_board_work_available arms dev_target (#5570)");
   });
 
   test("neither dev_target signal present → dev_target idles", () => {
-    const state = baseState({ signals: {} });
+    const state = classState({ signals: {} });
     const plan = runDecide(state, feedNoResearch);
     assert.equal(
       findAction(plan, devTarget),
@@ -1658,7 +1177,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("target_board_research_due → research_target dispatches hydra-target-research", () => {
-    const state = baseState({ signals: { target_board_research_due: true } });
+    const state = classState({ signals: { target_board_research_due: true } });
     const plan = runDecide(state, feedNoResearch);
     const a = findAction(plan, researchTarget);
     assert.ok(a, "research_target must dispatch when the target GH board is empty of work");
@@ -1675,7 +1194,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     // signal is a plain board read, so a maxed-out force counter must not
     // suppress it. Seed today's counter at the cap and confirm it still fires.
     const today = new Date().toISOString().slice(0, 10);
-    const state = baseState({ signals: { target_board_research_due: true } });
+    const state = classState({ signals: { target_board_research_due: true } });
     state.research_force_counter = { [today]: { research_target: 99 } };
     const plan = runDecide(state, feedNoResearch);
     assert.ok(
@@ -1685,7 +1204,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("needs_qa_target (board target_needs_qa>0) → qa_target dispatches hydra-target-qa scope=target", () => {
-    const state = baseState({ signals: { needs_qa_target: true } });
+    const state = classState({ signals: { needs_qa_target: true } });
     const plan = runDecide(state, feedNoResearch);
     const a = findAction(plan, qaTarget);
     assert.ok(a, "qa_target must dispatch when the target GH board has needs-qa work");
@@ -1708,7 +1227,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
 
   test("target_needs_qa_pr_ref (non-empty) → qa_target threads prompt_args.pr_ref verbatim", () => {
     const url = "https://github.com/gaberoo322/hydra-betting/pull/67";
-    const state = baseState({
+    const state = classState({
       signals: { needs_qa_target: true, target_needs_qa_pr_ref: url },
     });
     const plan = runDecide(state, feedNoResearch);
@@ -1720,7 +1239,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     // INV-4's lookup order: an event value is PREFERRED over state.signals —
     // the same seam as _triage_item_set / _qa_orch_needs_qa_numbers.
     const plan2 = runDecide(
-      baseState({ signals: { needs_qa_target: true, target_needs_qa_pr_ref: url } }),
+      classState({ signals: { needs_qa_target: true, target_needs_qa_pr_ref: url } }),
       feedNoResearch,
       [{ type: "signal", name: "target_needs_qa_pr_ref", value: "https://github.com/example/t/pull/9" }],
     );
@@ -1734,7 +1253,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("target_needs_qa_pr_ref (EMPTY string) → no pr_ref key, dispatch still fires (fail open)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { needs_qa_target: true, target_needs_qa_pr_ref: "" },
     });
     const plan = runDecide(state, feedNoResearch);
@@ -1764,7 +1283,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
 
   test("(a) a live dev_target slot whose branch token matches the needs-qa PR's head holds qa_target", () => {
     const url = "https://github.com/gaberoo322/claw-street-bets/pull/180";
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: url,
@@ -1802,7 +1321,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(b) a needs-qa PR head naming a DIFFERENT (previous-turn) dev_target token still dispatches", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/1",
@@ -1818,7 +1337,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(c) a re-seeded dev_target slot (hash task_id + worktreeBranch/dispatch_id) still resolves the token and holds qa_target", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/2",
@@ -1843,7 +1362,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(d) a bare-hex task_id with no -tN-dev_target suffix fails open and still dispatches", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/3",
@@ -1859,7 +1378,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(e) an empty/absent target_needs_qa_pr_head fails open and still dispatches", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/4",
@@ -1874,7 +1393,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(f) an event value for target_needs_qa_pr_head wins over state.signals (INV-3 lookup order)", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/5",
@@ -1893,14 +1412,14 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(g) a null dev_target slot never holds qa_target", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/6",
         target_needs_qa_pr_head: "feature/abcdef01-t2-dev_target",
       },
     });
-    // state.slots.dev_target is already null from baseState().
+    // state.slots.dev_target is already null from classState().
     const plan = runDecide(state, feedNoResearch);
     assert.ok(
       findAction(plan, qaTarget),
@@ -1924,7 +1443,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   test("(h) a record whose token IS the live slot's and whose branch IS the needs-qa head holds qa_target (#4795 arm)", () => {
     const url = "https://github.com/gaberoo322/claw-street-bets/pull/99";
     const resumeBranch = "feature/e27e7887-t1-dev_target"; // the PRIOR run's branch
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: url,
@@ -1967,7 +1486,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     // INV-6's other half: when the #4653 arm (head == feature/<live token>)
     // is the match, the additive resume_branch key must be null — even when
     // a same-token record happens to exist whose branch is NOT the head.
-    const arm1State = baseState({
+    const arm1State = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: url,
@@ -1994,7 +1513,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(i) a record whose token IS the live slot's but whose branch is NOT the head still dispatches", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/7",
@@ -2015,7 +1534,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(j) a stale record (an earlier turn's token) never holds even when its branch IS the head", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/8",
@@ -2044,7 +1563,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
       { token: "781401d5-t3-dev_target", branch: "", pr: 99 }, // empty branch
     ];
     for (const record of malformed) {
-      const state = baseState({
+      const state = classState({
         signals: {
           needs_qa_target: true,
           target_needs_qa_pr_ref: "https://github.com/example/t/pull/9",
@@ -2062,7 +1581,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(l) a null dev_target slot never holds regardless of the record", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/example/t/pull/10",
@@ -2082,14 +1601,14 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(m) a #4739 resume-pin dispatch stamps state.dev_target_resume_inflight and persists it to the state file", () => {
-    const state = baseState({
+    const state = classState({
       signals: { target_dev_resume_pick: "issue-84:99:feature/e27e7887-t1-dev_target" },
     });
     // _synthesize_worktree_branch needs an 8-hex run_id to mint a
     // token-shaped branch; main() bumps turn 0 -> 1 BEFORE decide(), so the
     // action's branch (and the record's token) is <run8>-t1-dev_target.
     state.run_id = "781401d5-aaaa-bbbb-cccc-dddddddddddd";
-    const { plan, stateFile } = runDecideKeepState(state, feedNoResearch);
+    const { plan, stateAfter: stateFile } = runDecideReadBack(state, feedNoResearch);
     const a = findAction(plan, devTarget);
     assert.ok(a, "the resume pick must dispatch dev_target");
     assert.equal(
@@ -2120,7 +1639,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(n) round trip: the record from (m) plus a live slot on that branch holds qa_target (run 781401d5 reproduced)", () => {
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_qa_target: true,
         target_needs_qa_pr_ref: "https://github.com/gaberoo322/claw-street-bets/pull/99",
@@ -2151,9 +1670,9 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("(o) an ordinary (non-resume) dev_target dispatch writes no record", () => {
-    const state = baseState({ signals: { target_board_work_available: true } });
+    const state = classState({ signals: { target_board_work_available: true } });
     state.run_id = "781401d5-aaaa-bbbb-cccc-dddddddddddd";
-    const { plan, stateFile } = runDecideKeepState(state, feedNoResearch);
+    const { plan, stateAfter: stateFile } = runDecideReadBack(state, feedNoResearch);
     const a = findAction(plan, devTarget);
     assert.ok(a, "target_board_work_available must dispatch dev_target");
     assert.equal(
@@ -2179,7 +1698,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     ) as { classes?: Array<{ name?: string; skill?: string }> };
     const row = (parsed.classes ?? []).find((r) => r.name === "qa_target");
     assert.ok(row, "classes.json must carry a qa_target row");
-    const state = baseState({ signals: { needs_qa_target: true } });
+    const state = classState({ signals: { needs_qa_target: true } });
     const a = findAction(runDecide(state, feedNoResearch), qaTarget);
     assert.ok(a);
     // INV-2: the selector literal and the taxonomy row are the SAME binding —
@@ -2188,7 +1707,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("needs_triage_target (board target_needs_triage>0) → sweep_target dispatches hydra-target-sweep", () => {
-    const state = baseState({ signals: { needs_triage_target: true } });
+    const state = classState({ signals: { needs_triage_target: true } });
     const plan = runDecide(state, feedNoResearch);
     const a = findAction(plan, sweepTarget);
     assert.ok(
@@ -2200,7 +1719,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("no needs_triage_target signal → sweep_target idles", () => {
-    const state = baseState({ signals: {} });
+    const state = classState({ signals: {} });
     const plan = runDecide(state, feedNoResearch);
     assert.equal(
       findAction(plan, sweepTarget),
@@ -2213,7 +1732,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     // sweep_target DRAINS the lane it is gated on, so — unlike the producer
     // classes that carry a *_board_saturated cap — a full board is exactly
     // when it must run. Its sibling sweep_orch has run capless since inception.
-    const state = baseState({
+    const state = classState({
       signals: {
         needs_triage_target: true,
         target_board_work_available: true,
@@ -2228,7 +1747,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("sweep_target excluded under orch-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { needs_triage_target: true },
     });
@@ -2241,7 +1760,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("dev_target board signal excluded under orch-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "orch-only",
       signals: { target_board_work_available: true },
     });
@@ -2254,7 +1773,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
   });
 
   test("dev_target board signal allowed under target-only scope", () => {
-    const state = baseState({
+    const state = classState({
       scope: "target-only",
       signals: { target_board_work_available: true },
     });
@@ -2270,7 +1789,7 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     // (ready_for_agent>0 sets work_available; ==0 sets research_due). Pin that
     // when work IS available, dev_target fires and the board-empty research
     // branch stays silent.
-    const state = baseState({ signals: { target_board_work_available: true } });
+    const state = classState({ signals: { target_board_work_available: true } });
     const plan = runDecide(state, feedNoResearch);
     assert.ok(findAction(plan, devTarget), "dev_target fires when the board has work");
     assert.equal(
@@ -2310,87 +1829,6 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
  * cooldown or floor technicality — is the thing under test (cooled = >1h
  * since last fire; not floor-dark = <7d).
  */
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
-interface Tmp {
-  dir: string;
-  state: string;
-  cands: string;
-  events: string;
-}
-
-function makeTmp(): Tmp {
-  const dir = mkdtempSync(join(tmpdir(), "decide-hitl-grill-test-"));
-  return {
-    dir,
-    state: join(dir, "state.json"),
-    cands: join(dir, "candidates.json"),
-    events: join(dir, "events.json"),
-  };
-}
-
-interface StateOverrides {
-  scope?: string;
-  signal_last_fired?: Record<string, number>;
-  signals?: Record<string, unknown>;
-}
-
-function baseState(o: StateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: o.scope ?? "all",
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null,
-      qa_orch: null,
-      research_orch: null,
-      dev_target: null,
-      qa_target: null,
-      research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: o.signal_last_fired ?? {
-      health: 0,
-      sweep_orch: 0,
-      sweep_target: 0,
-      discover_orch: 0,
-      discover_target: 0,
-    },
-    signals: o.signals ?? {},
-    research_force_counter: {},
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = []): any {
-  const t = makeTmp();
-  try {
-    writeFileSync(t.state, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(t.cands, JSON.stringify(candidates));
-    writeFileSync(t.events, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", t.state, t.cands, t.events], {
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py decide exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(t.dir, { recursive: true, force: true });
-  }
-}
-
 function findAction(plan: any, predicate: (a: any) => boolean): any | undefined {
   return (plan.actions ?? []).find(predicate);
 }
@@ -2409,7 +1847,7 @@ const RECENT_ENOUGH = NOW - 2 * HOUR;
 
 describe("decide.py — hitl_grill_saturated guard on the idle-board backfill set (issue #4391)", () => {
   test("discover_orch: idle board + saturated inbox → NO dispatch", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, hitl_grill_saturated: true },
       signal_last_fired: { discover_orch: RECENT_ENOUGH },
     });
@@ -2422,7 +1860,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   });
 
   test("discover_orch: idle board, saturated ABSENT → dispatches as before (presence-gated, INV-6)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       signal_last_fired: { discover_orch: RECENT_ENOUGH },
     });
@@ -2435,7 +1873,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   test("discover_orch: 7d staleness floor still fires UNDER saturation (never structurally dark, INV-2)", () => {
     // Busy board (orch_backfill_idle absent) + dark 8d + saturated: the floor
     // path is the one #4114 added and it stays ungated by #4391.
-    const state = baseState({
+    const state = classState({
       signals: { hitl_grill_saturated: true },
       signal_last_fired: { discover_orch: NOW - 8 * DAY },
     });
@@ -2448,7 +1886,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   test("discover_orch: idle + saturated + dark → the floor (not the idle path) is what fires", () => {
     // The INV-2 core property: under a saturated inbox discover_orch still
     // fires at most once per 7d — via the floor, never via the idle path.
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, hitl_grill_saturated: true },
       signal_last_fired: { discover_orch: NOW - 8 * DAY },
     });
@@ -2467,7 +1905,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
     // discover_orch inside its 1h cooldown so it cannot fire either — the
     // fixture pins architecture_orch's own suppression, not a stagger
     // technicality.
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, hitl_grill_saturated: true },
       signal_last_fired: { discover_orch: NOW - 1800, architecture_orch: 0 },
     });
@@ -2477,7 +1915,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   });
 
   test("architecture_orch: idle board, saturated ABSENT → dispatches as before (the suppression is the guard's doing)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       signal_last_fired: { discover_orch: NOW - 1800, architecture_orch: 0 },
     });
@@ -2488,7 +1926,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   });
 
   test("architecture_orch: arch_board_saturated still suppresses independently (the sibling cap keeps its teeth)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, arch_board_saturated: true },
       signal_last_fired: { discover_orch: NOW - 1800, architecture_orch: 0 },
     });
@@ -2503,7 +1941,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
   test("cleanup_orch: idle board + saturated inbox → STILL dispatches (NOT gated, INV-3)", () => {
     // hydra-cleanup files cleanup-scan + ready-for-agent, never hitl-grill;
     // its own anti-flood cap is cleanup_board_saturated, absent here.
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, hitl_grill_saturated: true },
       signal_last_fired: { discover_orch: RECENT_ENOUGH, cleanup_orch: RECENT_ENOUGH },
     });
@@ -2532,7 +1970,7 @@ describe("decide.py — hitl_grill_saturated guard on the idle-board backfill se
  */
 describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch idle-board dispatch (issue #4605)", () => {
   test("architecture_orch: orch_backfill_idle dispatch carries prompt_args.apply === true", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       signal_last_fired: { discover_orch: NOW - 1800, architecture_orch: 0 },
     });
@@ -2547,7 +1985,7 @@ describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch 
   });
 
   test("cleanup_orch: orch_backfill_idle dispatch carries prompt_args.apply === true", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true },
       signal_last_fired: { discover_orch: RECENT_ENOUGH, cleanup_orch: RECENT_ENOUGH },
     });
@@ -2562,7 +2000,7 @@ describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch 
   });
 
   test("cleanup_orch: cleanup_board_saturated still suppresses the dispatch even with orch_backfill_idle (apply stamping does not defeat the cap)", () => {
-    const state = baseState({
+    const state = classState({
       signals: { orch_backfill_idle: true, cleanup_board_saturated: true },
       signal_last_fired: { discover_orch: RECENT_ENOUGH, cleanup_orch: RECENT_ENOUGH },
     });
@@ -2584,7 +2022,7 @@ describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch 
     // merge, that surviving copy would carry escalate_model but silently drop
     // apply:true, defeating #4605 on exactly the turns cascade routing fires.
     const state = {
-      ...baseState({
+      ...classState({
         signals: { orch_backfill_idle: true },
         signal_last_fired: { discover_orch: RECENT_ENOUGH, cleanup_orch: RECENT_ENOUGH },
       }),
@@ -2599,7 +2037,7 @@ describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch 
               summary: "",
               // `_filter_stale_slot_events` drops any entry whose ts_epoch
               // predates `state.started_epoch` (issue #4441) — started_epoch
-              // is stamped at baseState() call time, strictly AFTER the
+              // is stamped at classState() call time, strictly AFTER the
               // module-scope `NOW` constant above, so the event time must be
               // >= NOW with headroom, not NOW-relative-in-the-past.
               ts_epoch: NOW + 60,
@@ -2638,9 +2076,6 @@ describe("decide.py — apply:true stamping on architecture_orch / cleanup_orch 
 // Issue #4476 — data-driven dispatch isolation for every Target-scope class.
 // ===========================================================================
 {
-const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
-
 /** Run a python probe against a freshly-imported decide.py; returns parsed stdout JSON. */
 function probeIsolation(body: string): any {
   const script = `
