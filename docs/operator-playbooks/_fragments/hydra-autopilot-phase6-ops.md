@@ -45,14 +45,14 @@ the run log and the autopilot proceeds.
 
 ## Register handoff on auto-merge
 
-`gh pr merge --auto --squash` runs only once `scripts/ci/qa-merge-guard.ts`
-allows it (see the `auto-merge` action row in the main playbook). It arms the
-merge, so the PR may land seconds to minutes later, out-of-band from the turn.
+The merge effector (`scripts/ci/qa-merge.ts`, see the `auto-merge` action row in
+the main playbook) may arm rather than merge, so the PR can land seconds to
+minutes later, out-of-band from the turn.
 The handler therefore **registers** the armed PR and hands both merge-coupled
 follow-ups, the Outcome-Holdback enrollment and the merged cycle-record
 enrichment, to the merge-completion watcher.
 
-After the guarded arm succeeds, fire ONE register call:
+After the effector exits 0 (merged or armed), fire ONE register call:
 
 ```bash
 # pr_number: the armed PR. pr_tier: state.actions[].tier (1-4), or null. task_id: the autopilot task_id.

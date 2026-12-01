@@ -47,12 +47,14 @@ describe("autopilot auto-merge action does not self-approve (2026-07-17 regressi
   const playbook = readFileSync(PLAYBOOK, "utf8");
   const phase6 = readFileSync(PHASE6, "utf8");
 
-  test("the `auto-merge` action row arms `gh pr merge --auto --squash`", () => {
+  test("the `auto-merge` action row invokes the merge effector and carries no direct `gh pr merge`", () => {
+    const row = autoMergeRow(playbook);
     assert.match(
-      autoMergeRow(playbook),
-      /gh pr merge --auto --squash/,
-      "the auto-merge action must arm `gh pr merge --auto --squash`",
+      row,
+      /node --experimental-strip-types scripts\/ci\/qa-merge\.ts --pr N --repo gaberoo322\/hydra/,
+      "the auto-merge action must call the merge effector",
     );
+    assert.doesNotMatch(row, /gh pr merge/, "the effector is the only thing that writes the merge");
   });
 
   test("the `auto-merge` action row does NOT prefix `gh pr review --approve`", () => {
