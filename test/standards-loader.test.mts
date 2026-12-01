@@ -1,5 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runStandardsCli, loadCodingStandards } from "../src/qa/standards-loader.ts";
 
 const CATALOG = [
@@ -62,5 +66,43 @@ describe("Target root CODING_STANDARDS.md loading", () => {
       log: () => {},
     });
     assert.deepEqual(r, { ok: true, found: false, path: "/r/CODING_STANDARDS.md" });
+  });
+});
+
+describe("standards-loader CLI entrypoint (spawned)", () => {
+  const script = join(import.meta.dirname, "..", "src", "qa", "standards-loader.ts");
+  const run = (args: string[]) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], { encoding: "utf8" });
+
+  it("found catalog: exit 0, stdout JSON with found:true, ruleIds and text", () => {
+    const dir = mkdtempSync(join(tmpdir(), "std-cli-"));
+    try {
+      writeFileSync(join(dir, "CODING_STANDARDS.md"), CATALOG);
+      const r = run(["--repo-root", dir]);
+      assert.equal(r.status, 0);
+      const out = JSON.parse(r.stdout);
+      assert.equal(out.found, true);
+      assert.deepEqual(out.ruleIds, ["STD-TEST-ONE"]);
+      assert.equal(out.text, CATALOG);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("absent catalog: exit 0 with found:false (sibling shape keeps its verdict)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "std-cli-"));
+    try {
+      const r = run(["--repo-root", dir]);
+      assert.equal(r.status, 0);
+      assert.equal(JSON.parse(r.stdout).found, false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("missing --repo-root: exit 2", () => {
+    const r = run([]);
+    assert.equal(r.status, 2);
+    assert.ok(JSON.parse(r.stdout).error);
   });
 });

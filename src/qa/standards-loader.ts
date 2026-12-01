@@ -16,7 +16,7 @@
  * tokens); src/ cannot import scripts/ (tsconfig rootDir), so it is defined here.
  */
 import { readFile as fsReadFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.ts";
 
@@ -345,7 +345,7 @@ export async function runStandardsCli(
   return { exitCode: 0, output: { found: true, path: r.path, ruleIds, text: r.text } };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const { exitCode, output } = await runStandardsCli(process.argv.slice(2));
   process.stdout.write(`${JSON.stringify(output)}\n`, () => process.exit(exitCode));
 }

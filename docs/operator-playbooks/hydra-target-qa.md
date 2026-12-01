@@ -281,11 +281,11 @@ worktree, so a PR is not graded against its own edit to the catalog), through th
 one repo-agnostic loader (no `cat` of the file, no second rule-ID regex):
 
 ```bash
-STD=$(npx tsx src/qa/standards-loader.ts --repo-root "$TARGET_WS") \
+STD=$(cd "$HOME/hydra" && npx tsx src/qa/standards-loader.ts --repo-root "$TARGET_WS") \
   || { echo "[hydra-target-qa] ERROR: standards catalog unreadable — abort before any reviewer" >&2; exit 1; }
 ```
 
-Exit 1 aborts the run with NO verdict posted. `.found == false` (the Target
+Any non-zero exit (1 unreadable, 2 usage) aborts the run with NO verdict posted; read `.found` with `jq -r .found <<<"$STD"`. `.found == false` (the Target
 carries no root `CODING_STANDARDS.md`) is a logged skip, never a FAIL: record
 `standards: skipped (Target carries no CODING_STANDARDS.md)` in the verdict
 comment and run the Standards reviewer on this playbook's checklist plus the
