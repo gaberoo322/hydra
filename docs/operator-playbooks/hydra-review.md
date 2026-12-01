@@ -164,10 +164,18 @@ oldest-first, one PR at a time, and offer the canonical four (§4):
 
 - **Land it** — the slot-1 recommended action, offered only once the QA merge
   guard (`qa-merge-guard.ts`, below) allows it or the operator overrides a
-  denial. **The mechanism is decided by the required checks, never guessed:** if
-  every required check already passes, `gh pr merge <PR> --squash --repo <RREPO>`
-  (merge now); otherwise `gh pr merge <PR> --auto --squash --repo <RREPO>` to arm
-  auto-merge so it lands the moment CI goes green. State which one will fire in
+  denial. **The mechanism is decided by the required checks, never guessed.**
+  For a `gaberoo322/hydra` row it is the merge effector, which runs the guard and
+  pins the write to the head it judged: if every required check already passes,
+  `node --experimental-strip-types scripts/ci/qa-merge.ts --pr <PR> --repo <RREPO> --mode merge`
+  (merge now); otherwise the same command with `--mode arm` to arm auto-merge so
+  it lands the moment CI goes green. Exit 0 is merged or armed; exit 1 is refused,
+  so surface the result JSON's `reason` and never retry with a bypass. A Target
+  row has no guard allow (see below), so it merges directly, pinned to the
+  `headRefOid` shown in the row's preview:
+  `gh pr merge <PR> --squash --repo <RREPO> --match-head-commit <HEAD_SHA>` (merge now)
+  or `gh pr merge <PR> --auto --squash --repo <RREPO> --match-head-commit <HEAD_SHA>` (arm).
+  State which one will fire in
   the option's `description`, and put the check table in the `preview` so the
   operator sees the state that decided it. **The collapse is in the operator's
   CHOICE, not in the commands available** — both mechanisms remain, reachable via

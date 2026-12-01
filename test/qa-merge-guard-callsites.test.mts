@@ -1,6 +1,8 @@
 /**
- * Every playbook merge call site consults the QA merge guard (issue #4738,
- * decision #4736 option 2).
+ * Every playbook merge call site goes through the merge effector, or is an
+ * exempt, head-pinned exception (issues #4738, #5786; decision #4736 option 2).
+ * The effector (`scripts/ci/qa-merge.ts`) runs the guard itself, so a playbook
+ * never re-implements guard-then-merge.
  *
  * The 150-PR audit found GLM-authored PRs (#4427, #4435, #4440, #4536) that
  * reached `needs-qa` and were then merged by hand before QA ran, and #4436
@@ -9,9 +11,8 @@
  * SHA. This doc-drift test greps the playbook sources (the generated
  * `hydra-*` skills are artifacts of these files) and pins that:
  *
- *   1. every `gh pr merge` / REST merge CALL SITE has a guard invocation in
- *      its block (its fence, or its paragraph) or an EXEMPT entry with a
- *      written reason;
+ *   1. every `gh pr merge` / REST merge CALL SITE is an EXEMPT entry with a
+ *      written reason (the guard appearing in its block no longer suffices);
  *   2. the lanes the issue names behave as specified — hydra-review's Land-it
  *      shows the guard verdict and needs an explicit override choice that
  *      posts a `QA-Override:` line; hydra-sweep
@@ -125,14 +126,25 @@ function callSites(file: string, text: string): CallSite[] {
 }
 
 /**
- * Call sites allowed WITHOUT a guard invocation in their block, each keyed by
- * file + a substring of the call-site line, with the reason it is exempt.
+ * The ONLY direct merge call sites a playbook may carry, each keyed by file +
+ * a substring of the call-site line, with the reason it is exempt. Everything
+ * else lands or arms through the merge effector.
  */
 const EXEMPT: ReadonlyArray<{ file: string; match: string; reason: string }> = [
   {
-    file: "hydra-qa.md",
-    match: "gh pr merge $pr_number --repo gaberoo322/hydra --auto --squash --delete-branch",
-    reason: "hydra-qa's own PASS arm: the PASS verdict it just posted at this head IS the guard's input",
+    file: "hydra-review.md",
+    match: '--squash --match-head-commit "$HEAD_SHA"',
+    reason: "the operator's QA-Override recipe: overriding a guard denial, which the effector refuses by construction",
+  },
+  {
+    file: "hydra-review.md",
+    match: '--auto --squash --match-head-commit "$HEAD_SHA"',
+    reason: "the QA-Override recipe's commented --auto variant: the same operator override, armed instead of merged",
+  },
+  {
+    file: "hydra-review.md",
+    match: "--squash --repo <RREPO> --match-head-commit <HEAD_SHA>",
+    reason: "Target rows: Target QA verdicts live on the linked Target issue, not in QA-Verdict trailers the guard reads",
   },
   {
     file: "_fragments/hydra-target-build-merge-flow.md",
@@ -164,19 +176,30 @@ function markerBlock(text: string, name: string): string {
 }
 
 describe("QA merge guard — every playbook merge call site (issue #4738)", () => {
-  test("every merge call site has a guard invocation in its block or an exempt entry", () => {
-    const unguarded: string[] = [];
+  test("no playbook calls gh pr merge directly outside the exempt list", () => {
+    const direct: string[] = [];
     for (const rel of playbookFiles()) {
       for (const site of callSites(rel, read(rel))) {
-        if (isExempt(site)) continue;
-        if (!site.block.includes(GUARD)) unguarded.push(`${rel}:${site.line}: ${site.text.trim()}`);
+        if (!isExempt(site)) direct.push(`${rel}:${site.line}: ${site.text.trim()}`);
       }
     }
     assert.deepEqual(
-      unguarded,
+      direct,
       [],
-      `these merge call sites have no ${GUARD} invocation in their block — run the guard in the same block (skip on a non-zero exit) or add an EXEMPT entry with a reason`,
+      "these playbook merge call sites bypass the merge effector — call `scripts/ci/qa-merge.ts` (it runs the guard) or add an EXEMPT entry with a reason",
     );
+  });
+
+  test("a guard invocation in the same block does not exempt a direct merge", () => {
+    const [site] = callSites("x.md", "```bash\nnode scripts/ci/qa-merge-guard.ts --pr 1\ngh pr merge 1\n```\n");
+    assert.ok(site.block.includes(GUARD), "the synthetic block does carry the guard");
+    assert.ok(!isExempt(site), "the guard in its block no longer exempts the site");
+  });
+
+  test("every exempt review site is head-pinned", () => {
+    for (const site of callSites("hydra-review.md", read("hydra-review.md"))) {
+      assert.match(site.text, /--match-head-commit/, `hydra-review.md:${site.line} must pin the merge to the head it showed`);
+    }
   });
 
   test("the exempt list is honest: every entry matches a live call site and has a reason", () => {
@@ -191,9 +214,11 @@ describe("QA merge guard — every playbook merge call site (issue #4738)", () =
   });
 
   test("the detector sees the call sites it must (guards against a vacuous pass)", () => {
+    const EFFECTOR_ARGV = /node --experimental-strip-types scripts\/ci\/qa-merge\.ts --pr \S+ --repo \S+( --mode (auto|merge|arm))?/;
     for (const rel of ["hydra-review.md", "hydra-autopilot.md", "hydra-qa.md"]) {
-      assert.ok(mergeCallSites(read(rel)).length > 0, `${rel} should carry a merge call site`);
+      assert.match(read(rel), EFFECTOR_ARGV, `${rel} should invoke the merge effector with the canonical argv`);
     }
+    assert.ok(mergeCallSites(read("hydra-review.md")).length > 0, "the exempt review sites are still seen");
     assert.equal(mergeCallSites("gh pr merge 1 --disable-auto").length, 0, "a disarm is not a merge");
     assert.equal(mergeCallSites("gh api -X PUT repos/o/r/pulls/12/merge").length, 1, "the REST merge form counts");
     const sites = callSites("x.md", "prose\n\n```bash\nguard qa-merge-guard.ts\n\ngh pr merge 1\n```\n\nlone gh pr merge 2\n");
@@ -284,22 +309,20 @@ describe("hydra-review Land it — guard verdict + explicit QA-Override (issue #
 });
 
 describe("autonomous merge lanes skip denied PRs and never override (issue #4738)", () => {
-  test("hydra-sweep never merges directly; any land runs the guard and never overrides", () => {
+  test("hydra-sweep never merges directly; any land goes through the effector and never overrides", () => {
     const text = read("hydra-sweep.md");
     assert.equal(mergeCallSites(text).length, 0, "the sweep must not carry a direct merge call");
-    assert.ok(text.includes(GUARD), "the sweep must name the guard for any land it performs");
+    assert.ok(text.includes("scripts/ci/qa-merge.ts"), "the sweep must name the merge effector for any land it performs");
     assert.match(text, /\*\*never\*\* posts a `QA-Override:`/);
   });
 
-  test("hydra-qa's direct-merge fallback is guarded and head-pinned", () => {
+  test("hydra-qa's PASS arm calls the effector in auto mode and has no direct-merge fallback", () => {
     const text = read("hydra-qa.md");
-    const fallback = section(text, /^\*\*If `--auto` is refused/m, /^A denied guard/m);
-    assert.ok(fallback.includes(GUARD), "the direct-merge fallback must run the guard");
-    assert.ok(
-      fallback.indexOf(GUARD) < fallback.indexOf('gh pr merge "$pr_number"'),
-      "the guard gates the fallback merge",
-    );
-    assert.match(fallback, /--match-head-commit/, "the fallback merge is pinned to the guarded head");
+    assert.doesNotMatch(text, /If `--auto` is refused/, "the direct-merge fallback section is gone");
+    const fence = section(text, /^if \[ "\$NEXT" = "arm-auto-merge" \]/m, /^fi$/m);
+    assert.match(fence, /scripts\/ci\/qa-merge\.ts --pr "\$pr_number" --repo gaberoo322\/hydra --mode auto/);
+    assert.match(fence, /\|\| echo "WARN/, "the arm stays non-fatal");
+    assert.doesNotMatch(fence, /--delete-branch/);
   });
 });
 
@@ -379,10 +402,11 @@ describe("autopilot qa-verdict events carry the guard's SHAs + required-check st
     assert.equal(ev.verdict_at_head, false, "a stale verdict's guard result carries verdictAtHead=false");
   });
 
-  test("the auto-merge action re-checks the guard before arming", () => {
+  test("the auto-merge action goes through the merge effector, which runs the guard", () => {
     const row = text.split("\n").find((l) => /^\|\s*`auto-merge`\s*\|/.test(l));
     assert.ok(row, "auto-merge action row missing");
-    assert.ok(row!.indexOf(GUARD) > -1 && row!.indexOf(GUARD) < row!.indexOf("gh pr merge --auto"));
+    assert.match(row!, /scripts\/ci\/qa-merge\.ts --pr N --repo gaberoo322\/hydra/);
+    assert.doesNotMatch(row!, /gh pr merge/);
   });
 });
 

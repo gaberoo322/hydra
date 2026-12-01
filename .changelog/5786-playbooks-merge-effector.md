@@ -1,0 +1,1 @@
+- refactor: playbook merge sites call the merge effector instead of guard-then-gh-pr-merge (#5786)

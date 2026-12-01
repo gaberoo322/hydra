@@ -388,12 +388,12 @@ The disarm-failed HARD STOP check and the auto-merge call site below run after t
 - **Every verdict comment ends with exactly one canonical trailer line** (the human header above it is free to drift; this line is not): `QA-Verdict: <PASS|FAIL|PASS-pending-CI|FAIL-pending-CI> pr=<N> round=<k> sha=<head12> blockers=<n> max_severity=<high|medium|low|none>`. The `trailer` engine phase derives `round` from the PR thread and owns the fail-closed `QA-Verdict-Error:` line. The full review lives only on the PR; the issue gets a short pointer that keeps its bounce-marker header line.
 - **Issue state moves only through the lifecycle seam** (the rule above): `route` writes no state label by hand, and a refused seam call exits non-zero rather than editing labels. A `pr-merged` refusal is not an error (reconcile owns it) and ends `route` with exit 0.
 - **PASS** comments FIRST (the seam's `qa-verdict` gate reads the PASS trailer at head), then posts the SHA-bound Deep-QA PASS marker when the engine rendered one, then enters `qa-passed` through the seam. A refused entry posts a `QA-Verdict-Error` and defers the issue off `needs-qa` (`nextStep` stays `none`, `degraded` gains `qa-passed-refused`). **PASS-pending-CI** comments and enters `qa-passed` the same way; the reconcile pass reads CI live. **FAIL** disarms auto-merge FIRST, comments, then bounces — `needs-dev-resume` while the PR is open (a failed or empty state read defaults there too), `ready-for-agent` only on a confirmed CLOSED/MERGED read; GLM provenance changes comment wording only. The round cap and any park are the lifecycle seam's call (`src/lifecycle/`); `route` only reports the seam's result. a rendered `.failMarker` is posted as part of the FAIL comment; the T4 escalation rule is in the T4 section above.
-- **The auto-merge call site stays here, in this playbook** (the QA merge guard's call-site detector pins it). When `nextStep` is `arm-auto-merge` (a PASS), enable auto-merge (squash) — `--auto` lets GitHub squash-merge the instant the checks settle without this dispatch blocking on them. The issue already left `needs-qa` through the seam, so even if this call errors it is not left in the #974 busy-loop:
+- **The auto-merge call site stays here, in this playbook** (the QA merge guard's call-site detector pins it). When `nextStep` is `arm-auto-merge` (a PASS), land or arm the PR through the merge effector (`scripts/ci/qa-merge.ts`), which runs the QA merge guard itself and then merges now or arms auto-merge, both pinned to the head SHA the guard judged — arming lets GitHub squash-merge the instant the checks settle without this dispatch blocking on them. `--mode auto` merges a `clean`/`unstable` PR now and arms the rest; a refused result (exit 1) is logged with its `reason` and never retried with a bypass. The issue already left `needs-qa` through the seam, so even if this call errors it is not left in the #974 busy-loop:
 
 ```bash
 if [ "$NEXT" = "arm-auto-merge" ]; then
-  gh pr merge $pr_number --repo gaberoo322/hydra --auto --squash --delete-branch \
-    || echo "WARN: failed to enable auto-merge on PR #${pr_number} (non-fatal — issue already in qa-passed)"
+  RESULT=$(node --experimental-strip-types scripts/ci/qa-merge.ts --pr "$pr_number" --repo gaberoo322/hydra --mode auto) \
+    || echo "WARN: PR #${pr_number} not merged or armed (non-fatal — issue already in qa-passed): ${RESULT:-none}"
 fi
 ```
 
@@ -411,17 +411,6 @@ fi
 
 Report the outcome loudly in the verdict output either way.
 
-**If `--auto` is refused, a direct merge goes through the QA merge guard.** When
-GitHub refuses to arm auto-merge (e.g. a red non-required check) and every
-*required* check is green, do NOT improvise a bare
-`gh pr merge --squash`. Run the guard (`qa-merge-guard.ts`), and merge only on exit 0, pinned to the
-head the guard just checked, so a push after this verdict can never ride it in:
-```bash
-GUARD_JSON=$(node --experimental-strip-types scripts/ci/qa-merge-guard.ts --pr "$pr_number" --repo gaberoo322/hydra) \
-  && gh pr merge "$pr_number" --repo gaberoo322/hydra --squash --delete-branch \
-       --match-head-commit "$(jq -r .headSha <<<"$GUARD_JSON")" \
-  || echo "WARN: PR #${pr_number} not merged directly — guard result: ${GUARD_JSON:-none}"
-```
 A denied guard leaves the PR for the autopilot or `/hydra-review`; QA never
 posts a `QA-Override:`.
 The issue auto-closes via `Closes #N` in the PR body when the squash-merge lands.

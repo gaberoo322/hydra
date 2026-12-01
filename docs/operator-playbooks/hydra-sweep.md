@@ -13,7 +13,7 @@ Fully autonomous board processor. Scans all open issues, groups by label, and ta
 
 1. **NEVER run `git stash`, `git checkout`, `git reset`, or `git clean` on the main `~/hydra` working tree.** Operator may have uncommitted work. All development happens in isolated worktrees.
 2. **NEVER modify files in `~/hydra` directly**; code changes go through worktree agents that open PRs. Check repo state read-only (`git status` / `git log`).
-3. **The sweep never merges a PR itself.** A PR lands only through `/hydra-qa`'s PASS path (invoked from the `needs-qa` lane) or the autopilot's guarded `auto-merge` action. If a sweep ever does land or arm a PR, it first runs the QA merge guard from `~/hydra` — `node --experimental-strip-types scripts/ci/qa-merge-guard.ts --pr <N>` (exit 0 allowed, 1 denied, 2 bad args) — and on any non-zero exit skips the PR and reports the guard's `reason`. The sweep **never** posts a `QA-Override:`; overriding a denial is an operator choice made in `/hydra-review`.
+3. **The sweep never merges a PR itself.** A PR lands only through `/hydra-qa`'s PASS path (invoked from the `needs-qa` lane) or the autopilot's guarded `auto-merge` action. If a sweep ever does land or arm a PR, it does so only through the merge effector from `~/hydra` — `node --experimental-strip-types scripts/ci/qa-merge.ts --pr <N> --repo gaberoo322/hydra` (it runs the QA merge guard, then merges or arms pinned to the judged head; exit 0 merged or armed, 1 refused, 2 bad args) — and on any non-zero exit skips the PR and reports the result's `reason`. The sweep **never** posts a `QA-Override:`; overriding a denial is an operator choice made in `/hydra-review`.
 
 ## Context management
 
