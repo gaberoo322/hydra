@@ -137,6 +137,78 @@ describe("qa-merge effector (#5785)", () => {
     assert.ok(buildMergeArgs(HEAD, true).join(" ").includes(`--match-head-commit ${HEAD}`));
   });
 
+  test("orchestrator success carries judge qa-guard", () => {
+    const { adapter } = fakeAdapter({ reads: [state("clean")] });
+    const r = runQaMerge(PR, { fetcher: fetcherFor(passBody(HEAD)), adapter });
+    assert.equal(r.outcome === "merged" && r.judge, "qa-guard");
+  });
+
+  describe("caller-judged Target path", () => {
+    const TARGET = "Owner/Target-Repo";
+    const target = { repo: "owner/target-repo", targetRepo: TARGET, judgedSha: HEAD.toUpperCase() };
+
+    test("target repo + judged sha merges pinned, never consulting the guard", () => {
+      const { adapter, mergeCalls } = fakeAdapter({ reads: [state("blocked")] });
+      const r = runQaMerge(PR, { ...target, adapter, mode: "merge" });
+      assert.equal(r.outcome, "merged");
+      assert.equal(r.outcome === "merged" && r.judge, "caller");
+      assert.equal(r.outcome === "merged" && r.guard, null);
+      assert.deepEqual(mergeCalls, [["--squash", "--match-head-commit", HEAD]]);
+    });
+
+    test("moved head -> head-moved with both SHAs, no merge", () => {
+      const { adapter, mergeCalls } = fakeAdapter({ reads: [state("clean", MOVED)] });
+      const r = runQaMerge(PR, { ...target, adapter, mode: "merge" });
+      assert.deepEqual(
+        r.outcome === "refused" ? [r.reason, r.judgedSha, r.currentSha] : null,
+        ["head-moved", HEAD, MOVED],
+      );
+      assert.equal(mergeCalls.length, 0);
+    });
+
+    test("gh refusal re-reads the head: moved -> head-moved, unchanged -> gh-refused", () => {
+      const moved = fakeAdapter({ reads: [state("clean"), state("clean", MOVED)], write: { ok: false, stderr: "x" } });
+      const r1 = runQaMerge(PR, { ...target, adapter: moved.adapter, mode: "merge" });
+      assert.equal(r1.outcome === "refused" && r1.reason, "head-moved");
+      const same = fakeAdapter({ reads: [state("clean")], write: { ok: false, stderr: "x" } });
+      const r2 = runQaMerge(PR, { ...target, adapter: same.adapter, mode: "merge" });
+      assert.equal(r2.outcome === "refused" && r2.reason, "gh-refused");
+    });
+
+    test("orchestrator repo with a judged sha -> judge-not-allowed before any gh call", () => {
+      const { adapter, mergeCalls } = fakeAdapter({ reads: ["throw"] });
+      for (const repo of [undefined, "GABEROO322/Hydra"]) {
+        const r = runQaMerge(PR, { repo, judgedSha: HEAD, adapter, targetRepo: TARGET, fetcher: fetcherFor(passBody(HEAD)) });
+        assert.equal(r.outcome === "refused" && r.reason, "judge-not-allowed");
+      }
+      assert.equal(mergeCalls.length, 0);
+    });
+
+    test("unknown repo -> unknown-repo; target without judged sha -> judged-sha-required", () => {
+      const { adapter, mergeCalls } = fakeAdapter({ reads: ["throw"] });
+      const a = runQaMerge(PR, { repo: "someone/else", judgedSha: HEAD, adapter, targetRepo: TARGET });
+      assert.equal(a.outcome === "refused" && a.reason, "unknown-repo");
+      const b = runQaMerge(PR, { repo: TARGET, adapter, targetRepo: TARGET });
+      assert.equal(b.outcome === "refused" && b.reason, "judged-sha-required");
+      assert.equal(mergeCalls.length, 0);
+    });
+
+    test("never throws: throwing adapter -> adapter-threw", () => {
+      const { adapter } = fakeAdapter({ reads: ["throw"] });
+      const r = runQaMerge(PR, { ...target, adapter, mode: "merge" });
+      assert.equal(r.outcome === "refused" && r.reason, "adapter-threw");
+    });
+  });
+
+  test("CLI: malformed --judged-sha exits 2 before any gh call", () => {
+    const r = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/ci/qa-merge.ts", "--pr", "1", "--judged-sha", "abc"],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    assert.equal(r.status, 2);
+  });
+
   test("CLI: bad --pr exits 2 before any gh call", () => {
     const r = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/ci/qa-merge.ts", "--pr", "x"], {
       cwd: REPO_ROOT,

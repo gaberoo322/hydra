@@ -77,7 +77,7 @@ PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCL
 PR_NUM="${PR_URL##*/}"
 ```
 
-Do NOT arm GitHub-native auto-merge and do NOT `gh pr merge` on the happy path:
+Do NOT arm GitHub-native auto-merge and do NOT merge on the happy path:
 the Target's own automerge workflow merges a green, unfenced PR. The build's job
 is to wait for CI in the foreground (the foreground-wait contract in the main
 playbook) and then observe the outcome per 7b.
@@ -221,7 +221,7 @@ done
   stop.
   Specifically:
   - **NEVER merge it yourself, retry the merge, or re-run the workflow.** An
-    explicit `gh pr merge` here is exactly the unreviewed merge the fence
+    explicit merge here is exactly the unreviewed merge the fence
     exists to prevent. There is no direct-to-main path at all — the PR is the
     only path any change, fenced or not, may take.
   - **Do NOT remove the fencing label** from the issue or from the PR itself
@@ -258,9 +258,26 @@ done
 
 - **PR is NOT merged, and the fence lookup SUCCEEDED with no fencing label**
   → give the Target's automerge one more foreground poll to land it, then
-  attempt the explicit merge yourself (`gh pr merge "$PR_NUM" --repo
-  "$TARGET_GH_REPO" --squash` — a PR merge, never a local `git merge` or a push
-  to `main`). **Record
+  attempt the explicit merge yourself through the merge effector — a PR merge
+  pinned to the commit this build verified and pushed, never a local
+  `git merge` or a push to `main`. The judged SHA is the build's OWN commit
+  (`git -C "$TARGET_WT" rev-parse HEAD`, the commit Step 6 verified and Step 7
+  pushed), re-derived in the same Bash call; NEVER read it from the PR's
+  current head, which would make the pin tautological. Always `--mode merge`
+  (the Target's own automerge workflow owns arming; native auto-merge stays
+  forbidden):
+
+  ```bash
+  JUDGED_SHA=$(git -C "$TARGET_WT" rev-parse HEAD)
+  node --experimental-strip-types "$HOME/hydra/scripts/ci/qa-merge.ts" --pr "$PR_NUM" --repo "$TARGET_GH_REPO" --mode merge --judged-sha "$JUDGED_SHA"
+  ```
+
+  The effector exits 0 on `merged`, 1 on `refused` (the JSON carries `reason`,
+  and on `head-moved` both `judgedSha` and `currentSha`). After a refusal,
+  re-read the PR once: if its state is MERGED (the automerge won the race) that
+  is the already-merged-post-green SUCCESS terminal, with no friction cue;
+  otherwise the refusal is the genuine merge failure. Never retry with a
+  different SHA or a raw merge. **Record
   friction (`target-automerge-lands-before-explicit-merge` or the
   genuine merge-failure cue) ONLY if that explicit merge actually fails.**
   This is the only branch that records the cue — the genuine merge-failure

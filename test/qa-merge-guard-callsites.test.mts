@@ -146,11 +146,6 @@ const EXEMPT: ReadonlyArray<{ file: string; match: string; reason: string }> = [
     match: "--squash --repo <RREPO> --match-head-commit <head-sha>",
     reason: "Target rows: Target QA verdicts live on the linked Target issue, not in QA-Verdict trailers the guard reads",
   },
-  {
-    file: "_fragments/hydra-target-build-merge-flow.md",
-    match: "gh pr merge",
-    reason: "Target repo PRs: Target QA verdicts live on the linked Target issue, not in QA-Verdict trailers the guard reads",
-  },
 ];
 
 const isExempt = (s: CallSite): boolean =>
@@ -188,6 +183,19 @@ describe("QA merge guard — every playbook merge call site (issue #4738)", () =
       [],
       "these playbook merge call sites bypass the merge effector — call the effector `qa-merge.ts` (it runs the guard) or add an EXEMPT entry with a reason",
     );
+  });
+
+  test("the Target playbooks are scanned and merge through the effector with the caller-judged pin", () => {
+    const files = playbookFiles();
+    for (const f of ["hydra-target-build.md", "hydra-target-qa.md", "_fragments/hydra-target-build-merge-flow.md"]) {
+      assert.ok(files.includes(f), `${f} must be scanned (no vacuous pass)`);
+    }
+    const frag = read("_fragments/hydra-target-build-merge-flow.md");
+    assert.equal(callSites("_fragments/hydra-target-build-merge-flow.md", frag).length, 0, "the Target fragment has no direct merge call site");
+    assert.doesNotMatch(frag, /gh pr merge/, "zero `gh pr merge` tokens, prose included");
+    assert.match(frag, /qa-merge\.ts"? --pr "\$PR_NUM" --repo "\$TARGET_GH_REPO" --mode merge --judged-sha "\$JUDGED_SHA"/);
+    assert.match(frag, /JUDGED_SHA=\$\(git -C "\$TARGET_WT" rev-parse HEAD\)/, "the pin is the build's own verified commit");
+    assert.doesNotMatch(frag, /JUDGED_SHA=.*(headRefOid|\.head\.sha)/, "never read from the PR's current head");
   });
 
   test("a guard invocation in the same block does not exempt a direct merge", () => {
