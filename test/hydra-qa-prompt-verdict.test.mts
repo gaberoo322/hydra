@@ -477,7 +477,10 @@ describe("no demotion path: step 9 always folds with plain foldReviewFindings (i
     const routeSrc = readFileSync(join(REPO_ROOT, "scripts", "qa", "route.ts"), "utf8");
     assert.equal((routeSrc.match(/ports\.phase\("fold"/g) ?? []).length, 1, "one fold call, no scoped variant");
     assert.ok(routeSrc.includes("spawnedReviewers: pre.fanout.reviewers"), "spawnedReviewers is passed unconditionally (empty included)");
-    const fold = routeSrc.slice(routeSrc.indexOf('ports.phase("fold"'), routeSrc.indexOf("const fold = isRecord(foldResult.fold)"));
+    const foldStart = routeSrc.indexOf('ports.phase("fold"');
+    const foldEnd = routeSrc.indexOf("fanoutReason: pre.fanout.reason,", foldStart);
+    assert.ok(foldStart >= 0 && foldEnd > foldStart, "the fold call's argument object is bounded (a missing marker must fail, not widen the slice)");
+    const fold = routeSrc.slice(foldStart, foldEnd);
     for (const v of ["priorFindings", "rereviewDiffBase", "PRIOR_FINDINGS", "REREVIEW_DIFF_BASE"]) {
       assert.ok(!fold.includes(v), `the fold must not read re-review context (${v})`);
     }

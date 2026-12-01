@@ -729,7 +729,7 @@ async function runRouteImpl(
     maxSeverity,
     worstFinding,
     trailer,
-    round: typeof trailerOut.round === "number" ? trailerOut.round : null,
+    round: trailerOut.round,
     effects,
     nextStep,
     ...(reviewerCommit !== undefined ? { reviewerCommit } : {}),
