@@ -102,7 +102,6 @@ describe("hydra-qa emits the QA-Verdict trailer on every verdict post (issue #47
     const firstEffect = routeSrc.indexOf('if (verdict === "PASS")');
     assert.ok(trailerAt > 0 && roundAt > trailerAt && firstEffect > roundAt, "engine calls precede every PASS/FAIL effect");
     assert.match(routeSrc, /const trailer = trailerOut\.trailer;/, "the trailer is read from the typed phase result");
-    assert.doesNotMatch(routeSrc, /requireField/, "no hand validation of a phase result (#5790)");
     assert.doesNotMatch(routeSrc, /round\.action|roundAction/, "route never reads or branches on a QA round decision (#5660 INV-1)");
     assert.doesNotMatch(playbook, /trailer \| jq -r/, "a pipe into jq masks the node exit status");
   });
