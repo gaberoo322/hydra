@@ -13,6 +13,7 @@
  */
 
 import { isEntrypoint as rawIsEntrypoint } from "../lib/entrypoint.mjs";
+import { HydraError } from "../../src/errors.ts";
 import type { CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../../src/qa/phases.ts";
@@ -77,13 +78,11 @@ export function hasFlag(argv: readonly string[], name: string): boolean {
 }
 
 /** A bad invocation: exit 2 with the engine's `schema-validation-failed` envelope. */
-export class UsageError extends Error {
-  readonly code = "schema-validation-failed";
+export class UsageError extends HydraError {
   /** The zod issues of a malformed phase input, when the failure came from a schema. */
   readonly issues: readonly unknown[] | undefined;
   constructor(message: string, issues?: readonly unknown[]) {
-    super(message);
-    this.name = "UsageError";
+    super("schema-validation-failed", message);
     this.issues = issues;
   }
 }

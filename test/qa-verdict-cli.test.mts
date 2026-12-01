@@ -509,6 +509,18 @@ describe("qa-verdict CLI (spawned)", () => {
     });
   });
 
+  test("UsageError is a typed HydraError carrying schema-validation-failed (STD-ERROR-TYPED-CODE)", async () => {
+    const { UsageError, intFlag } = await import("../scripts/qa/_lib.ts");
+    const { HydraError } = await import("../src/errors.ts");
+    const err = new UsageError("bad", [{ message: "m" }]);
+    assert.ok(err instanceof HydraError);
+    assert.equal(err.code, "schema-validation-failed");
+    assert.equal(err.name, "UsageError");
+    assert.deepEqual(err.issues, [{ message: "m" }]);
+    // Sibling shape: a flag-parse UsageError keeps its code and has no issues.
+    assert.throws(() => intFlag(["--n", "x"], "--n"), (e: unknown) => e instanceof UsageError && e.code === "schema-validation-failed" && e.issues === undefined);
+  });
+
   test("the in-process path does not tighten fold.findings: malformed findings still reach foldReview and fail closed", async () => {
     const { phaseRunner } = await import("../scripts/qa/_lib.ts");
     const out = await phaseRunner(fixtureFetchers())("fold", {
