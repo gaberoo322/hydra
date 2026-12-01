@@ -558,8 +558,29 @@ export interface JournalErrorsSummary {
 }
 
 const ERROR_LINE = /error|fail|reject|crash|fatal/i;
+/** A pino JSON line's numeric level; pino writes `level` as the first key. */
+const PINO_LEVEL = /"level":(\d+)/;
+/** pino's `error` level; `fatal` is 60. Lower levels are never error lines. */
+const PINO_ERROR_LEVEL = 50;
+/**
+ * Zero counters (`0 failed`, `0 errors`) read as error words but report none.
+ * Lowercase plural/past forms only, so `0 Error: boom` is still an error.
+ */
+const ZERO_COUNT = /\b0 (?:failed|failures|errors|rejected)\b/g;
 
-/** The last ten error-shaped lines of a journal slice. */
+/**
+ * Whether one journal line is an error. A pino JSON line is judged by its
+ * level alone, so an info line whose fields mention `cyclesFailed` is not an
+ * error; a plain-text line is judged by its words, minus zero counters.
+ */
+function isErrorLine(line: string): boolean {
+  if (line.includes("DeprecationWarning")) return false;
+  const level = PINO_LEVEL.exec(line);
+  if (level) return Number(level[1]) >= PINO_ERROR_LEVEL;
+  return ERROR_LINE.test(line.replace(ZERO_COUNT, ""));
+}
+
+/** The last ten error lines of a journal slice (see {@link isErrorLine}). */
 export function collectJournalErrors(
   slice: { text: string; truncated?: boolean; timedOut?: boolean },
   unit: string,
@@ -568,7 +589,7 @@ export function collectJournalErrors(
   if (typeof slice?.text !== "string") return fail("bad-input", "journal slice has no text");
   const hits = slice.text
     .split("\n")
-    .filter((l) => ERROR_LINE.test(l) && !l.includes("DeprecationWarning"));
+    .filter(isErrorLine);
   return {
     ok: true,
     data: {
