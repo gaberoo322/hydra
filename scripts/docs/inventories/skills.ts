@@ -23,6 +23,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { includeTargetOf } from "../../../src/skills/playbook.ts";
 import type { ClassRow, SkillRow, SkillsInventory } from "./envelope.ts";
 
 /** The playbook directory this family renders (non-recursive). */
@@ -67,11 +68,11 @@ function parseInlineList(value: string | undefined): string[] {
 }
 
 /** `@include <target>` lines of a playbook body, in order (playbook-relative targets). */
-function includeTargets(body: string): string[] {
+export function includeTargets(body: string): string[] {
   const out: string[] = [];
   for (const line of body.split(/\r?\n/)) {
-    const m = line.match(/^@include\s+(\S+)\s*$/);
-    if (m) out.push(m[1]);
+    const t = includeTargetOf(line);
+    if (t !== null) out.push(t);
   }
   return out;
 }

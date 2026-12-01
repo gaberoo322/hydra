@@ -77,10 +77,60 @@ describe("skills playbook: resolveIncludes", () => {
 
   test("replaces include line, strips one trailing newline, substitutes name", () => {
     const out = resolveIncludes(
-      "a\n  @include _fragments/x.md  \nb",
+      "a\n@include _fragments/x.md  \nb",
       ctx(sources({ "_fragments/x.md": "[{{SKILL_NAME}}] hi\n\n" })),
     );
     assert.equal(out, "a\n[demo] hi\n\nb");
+  });
+
+  test("indented include with no enclosing list item is include-indent-mismatch", () => {
+    const out = resolveIncludes(
+      "a\n  @include _fragments/x.md\nb",
+      ctx(sources({ "_fragments/x.md": "hi\n" })),
+    );
+    assert.equal((out as { code: string }).code, "include-indent-mismatch");
+  });
+
+  test("indented include nests under a dash bullet at its content column", () => {
+    const out = resolveIncludes(
+      "- item\n  @include _fragments/x.md\nz",
+      ctx(sources({ "_fragments/x.md": "l1\n\nl2\n" })),
+    );
+    assert.equal(out, "- item\n  l1\n\n  l2\nz");
+  });
+
+  test("indented include nests under a numbered item at its content column", () => {
+    const out = resolveIncludes(
+      "1. item\n   more\n\n   @include _fragments/x.md",
+      ctx(sources({ "_fragments/x.md": "l1\n" })),
+    );
+    assert.equal(out, "1. item\n   more\n\n   l1");
+  });
+
+  test("indented include at the wrong column is include-indent-mismatch", () => {
+    const out = resolveIncludes(
+      "- item\n    @include _fragments/x.md",
+      ctx(sources({ "_fragments/x.md": "hi\n" })),
+    );
+    const f = out as { code: string; message: string };
+    assert.equal(f.code, "include-indent-mismatch");
+    assert.match(f.message, /expected column 2.*actual 4|expected 2.*actual 4/i);
+  });
+
+  test("tab in the include indent is include-indent-mismatch", () => {
+    const out = resolveIncludes(
+      "- item\n\t@include _fragments/x.md",
+      ctx(sources({ "_fragments/x.md": "hi\n" })),
+    );
+    assert.equal((out as { code: string }).code, "include-indent-mismatch");
+  });
+
+  test("shallower non-marker line before any list item means no enclosing item", () => {
+    const out = resolveIncludes(
+      "- item\npara\n  @include _fragments/x.md",
+      ctx(sources({ "_fragments/x.md": "hi\n" })),
+    );
+    assert.equal((out as { code: string }).code, "include-indent-mismatch");
   });
 
   test("escape is checked before missing", () => {
