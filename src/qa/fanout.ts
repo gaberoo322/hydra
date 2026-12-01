@@ -43,7 +43,7 @@ export interface ReversibilityInput {
   twoWayPair?: TwoWayPairValue;
 }
 
-/** Shadow record P2 (#5264) keys on: `pairEligible && !reductionApplied`. */
+/** True when the two-way-pair reduction was eligible and not applied. */
 export interface ReversibilityRecord {
   door: Door | null;
   twoWayPair: TwoWayPairValue;
