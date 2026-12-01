@@ -8,7 +8,7 @@
  * performs the effect for the plan route paused on; it never re-reads findings,
  * never re-derives a verdict and never re-decides class membership (INV-3). Every
  * predicate (location parsing, hunk adjacency, body scope, case counting) is the
- * imported `src/qa/round-action.ts` function (INV-4).
+ * imported `src/qa/reviewer-commit.ts` function (INV-4).
  *
  *   reviewer-commit.ts open   --plan <plan.json> --pr N [--repo o/r]
  *   ... the reviewer edits files in `prWorktree` and the body in `bodyFile` ...
@@ -26,7 +26,7 @@ import {
   countTestCases,
   diffHasHunkNearLine,
   reviewerCommitLocationRef,
-} from "../../src/qa/round-action.ts";
+} from "../../src/qa/reviewer-commit.ts";
 import { DEFAULT_REPO, flagValue, isEntrypoint, isRecord, tryParse, UsageError, type CmdResult } from "./_lib.ts";
 
 /** The shared baseline a class-B test edit may regenerate (class `AB`). */

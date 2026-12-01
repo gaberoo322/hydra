@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
-import { countTestCases, decideReviewerCommit, type ReviewerCommitInput } from "../src/qa/round-action.ts";
+import { countTestCases, decideReviewerCommit, type ReviewerCommitInput } from "../src/qa/reviewer-commit.ts";
 import { parseTapAssertionProof } from "../src/qa/fix-proof.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");

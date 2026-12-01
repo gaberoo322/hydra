@@ -22,7 +22,7 @@
  *
  * Since issue #5079 (qa-verdict-engine slice 2/4, ADR-0038) the helpers live
  * under src/qa/ — one module per QA phase (change-shape, admission, fanout,
- * fold, prior-round, round-action, verdict-trailer). This file is only the
+ * fold, prior-round, round-action, reviewer-commit, verdict-trailer). This file is only the
  * workflow-facing facade: explicit named re-exports (never `export *`) of the
  * names the hydra-qa.md shims, scripts/autopilot/qa-verdict-event.sh, the
  * checks-fetch fragment and .github/workflows/deep-qa-gate.yml (via

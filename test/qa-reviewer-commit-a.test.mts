@@ -19,7 +19,7 @@ import {
   reviewerCommitLocationRef,
   reviewerCommitLocationPath,
   type ReviewerCommitInput,
-} from "../src/qa/round-action.ts";
+} from "../src/qa/reviewer-commit.ts";
 import { createGhQaVerdictFetchers } from "../src/qa/fetchers.ts";
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../src/qa/phases.ts";
 import { buildQaVerdictTrailer, parseQaVerdictTrailer } from "../src/qa/verdict-trailer.ts";
