@@ -90,7 +90,7 @@ const LABEL_WITHHOLD = ORCH_BOARD_LABELS.glm_withhold;
  * label const only within the file, so the write stays a non-state literal (empty seam
  * baseline). Must equal `GLM_LABEL_AUTHORED` (glm/provenance.ts).
  */
-const LABEL_AUTHORED = "glm-authored";
+export const LABEL_AUTHORED = "glm-authored";
 
 /**
  * The timeout disclosure (issue #4337 INV-3), appended to the salvaged

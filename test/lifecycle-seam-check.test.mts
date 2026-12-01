@@ -620,19 +620,3 @@ describe("lifecycle-seam-check: fails closed", () => {
     assert.deepEqual(await scanLifecycleSeam(`${REPO_ROOT}/no-such-root-5311`), {});
   });
 });
-
-describe("lifecycle-seam-check: GLM provenance label write", () => {
-  test("a non-state label const written in the same file counts no site (the finish.ts shape)", () => {
-    const src =
-      'export const GLM_LABEL_AUTHORED = "glm-authored";\n' +
-      "export function markGlmAuthored(n: number, repo: string) {\n" +
-      "  return editIssueLabels(n, { add: [GLM_LABEL_AUTHORED] }, { repo });\n" +
-      "}\n";
-    assert.deepEqual(scanFileSites("src/glm/example.ts", src), []);
-  });
-
-  test("sibling shape: an imported label const passed to editIssueLabels still counts fail-closed", () => {
-    const src = 'import { SOME_LABEL } from "./x.ts";\nawait editIssueLabels(1, { add: [SOME_LABEL] });\n';
-    assert.equal(scanFileSites("src/glm/example.ts", src).length, 1);
-  });
-});

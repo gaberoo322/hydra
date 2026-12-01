@@ -38,6 +38,7 @@ import {
   type FinishInput,
   type FinishResult,
   type FinishVerdict,
+  LABEL_AUTHORED,
 } from "../src/glm/finish.ts";
 import { capFilePath, quotaBlockFilePath } from "../src/glm/gate.ts";
 import { gateClaimReleased } from "../src/lifecycle/gates.ts";
@@ -1261,10 +1262,14 @@ describe("runFinish — provider attribution + per-provider 429 (INV-7/8/10)", (
 });
 
 
-describe("glm provenance leaf (#5749 INV-5)", () => {
+describe("glm provenance leaf", () => {
   test("provenance exports vocabulary only, no label-write helper", async () => {
     const mod = await import("../src/glm/provenance.ts");
     assert.deepEqual(Object.keys(mod).sort(), ["GLM_BRANCH_PREFIX", "GLM_LABEL_AUTHORED", "isGlmProvenance"]);
+  });
+
+  test("finish.ts same-file label literal equals the provenance constant", () => {
+    assert.equal(LABEL_AUTHORED, GLM_LABEL_AUTHORED);
   });
 
   test("sibling shape: isGlmProvenance keeps its verdicts (label or branch prefix)", () => {
