@@ -48,6 +48,7 @@
 import { join } from "node:path";
 import { DEGRADE, degradeDetail, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { parseJsonRead } from "./github-port.ts";
+import { isSet } from "./json-values.ts";
 import type { TurnSnapshotHost } from "./host-port.ts";
 import type { HydraRead, TurnSnapshotHydra } from "./hydra-http.ts";
 
@@ -124,15 +125,6 @@ function parseRead(read: HydraRead): Parsed {
 /** A JSON object (not a list, not null). */
 function isDict(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-/**
- * Whether a decoded JSON value carries anything — the folds' `x or default`
- * reading: `null`, `false`, `0`, `""` and an EMPTY list or object read as
- * unset; a non-empty list or object does not.
- */
-function isSet(v: unknown): boolean {
-  return v !== null && typeof v === "object" ? Object.keys(v).length > 0 : Boolean(v);
 }
 
 const fail = <T>(reason: DegradeReason): Classified<T> => ({ ok: false, reason });

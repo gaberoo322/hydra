@@ -36,19 +36,15 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { main, parseArgs } from "../scripts/autopilot/turn-snapshot.ts";
+import { collectPrGate, prGateFallbackSnapshot, type PrGateEnv } from "../src/autopilot/turn-snapshot/pr-gate.ts";
+import { checkVerdictFor, classifyPrGate, noClosingIssuePrs, type PrGateInputs } from "../src/autopilot/turn-snapshot/pr-gate-classify.ts";
 import {
   applyMergeStateRepoll,
-  checkVerdictFor,
-  collectPrGate,
   DEFAULT_PR_REF_PREDICATES,
   hasUnknownMergeState,
-  noClosingIssuePrs,
-  parseTierLine,
-  prGateFallbackSnapshot,
-  type PrGateEnv,
   type PrRefsAvailability,
-  rotateQaRecheckBatch,
-} from "../src/autopilot/turn-snapshot/pr-gate.ts";
+} from "../src/autopilot/turn-snapshot/pr-gate-inputs.ts";
+import { parseTierLine, rotateQaRecheckBatch } from "../src/autopilot/turn-snapshot/pr-gate-recheck.ts";
 import {
   createTurnSnapshotGithub,
   ghTimestampSeconds,
@@ -1935,5 +1931,55 @@ describe("pr-gate — parked closing issue is skipped by every PR arm (#5319)", 
     });
     assert.ok(!o.degraded.some((d) => d.field === "parkedIssues"));
     assert.equal(o.value.parkedIssues.ok, true);
+  });
+});
+
+describe("classifyPrGate - direct, no port or transport", () => {
+  const baseInputs = (prs: unknown[], parkedPrs: ReadonlySet<number> = new Set()): PrGateInputs => ({
+    prs,
+    nowSeconds: NOW_MS / 1000,
+    uncheckedGraceSeconds: 600,
+    glmRedQuiescenceSeconds: 1800,
+    runsPushCreatedAt: null,
+    runsPullRequestCreatedAt: null,
+    requiredContexts: { ok: true, value: new Set(REQUIRED) },
+    devResumeIssues: { ok: true, value: new Set() },
+    prRefs: { ok: true, predicates: DEFAULT_PR_REF_PREDICATES },
+    parkedIssues: { ok: true, value: new Set() },
+    parkedPrs,
+    prListReadOk: true,
+    devResumeRows: { ok: true, value: [] },
+    noprQuiescenceSeconds: 5400,
+  });
+  const dirtyPr = (number: number, extra: Record<string, unknown> = {}) => ({
+    number,
+    mergeStateStatus: "DIRTY",
+    isDraft: false,
+    labels: [],
+    body: `Closes #${number + 1000}`,
+    headRefName: `worktree-agent-${number}`,
+    createdAt: isoSecondsAgo(7200),
+    updatedAt: isoSecondsAgo(7200),
+    statusCheckRollup: [],
+    ...extra,
+  });
+
+  test("a DIRTY non-draft PR lands in the dirty bucket", () => {
+    const out = classifyPrGate(baseInputs([dirtyPr(10), dirtyPr(11, { isDraft: true })]));
+    assert.deepEqual(out.value.dirty, [10]);
+  });
+
+  test("a parked PR is skipped by every bucket", () => {
+    const out = classifyPrGate(baseInputs([dirtyPr(10)], new Set([10])));
+    assert.deepEqual(out.value.dirty, []);
+    assert.deepEqual(out.value.unchecked, []);
+  });
+
+  test("a BEHIND quiet PR is bucketed and the classification carries no host-port fields", () => {
+    const behind = { number: 12, mergeStateStatus: "BEHIND", isDraft: false, labels: [], updatedAt: isoSecondsAgo(9000), createdAt: isoSecondsAgo(9000) };
+    const out = classifyPrGate(baseInputs([behind]));
+    assert.deepEqual(out.value.behind, [12]);
+    assert.equal("qaVerdictRecheck" in out.value, false);
+    assert.equal("dirtyFixFailPr" in out.value, false);
   });
 });

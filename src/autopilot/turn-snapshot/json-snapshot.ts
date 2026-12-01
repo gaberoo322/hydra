@@ -35,7 +35,8 @@ import {
   type SchedulerValue,
 } from "./passthrough.ts";
 import { parseJsonRead } from "./github-port.ts";
-import type { PrGateSnapshot, PrPick } from "./pr-gate.ts";
+import type { PrPick } from "./dev-resume.ts";
+import type { PrGateSnapshot } from "./pr-gate.ts";
 import type { PicksSnapshot } from "./picks.ts";
 import type { OrchBoardSnapshot } from "./orch-board.ts";
 import type { TargetBoardSnapshot } from "./target-board.ts";

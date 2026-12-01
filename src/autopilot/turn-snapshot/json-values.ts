@@ -33,3 +33,28 @@ export function toInteger(v: unknown): number | null {
   const text = integerText(v);
   return text === null ? null : Number(text);
 }
+
+/** A decoded JSON object row. */
+export type Row = Record<string, unknown>;
+
+export function asRow(v: unknown): Row | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Row) : null;
+}
+
+export function rowsOf(list: readonly unknown[]): Row[] {
+  return list.map(asRow).filter((r): r is Row => r !== null);
+}
+
+/**
+ * Whether a decoded JSON field carries a value — the classifier's `x or
+ * default` reading: `null`, `false`, `0`, `""` and an EMPTY list or object
+ * read as unset; a non-empty list or object does not.
+ */
+export function isSet(v: unknown): boolean {
+  return v !== null && typeof v === "object" ? Object.keys(v).length > 0 : Boolean(v);
+}
+
+/** A decoded JSON value as note / set-key text: a string verbatim, anything else as JSON. */
+export function jsonText(v: unknown): string {
+  return typeof v === "string" ? v : (JSON.stringify(v) ?? "null");
+}
