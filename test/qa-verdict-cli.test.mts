@@ -501,15 +501,12 @@ describe("qa-verdict CLI (spawned)", () => {
     assert.equal(cli.status, 2);
     const envelope = JSON.parse(cli.stderr.trim().split("\n").pop() as string);
     const { phaseRunner, UsageError } = await import("../scripts/qa/_lib.ts");
-    let caught: unknown;
-    try {
-      await phaseRunner(fixtureFetchers())("fold", bad);
-    } catch (err) {
-      caught = err;
-    }
-    assert.ok(caught instanceof UsageError);
-    assert.equal(caught.code, envelope.code);
-    assert.deepEqual(JSON.parse(JSON.stringify(caught.issues)), envelope.issues);
+    await assert.rejects(phaseRunner(fixtureFetchers())("fold", bad), (err: unknown) => {
+      assert.ok(err instanceof UsageError);
+      assert.equal(err.code, envelope.code);
+      assert.deepEqual(JSON.parse(JSON.stringify(err.issues)), envelope.issues);
+      return true;
+    });
   });
 
   test("the in-process path does not tighten fold.findings: malformed findings still reach foldReview and fail closed", async () => {
