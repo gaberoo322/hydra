@@ -43,7 +43,7 @@ export interface ReversibilityInput {
   twoWayPair?: TwoWayPairValue;
 }
 
-/** Shadow record P2 (#5264) keys on: `pairEligible && !reductionApplied`. */
+/** Reversibility bookkeeping returned beside the live fan-out mode (ADR-0046 D5, #5263). */
 export interface ReversibilityRecord {
   door: Door | null;
   twoWayPair: TwoWayPairValue;

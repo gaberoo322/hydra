@@ -1,0 +1,1 @@
+- refactor: delete the retired QA shadow fold and its test (#5794)
