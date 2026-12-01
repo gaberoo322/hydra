@@ -45,6 +45,9 @@ export const TARGET_STATES: readonly string[] = [
   L.readyForHuman,
 ];
 
+/** Human-hold labels a `fromAny` reframe leaves in place (the old reframe script never touched them). */
+const FROM_ANY_KEEPS: readonly string[] = [L.readyForHuman, L.needsInfo, L.needsResearch];
+
 /** Pseudo-target: clear the state label, add nothing. */
 export const NONE_STATE = "none";
 /** Terminal pseudo-target: strip state labels, then close the issue. */
@@ -180,8 +183,11 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
 
   let from: string;
   let adds: readonly string[];
+  // Labels the move clears; the fromAny path narrows it so human-hold labels survive.
+  let stripped: readonly string[] = TARGET_STATES;
   if (req.fromAny === true && to === L.reframe) {
-    const present = TARGET_STATES.filter((s) => current.includes(s));
+    stripped = TARGET_STATES.filter((s) => !FROM_ANY_KEEPS.includes(s));
+    const present = stripped.filter((s) => current.includes(s));
     from = present.length === 0 ? NONE_STATE : present.join("+");
     adds = [L.reframe];
   } else {
@@ -197,7 +203,7 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
   // Derived from the GET set; only state labels are filtered, flags survive.
   // Known race: GET-then-PUT of the whole set drops a label another writer adds
   // between the two calls; accepted because one lane owns a Target issue at a time.
-  const next = [...current.filter((l) => !TARGET_STATES.includes(l)), ...adds];
+  const next = [...current.filter((l) => !stripped.includes(l)), ...adds];
 
   const put = adapter.api("PUT", `${base}/labels`, { labels: next });
   if (!put.ok) return fail("write-failed");

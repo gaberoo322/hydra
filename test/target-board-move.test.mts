@@ -239,6 +239,14 @@ describe("fromAny reframe (normalise path)", () => {
     });
   }
 
+  test("fromAny reframe keeps human-hold labels (ready-for-human, needs-info, needs-research)", () => {
+    const { adapter, calls } = fake({ labels: ["in-progress", "ready-for-human", "needs-info", "needs-research"] });
+    const r = moveTargetBoardIssue({ issue: 9, to: "reframe", fromAny: true }, adapter);
+    assert.ok(r.ok, JSON.stringify(r));
+    const put = (calls[1].body as { labels: string[] }).labels;
+    assert.deepEqual([...put].sort(), ["needs-info", "needs-research", "ready-for-human", "reframe"]);
+  });
+
   test("sibling: without fromAny a both-claim-labels reframe is still refused", () => {
     const { adapter, calls } = fake({ labels: ["in-progress", "ready-for-agent"] });
     const r = moveTargetBoardIssue({ issue: 9, to: "reframe" }, adapter);
