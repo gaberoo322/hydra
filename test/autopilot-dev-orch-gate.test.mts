@@ -26,15 +26,12 @@
 
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { brainFunctionSource, readBrainSource } from "../scripts/ci/brain-source.ts";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const DECIDE = join(REPO_ROOT, "scripts", "autopilot", "decide.py");
 
 // The active_dev_orch filter's behavioural cases (#412 branch prefixes, the
 // 90-minute window, the #3687 / #4048 GLM partition) moved with the collector
@@ -101,57 +98,8 @@ describe("hydra-autopilot dev_orch rule (issue #412)", () => {
 // (pinned by test/decide-cascade-escalation.test.mts).
 // ---------------------------------------------------------------------------
 
-interface DecideStateOverrides {
-  signals?: Record<string, unknown>;
-}
-
-function decideBaseState(o: DecideStateOverrides = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals: o.signals ?? {},
-  };
-}
-
-function runDecide(state: any, candidates: any | null = null, events: any[] = []): any {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-dev-orch-route-"));
-  try {
-    const statePath = join(dir, "state.json");
-    const candsPath = join(dir, "candidates.json");
-    const eventsPath = join(dir, "events.json");
-    writeFileSync(statePath, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(candsPath, JSON.stringify(candidates ?? { candidates: [], research_recommended: false }));
-    writeFileSync(eventsPath, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", statePath, candsPath, eventsPath], { encoding: "utf-8" });
-    assert.equal(r.status, 0, `decide.py exited non-zero: ${r.stderr}`);
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+// The harness writes a null candidates document verbatim; these cases want an empty board.
+const NO_CANDIDATES = { candidates: [], research_recommended: false };
 
 function findDevDispatch(plan: any): any | undefined {
   return (plan.actions ?? []).find((a: any) => a.type === "dispatch" && a.slot === "dev_orch");
@@ -170,7 +118,7 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
 
   for (const [label, value] of RETIRED_STATUS_VALUES) {
     test(`pinned anchor + retired status signal (${label}) → pinned dispatch, NO route_model`, () => {
-      const state = decideBaseState({
+      const state = ledgerState({
         signals: {
           orch_work_available: true,
           orch_pending_grill_anchor: "issue-3730",
@@ -178,7 +126,7 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
           orch_dev_ready_anchor_design_concept_status: value,
         },
       });
-      const dev = findDevDispatch(runDecide(state));
+      const dev = findDevDispatch(runDecide(state, NO_CANDIDATES));
       assert.ok(dev, "dev_orch must still be pinned to the grill-clear anchor (#3711)");
       assert.equal(dev.intent.anchor, "issue-3707");
       assert.equal(
@@ -191,14 +139,14 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
   }
 
   test("pinned anchor without the retired signal → the intent is exactly Fresh(anchor)", () => {
-    const state = decideBaseState({
+    const state = ledgerState({
       signals: {
         orch_work_available: true,
         orch_pending_grill_anchor: "issue-3730",
         orch_dev_ready_anchor: "issue-3707",
       },
     });
-    const dev = findDevDispatch(runDecide(state));
+    const dev = findDevDispatch(runDecide(state, NO_CANDIDATES));
     assert.ok(dev);
     assert.deepEqual(dev.intent, { kind: "Fresh", anchor: "issue-3707" });
     assert.equal(dev.prompt_args, undefined);
@@ -207,7 +155,7 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
   test("UNPINNED dev_orch dispatch carries neither an anchor nor route_model", () => {
     // No grill pending → dev_orch dispatches unpinned (hydra-dev self-selects
     // per #458).
-    const state = decideBaseState({
+    const state = ledgerState({
       signals: {
         orch_work_available: true,
         orch_pending_grill_anchor: "none",
@@ -215,7 +163,7 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
         orch_dev_ready_anchor_design_concept_status: "approved",
       },
     });
-    const dev = findDevDispatch(runDecide(state));
+    const dev = findDevDispatch(runDecide(state, NO_CANDIDATES));
     assert.ok(dev, "dev_orch dispatches when no grill is pending");
     assert.equal(dev.intent.kind, "Fresh");
     assert.equal(dev.intent.anchor, undefined, "no grill pending → no pin");
@@ -224,14 +172,14 @@ describe("decide.py — first-attempt dev_orch dispatches carry no frontier rout
   });
 
   test("#1093 purity — the pinned dispatch emits NO concrete `model` field", () => {
-    const state = decideBaseState({
+    const state = ledgerState({
       signals: {
         orch_work_available: true,
         orch_pending_grill_anchor: "issue-3730",
         orch_dev_ready_anchor: "issue-3707",
       },
     });
-    const dev = findDevDispatch(runDecide(state));
+    const dev = findDevDispatch(runDecide(state, NO_CANDIDATES));
     assert.ok(dev);
     assert.equal(dev.model, undefined, "decide.py must never emit a concrete model field (#1093)");
   });

@@ -1,0 +1,1 @@
+- refactor: decide-harness one-home guard; remaining autopilot tests build their Run Ledger via ledgerState (#5803)

@@ -49,9 +49,8 @@ import {
   type Fetched,
   type PrRecord,
   type QaLivePr,
-  type StateEntryRecord,
 } from "./gates.ts";
-import type { TimedBody, TimelineLabelEvent } from "./caps.ts";
+import type { TimelineLabelEvent } from "./caps.ts";
 
 // ---------------------------------------------------------------------------
 // Deps
@@ -75,16 +74,12 @@ export interface SeamDeps {
     designConcept: (issue: number) => Promise<Fetched<DesignConceptRecord>>;
     pr: (prNumber: number) => Promise<Fetched<PrRecord>>;
     comment: (commentId: number) => Promise<Fetched<CommentRecord>>;
-    /** Latest `labeled` event time for `state` on the issue (the entry clock). */
-    stateEntry: (issue: number, state: string) => Promise<Fetched<StateEntryRecord>>;
     /** The issue's comment bodies (carry the `Hydra-Cap-Reset:` marker). */
     issueComments: (issue: number) => Promise<Fetched<string[]>>;
-    /** The issue's `labeled` / `unlabeled` timeline events. */
+    /** The issue's `labeled` / `unlabeled` timeline events: the cap timeline arm, reconcile's external moves and the entry clock. */
     timeline: (issue: number) => Promise<Fetched<TimelineLabelEvent[]>>;
-    /** A PR's comment bodies then review bodies, each with its creation time (carry `QA-Verdict:` trailers). */
-    prBodies: (prNumber: number) => Promise<Fetched<TimedBody[]>>;
-    /** A PR read live at head for the `qa-passed` exit gate; absent = fail closed (`fetch-failed`). */
-    qaLive?: (prNumber: number) => Promise<Fetched<QaLivePr>>;
+    /** The ONE live PR read: state, draft, merge state, head sha, folded required checks and the comment + review bodies (the `QA-Verdict:` trailers). */
+    qaLive: (prNumber: number) => Promise<Fetched<QaLivePr>>;
     /** Resolve clearance blocker refs for the `unblocked` gate; absent = fail closed (`fetch-failed`). */
     blockers?: (refs: number[]) => Promise<Fetched<BlockerRecord[]>>;
   };
@@ -127,34 +122,6 @@ async function fetchComment(repo: string, commentId: number): Promise<Fetched<Co
   }
 }
 
-/** Latest `labeled` event for `state` from the issue's paginated events. Never throws. */
-async function fetchStateEntry(
-  repo: string,
-  issue: number,
-  state: string,
-): Promise<Fetched<StateEntryRecord>> {
-  try {
-    const res = await ghJson<unknown>(["api", `repos/${repo}/issues/${issue}/events`, "--paginate", "--slurp"]);
-    if (isGhFailure(res) || !Array.isArray(res.data)) return { ok: false };
-    const events = res.data.flatMap((page) => (Array.isArray(page) ? page : [page]));
-    let latest: number | null = null;
-    for (const ev of events) {
-      const e = ev as { event?: unknown; label?: { name?: unknown }; created_at?: unknown } | null;
-      if (!e || e.event !== "labeled" || e.label?.name !== state) continue;
-      const t = typeof e.created_at === "string" ? Date.parse(e.created_at) : Number.NaN;
-      if (Number.isNaN(t)) {
-        logger.error({ issue, state }, "[lifecycle] state-entry event has unparseable created_at");
-        return { ok: false };
-      }
-      if (latest === null || t > latest) latest = t;
-    }
-    return { ok: true, value: { enteredAtMs: latest } };
-  } catch (err) {
-    logger.error({ err, issue }, "[lifecycle] state-entry fetch failed");
-    return { ok: false };
-  }
-}
-
 /** Issue comment bodies in order. Never throws. */
 async function fetchIssueComments(repo: string, issue: number): Promise<Fetched<string[]>> {
   try {
@@ -191,34 +158,6 @@ async function fetchLabelTimeline(repo: string, issue: number): Promise<Fetched<
     return { ok: false };
   }
 }
-
-/**
- * A PR's comment bodies followed by its review bodies, each with its time
- * (`createdAt` for comments, `submittedAt` for reviews; null when missing or
- * unparseable, which the count treats as newer than any reset). Never throws.
- */
-async function fetchPrBodies(repo: string, prNumber: number): Promise<Fetched<TimedBody[]>> {
-  try {
-    const res = await ghJson<{ comments?: unknown; reviews?: unknown }>([
-      "pr", "view", String(prNumber), "--repo", repo, "--json", "comments,reviews",
-    ]);
-    if (isGhFailure(res) || !res.data || typeof res.data !== "object") return { ok: false };
-    const timed = (list: unknown, field: string): TimedBody[] =>
-      Array.isArray(list)
-        ? list.map((c) => {
-            const rec = c as Record<string, unknown> | null;
-            const raw = rec?.[field];
-            const t = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
-            return { body: String(rec?.body ?? ""), tsMs: Number.isNaN(t) ? null : t };
-          })
-        : [];
-    return { ok: true, value: [...timed(res.data.comments, "createdAt"), ...timed(res.data.reviews, "submittedAt")] };
-  } catch (err) {
-    logger.error({ err, prNumber }, "[lifecycle] pr bodies fetch failed");
-    return { ok: false };
-  }
-}
-
 /**
  * Resolve each clearance blocker ref with ONE `gh api repos/<repo>/issues/<n>`
  * (issues and PRs share the endpoint). closed+merged PR -> merged; closed
@@ -318,13 +257,15 @@ export async function postIssueComment(repo: string, number: number, body: strin
  * Production deps: real gh, real Redis.
  */
 export function defaultSeamDeps(): SeamDeps {
+  // Resolved ONCE: the gh adapters, the journal/claim keyspace and `repo` all read this one value, so they cannot diverge.
+  const repo = resolveGithubRepo();
   return {
-    repo: resolveGithubRepo(),
-    view: (n) => viewIssue(n),
-    edit: (n, labels) => editIssueLabels(n, labels),
-    close: (n, reason) => closeIssue(n, reason),
-    reopen: (n) => reopenIssue(n),
-    comment: (n, body) => postIssueComment(resolveGithubRepo(), n, body),
+    repo,
+    view: (n) => viewIssue(n, { repo }),
+    edit: (n, labels) => editIssueLabels(n, labels, { repo }),
+    close: (n, reason) => closeIssue(n, reason, { repo }),
+    reopen: (n) => reopenIssue(n, { repo }),
+    comment: (n, body) => postIssueComment(repo, n, body),
     env: () => process.env,
     fetch: {
       designConcept: async (n) => {
@@ -348,6 +289,7 @@ export function defaultSeamDeps(): SeamDeps {
           const pr = await viewPr<{ number?: number; state?: string; body?: string; mergedAt?: string | null }>(
             prNumber,
             "number,state,body,mergedAt",
+            { repo },
           );
           if (pr === null || typeof pr.number !== "number") return { ok: false };
           return { ok: true, value: prRecordFromView({ ...pr, number: pr.number }) };
@@ -356,13 +298,11 @@ export function defaultSeamDeps(): SeamDeps {
           return { ok: false };
         }
       },
-      comment: (commentId) => fetchComment(resolveGithubRepo(), commentId),
-      stateEntry: (issue, state) => fetchStateEntry(resolveGithubRepo(), issue, state),
-      issueComments: (issue) => fetchIssueComments(resolveGithubRepo(), issue),
-      timeline: (issue) => fetchLabelTimeline(resolveGithubRepo(), issue),
-      prBodies: (prNumber) => fetchPrBodies(resolveGithubRepo(), prNumber),
-      qaLive: (prNumber) => fetchQaLive(resolveGithubRepo(), prNumber),
-      blockers: (refs) => fetchBlockerRefs(resolveGithubRepo(), refs),
+      comment: (commentId) => fetchComment(repo, commentId),
+      issueComments: (issue) => fetchIssueComments(repo, issue),
+      timeline: (issue) => fetchLabelTimeline(repo, issue),
+      qaLive: (prNumber) => fetchQaLive(repo, prNumber),
+      blockers: (refs) => fetchBlockerRefs(repo, refs),
     },
     journal: {
       append: appendLifecycleEntry,
