@@ -163,6 +163,9 @@ declare -A by_class=()
 # that vanished-child ENOENT is tolerated. Any other error (EACCES, ENOMEM, an
 # ENOENT on the root itself) still fails closed. An empty-stderr failure or a
 # mktemp failure also fails closed (enum=failed, exit 1).
+# The find runs under LC_ALL=C, which pins its message format (ASCII quotes and the
+# untranslated strerror text) to what the tolerance regex below expects; LANG alone
+# does not (a UTF-8 locale prints U+2018/U+2019 quotes).
 enum=ok
 listing=''
 if ! enum_err=$(mktemp); then
@@ -171,7 +174,7 @@ if ! enum_err=$(mktemp); then
   enum=failed
 fi
 if [ "$enum" = ok ]; then
-  if ! listing=$(find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
+  if ! listing=$(LC_ALL=C find "$ROOT" -mindepth 1 -maxdepth 1 -xdev -type d -user "$uid" -mmin "+$MAX_AGE_MIN" -printf '%f/' 2>"$enum_err"); then
     # Tolerate ONLY a non-empty stderr whose every line is the vanished-child
     # ENOENT: grep -v exits 1 when no line is left over, 0 when one is, >=2 on error.
     # intentional: stdout is discarded because only the exit status is read; grep's own stderr stays visible.

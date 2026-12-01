@@ -67,6 +67,9 @@ function runWithEnv(
   return { status: res.status, stdout: res.stdout, stderr: res.stderr, summary };
 }
 
+// The systemd user manager's locale: LANG set, LC_ALL absent (empty is treated as unset).
+const UNIT_LOCALE = { LANG: "en_US.UTF-8", LC_ALL: "" };
+
 describe("reap-stale-tmp.sh", () => {
   test("--apply removes stale mkdtemp-shaped dirs and stale Vitest ssr dirs", () => {
     const root = fixtureRoot();
@@ -213,7 +216,7 @@ describe("reap-stale-tmp.sh", () => {
     );
     chmodSync(join(bin, "rm"), 0o755);
 
-    const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+    const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
     assert.equal(existsSync(leaked), false, "rm must be called with --one-file-system");
     assert.match(r.summary, /removed=1 failed=0/);
@@ -226,7 +229,7 @@ describe("reap-stale-tmp.sh", () => {
     writeFileSync(join(bin, "rm"), "#!/usr/bin/env bash\necho \"rm: cannot remove: Device or resource busy\" >&2\nexit 1\n");
     chmodSync(join(bin, "rm"), 0o755);
 
-    const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+    const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
     assert.equal(r.status, 0);
     assert.equal(existsSync(leaked), true);
@@ -261,12 +264,14 @@ describe("reap-stale-tmp.sh", () => {
   describe("enumeration racing vanishing entries", () => {
     // Stub `find` on PATH: the top-level enumeration (-maxdepth 1) runs the real
     // find, then appends `stderrLine` and exits 1; every other call is the real find.
+    // Locale-faithful like GNU find: the quotes around the path become U+2018/U+2019
+    // unless the caller's environment has LC_ALL=C (LANG alone does not suppress them).
     function findStub(stderrLine: string | null): string {
       const bin = fixtureRoot();
       const realFind = spawnSync("bash", ["-c", "command -v find"], { encoding: "utf8" }).stdout.trim();
       writeFileSync(
         join(bin, "find"),
-        `#!/usr/bin/env bash\ncase " $* " in *" -maxdepth "*) '${realFind}' "$@"; ${stderrLine === null ? "" : `printf '%b\\n' "${stderrLine}" >&2; `}exit 1 ;; esac\nexec '${realFind}' "$@"\n`,
+        `#!/usr/bin/env bash\ncase " $* " in *" -maxdepth "*) '${realFind}' "$@"; ${stderrLine === null ? "" : `line=$(printf '%b' "${stderrLine}"); if [ "\${LC_ALL:-}" != C ]; then line=$(printf '%s' "$line" | sed -e "s/: '/: \u2018/" -e "s/': /\u2019: /"); fi; printf '%s\\n' "$line" >&2; `}exit 1 ;; esac\nexec '${realFind}' "$@"\n`,
       );
       chmodSync(join(bin, "find"), 0o755);
       return bin;
@@ -277,7 +282,7 @@ describe("reap-stale-tmp.sh", () => {
       const leaked = makeDir(root, "pace-nudge-Ra4ceX");
       const bin = findStub(`find: '${root}/csb-dms-entrypoint-sXpetn': No such file or directory`);
 
-      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
       assert.equal(r.status, 0, r.stderr);
       assert.equal(existsSync(leaked), false);
@@ -290,7 +295,7 @@ describe("reap-stale-tmp.sh", () => {
       const leaked = makeDir(root, "pace-nudge-Rb5dfY");
       const bin = findStub(`find: '${root}/locked': Permission denied`);
 
-      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
       assert.equal(r.status, 1);
       assert.match(r.summary, /enum=failed/);
@@ -302,7 +307,7 @@ describe("reap-stale-tmp.sh", () => {
       const root = fixtureRoot();
       const bin = findStub(null);
 
-      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
       assert.equal(r.status, 1);
       assert.match(r.summary, /enum=failed/);
@@ -315,7 +320,7 @@ describe("reap-stale-tmp.sh", () => {
         `find: '${root}/gone': No such file or directory\\nfind: '${root}/locked': Permission denied`,
       );
 
-      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}` }, "--apply");
+      const r = runWithEnv(root, { PATH: `${bin}:${process.env.PATH ?? ""}`, ...UNIT_LOCALE }, "--apply");
 
       assert.equal(r.status, 1);
       assert.match(r.summary, /enum=failed/);
