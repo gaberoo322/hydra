@@ -56,6 +56,12 @@ export interface RenderInput {
 
 const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 const INCLUDE_RE = /^([ \t]*)@include[ \t]+(\S+)[ \t]*$/;
+
+/** Target of an `@include` line (any indent), or null — the one home of the include predicate. */
+export function includeTargetOf(line: string): string | null {
+  const m = INCLUDE_RE.exec(line);
+  return m ? m[2] : null;
+}
 const LIST_MARKER_RE = /^( *)([-*+]|\d{1,9}[.)])( +)\S/;
 const HEADING_RE = /^(#{1,6})[ \t]+([^\n]*?)[ \t]*$/;
 const SUPERSEDE_MARKER = "<!-- compose-seam-supersede -->";
