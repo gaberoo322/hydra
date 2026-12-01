@@ -622,7 +622,7 @@ describe("lifecycle-seam-check: fails closed", () => {
 });
 
 describe("lifecycle-seam-check: GLM provenance label write", () => {
-  test("a non-state label const written in the same file counts no site (the provenance.ts shape)", () => {
+  test("a non-state label const written in the same file counts no site (the finish.ts shape)", () => {
     const src =
       'export const GLM_LABEL_AUTHORED = "glm-authored";\n' +
       "export function markGlmAuthored(n: number, repo: string) {\n" +
