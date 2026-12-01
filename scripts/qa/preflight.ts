@@ -245,9 +245,9 @@ export async function runPreflight(opts: PreflightOptions, ports: PlumbingPorts)
   let checks: PreflightResult["checks"] = NO_CHECKS;
   try {
     const out = await ports.phase("checks", { pr: prNumber });
-    if (Array.isArray(out.checks)) {
-      const source = typeof out.source === "string" ? out.source : null;
-      checks = { list: out.checks as PreflightResult["checks"]["list"], degraded: source !== "branch-protection", source };
+    if (out.checks !== null) {
+      const source = out.source;
+      checks = { list: out.checks.map((c) => ({ ...c, required: c.required === true })), degraded: source !== "branch-protection", source };
       if (checks.degraded) degraded.push("checks-all-optional");
     } else {
       degraded.push("checks-unreadable");
@@ -282,18 +282,15 @@ export async function runPreflight(opts: PreflightOptions, ports: PlumbingPorts)
     if (checks.source !== null) input.checks = checks.list;
     if (mergeStateStatus !== "") input.mergeStateStatus = mergeStateStatus;
     const out = await ports.phase("admission", input);
-    const adm = isRecord(out.admission) ? out.admission : null;
-    if (adm && (adm.action === "admit" || adm.action === "defer" || adm.action === "skip-required-failed")) {
-      const sv = isRecord(out.skipVerdict) ? out.skipVerdict : null;
-      gate = {
-        action: adm.action,
-        reason: String(adm.reason ?? ""),
-        redRequired: Array.isArray(out.redRequired) ? out.redRequired.map(String) : [],
-        skipVerdict: sv ? { verdict: String(sv.verdict ?? "FAIL"), reason: String(sv.reason ?? "required CI check failed") } : null,
-        skipCiSummary: typeof out.skipCiSummary === "string" ? out.skipCiSummary : null,
-      };
-    }
-    promptOnly = out.promptOnly === true;
+    const sv = out.skipVerdict;
+    gate = {
+      action: out.admission.action,
+      reason: out.admission.reason,
+      redRequired: out.redRequired,
+      skipVerdict: sv ? { verdict: sv.verdict, reason: sv.reason } : null,
+      skipCiSummary: out.skipCiSummary,
+    };
+    promptOnly = out.promptOnly;
   } catch (err) {
     console.error("WARN: reviewer admission gate produced no action — fail-closed to admit (full fan-out):", err);
     degraded.push("admission-failed");
@@ -312,12 +309,7 @@ export async function runPreflight(opts: PreflightOptions, ports: PlumbingPorts)
     let sized: PreflightResult["fanout"] | null = null;
     try {
       const out = await ports.phase("fanout", { pr: prNumber, tier: tierNum, changedPaths });
-      if (
-        (out.mode === "single" || out.mode === "standard" || out.mode === "adversarial") &&
-        Array.isArray(out.reviewers)
-      ) {
-        sized = { mode: out.mode, reviewers: out.reviewers.map(String), reason: String(out.reason ?? "") };
-      }
+      sized = { mode: out.mode, reviewers: out.reviewers, reason: out.reason };
     } catch (err) {
       console.error("WARN: fan-out sizing failed — keeping the tier fan-out:", err);
     }
