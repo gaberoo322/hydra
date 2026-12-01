@@ -30,7 +30,6 @@ import {
   type TapProofResult,
 } from "../../src/qa/fix-proof.ts";
 import {
-  COHORT_BASELINE_PATH,
   QA_ROLLOUT_CONFIG_PATH,
   resolveReviewerCommitsStageFromTexts,
   type ReviewerCommitsValue,
@@ -293,10 +292,7 @@ if (isEntrypoint(import.meta.url)) {
         return undefined;
       }
     };
-    const stage: ReviewerCommitsValue = resolveReviewerCommitsStageFromTexts(
-      showAtBase(QA_ROLLOUT_CONFIG_PATH),
-      showAtBase(COHORT_BASELINE_PATH),
-    );
+    const stage: ReviewerCommitsValue = resolveReviewerCommitsStageFromTexts(showAtBase(QA_ROLLOUT_CONFIG_PATH));
 
     const result = evaluateQaFixProof({ commits, changedFiles, stage });
     if (!result.ok) emit({ ...result, stage }, 1);

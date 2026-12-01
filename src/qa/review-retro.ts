@@ -60,11 +60,7 @@ export function hotSpotSlug(file: string): string {
   return `hot-spot-${slugify(file)}`;
 }
 
-export function cohortTripSlug(baselineGeneratedAt: string): string {
-  return `cohort-trip-${slugify(baselineGeneratedAt)}`;
-}
-
-export function reviewCue(rung: ReviewRung | "mechanical", slug: string): string {
+export function reviewCue(rung: ReviewRung, slug: string): string {
   return `review:${rung}:${slug}`;
 }
 
@@ -194,20 +190,6 @@ export function planReviewEmit(
     }
   }
   return plan;
-}
-
-/**
- * The cohort-trip mechanical emit (outside the 2-issue cap): one issue per
- * distinct tripped baseline, never a double-file for the same trip.
- */
-export function planCohortTripIssue(
-  baselineGeneratedAt: string | null,
-  seen: Readonly<Record<string, RetroSeenEntry>>,
-): { cue: string; slug: string } | null {
-  if (baselineGeneratedAt === null || slugify(baselineGeneratedAt) === "") return null;
-  const slug = cohortTripSlug(baselineGeneratedAt);
-  const cue = reviewCue("mechanical", slug);
-  return seen[cue] ? null : { cue, slug };
 }
 
 /**

@@ -399,11 +399,9 @@ describe("reviewer-commits rollout stage authority (INV-1, #5267 round 5)", () =
   function treeWithStage(stage: string): string {
     const dir = mkdtempSync(join(tmpdir(), "qa-rollout-"));
     mkdirSync(join(dir, "config", "orchestrator"), { recursive: true });
-    mkdirSync(join(dir, "test", "fixtures"), { recursive: true });
-    writeFileSync(join(dir, "test", "fixtures", "qa-cohort-baseline.json"), JSON.stringify({ metrics: { tripped: false } }));
     writeFileSync(
       join(dir, "config", "orchestrator", "qa-rollout.json"),
-      JSON.stringify({ "two-way-pair": "off", "reviewer-commits": stage }),
+      JSON.stringify({ "reviewer-commits": stage }),
     );
     return dir;
   }

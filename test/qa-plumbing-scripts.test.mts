@@ -727,13 +727,12 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
     const dir = mkdtempSync(join(tmpdir(), "qa-packet-test-"));
     try {
       const withCompanions = harness({
-        gitHandler: packetGit({ [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\ndocs/generated/adrs.json\ntest/fixtures/test-pools.json\ntest/fixtures/qa-cohort-baseline.json\n") }),
+        gitHandler: packetGit({ [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\ndocs/generated/adrs.json\ntest/fixtures/test-pools.json\n") }),
         ghHandler: prBodyGh("Merge danger: two-way — docs\n"),
       });
       const r1 = await runPacket(readyPre(), "gaberoo322/hydra", withCompanions.ports, { loadStandards: standardsOk, outDir: dir });
       const p1 = readFileSync(r1.reviewPacketPath, "utf8");
       assert.match(p1, /\n\nMechanical companions in this diff \([^)]*\): docs\/generated\/adrs\.json, test\/fixtures\/test-pools\.json\n\nMerge danger check/);
-      assert.ok(!/Mechanical companions[^\n]*qa-cohort-baseline/.test(p1), "the graduation ledger is not a companion");
 
       const without = harness({ gitHandler: packetGit(), ghHandler: prBodyGh("Merge danger: two-way — docs\n") });
       const r2 = await runPacket(readyPre(), "gaberoo322/hydra", without.ports, { loadStandards: standardsOk, outDir: dir });
@@ -1947,15 +1946,13 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
       phase,
       gitHandler: (argv) => {
         if (argv[0] !== "show") return undefined;
-        if (argv[1] === `${BASE_SHA}:config/orchestrator/qa-rollout.json`) return ok(JSON.stringify({ "two-way-pair": "off", "reviewer-commits": "off" }));
-        if (argv[1] === `${BASE_SHA}:test/fixtures/qa-cohort-baseline.json`) return ok(JSON.stringify({ metrics: { tripped: false } }));
+        if (argv[1] === `${BASE_SHA}:config/orchestrator/qa-rollout.json`) return ok(JSON.stringify({ "reviewer-commits": "off" }));
         return undefined;
       },
     });
     const r = await runRoute(ROUTE_OPTS, readyPre(), h.ports, realDeps());
     assert.deepEqual(h.git.filter((a) => a[0] === "show").map((a) => a[1]), [
       `${BASE_SHA}:config/orchestrator/qa-rollout.json`,
-      `${BASE_SHA}:test/fixtures/qa-cohort-baseline.json`,
     ]);
     assert.equal(r.reviewerCommit?.action, "none");
     assert.equal(r.reviewerCommit?.reason, "stage-off");
@@ -1964,7 +1961,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     const a = harness({
       ghHandler: withState("OPEN"),
       phase: (p, input) => (p === "reviewer-commit" ? phaseRunner(fixtureFetchers({ async changedFiles() { return ["docs/guide.md"]; } }))(p, input) : inner(p, input)),
-      gitHandler: (argv) => (argv[0] === "show" && String(argv[1]).endsWith("qa-rollout.json") ? ok(JSON.stringify({ "reviewer-commits": "A" })) : argv[0] === "show" ? ok(JSON.stringify({ metrics: { tripped: false } })) : undefined),
+      gitHandler: (argv) => (argv[0] === "show" && String(argv[1]).endsWith("qa-rollout.json") ? ok(JSON.stringify({ "reviewer-commits": "A" })) : undefined),
     });
     const ra = await runRoute(ROUTE_OPTS, readyPre(), a.ports, realDeps());
     assert.notEqual(ra.reviewerCommit?.reason, "stage-off");

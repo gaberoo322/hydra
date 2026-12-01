@@ -1,0 +1,198 @@
+/**
+ * scripts/ci/qa-merge.ts — the merge effector (issue #5785, parent #5784).
+ *
+ * One command: run the QA merge guard for a PR, and on an allow either merge
+ * now or arm auto-merge — in both cases pinned (`--match-head-commit`) to the
+ * head SHA the guard judged. It owns the merge flags (`--squash`, never
+ * `--delete-branch`: the repo deletes merged heads itself and gh's `-d` would
+ * also delete the LOCAL branch of the calling checkout).
+ *
+ * Returns `merged | armed | refused` and never throws (STD-VERIFY-NEVER-THROW).
+ * There is no override flag: the only way past a denial is the operator's
+ * `QA-Override:` recipe.
+ *
+ * CLI:
+ *   node --experimental-strip-types scripts/ci/qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm]
+ * Prints the result JSON. Exit 0 = merged|armed, 1 = refused, 2 = usage error.
+ */
+
+import { execFileSync } from "node:child_process";
+
+import { isEntrypoint } from "../lib/entrypoint.mjs";
+import {
+  createGhQaMergeGuardFetcher,
+  ghApiLines,
+  runQaMergeGuard,
+  type QaMergeGuardFetcher,
+  type QaMergeGuardResult,
+} from "./qa-merge-guard.ts";
+
+export type { QaMergeGuardFetcher };
+
+export type QaMergeMode = "auto" | "merge" | "arm";
+
+export type QaMergeRefusalReason =
+  | "guard-denied"
+  | "head-unknown"
+  | "head-moved"
+  | "not-mergeable"
+  | "gh-refused"
+  | "adapter-threw";
+
+export interface QaMergePrState {
+  headSha: string;
+  /** REST `mergeable_state` (clean, unstable, blocked, behind, dirty, draft, ...). */
+  mergeableState: string;
+}
+
+export interface QaMergeWriteResult {
+  ok: boolean;
+  stderr: string;
+}
+
+/** The gh seam: tests inject a fake, the CLI wires `gh api` / `gh pr merge`. */
+export interface QaMergeAdapter {
+  readPr(pr: number): QaMergePrState | null;
+  /** Run `gh pr merge` with exactly these args (after `pr merge <N>`). */
+  merge(pr: number, args: readonly string[]): QaMergeWriteResult;
+}
+
+export type QaMergeResult =
+  | { outcome: "merged" | "armed"; pr: number; judgedSha: string; guard: QaMergeGuardResult }
+  | {
+      outcome: "refused";
+      reason: QaMergeRefusalReason;
+      pr: number;
+      guard: QaMergeGuardResult | null;
+      judgedSha: string | null;
+      currentSha?: string;
+      mergeableState?: string;
+      detail?: string;
+    };
+
+/** Merge-now states; arm states; everything else (dirty, draft) refuses. */
+const MERGE_NOW_STATES: readonly string[] = ["clean", "unstable"];
+const ARM_STATES: readonly string[] = ["blocked", "behind", "has_hooks", "unknown"];
+
+/** The one place a merge argv is built: every path carries the judged-SHA pin. */
+export function buildMergeArgs(judgedSha: string, arm: boolean): string[] {
+  return ["--squash", "--match-head-commit", judgedSha, ...(arm ? ["--auto"] : [])];
+}
+
+export interface RunQaMergeOptions {
+  fetcher: QaMergeGuardFetcher;
+  adapter: QaMergeAdapter;
+  mode?: QaMergeMode;
+}
+
+/** Guard, then merge or arm, pinned to the judged head. Never throws. */
+export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
+  const mode = opts.mode ?? "auto";
+  let guard: QaMergeGuardResult | null = null;
+  let judgedSha: string | null = null;
+  try {
+    guard = runQaMergeGuard(pr, opts.fetcher);
+    if (!guard.allowed) {
+      return { outcome: "refused", reason: "guard-denied", pr, guard, judgedSha: null };
+    }
+    judgedSha = guard.headSha;
+    if (judgedSha === "") {
+      return { outcome: "refused", reason: "head-unknown", pr, guard, judgedSha: null };
+    }
+
+    const state = opts.adapter.readPr(pr);
+    if (state === null) {
+      return { outcome: "refused", reason: "head-unknown", pr, guard, judgedSha, detail: "PR state unreadable" };
+    }
+    const currentSha = state.headSha.trim().toLowerCase();
+    if (currentSha !== judgedSha) {
+      return { outcome: "refused", reason: "head-moved", pr, guard, judgedSha, currentSha };
+    }
+
+    let arm: boolean;
+    if (mode === "merge") arm = false;
+    else if (mode === "arm") arm = true;
+    else if (MERGE_NOW_STATES.includes(state.mergeableState)) arm = false;
+    else if (ARM_STATES.includes(state.mergeableState)) arm = true;
+    else {
+      return {
+        outcome: "refused",
+        reason: "not-mergeable",
+        pr,
+        guard,
+        judgedSha,
+        mergeableState: state.mergeableState,
+      };
+    }
+
+    const written = opts.adapter.merge(pr, buildMergeArgs(judgedSha, arm));
+    if (written.ok) return { outcome: arm ? "armed" : "merged", pr, judgedSha, guard };
+
+    // gh refused: re-read the head so a moved head is reported with both SHAs.
+    const after = opts.adapter.readPr(pr);
+    const afterSha = after?.headSha.trim().toLowerCase() ?? "";
+    if (after !== null && afterSha !== judgedSha) {
+      return { outcome: "refused", reason: "head-moved", pr, guard, judgedSha, currentSha: afterSha, detail: written.stderr };
+    }
+    return { outcome: "refused", reason: "gh-refused", pr, guard, judgedSha, detail: written.stderr };
+  } catch (err) {
+    console.error(`[qa-merge] PR #${pr} threw:`, err);
+    return { outcome: "refused", reason: "adapter-threw", pr, guard, judgedSha, detail: String(err) };
+  }
+}
+
+/** Production adapter: `gh api` read, `gh pr merge` write (execFileSync, no Redis or logger deps). */
+export function createGhQaMergeAdapter(repo: string): QaMergeAdapter {
+  return {
+    readPr(pr) {
+      try {
+        const rows = ghApiLines(
+          `repos/${repo}/pulls/${pr}`,
+          "{headSha: .head.sha, mergeableState: .mergeable_state} | tojson",
+          false,
+        );
+        const row = rows[0] as { headSha?: unknown; mergeableState?: unknown } | undefined;
+        if (row === undefined) return null;
+        return { headSha: String(row.headSha ?? ""), mergeableState: String(row.mergeableState ?? "unknown") };
+      } catch (err) {
+        console.error(`[qa-merge] gh api read failed for PR #${pr} in ${repo}:`, err);
+        return null;
+      }
+    },
+    merge(pr, args) {
+      try {
+        execFileSync("gh", ["pr", "merge", String(pr), "--repo", repo, ...args], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        return { ok: true, stderr: "" };
+      } catch (err) {
+        const stderr = String((err as { stderr?: unknown }).stderr ?? err);
+        console.error(`[qa-merge] gh pr merge failed for PR #${pr} in ${repo}:`, stderr);
+        return { ok: false, stderr };
+      }
+    },
+  };
+}
+
+if (isEntrypoint(import.meta.url)) {
+  const parseArg = (flag: string, fallback: string): string => {
+    const idx = process.argv.indexOf(flag);
+    if (idx === -1 || idx === process.argv.length - 1) return fallback;
+    return process.argv[idx + 1] as string;
+  };
+  const repo = parseArg("--repo", "gaberoo322/hydra");
+  const pr = Number.parseInt(parseArg("--pr", ""), 10);
+  const mode = parseArg("--mode", "auto");
+  if (!Number.isInteger(pr) || pr < 1 || !["auto", "merge", "arm"].includes(mode)) {
+    console.error("usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm]");
+    process.exit(2);
+  }
+  const result = runQaMerge(pr, {
+    fetcher: createGhQaMergeGuardFetcher(repo),
+    adapter: createGhQaMergeAdapter(repo),
+    mode: mode as QaMergeMode,
+  });
+  console.log(JSON.stringify(result));
+  process.exit(result.outcome === "refused" ? 1 : 0);
+}

@@ -71,7 +71,7 @@ import {
 } from "../../src/schemas/qa-plumbing-cli.ts";
 import { annotateReviewerFixedReport } from "../../src/qa/reviewer-commit.ts";
 import { QA_ADMISSION_SKIP_MARKER } from "../../src/qa/round-action.ts";
-import { COHORT_BASELINE_PATH, QA_ROLLOUT_CONFIG_PATH, resolveReviewerCommitsStageFromTexts, type ReviewerCommitsValue } from "../../src/qa/rollout-switches.ts";
+import { QA_ROLLOUT_CONFIG_PATH, resolveReviewerCommitsStageFromTexts, type ReviewerCommitsValue } from "../../src/qa/rollout-switches.ts";
 import { parseQaFixCommitTrailer, parseQaVerdictTrailer } from "../../src/qa/verdict-trailer.ts";
 import { rowsFromFold } from "../../src/qa/review-findings-extract.ts";
 import { loadCodingStandards, type LoadResult } from "../../src/qa/standards-loader.ts";
@@ -366,12 +366,11 @@ async function runRouteImpl(
       return "off";
     }
     const cfg = await ports.git(["show", `${pre.fixedSha}:${QA_ROLLOUT_CONFIG_PATH}`]);
-    const base = await ports.git(["show", `${pre.fixedSha}:${COHORT_BASELINE_PATH}`]);
-    if (!cfg.ok || !base.ok) {
+    if (!cfg.ok) {
       degraded.push("rollout-stage");
       return "off";
     }
-    return resolveReviewerCommitsStageFromTexts(cfg.stdout, base.stdout);
+    return resolveReviewerCommitsStageFromTexts(cfg.stdout);
   };
 
   /** The result of a path that posted without a verdict (a stop comment or a defer). */
