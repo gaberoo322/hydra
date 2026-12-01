@@ -42,14 +42,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
 const HOOKS = join(SCRIPTS, "hooks");
 const HOOK_STOP = join(HOOKS, "on-subagent-stop.sh");
 const HOOK_PERM = join(HOOKS, "on-subagent-permission-wait.sh");
-const DECIDE = join(SCRIPTS, "decide.py");
 
 // Helper: detect whether the docker redis container is reachable. We
 // only skip tests that NEED redis; the "outage" tests run regardless.
@@ -457,64 +456,9 @@ describe("scripts/autopilot/hooks/on-subagent-permission-wait.sh", () => {
 // 6 + 7 + 8. decide.py slot_events consumption
 // ---------------------------------------------------------------------------
 
-function baseState(o: Record<string, unknown> = {}): any {
-  return {
-    started_epoch: Math.floor(Date.now() / 1000),
-    limits: {
-      token_budget: 2_000_000,
-      wall_clock_max_sec: 28_800,
-      idle_drain_turns: 5,
-      scope: "all",
-      subagent_max_tokens: 400_000,
-      subagent_hard_max_tokens: 800_000,
-    },
-    cumulative_tokens: 0,
-    dispatches: 0,
-    idle_turns: 0,
-    turn: 0,
-    burned_classes: [],
-    reaped_task_ids: [],
-    failure_log: [],
-    slots: {
-      dev_orch: null, qa_orch: null, research_orch: null,
-      dev_target: null, qa_target: null, research_target: null,
-      design_concept_orch: null,
-    },
-    signal_last_fired: {
-      health: 0, sweep_orch: 0, sweep_target: 0,
-      discover_orch: 0, discover_target: 0,
-    },
-    signals: {},
-    research_force_counter: {},
-    ...o,
-  };
-}
-
-function runDecide(state: any, candidates: any = null, events: any[] = [], env: Record<string, string> = {}): any {
-  const dir = mkdtempSync(join(tmpdir(), "autopilot-hooks-test-"));
-  try {
-    const sPath = join(dir, "state.json");
-    const cPath = join(dir, "candidates.json");
-    const ePath = join(dir, "events.json");
-    writeFileSync(sPath, JSON.stringify(withTurnSnapshot(state)));
-    writeFileSync(cPath, JSON.stringify(candidates));
-    writeFileSync(ePath, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", sPath, cPath, ePath], {
-      env: { ...process.env, ...env },
-      encoding: "utf-8",
-    });
-    if (r.status !== 0) {
-      throw new Error(`decide.py exited ${r.status}: ${r.stderr}`);
-    }
-    return JSON.parse(r.stdout);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 describe("decide.py — slot_events consumption (issue #509)", () => {
   test("subagent_stop event in state.slot_events frees the slot via synthesised completion", () => {
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -523,9 +467,6 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 50_000,
           task_id: "task-509",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: [
         {
@@ -555,7 +496,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // we check the reap action is present and the synth path was taken;
     // the failure_log mutation is verified by the next decide call
     // observing it. Here we focus on the reap-fires assertion.
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -563,9 +504,6 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 0,
           task_id: "task-fail",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: [
         {
@@ -587,7 +525,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
 
   test("silent-wedge fallback: emits wait_or_reap when slot aged past subagent_max_wall_seconds", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -595,9 +533,6 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 100_000,
           task_id: "task-wedged",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       // No matching subagent_stop event for task-wedged.
       slot_events: [],
@@ -614,7 +549,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
 
   test("silent-wedge fallback: does NOT fire when matching subagent_stop is in slot_events", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -622,9 +557,6 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 100_000,
           task_id: "task-stopped",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: [
         {
@@ -651,7 +583,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
 
   test("silent-wedge fallback: configurable via HYDRA_AUTOPILOT_SUBAGENT_MAX_WALL_SECONDS env", () => {
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -659,14 +591,11 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 0,
           task_id: "task-young",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: [],
     });
     // Cap of 60s — 120s-old slot trips the fallback.
-    const plan = runDecide(state, null, [], { HYDRA_AUTOPILOT_SUBAGENT_MAX_WALL_SECONDS: "60" });
+    const plan = runDecide(state, null, [], undefined, { env: { HYDRA_AUTOPILOT_SUBAGENT_MAX_WALL_SECONDS: "60" } });
     const wait = (plan.actions ?? []).find((a: any) => a.type === "wait_or_reap" && a.slot === "dev_orch");
     assert.ok(wait, "60s cap should trip wait_or_reap for a 120s-old slot");
   });
@@ -676,7 +605,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // follow-up decide() turn — but the simpler assertion is that NO
     // reap action is emitted for the slot.
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -684,9 +613,6 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
           partial_tokens: 0,
           task_id: "task-perm",
         },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: [
         {
@@ -708,12 +634,9 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // the Turn Snapshot wraps the array in an envelope; decide.py must
     // tolerate both shapes (raw array OR {events, last_id} object).
     const now = Math.floor(Date.now() / 1000);
-    const state = baseState({
+    const state = ledgerState({
       slots: {
         dev_orch: { skill: "hydra-dev", started_epoch: now, partial_tokens: 0, task_id: "task-env" },
-        qa_orch: null, research_orch: null,
-        dev_target: null, qa_target: null, research_target: null,
-        design_concept_orch: null,
       },
       slot_events: {
         events: [

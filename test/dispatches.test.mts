@@ -18,9 +18,8 @@ import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
@@ -306,20 +305,6 @@ describe("decide.py make_dispatch_sentinel", () => {
 });
 
 describe("decide.py stamps dispatchSentinel onto dispatch actions", () => {
-  function runDecide(state: any, candidates: any, events: any[]): any {
-    const dir = mkdtempSync(join(tmpdir(), "dispatches-sentinel-"));
-    const sf = join(dir, "state.json");
-    const cf = join(dir, "cands.json");
-    const ef = join(dir, "events.json");
-    writeFileSync(sf, JSON.stringify(state));
-    writeFileSync(cf, JSON.stringify(candidates));
-    writeFileSync(ef, JSON.stringify(events));
-    const r = spawnSync("python3", [DECIDE, "decide", sf, cf, ef], { encoding: "utf8" });
-    rmSync(dir, { recursive: true, force: true });
-    assert.equal(r.status, 0, `decide.py exited ${r.status}: ${r.stderr}`);
-    return JSON.parse(r.stdout);
-  }
-
   test("every dispatch action carries a dispatchSentinel matching its skill + worktreeBranch", () => {
     // ISSUE #3832: this assertion previously rode the retired candidate-feed
     // forced-research branch. The `{dev_orch:...}` candidate payload is the
@@ -332,14 +317,13 @@ describe("decide.py stamps dispatchSentinel onto dispatch actions", () => {
     // research_target through the same make_dispatch() and thus carries the
     // same sentinel the assertion is actually verifying.
     const plan = runDecide(
-      {
-        scope: "both",
+      ledgerState({
         run_id: "abcdef12-3456-7890-abcd-ef1234567890",
         turn: 2,
         slots: {},
         cumulative_tokens: 0,
         signals: { target_board_research_due: true },
-      },
+      }),
       { candidates: [], research_recommended: false },
       [],
     );
