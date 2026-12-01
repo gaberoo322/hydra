@@ -30,7 +30,7 @@ import type { PickDeps } from "../src/glm/pick.ts";
 import type { FinishDeps } from "../src/glm/finish.ts";
 import { resolveGithubRepo } from "../src/github/issues.ts";
 import { defaultSeamDeps } from "../src/lifecycle/seam-deps.ts";
-import { claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
+import { buildDefaultTickDeps, claimOutcomeOf, type TickDeps } from "../src/glm/drainer-driver.ts";
 import type { DispatchInput, DispatchResult } from "../src/lifecycle/index.ts";
 
 /** A spawn stub that fails loudly if it is ever actually invoked. */
@@ -749,11 +749,25 @@ describe("src/glm/drainer-driver.ts — tick mode composes gate -> pick -> claim
     assert.ok(r.logs.some((l) => /^WARN claim release threw for issue #77/.test(l)));
   });
 
-  test("claim path keyspace (INV-7): the seam deps repo is resolveGithubRepo(), NOT config.repo", () => {
-    const env = { HYDRA_AUTOPILOT_REPO: "acme/other" };
-    const deps = defaultSeamDeps();
-    assert.equal(deps.repo, resolveGithubRepo());
-    assert.notEqual(deps.repo, loadDrainerConfig(env).repo);
+  test("claim path keyspace (INV-7): buildDefaultTickDeps builds seam deps whose repo is resolveGithubRepo(), NOT config.repo", () => {
+    const saved = { auto: process.env.HYDRA_AUTOPILOT_REPO, gh: process.env.HYDRA_GITHUB_REPO };
+    try {
+      process.env.HYDRA_AUTOPILOT_REPO = "acme/other";
+      delete process.env.HYDRA_GITHUB_REPO;
+      const built: Array<ReturnType<typeof defaultSeamDeps>> = [];
+      const deps = buildDefaultTickDeps(process.env, () => {
+        const d = defaultSeamDeps();
+        built.push(d);
+        return d;
+      });
+      assert.equal(built.length, 1, "the driver resolves the seam deps exactly once");
+      assert.equal(deps.config.repo, "acme/other");
+      assert.equal(built[0].repo, resolveGithubRepo());
+      assert.notEqual(built[0].repo, deps.config.repo);
+    } finally {
+      if (saved.auto === undefined) delete process.env.HYDRA_AUTOPILOT_REPO; else process.env.HYDRA_AUTOPILOT_REPO = saved.auto;
+      if (saved.gh === undefined) delete process.env.HYDRA_GITHUB_REPO; else process.env.HYDRA_GITHUB_REPO = saved.gh;
+    }
   });
 
   test("a release failure logs a WARN and the tick still completes", async () => {

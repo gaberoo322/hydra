@@ -93,6 +93,7 @@ import {
   type ClaimOutcome,
   type DispatchInput,
   type DispatchResult,
+  type SeamDeps,
 } from "../lifecycle/index.ts";
 import { setGlmDrainerHeartbeat } from "../redis/autopilot.ts";
 import { loadDrainerConfig, type DrainerConfig } from "./drainer-config.ts";
@@ -380,10 +381,13 @@ export function claimOutcomeOf(finish: FinishResult | null): ClaimOutcome {
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Production tick deps for `env` (names match what bash read). */
-function buildDefaultTickDeps(env: NodeJS.ProcessEnv = process.env): TickDeps {
+export function buildDefaultTickDeps(
+  env: NodeJS.ProcessEnv = process.env,
+  makeSeamDeps: () => SeamDeps = defaultSeamDeps,
+): TickDeps {
   const config = loadDrainerConfig(env);
   // INV-7: claim/journal keys use `resolveGithubRepo()` (the keyspace reconcile, caps and `pick.ts` read), never `config.repo` / HYDRA_AUTOPILOT_REPO.
-  const seamDeps = defaultSeamDeps();
+  const seamDeps = makeSeamDeps();
   return {
     config,
     repoRoot: config.repoRoot ?? DEFAULT_REPO_ROOT,
