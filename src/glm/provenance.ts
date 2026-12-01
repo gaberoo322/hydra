@@ -6,7 +6,7 @@
  * label seam, used only by `markGlmAuthored`, which lives HERE because the
  * lifecycle-seam checker resolves a label const only within the same file:
  * the write stays a resolvable non-state literal and the seam baseline
- * stays empty (QA round 2, INV-6).
+ * stays empty.
  */
 
 import { editIssueLabels, type IssueActionWriteResult } from "../github/issue-actions.ts";
