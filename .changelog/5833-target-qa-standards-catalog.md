@@ -1,0 +1,1 @@
+- feat: Target QA Standards reviewer reads the Target root CODING_STANDARDS.md and cites its rule IDs (#5833)

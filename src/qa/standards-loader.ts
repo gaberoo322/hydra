@@ -17,6 +17,7 @@
  */
 import { readFile as fsReadFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { logger } from "../logger.ts";
 
 /** The catalog is inlined into every Standards review, so size is a per-PR token cost. */
@@ -287,6 +288,8 @@ export function compareWordBaseline(
 
 export interface LoaderDeps {
   readFile: (path: string) => Promise<string>;
+  /** Info sink for the logged ENOENT skip; defaults to the src/logger.ts pino seam. */
+  log: (fields: Record<string, unknown>, msg: string) => void;
 }
 
 /**
@@ -298,15 +301,51 @@ export async function loadCodingStandards(
   deps: Partial<LoaderDeps> = {},
 ): Promise<LoadResult> {
   const readFile = deps.readFile ?? ((p: string) => fsReadFile(p, "utf8"));
+  const log = deps.log ?? ((fields: Record<string, unknown>, msg: string) => logger.info(fields, msg));
   const path = join(repoRoot, CODING_STANDARDS_FILENAME);
   let text: string;
   try {
     text = await readFile(path);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return { ok: true, found: false, path };
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      log({ path }, "[standards-loader] no CODING_STANDARDS.md at repo root; skipping the catalog");
+      return { ok: true, found: false, path };
+    }
     const message = err instanceof Error ? err.message : String(err);
     logger.error({ err, path }, "[standards-loader] failed to read file");
     return { ok: false, code: "standards-read-failed", path, message };
   }
   return { ok: true, found: true, path, text, parsed: parseCodingStandards(text) };
+}
+
+export interface StandardsCliOutput {
+  found: boolean;
+  path: string;
+  ruleIds: string[];
+  text?: string;
+}
+
+/**
+ * CLI body for the Target QA playbook: `--repo-root <dir>` -> one JSON object.
+ * An absent catalog is exit 0 with `found:false`; a non-ENOENT read failure is
+ * exit 1 so the run aborts before any reviewer is spawned; bad usage is exit 2.
+ * Never throws.
+ */
+export async function runStandardsCli(
+  argv: string[],
+  deps: Partial<LoaderDeps> = {},
+): Promise<{ exitCode: 0 | 1 | 2; output: StandardsCliOutput | { error: string } }> {
+  const i = argv.indexOf("--repo-root");
+  const repoRoot = i >= 0 ? argv[i + 1] : undefined;
+  if (!repoRoot) return { exitCode: 2, output: { error: "usage: standards-loader.ts --repo-root <dir>" } };
+  const r = await loadCodingStandards(repoRoot, deps);
+  if (!r.ok) return { exitCode: 1, output: { error: `${r.code}: ${r.message}` } };
+  if (!r.found) return { exitCode: 0, output: { found: false, path: r.path, ruleIds: [] } };
+  const ruleIds = r.parsed.rules.map((x) => x.id).filter(isStandardsRuleId);
+  return { exitCode: 0, output: { found: true, path: r.path, ruleIds, text: r.text } };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const { exitCode, output } = await runStandardsCli(process.argv.slice(2));
+  process.stdout.write(`${JSON.stringify(output)}\n`, () => process.exit(exitCode));
 }
