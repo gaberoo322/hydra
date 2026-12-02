@@ -22,9 +22,7 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
 1. Dry run first. This prints the Slate and writes nothing to GitHub:
 
-   ```bash
-   npm run prospect -- --seed "<interest or domain>"
-   ```
+   Command: `npm run prospect -- --seed "<interest or domain>"`
 
    `--seed` is optional and repeatable. Earlier Prospects are excluded automatically: the script reads the hidden names marker of every open and closed `prospect-slate` issue, and aborts before any research if that read fails.
 
@@ -32,17 +30,13 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
 3. File it. This creates one issue labelled `prospect-slate` and `keep-open` (the second label keeps the lifecycle backstop from routing the Slate into an agent lane):
 
-   ```bash
-   npm run prospect -- --seed "<same seeds>" --post
-   ```
+   Command: `npm run prospect -- --seed "<same seeds>" --post`
 
    A Slate with no Prospects (for example the propose call failed) is printed but never posted, and the script exits 1.
 
 4. Calibrate on one pitch, no GitHub writes. The revenue model is never defaulted, so it is required:
 
-   ```bash
-   npm run prospect -- --assess "<pitch>" --revenue-model "<model>"
-   ```
+   Command: `npm run prospect -- --assess "<pitch>" --revenue-model "<model>"`
 
 ## Budget and attribution
 
