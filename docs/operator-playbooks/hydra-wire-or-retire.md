@@ -111,7 +111,7 @@ human: ambiguity never resolves to deletion.
 ### 4. Decide — exactly one of
 
 All three exits are a Target board move plus, for WIRE/RETIRE, a body edit on `$TARGET_GH_REPO`. State moves go through the Target board move command and a non-zero exit is final (print the JSON line, STOP for this item, never fall back to a raw label write). Drop **both** `needs-triage` and `wire-or-retire` on a WIRE/RETIRE resolution
-(the decision is made — the issue is now an actionable task, not a pending decision): body edit first, then the move to `ready-for-agent`, then drop the `wire-or-retire` flag.
+(the decision is made — the issue is now an actionable task, not a pending decision): body edit first, then the move to `ready-for-agent` with `--drop-label wire-or-retire`.
 
 - **(a) WIRE** — the intent is live (matches a current `config/direction` priority, or an
   obvious runtime seam exists to wire it into). **Rewrite the issue body** into a concrete wiring
@@ -119,13 +119,13 @@ All three exits are a Target board move plus, for WIRE/RETIRE, a body edit on `$
   criteria ("module is imported from a runtime entry point; the target's test + typecheck
   commands (`$TARGET_WS/.hydra/manifest.json`'s `verify.test` / `verify.typecheck`) pass; the
   wiring-status ledger does not list it"). Then:
-  `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --body-file <task>`, then `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $ANCHOR_NUM ready-for-agent`, then `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --remove-label wire-or-retire`.
+  `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --body-file <task>`, then `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $ANCHOR_NUM ready-for-agent --drop-label wire-or-retire` (one label write moves the state and drops the flag).
 - **(b) RETIRE** — the intent is gone (superseded, dropped, experiment concluded).
   **Rewrite the issue body** into a retirement task using the **standard RETIRE-task body template**
   below (delete the module AND its test files, sweep orphaned imports, run
   the target's deadcode-baseline update, verify with the target's real test suite + typecheck,
   commit citing the scan). Then:
-  `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --body-file <task>`, then `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $ANCHOR_NUM ready-for-agent`, then `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --remove-label wire-or-retire`.
+  `gh issue edit $ANCHOR_NUM --repo $TARGET_GH_REPO --body-file <task>`, then `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $ANCHOR_NUM ready-for-agent --drop-label wire-or-retire` (one label write moves the state and drops the flag).
 - **(c) UNCLEAR** — the intent cannot be established either way. Relabel to **`ready-for-human`**
   (drop `needs-triage`; keep `wire-or-retire` so the operator sees the decision class):
   `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $ANCHOR_NUM ready-for-human`,
@@ -218,8 +218,7 @@ gh api "repos/$REPO/issues?state=open&labels=wire-or-retire,needs-triage&per_pag
 
 # Rewrite an issue's body + labels (WIRE or RETIRE task):
 gh issue edit "$ANCHOR_NUM" --repo "$REPO" --body-file <task>
-npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-agent   # refused = STOP for this item
-gh issue edit "$ANCHOR_NUM" --repo "$REPO" --remove-label wire-or-retire
+npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-agent --drop-label wire-or-retire   # refused = STOP for this item
 
 # UNCLEAR → operator hand-off (keep wire-or-retire so the class is visible):
 npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-human

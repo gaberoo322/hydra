@@ -169,19 +169,21 @@ describe("hydra-wire-or-retire playbook — WIRE/RETIRE vs UNCLEAR label transit
     return worSrc.slice(start, end);
   }
 
-  test("WIRE moves needs-triage to ready-for-agent through the board move, then drops wire-or-retire", () => {
+  test("WIRE moves needs-triage to ready-for-agent and drops wire-or-retire in one board move", () => {
     const section = decideSection();
     const wireBullet = section.slice(section.indexOf("**(a) WIRE**"), section.indexOf("**(b) RETIRE**"));
     assert.match(wireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
-    assert.match(wireBullet, /--remove-label wire-or-retire/);
+    assert.match(wireBullet, /ready-for-agent --drop-label wire-or-retire/);
+    assert.doesNotMatch(wireBullet, /--remove-label/);
     assert.doesNotMatch(wireBullet, /--add-label|--remove-label needs-triage/);
   });
 
-  test("RETIRE moves needs-triage to ready-for-agent through the board move, then drops wire-or-retire", () => {
+  test("RETIRE moves needs-triage to ready-for-agent and drops wire-or-retire in one board move", () => {
     const section = decideSection();
     const retireBullet = section.slice(section.indexOf("**(b) RETIRE**"), section.indexOf("**(c) UNCLEAR**"));
     assert.match(retireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
-    assert.match(retireBullet, /--remove-label wire-or-retire/);
+    assert.match(retireBullet, /ready-for-agent --drop-label wire-or-retire/);
+    assert.doesNotMatch(retireBullet, /--remove-label/);
     assert.doesNotMatch(retireBullet, /--add-label|--remove-label needs-triage/);
   });
 

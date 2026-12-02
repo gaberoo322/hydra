@@ -129,6 +129,15 @@ describe("Target board-label manifest drift guard (issue #3720)", () => {
     assert.doesNotMatch(doc, /(?:--remove-label|labels\/|for L in)[^\n]*\bqueued\b/, "the retired 'queued' lane name must not come back");
   });
 
+  test("hydra-target-sweep.md's shipped comment is gated on the move succeeding", () => {
+    const doc = readRepoFile("docs/operator-playbooks/hydra-target-sweep.md");
+    assert.match(
+      doc,
+      /closed --close-reason completed \\\n\s*&& gh issue comment \$NUM/,
+      "the shipped comment must only post after the move exits 0 (a refused move must not re-comment each sweep)",
+    );
+  });
+
   test("docs that reference ubiquitous-language / skip-changelog / design-qa cite labels present in the manifest", () => {
     const buildDoc = readRepoFile("docs/operator-playbooks/hydra-target-build.md");
     assert.match(buildDoc, /`ubiquitous-language`/);
