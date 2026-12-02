@@ -75,7 +75,7 @@ import { runHoldbackMergeWatch } from "./chores/holdback-merge-watch.ts";
 import { runMergeEventEnrol } from "./chores/holdback-merge-event-enrol.ts";
 import { runCycleMergeReconcile } from "./chores/cycle-merge-reconcile.ts";
 import { runPatternCueDemotion } from "./chores/pattern-cue-demotion.ts";
-import { launchRatchetTighten, runRatchetTighten, type RatchetTightenResult } from "./chores/ratchet-tighten.ts";
+import { launchRatchetTighten, type RatchetTightenResult } from "./chores/ratchet-tighten.ts";
 import { runAttributionRecord } from "../outcome-attribution/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -577,7 +577,7 @@ async function runHousekeeping(
       name: "ratchet-tighten",
       guard: () =>
         choreGuard(deps.getRatchetTightenLastRun ?? getRatchetTightenLastRun, DAY_MS, deps.now),
-      work: async () => launchRatchetTighten({ run: deps.runRatchetTighten ?? (() => runRatchetTighten()), now: deps.now }),
+      work: async () => launchRatchetTighten({ run: deps.runRatchetTighten, now: deps.now }),
     },
   ];
 

@@ -338,6 +338,10 @@ export function resetRatchetTightenLatch(): void {
  */
 export function launchRatchetTighten(deps: LaunchDeps = {}): boolean {
   if (inFlight) return false;
+  // Structural INV-12 guard: under the node test runner the REAL run (worktree + push + PR) is
+  // never launched; only an injected `run` may execute, so an unstubbed runHousekeeping caller
+  // cannot reach it.
+  if (!deps.run && process.env.NODE_TEST_CONTEXT !== undefined) return false;
   inFlight = true;
   const run = deps.run ?? (() => runRatchetTighten());
   const setLastRun = deps.setLastRun ?? setRatchetTightenLastRun;

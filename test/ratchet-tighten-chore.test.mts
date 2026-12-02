@@ -240,6 +240,27 @@ describe("launchRatchetTighten single-flight latch", () => {
     assert.equal(launchRatchetTighten({ run, setLastRun, now: () => 43 }), true, "latch cleared after settling");
     release();
     for (let i = 0; i < 50 && stamps.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(stamps, ["42", "43"]);
+    resetRatchetTightenLatch();
+  });
+
+  test("under the test runner an un-injected launch never starts the real run (INV-12 structural guard)", async () => {
+    resetRatchetTightenLatch();
+    const stamps: string[] = [];
+    assert.equal(launchRatchetTighten({ setLastRun: async (v) => void stamps.push(v), now: () => 1 }), false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(stamps, [], "no run settled, so no stamp");
+    // Sibling shape: an injected run still launches under the runner.
+    assert.equal(
+      launchRatchetTighten({
+        run: async () => ({ outcome: "no-slack", files: [], crashedRatchets: [], blocked: 0 }),
+        setLastRun: async (v) => void stamps.push(v),
+        now: () => 2,
+      }),
+      true,
+    );
+    for (let i = 0; i < 50 && stamps.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(stamps, ["2"]);
     resetRatchetTightenLatch();
   });
 
