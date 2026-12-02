@@ -194,7 +194,7 @@ describe("QA merge guard — every playbook merge call site (issue #4738)", () =
     assert.equal(callSites("_fragments/hydra-target-build-merge-flow.md", frag).length, 0, "the Target fragment has no direct merge call site");
     assert.doesNotMatch(frag, /gh pr merge/, "zero `gh pr merge` tokens, prose included");
     assert.match(frag, /qa-merge\.ts"? --pr "\$PR_NUM" --repo "\$TARGET_GH_REPO" --mode merge --judged-sha "\$JUDGED_SHA"/);
-    assert.match(frag, /JUDGED_SHA=\$\(git -C "\$TARGET_WT" rev-parse HEAD\)/, "the pin is the build's own verified commit");
+    assert.match(frag, /JUDGED_SHA=\$\(git -C "\$\{TARGET_WT:\?\}" rev-parse HEAD\)/, "the pin is the build's own verified commit");
     assert.doesNotMatch(frag, /JUDGED_SHA=.*(headRefOid|\.head\.sha)/, "never read from the PR's current head");
   });
 
