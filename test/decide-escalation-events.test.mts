@@ -1101,6 +1101,7 @@ const PIPELINE_CLASSES = [
   "design_concept_orch",
   "dev_orch",
   "dev_target",
+  "experiment_target",
   "research_orch",
   "research_target",
 ] as const;
@@ -1286,7 +1287,7 @@ describe("decide.py — dispatch_decision per candidate class", () => {
   test("emits exactly one dispatch_decision per candidate class on an idle turn", () => {
     const plan = runEventsDecide(eventsState());
     const decisions = eventsOfType(plan, "dispatch_decision");
-    // ALL_CLASSES = 7 pipeline + 15 signal = 22 total.
+    // ALL_CLASSES = 8 pipeline + 15 signal = 23 total.
     assert.equal(
       decisions.length,
       ALL_CLASSES.length,
