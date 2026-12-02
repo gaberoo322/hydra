@@ -23,7 +23,7 @@
 #       names a state, or whose trailing `/labels/<name>` path segment is one.
 # Also scanned: gh reached through `$(...)`, backticks, `eval "..."`, `find -exec
 # gh ...`, `bash -c`, and wrappers (sudo/env/xargs/timeout/...). Best-effort:
-# `gh api graphql` label mutations are denied only when the same command names a
+# `gh api graphql` label mutations (no repo operand = ORCH) are denied only when the same command names a
 # state (label ids are opaque); other indirection (functions, aliases) is a gap.
 # Repo classification (one function, every repo spelling: `--repo X` / `-R X` /
 # `--repo=X`, last operand wins, plus the owner/name of a `repos/<o>/<n>/issues/`
@@ -728,11 +728,11 @@ def _api_label_hit(args, extra_payload=()):
         # removeLabelsFromLabelable / updateIssue labelIds) carries opaque
         # ids, but deny it when the same command names a lifecycle state.
         # The repo is opaque inside the query: classify by a --repo operand,
-        # else UNRESOLVED (union vocabulary, both commands named).
+        # else ORCH (no repo operand: today's behaviour, unchanged).
         blob = " ".join(args) + " " + " ".join(API_BODIES)
         if re.search(r"(?:add|remove)LabelsTo?(?:From)?Labelable|labelIds", blob):
             cls = _repo_operand_class(args) if any(
-                t in ("--repo", "-R") or t.startswith("--repo=") for t in args) else UNRESOLVED
+                t in ("--repo", "-R") or t.startswith("--repo=") for t in args) else ORCH
             word = _state_word(ALL_STATES if cls == UNRESOLVED else _vocab(cls))
             hit = word.search(blob) if word is not None else None
             if hit:
@@ -1004,6 +1004,8 @@ mapfile -t VLINES <<< "$VERDICT"
 LIFECYCLE_CMD="npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v] [--reason R --rationale T]"
 TARGET_CMD="npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned]"
 FLAG_TAIL="Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, money-critical, ...) and 'gh pr edit' labels are unaffected."
+# The ORCH deny text is byte-for-byte the pre-#5782 literal (no money-critical).
+ORCH_FLAG_TAIL="Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, ...) and 'gh pr edit' labels are unaffected."
 
 if [ "$KIND" = "unresolved" ]; then
   case "$REPO_CLASS" in
@@ -1021,7 +1023,7 @@ else
       REASON="lifecycle-state-label-guard: refusing this Bash command — it writes the STATE label '${STATE_NAME}' directly on a GitHub issue in a repo this hook cannot resolve. Orchestrator state labels move only through the lifecycle writer seam (ADR-0047 D3): ${LIFECYCLE_CMD}. Target state labels move only through the Target board move command: ${TARGET_CMD}. A refusal from either command is final — do not fall back to gh. ${FLAG_TAIL}"
       ;;
     *)
-      REASON="lifecycle-state-label-guard: refusing this Bash command — it writes the lifecycle STATE label '${STATE_NAME}' directly on a GitHub issue. State labels move only through the lifecycle writer seam (ADR-0047 D3), which journals the transition and enforces the table: ${LIFECYCLE_CMD}. A refusal from the CLI is final — do not fall back to gh. ${FLAG_TAIL}"
+      REASON="lifecycle-state-label-guard: refusing this Bash command — it writes the lifecycle STATE label '${STATE_NAME}' directly on a GitHub issue. State labels move only through the lifecycle writer seam (ADR-0047 D3), which journals the transition and enforces the table: ${LIFECYCLE_CMD}. A refusal from the CLI is final — do not fall back to gh. ${ORCH_FLAG_TAIL}"
       ;;
   esac
 fi

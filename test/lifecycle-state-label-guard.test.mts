@@ -571,3 +571,26 @@ describe("lifecycle-state-label-guard: Target board is sanctioned only through t
     assertDeny(`${GH_CREATE} --repo "$REPO" --title t --label needs-triage`);
   });
 });
+
+describe("lifecycle-state-label-guard: Orchestrator deny text is byte-stable (QA round fix)", () => {
+  const ORCH_REASON =
+    "lifecycle-state-label-guard: refusing this Bash command — it writes the lifecycle STATE label 'needs-qa' directly on a GitHub issue. State labels move only through the lifecycle writer seam (ADR-0047 D3), which journals the transition and enforces the table: npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v] [--reason R --rationale T]. A refusal from the CLI is final — do not fall back to gh. Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, ...) and 'gh pr edit' labels are unaffected.\n";
+
+  test("a bare gh api graphql state mutation keeps the original ORCH reason byte for byte", () => {
+    const r = runHook(
+      bash(`${GH_API} graphql -f query='mutation { addLabelsToLabelable(input:{labelIds:["x"]}) } needs-qa'`),
+    );
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr.split("\n")[0] + "\n", ORCH_REASON);
+  });
+
+  test("a bare gh api graphql mutation naming only a Target state stays allowed (sibling pin)", () => {
+    assertAllow(`${GH_API} graphql -f query='mutation { addLabelsToLabelable(input:{labelIds:["x"]}) } reframe'`);
+  });
+
+  test("a plain gh issue edit state write keeps the original ORCH reason byte for byte", () => {
+    const r = runHook(bash(`${GH_EDIT} 42 ${ADD} needs-qa`));
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr.split("\n")[0] + "\n", ORCH_REASON);
+  });
+});
