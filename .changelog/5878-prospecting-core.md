@@ -1,0 +1,1 @@
+- feat: add the deterministic Prospecting core (scout/assess, lenses, evidence rule, profit fold, ranking) (#5878)
