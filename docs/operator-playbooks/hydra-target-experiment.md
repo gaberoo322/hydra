@@ -21,7 +21,7 @@ Run `cd "$HOME/hydra" && npx tsx scripts/target/experiment-escalations.ts reconc
 ## mode: step
 
 1. **Reconcile escalations** (`mode: escalate`); report a failure and continue.
-2. **Fix a red own PR forward, before the status read.** If an open Target PR with head suffix `EXPERIMENT_BRANCH_SUFFIX` (`src/autopilot/turn-snapshot/target-experiment.ts`) has failing required checks: run step 5 with `TARGET_WT_BASE="origin/<that head>"`, fix, run steps 7 and 8 pushing `git push origin HEAD:<that head>`, then step 9, and stop.
+2. **Fix a red own PR forward, before reading status.** If an open Target PR with head suffix `EXPERIMENT_BRANCH_SUFFIX` in `src/autopilot/turn-snapshot/target-experiment.ts` has red checks: **Isolate** with `$TARGET_WT_BASE` = `origin/<that head>`, fix, apply **Operator-only surface guard**, **Commit and push** with `git push origin HEAD:<that head>`, **Reconcile again**, and stop.
 3. **Read the status** with `curl -sf --max-time 5 "$TARGET_WEB_URL/api/experiment-loop/status"`. Stop and report if it is unreachable, not version 1, or `paused` is true. Your one step is the first entry of `nextSteps` (`ref`, `summary`).
 4. **Read the runbook**: `runbook` is a path relative to `$TARGET_WS`. It owns what a step is, may write and must record; apply no rule from memory.
 5. **Isolate** with the canonical create-and-verify block in `_fragments/target-self-isolation-preamble.md`, naming the branch `feature/<cycle-id>-experiment_target` (the suffix is how the Turn Snapshot recognises this class's PR; never omit it). Write only there.

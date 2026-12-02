@@ -73,15 +73,15 @@ describe("operator-only surface guard stays in the experiment playbook (INV-5)",
   });
 });
 
-describe("step mode orders the red-own-PR fix-forward and the reconcile (INV-3, INV-5, INV-7)", () => {
+describe("step mode orders the red own PR repair and the reconcile (INV-3, INV-5, INV-7)", () => {
   const stepMode = read("docs/operator-playbooks/hydra-target-experiment.md").split("## mode: step")[1].split("## Never")[0];
   const step = (n: number) => stepMode.split("\n").find((l) => l.startsWith(`${n}. `)) ?? "";
-  test("the fix-forward branch precedes the status read", () => {
+  test("the red own PR branch precedes the status read", () => {
     assert.match(step(2), /Fix a red own PR forward/);
     assert.match(step(3), /Read the status/);
   });
-  test("the fix-forward push goes through isolation, the surface guard and commit/push before the final reconcile", () => {
-    assert.match(step(2), /run step 5 with `TARGET_WT_BASE="origin\/<that head>"`.*run steps 7 and 8 pushing .*then step 9, and stop/);
+  test("the red own PR push goes through isolation, the surface guard and commit/push before the final reconcile", () => {
+    assert.match(step(2), /\*\*Isolate\*\* with `\$TARGET_WT_BASE` = `origin\/<that head>`.*\*\*Operator-only surface guard\*\*.*\*\*Commit and push\*\*.*\*\*Reconcile again\*\*, and stop/);
     assert.match(step(5), /\*\*Isolate\*\*/);
     assert.match(step(7), /Operator-only surface guard, before EVERY push/);
     assert.match(step(8), /Commit and push/);
