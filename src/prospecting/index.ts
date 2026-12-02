@@ -1,0 +1,21 @@
+export { assess, scout } from "./engine.ts";
+export type {
+  Assessment,
+  Brief,
+  BudgetExhausted,
+  EvidenceGap,
+  EvidenceRecord,
+  Lens,
+  LensEvidence,
+  LensResult,
+  Measure,
+  Prospect,
+  ProspectResearcher,
+  ProspectingOptions,
+  Range,
+  Slate,
+  SlateFullEntry,
+  SlateRow,
+  ValidationExperiment,
+  Verdict,
+} from "./types.ts";

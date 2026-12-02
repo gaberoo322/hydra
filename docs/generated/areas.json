@@ -729,6 +729,34 @@
       }
     },
     {
+      "slug": "src-prospecting",
+      "name": "src/prospecting/",
+      "table": "domain",
+      "paths": [
+        "src/prospecting/"
+      ],
+      "retired": false,
+      "terms": [],
+      "moduleMap": "src/prospecting/CONTEXT.md",
+      "adrs": [
+        "0002",
+        "0005",
+        "0013"
+      ],
+      "adrsCited": [],
+      "referenceDocs": [],
+      "slices": {
+        "corpus": [
+          "src/prospecting/CONTEXT.md [module-map]"
+        ]
+      },
+      "homes": [],
+      "route": "/docs/area/src-prospecting",
+      "source": {
+        "path": "CONTEXT-MAP.md"
+      }
+    },
+    {
       "slug": "src-taxonomy",
       "name": "src/taxonomy/",
       "table": "domain",

@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { runRoute, type RouteDeps, type RouteOptions } from "../scripts/qa/route.ts";
+import { type FinalVerdict, cannedFold, fakePhase, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
 import type { CmdResult, PlumbingPorts, SeamMoveInput, SeamMoveResult } from "../scripts/qa/_lib.ts";
 /** Test-side view of a seam outcome: `rc !== 0` is a refusal named by `code`. */
 type SeamOutcome = { rc: number; code: string };
@@ -89,28 +90,19 @@ function pre(over: Partial<PreflightResult> = {}, glm = false): PreflightResult 
 }
 
 interface Canned {
-  verdict: string;
+  verdict: FinalVerdict;
   /** A T4 round: `fail` carries the deep-QA fail marker, `pass` the PASS marker. */
   t4?: "pass" | "fail";
 }
 
 function phase(c: Canned): PlumbingPorts["phase"] {
-  return async (p) => {
-    if (p === "fold") {
-      return {
-        fold: { reviewVerdict: c.verdict.startsWith("PASS") ? "PASS" : "FAIL", worstFinding: "", blocking: [], followUps: [] },
-        counts: { blockers: c.verdict.startsWith("PASS") ? 0 : 1, maxSeverity: c.verdict.startsWith("PASS") ? "none" : "high" },
-        report: "REPORT",
-        verdict: { verdict: c.verdict, reason: "R" },
-        ciSummary: "CI",
-      };
-    }
-    if (p === "trailer") return { trailer: TRAILER, round: 1 };
-    return {
-      passMarker: c.t4 === "pass" ? "M" : null,
-      failMarker: c.t4 === "fail" ? "F" : null,
-    };
-  };
+  const pass = c.verdict.startsWith("PASS");
+  return fakePhase({
+    fold: () => cannedFold({ verdict: c.verdict, reviewVerdict: pass ? "PASS" : "FAIL", blockers: pass ? 0 : 1, maxSeverity: pass ? "none" : "high" }),
+    "reviewer-commit": () => reviewerCommitDecision(),
+    trailer: () => trailerResult(TRAILER),
+    "round-action": () => roundActionResult({ passMarker: c.t4 === "pass" ? "M" : null, failMarker: c.t4 === "fail" ? "F" : null }),
+  });
 }
 
 async function route(

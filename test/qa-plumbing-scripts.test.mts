@@ -19,7 +19,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import type { QaVerdictFetchers } from "../src/qa/phases.ts";
+import type { QaPhaseResult, QaVerdictFetchers } from "../src/qa/phases.ts";
+import { type FinalVerdict, type FoldedFinding, type QaSeverity, cannedFold, fakePhase, foldedFinding, priorContextResult, reviewerCommitDecision, roundActionResult, trailerResult } from "./_helpers/qa-phase-fakes.mts";
 import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type SeamMoveInput, type SeamMoveResult } from "../scripts/qa/_lib.ts";
 import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";
@@ -644,10 +645,7 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
       const h = harness({
         gitHandler: (argv) => (argv.join(" ") === "diff --no-renames PRIOR123 " + HEAD ? ok("SINCE\n") : packetGit()(argv)),
         ghHandler: prBodyGh("Merge danger: two-way — docs\n"),
-        phase: async (p) =>
-          p === "prior-context"
-            ? { priorFindings: "F", context: { includeFindings: true, includeDiff: true, baseSha: "PRIOR123", reason: "r" }, degraded: [] }
-            : {},
+        phase: fakePhase({ "prior-context": () => priorContextResult({ priorFindings: "F", baseSha: "PRIOR123" }) }),
       });
       await runPacket(readyPre(), "gaberoo322/hydra", h.ports, { loadStandards: standardsOk, outDir: dir });
       const flat = h.git.flat();
@@ -781,10 +779,7 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
       const h = harness({
         gitHandler: (argv) => (argv.join(" ") === `diff --no-renames PRIOR123 ${HEAD}` ? ok("SINCE-DIFF\n") : packetGit()(argv)),
         ghHandler: prBodyGh(""),
-        phase: async (p) =>
-          p === "prior-context"
-            ? { priorFindings: "### Findings\n\n| medium | x |", context: { includeFindings: true, includeDiff: true, baseSha: "PRIOR123", reason: "r" }, degraded: [] }
-            : {},
+        phase: fakePhase({ "prior-context": () => priorContextResult({ priorFindings: "### Findings\n\n| medium | x |", baseSha: "PRIOR123" }) }),
       });
       const r = await runPacket(readyPre(), "gaberoo322/hydra", h.ports, { loadStandards: standardsOk, outDir: dir });
       const packet = readFileSync(r.reviewPacketPath, "utf8");
@@ -844,10 +839,10 @@ const TRAILER = "QA-Verdict: FAIL pr=77 round=1 sha=0123456789ab blockers=1 max_
 const PASS_TRAILER = "QA-Verdict: PASS pr=77 round=1 sha=0123456789ab blockers=0 max_severity=none";
 
 interface Canned {
-  verdict: string;
+  verdict: FinalVerdict;
   reviewVerdict?: "PASS" | "FAIL";
   blockers?: number;
-  maxSeverity?: string;
+  maxSeverity?: QaSeverity;
   worst?: string;
   trailer?: string;
   passMarker?: string | null;
@@ -856,40 +851,29 @@ interface Canned {
   trailerThrows?: boolean;
   roundThrows?: boolean;
   /** Fold blocking rows (the reviewer-commit decision reads their locations). */
-  blocking?: Array<{ location: string }>;
+  blocking?: FoldedFinding[];
   /** Canned `reviewer-commit` phase answer (default: `none` / `stage-off`). */
-  reviewerCommit?: Record<string, unknown>;
+  reviewerCommit?: QaPhaseResult<"reviewer-commit">;
 }
 
 /** Canned engine output, so every posted byte is determined by the route templates alone. */
 function cannedPhase(c: Canned): PlumbingPorts["phase"] {
-  return async (phase, input) => {
-    if (phase === "fold") {
+  return fakePhase({
+    fold: () => {
       if (c.foldThrows) throw new Error("fold down");
-      return {
-        fold: { reviewVerdict: c.reviewVerdict ?? "PASS", worstFinding: c.worst ?? "", blocking: c.blocking ?? [], followUps: [] },
-        counts: { blockers: c.blockers ?? 0, maxSeverity: c.maxSeverity ?? "none" },
-        report: "REPORT",
-        verdict: { verdict: c.verdict, reason: "REASON" },
-        ciSummary: "CHECKS",
-        degraded: [],
-      };
-    }
-    if (phase === "reviewer-commit") {
-      return c.reviewerCommit ?? { action: "none", reason: "stage-off", detail: "off", blockingPaths: [], followUpPaths: [], bodyFix: false, degraded: [] };
-    }
-    if (phase === "trailer") {
+      return cannedFold({ verdict: c.verdict, reviewVerdict: c.reviewVerdict, blockers: c.blockers, maxSeverity: c.maxSeverity, worst: c.worst, blocking: c.blocking });
+    },
+    "reviewer-commit": () => c.reviewerCommit ?? reviewerCommitDecision(),
+    trailer: (input) => {
       if (c.trailerThrows) throw new Error("trailer down");
       const verdictIn = String((input as { verdict?: unknown }).verdict ?? c.verdict);
-      return { trailer: c.trailer ?? (verdictIn.startsWith("PASS") ? PASS_TRAILER : TRAILER), round: 1, degraded: [] };
-    }
-    if (c.roundThrows) throw new Error("round-action down");
-    return {
-      passMarker: c.passMarker ?? null,
-      failMarker: c.failMarker ?? null,
-      degraded: [],
-    };
-  };
+      return trailerResult(c.trailer ?? (verdictIn.startsWith("PASS") ? PASS_TRAILER : TRAILER));
+    },
+    "round-action": () => {
+      if (c.roundThrows) throw new Error("round-action down");
+      return roundActionResult({ passMarker: c.passMarker ?? null, failMarker: c.failMarker ?? null });
+    },
+  });
 }
 
 const routeFiles = mkdtempSync(join(tmpdir(), "qa-route-files-"));
@@ -1317,7 +1301,7 @@ describe("route (steps 9.5-10, the single effect owner)", () => {
   test("route --defer: PR comment, seam bounce, issue comment — and no verdict, trailer or engine call", async () => {
     const calls: string[] = [];
     const pre = readyPre({ gate: { action: "defer", reason: "mergeStateStatus is DIRTY", redRequired: ["test"], skipVerdict: null, skipCiSummary: null } });
-    const h = harness({ ghHandler: withState("OPEN"), phase: async (p) => { calls.push(p); return {}; } });
+    const h = harness({ ghHandler: withState("OPEN"), phase: async (p): Promise<never> => { calls.push(p); throw new Error(`unexpected phase ${p}`); } });
     const r = await runRoute({ ...ROUTE_OPTS, defer: true, findingsPath: undefined, summariesPath: undefined }, pre, h.ports, realDeps());
     assert.deepEqual(h.writes().map((a) => `${a[0]} ${a[1]}`), ["pr comment", "lifecycle advance", "issue comment"]);
     assert.deepEqual(h.advances[0], ["5269", "needs-dev-resume", "--evidence", "pr=77", "--evidence", "defer=1", "--actor", "hydra-qa"]);
@@ -1332,7 +1316,7 @@ describe("route (steps 9.5-10, the single effect owner)", () => {
     const calls: string[] = [];
     const stopPre = readyPre({ ok: false, stage: "spec-missing-enforce", stop: { target: "pr", body: "STOP-BODY" } });
     const noFiles = { ...ROUTE_OPTS, findingsPath: undefined, summariesPath: undefined };
-    const h = harness({ phase: async (p) => { calls.push(p); return {}; } });
+    const h = harness({ phase: async (p): Promise<never> => { calls.push(p); throw new Error(`unexpected phase ${p}`); } });
     const r = await runRoute(noFiles, stopPre, h.ports, realDeps());
     assert.deepEqual(h.writes().map((a) => `${a[0]} ${a[1]}`), ["pr comment"]);
     assert.equal(argAfter(h.writes()[0] as string[], "--body"), "STOP-BODY");
@@ -1845,17 +1829,15 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     blockers: 1,
     maxSeverity: "medium",
     worst: "w",
-    blocking: [{ location: "docs/guide.md:3" }],
+    blocking: [foldedFinding({ location: "docs/guide.md:3" })],
   };
-  const COMMIT_A = {
+  const COMMIT_A = reviewerCommitDecision({
     action: "commit-a",
     reason: "class-a-fixable",
     detail: "d",
     blockingPaths: ["docs/guide.md"],
-    followUpPaths: [],
     bodyFix: true,
-    degraded: [],
-  };
+  });
 
   /** Records the phase order and every phase input around a canned engine. */
   function recording(c: Canned) {
@@ -1979,7 +1961,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
   test("pass 2a appends review-findings rows at the trailer's NEW sha and round; a plain FAIL round keeps its own sha/round (sibling)", async () => {
     const rows: unknown[][] = [];
     const trailer = `QA-Verdict: PASS-pending-CI pr=77 round=2 sha=${NEW12} blockers=0 max_severity=none`;
-    const full = [{ severity: "medium", axis: "standards", location: "docs/guide.md:3", finding: "f", reviewers: ["reviewer-A-standards"] }] as unknown as Canned["blocking"];
+    const full = [foldedFinding({ location: "docs/guide.md:3" })];
     const h = harness({ ghHandler: rcGh(NEW_HEAD), phase: cannedPhase({ ...FAIL_CANNED, blocking: full, reviewerCommit: COMMIT_A, trailer }) });
     const r2a = await runRoute({ ...ROUTE_OPTS, reviewerFixed: NEW_HEAD }, readyPre(), h.ports, realDeps(rows));
     assert.ok(!r2a.degraded.includes("review-findings"));
@@ -2020,7 +2002,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
       if (argv[0] === "api" && argv[1] === `repos/gaberoo322/hydra/commits/${MID}`) return ok(JSON.stringify({ parents: [{ sha: HEAD }], commit: { message: aMsg } }));
       return withState("OPEN")(argv);
     };
-    const COMMIT_AB = { ...COMMIT_A, action: "commit-ab", blockingTestPaths: ["test/x.test.mts"], followUpTestPaths: [] };
+    const COMMIT_AB = reviewerCommitDecision({ ...COMMIT_A, action: "commit-ab", blockingTestPaths: ["test/x.test.mts"], followUpTestPaths: [] });
     const rec = recording({ ...FAIL_CANNED, reviewerCommit: COMMIT_AB });
     const h = harness({ ghHandler: chainGh("fix\n\nQA-Fix: A", "fix\n\nQA-Fix: B"), phase: rec.phase });
     const r = await runRoute({ ...ROUTE_OPTS, reviewerFixed: NEW_HEAD }, readyPre(), h.ports, realDeps());
@@ -2051,7 +2033,7 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
   });
 
   test("class B only: a commit-b plan over a lone QA-Fix: B commit reaches the trailer with that one sha12; a QA-Fix: A commit under it stops before the trailer (sibling)", async () => {
-    const COMMIT_B = { ...COMMIT_A, action: "commit-b", reason: "class-b-fixable", blockingPaths: [], blockingTestPaths: ["test/widget.test.mts"] };
+    const COMMIT_B = reviewerCommitDecision({ ...COMMIT_A, action: "commit-b", reason: "class-b-fixable", blockingPaths: [], blockingTestPaths: ["test/widget.test.mts"] });
     const rec = recording({ ...FAIL_CANNED, reviewerCommit: COMMIT_B });
     const h = harness({ ghHandler: rcGh(NEW_HEAD, HEAD, "test: tighten\n\nQA-Fix: B"), phase: rec.phase });
     const r = await runRoute({ ...ROUTE_OPTS, reviewerFixed: NEW_HEAD }, readyPre(), h.ports, realDeps());

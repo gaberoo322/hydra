@@ -69,15 +69,14 @@ import {
   type RouteEffect,
   type RouteResult,
 } from "../../src/schemas/qa-plumbing-cli.ts";
+import type { QaPhaseResult } from "../../src/qa/phases.ts";
 import { annotateReviewerFixedReport } from "../../src/qa/reviewer-commit.ts";
 import { QA_ADMISSION_SKIP_MARKER } from "../../src/qa/round-action.ts";
 import { QA_ROLLOUT_CONFIG_PATH, resolveReviewerCommitsStageFromTexts, type ReviewerCommitsValue } from "../../src/qa/rollout-switches.ts";
-import { parseQaFixCommitTrailer, parseQaVerdictTrailer } from "../../src/qa/verdict-trailer.ts";
+import { parseQaFixCommitTrailer, parseQaVerdictTrailer, type QaSeverity } from "../../src/qa/verdict-trailer.ts";
 import { rowsFromFold } from "../../src/qa/review-findings-extract.ts";
 import { loadCodingStandards, type LoadResult } from "../../src/qa/standards-loader.ts";
 import type { StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
-
-type Severity = "high" | "medium" | "low" | "none";
 
 export interface RouteOptions {
   repo: string;
@@ -180,13 +179,6 @@ class PrMergedStop extends Error {
 }
 
 // ---------------------------------------------------------------------------
-
-function requireField<T>(v: T | null | undefined, what: string): T {
-  if (v === null || v === undefined || (typeof v === "string" && v === "")) {
-    throw new Error(`${what} is missing from the engine result`);
-  }
-  return v;
-}
 
 /** Findings text -> the value the engine's fold binds (a parsed value, else the RAW string). */
 function bindFindings(raw: string, mergeDangerRow: unknown): unknown {
@@ -436,9 +428,9 @@ async function runRouteImpl(
   let verdictReason: string;
   let checksBlock: string;
   let blockers: number;
-  let maxSeverity: Severity;
+  let maxSeverity: QaSeverity;
   let worstFinding: string;
-  let foldResult: Record<string, unknown> | null = null;
+  let foldResult: QaPhaseResult<"fold"> | null = null;
   const currentReviewed = pre.gate.action !== "skip-required-failed";
 
   if (!currentReviewed) {
@@ -475,19 +467,14 @@ async function runRouteImpl(
       specSummary: summaries.data.specSummary,
       fanoutReason: pre.fanout.reason,
     });
-    const fold = isRecord(foldResult.fold) ? foldResult.fold : {};
-    const counts = isRecord(foldResult.counts) ? foldResult.counts : {};
-    const v = isRecord(foldResult.verdict) ? foldResult.verdict : {};
-    const rv = requireField(fold.reviewVerdict as string | undefined, "fold.reviewVerdict");
-    if (rv !== "PASS" && rv !== "FAIL") throw new Error(`fold.reviewVerdict '${rv}' is not PASS|FAIL`);
-    reviewVerdict = rv;
-    report = requireField(foldResult.report as string | undefined, "report");
-    blockers = requireField(counts.blockers as number | undefined, "counts.blockers");
-    maxSeverity = requireField(counts.maxSeverity as Severity | undefined, "counts.maxSeverity");
-    verdict = requireField(v.verdict as string | undefined, "verdict.verdict");
-    verdictReason = requireField(v.reason as string | undefined, "verdict.reason");
-    checksBlock = requireField(foldResult.ciSummary as string | undefined, "ciSummary");
-    worstFinding = typeof fold.worstFinding === "string" ? fold.worstFinding : "";
+    reviewVerdict = foldResult.fold.reviewVerdict;
+    report = foldResult.report;
+    blockers = foldResult.counts.blockers;
+    maxSeverity = foldResult.counts.maxSeverity;
+    verdict = foldResult.verdict.verdict;
+    verdictReason = foldResult.verdict.reason;
+    checksBlock = foldResult.ciSummary;
+    worstFinding = foldResult.fold.worstFinding;
     if (packet?.mergeDanger.gapLine) report = `${report}\n\n${packet.mergeDanger.gapLine}`;
   }
 
@@ -505,36 +492,32 @@ async function runRouteImpl(
     }
     reviewerCommit = { action: "none", reason: "reviewer-commit-aborted" };
   } else if (currentReviewed && reviewVerdict === "FAIL" && foldResult !== null) {
-    const fold = isRecord(foldResult.fold) ? foldResult.fold : {};
-    const rows = (v: unknown): Array<{ location: string }> =>
-      Array.isArray(v) ? v.filter(isRecord).map((r) => ({ ...r, location: String(r.location ?? "") })) : [];
-    const blocking = rows(fold.blocking);
+    const { blocking, followUps } = foldResult.fold;
     const stage = await readReviewerCommitsStage();
-    let rcOut: Record<string, unknown> | null = null;
+    let rcOut: QaPhaseResult<"reviewer-commit"> | null = null;
     try {
-      rcOut = await ports.phase("reviewer-commit", { pr, tier, blocking, followUps: rows(fold.followUps), stage });
+      rcOut = await ports.phase("reviewer-commit", { pr, tier, blocking, followUps, stage });
     } catch (err) {
       // A failed OPTIONAL decision must never take the verdict down: fail closed to the ordinary FAIL routing.
       console.error("[hydra-qa] WARN: reviewer-commit phase failed; routing the original FAIL:", err);
       degraded.push("reviewer-commit");
     }
-    if (rcOut !== null && Array.isArray(rcOut.degraded)) degraded.push(...rcOut.degraded.map(String));
-    const strList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+    if (rcOut !== null) degraded.push(...rcOut.degraded);
     const rcAction = rcOut?.action;
-    if (rcAction !== "commit-a" && rcAction !== "commit-b" && rcAction !== "commit-ab") {
-      reviewerCommit = { action: "none", reason: typeof rcOut?.reason === "string" ? rcOut.reason : "decision-error" };
+    if (rcOut === null || rcAction === undefined || rcAction === "none") {
+      reviewerCommit = { action: "none", reason: rcOut?.reason ?? "decision-error" };
     } else {
       const plan: ReviewerCommitPlan = {
         action: rcAction,
-        reason: String(rcOut.reason ?? "class-a-fixable"),
+        reason: rcOut.reason,
         reviewedHead: pre.pr.headSha,
         headRef: pre.pr.headRefName,
         fixedSha: pre.fixedSha,
-        blockingPaths: strList(rcOut.blockingPaths),
-        followUpPaths: strList(rcOut.followUpPaths),
-        blockingTestPaths: strList(rcOut.blockingTestPaths),
-        followUpTestPaths: strList(rcOut.followUpTestPaths),
-        bodyFix: rcOut.bodyFix === true,
+        blockingPaths: rcOut.blockingPaths,
+        followUpPaths: rcOut.followUpPaths,
+        blockingTestPaths: rcOut.blockingTestPaths,
+        followUpTestPaths: rcOut.followUpTestPaths,
+        bodyFix: rcOut.bodyFix,
         blockingLocations: blocking.map((b) => b.location),
       };
       reviewerCommit = plan;
@@ -604,22 +587,21 @@ async function runRouteImpl(
   }
 
   const trailerOut = await ports.phase("trailer", { pr, verdict, blockers, maxSeverity, ...(trailerExtra ?? {}) });
-  const trailer = requireField(trailerOut.trailer as string | undefined, "trailer");
+  const trailer = trailerOut.trailer;
   const roundOut = await ports.phase("round-action", {
     pr,
     tier,
     verdict,
     reviewVerdict,
   });
-  if (Array.isArray(roundOut.degraded)) degraded.push(...roundOut.degraded.map(String));
-  if (Array.isArray(trailerOut.degraded)) degraded.push(...trailerOut.degraded.map(String));
+  degraded.push(...roundOut.degraded, ...trailerOut.degraded);
 
   const summary = `${blockers} blocker(s), worst: ${maxSeverity}${worstFinding ? ` — ${worstFinding}` : ""}`;
   let nextStep: RouteResult["nextStep"] = "none";
 
   // A T4 FAIL with no deep-QA fail marker is a pre-verdict exit: validate it BEFORE effectsStarted
   // flips, so the visible QA-Verdict-Error comment still posts for it.
-  const t4FailMarker = typeof roundOut.failMarker === "string" ? roundOut.failMarker : "";
+  const t4FailMarker = roundOut.failMarker ?? "";
   if (verdict !== "PASS" && verdict !== "PASS-pending-CI" && tier === 4 && t4FailMarker === "") {
     throw new Error("T4 FAIL without a deep-QA fail marker (pre-verdict exit)");
   }
@@ -632,7 +614,7 @@ async function runRouteImpl(
       const commented = await prComment(bodies.pass(report, verdictReason, checksBlock, trailer));
       let proofOk = true;
       if (tier === 4) {
-        const line = typeof roundOut.passMarker === "string" ? roundOut.passMarker : "";
+        const line = roundOut.passMarker ?? "";
         if (line !== "") proofOk = await prComment(bodies.passProof(line), "t4-pass-proof");
         else {
           console.error("[hydra-qa] WARN: no deep-QA PASS marker from round-action (degraded) - none posted");
@@ -748,7 +730,7 @@ async function runRouteImpl(
     maxSeverity,
     worstFinding,
     trailer,
-    round: typeof trailerOut.round === "number" ? trailerOut.round : null,
+    round: trailerOut.round,
     effects,
     nextStep,
     ...(reviewerCommit !== undefined ? { reviewerCommit } : {}),

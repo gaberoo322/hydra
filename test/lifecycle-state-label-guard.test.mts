@@ -20,6 +20,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { OPEN_STATES } from "../src/lifecycle/index.ts";
+import { TARGET_STATES } from "../src/target/board-move.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const HOOK = resolve(REPO_ROOT, "scripts/claude-hooks/lifecycle-state-label-guard.sh");
@@ -173,9 +174,9 @@ describe("lifecycle-state-label-guard: allows everything else", () => {
     assertAllow(`# ${GH_EDIT} 42 ${ADD} in-progress`);
   });
 
-  test("issue edit/create on another repo (the Target board) is outside the seam", () => {
+  test("issue create on the Target board is a birth, not a move; a Target state edit is denied", () => {
     assertAllow(`${GH_CREATE} --repo "$TARGET_GH_REPO" --title t --label blocked`);
-    assertAllow(`${GH_EDIT} 42 --repo owner/target ${ADD} ready-for-agent`);
+    assertDeny(`${GH_EDIT} 42 --repo owner/target ${ADD} ready-for-agent`);
     assertDeny(`${GH_EDIT} 42 --repo gaberoo322/hydra ${ADD} ready-for-agent`);
   });
 
@@ -214,6 +215,17 @@ describe("lifecycle-state-label-guard: vocabulary drift (INV-8)", () => {
     const embedded = [...block[1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
     assert.deepEqual(new Set(embedded), new Set(OPEN_STATES));
     assert.equal(embedded.length, OPEN_STATES.length, "no duplicates");
+  });
+});
+
+describe("lifecycle-state-label-guard: Target vocabulary drift", () => {
+  test("the embedded Target state list equals TARGET_STATES", () => {
+    const src = readFileSync(HOOK, "utf8");
+    const block = /TARGET_STATES_BEGIN([\s\S]*?)TARGET_STATES_END/.exec(src);
+    assert.ok(block, "BEGIN/END markers present");
+    const embedded = [...block[1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(new Set(embedded), new Set(TARGET_STATES));
+    assert.equal(embedded.length, TARGET_STATES.length, "no duplicates");
   });
 });
 
@@ -278,8 +290,8 @@ describe("lifecycle-state-label-guard: QA round-2 hardening (#5322)", () => {
   test("--repo $TARGET_REPO (not the sanctioned idiom) is inspected", () => {
     assertDeny(`${GH_EDIT} 5 --repo $TARGET_REPO ${ADD} in-progress`);
   });
-  test("--repo $TARGET_GH_REPO stays exempt (sibling pin)", () => {
-    assertAllow(`${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} in-progress`);
+  test("--repo $TARGET_GH_REPO is the Target class: a state edit is denied", () => {
+    assertDeny(`${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} in-progress`);
   });
 
   // finding 5: INV-7 fail-closed when the python verdict machinery crashes
@@ -363,9 +375,10 @@ describe("lifecycle-state-label-guard: QA round-4 bypasses (operator ruling)", (
   test("gh api repos/:owner/:repo/issues/N/labels naming a state is denied", () => {
     assertDeny(`${GH_API} -X POST repos/:owner/:repo/issues/5/labels -f 'labels[]=needs-qa'`);
   });
-  test("a placeholder repo with a FLAG label stays allowed; literal foreign repo stays exempt (sibling pins)", () => {
+  test("a placeholder repo with a FLAG label stays allowed; a literal foreign repo is the Target class (sibling pins)", () => {
     assertAllow(`${GH_API} -X POST 'repos/{owner}/{repo}/issues/5/labels' -f 'labels[]=bug'`);
-    assertAllow(`${GH_API} -X POST repos/someone/else/issues/5/labels -f 'labels[]=needs-qa'`);
+    assertDeny(`${GH_API} -X POST repos/someone/else/issues/5/labels -f 'labels[]=needs-qa'`);
+    assertAllow(`${GH_API} -X POST repos/someone/else/issues/5/labels -f 'labels[]=bug'`);
   });
   // medium: gh reached through substitution / eval / find -exec.
   test("gh behind $( ), backticks, eval and find -exec is denied", () => {
@@ -393,11 +406,13 @@ describe("lifecycle-state-label-guard: QA round-4 bypasses (operator ruling)", (
     for (const r of ["gaberoo322/hydra.git", "https://github.com/gaberoo322/hydra", "github.com/gaberoo322/hydra", "GaberOO322/Hydra/"]) {
       assertDeny(`${GH_EDIT} 5 --repo ${r} ${ADD} needs-qa`);
     }
-    assertAllow(`${GH_EDIT} 5 --repo https://github.com/someone/else ${ADD} needs-qa`);
+    assertDeny(`${GH_EDIT} 5 --repo https://github.com/someone/else ${ADD} needs-qa`);
+    assertAllow(`${GH_EDIT} 5 --repo https://github.com/someone/else ${ADD} enhancement`);
   });
   test("the LAST --repo operand decides", () => {
     assertDeny(`${GH_EDIT} 5 --repo other/x --repo gaberoo322/hydra ${ADD} needs-qa`);
-    assertAllow(`${GH_EDIT} 5 --repo gaberoo322/hydra --repo other/x ${ADD} needs-qa`);
+    assertDeny(`${GH_EDIT} 5 --repo gaberoo322/hydra --repo other/x ${ADD} needs-qa`);
+    assertAllow(`${GH_EDIT} 5 --repo gaberoo322/hydra --repo other/x ${ADD} enhancement`);
   });
 });
 
@@ -405,8 +420,9 @@ describe("lifecycle-state-label-guard: -R ordering and documented gaps (PR #5426
   test("global -R other then subcommand --repo this repo is denied (subcommand --repo wins)", () => {
     assertDeny(`gh -R other/x issue edit 5 ${ADD} needs-qa --repo gaberoo322/hydra`);
   });
-  test("global -R this repo then subcommand --repo other stays allowed (sibling pin)", () => {
-    assertAllow(`gh -R gaberoo322/hydra issue edit 5 ${ADD} needs-qa --repo other/x`);
+  test("global -R this repo then subcommand --repo other is the Target class (denied; flag label allowed)", () => {
+    assertDeny(`gh -R gaberoo322/hydra issue edit 5 ${ADD} needs-qa --repo other/x`);
+    assertAllow(`gh -R gaberoo322/hydra issue edit 5 ${ADD} enhancement --repo other/x`);
   });
   test("gh -R this repo api graphql naming a state is denied (round-6 regression)", () => {
     assertDeny(`gh -R gaberoo322/hydra api graphql -f query='mutation { addLabelsToLabelable(input:{labelIds:["x"]}) } needs-qa'`);
@@ -463,5 +479,118 @@ describe("lifecycle-state-label-guard: flag-only creates the playbooks now emit 
   test("sibling: the retired stamped form (state label alongside the flag) stays DENIED", () => {
     assertDeny(`${GH_CREATE} --repo gaberoo322/hydra --title t --label needs-triage --label skill-prune`);
     assertDeny(`${GH_CREATE} --repo gaberoo322/hydra --title t --label enhancement --label needs-triage --label tool-scout`);
+  });
+});
+
+// Target board state moves go through the Target board move command (#5782).
+const MOVE = "npx tsx scripts/target/target-board-move.ts";
+const API_DEL = "gh api -X " + "DELETE";
+
+describe("lifecycle-state-label-guard: Target board is sanctioned only through the move command (#5782)", () => {
+  test("denies the review verdict-table shapes", () => {
+    assertDeny(`${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${REMOVE} in-progress ${ADD} needs-qa`);
+    assertDeny(`${GH_EDIT} 5 --repo "$TR" ${REMOVE} in-progress ${ADD} needs-qa`);
+    assertDeny(`${GH_API} -X POST "repos/$TARGET_GH_REPO/issues/5/labels" -f 'labels[]=needs-qa'`);
+    assertDeny(`${API_DEL} "repos/$REPO/issues/$NUM/labels/in-progress"`);
+    assertDeny(`${GH_EDIT} 5 --repo owner/target ${ADD} reframe`);
+    assertDeny(GH_EDIT + " 5 --repo '${TARGET_GH_REPO}' " + ADD + " needs-qa");
+  });
+
+  test("the single-token repos/$VAR/issues/ form is no longer read as the Orchestrator", () => {
+    assertDeny(`${API_DEL} repos/$VAR/issues/5/labels/in-progress`);
+    assertDeny(`${GH_API} -X POST repos/$OWNER/$NAME/issues/5/labels -f 'labels[]=blocked'`);
+  });
+
+  test("a Target state label is not a state on the Orchestrator (reframe is Target-only)", () => {
+    assertAllow(`${GH_EDIT} 5 ${ADD} reframe`);
+  });
+
+  test("denies a state-removal loop over literal words, on both repo classes", () => {
+    assertDeny(`for L in ready-for-agent in-progress; do ${API_DEL} "repos/$REPO/issues/$NUM/labels/$L"; done`);
+    assertDeny(`for L in ready-for-agent in-progress; do ${GH_EDIT} 5 ${REMOVE} $L; done`);
+    assertDeny(`for L in bug needs-qa; do ${GH_EDIT} 5 --repo owner/t ${REMOVE} "$L"; done`);
+  });
+
+  test("a loop over flag labels only stays allowed (sibling pin)", () => {
+    assertAllow(`for L in bug glm-eligible; do ${API_DEL} "repos/$REPO/issues/$NUM/labels/$L"; done`);
+    assertAllow(`for L in bug enhancement; do ${GH_EDIT} 5 ${REMOVE} $L; done`);
+  });
+
+  test("a removal that cannot be resolved fails closed on every class", () => {
+    assertDeny(
+      `for L in $(gh issue view 5 --json labels --jq '.labels[].name'); do ${API_DEL} "repos/$TARGET_GH_REPO/issues/5/labels/$L"; done`,
+    );
+    assertDeny(`while read -r L; do ${GH_EDIT} 5 ${REMOVE} "$L"; done < labels.txt`);
+    assertDeny(`${GH_EDIT} 5 ${REMOVE} "$UNBOUND"`);
+    assertDeny(`${GH_EDIT} 5 ${REMOVE} $(echo bug)`);
+    const r = runHook(bash(`${GH_EDIT} 5 ${REMOVE} "$UNBOUND"`));
+    assert.match(r.stderr, /cannot resolve/);
+  });
+
+  test("an unresolvable ADDITION still fails open (sibling pin)", () => {
+    assertAllow(`${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} "$NEWSTATE"`);
+    assertAllow(
+      `while IFS= read -r L; do ${GH_API} -X POST "repos/$TARGET_GH_REPO/issues/5/labels" -f "labels[]=$L"; done`,
+    );
+  });
+
+  test("flag labels and issue birth on the Target stay allowed", () => {
+    assertAllow(`${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} money-critical`);
+    assertAllow(`${GH_CREATE} --repo "$TARGET_GH_REPO" --title t --label blocked`);
+  });
+
+  test("the move command is allowed in every spelling the caller might wrap it in", () => {
+    assertAllow(`${MOVE} 5 needs-qa`);
+    assertAllow(`TARGET_GH_REPO=owner/name ${MOVE} 5 needs-qa`);
+    assertAllow(`TARGET_GH_REPO=https://github.com/owner/name ${MOVE} 5 needs-qa`);
+    assertAllow(`TARGET_GH_REPO="$TR" ${MOVE} 5 needs-qa`);
+    assertAllow(`npx tsx ~/hydra/scripts/target/target-board-move.ts 5 needs-qa`);
+    assertAllow(`npx tsx /home/gabe/hydra/scripts/target/target-board-move.ts 5 needs-qa`);
+    assertAllow(`cd ~/hydra && ${MOVE} 5 blocked --close-reason not_planned`);
+    assertAllow(`for N in 5 6 7; do ${MOVE} $N needs-qa; done`);
+  });
+
+  test("a gh write chained after the move command is still denied (no cmdline short-circuit)", () => {
+    assertDeny(`${MOVE} 5 needs-qa; ${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} in-progress`);
+  });
+
+  test("Target deny reason names the move command; an unresolved repo names both seams", () => {
+    const t = runHook(bash(`${GH_EDIT} 5 --repo owner/target ${ADD} needs-qa`));
+    assert.equal(t.status, 2);
+    assert.match(t.stderr, /scripts\/target\/target-board-move\.ts <issue> <to> \[--close-reason completed\|not_planned\]/);
+    assert.match(t.stderr, /refusal from that command is final/);
+    const u = runHook(bash(`${GH_EDIT} 5 --repo "$REPO" ${ADD} needs-qa`));
+    assert.equal(u.status, 2);
+    assert.match(u.stderr, /scripts\/lifecycle\.ts advance/);
+    assert.match(u.stderr, /scripts\/target\/target-board-move\.ts/);
+  });
+
+  test("an UNRESOLVED repo checks the union of both vocabularies; create keeps lifecycle-only", () => {
+    assertDeny(`${GH_EDIT} 5 --repo "$REPO" ${ADD} reframe`);
+    assertAllow(`${GH_CREATE} --repo "$REPO" --title t --label reframe`);
+    assertDeny(`${GH_CREATE} --repo "$REPO" --title t --label needs-triage`);
+  });
+});
+
+describe("lifecycle-state-label-guard: Orchestrator deny text is byte-stable", () => {
+  const ORCH_REASON =
+    "lifecycle-state-label-guard: refusing this Bash command — it writes the lifecycle STATE label 'needs-qa' directly on a GitHub issue. State labels move only through the lifecycle writer seam (ADR-0047 D3), which journals the transition and enforces the table: npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v] [--reason R --rationale T]. A refusal from the CLI is final — do not fall back to gh. Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, ...) and 'gh pr edit' labels are unaffected.\n";
+
+  test("a bare gh api graphql state mutation keeps the original ORCH reason byte for byte", () => {
+    const r = runHook(
+      bash(`${GH_API} graphql -f query='mutation { addLabelsToLabelable(input:{labelIds:["x"]}) } needs-qa'`),
+    );
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr.split("\n")[0] + "\n", ORCH_REASON);
+  });
+
+  test("a bare gh api graphql mutation naming only a Target state stays allowed (sibling pin)", () => {
+    assertAllow(`${GH_API} graphql -f query='mutation { addLabelsToLabelable(input:{labelIds:["x"]}) } reframe'`);
+  });
+
+  test("a plain gh issue edit state write keeps the original ORCH reason byte for byte", () => {
+    const r = runHook(bash(`${GH_EDIT} 42 ${ADD} needs-qa`));
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr.split("\n")[0] + "\n", ORCH_REASON);
   });
 });

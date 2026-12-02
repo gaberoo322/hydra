@@ -84,7 +84,8 @@
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
         "docs/reference.md",
-        "docs/target-swap-runbook.md"
+        "docs/target-swap-runbook.md",
+        "src/prospecting/CONTEXT.md"
       ],
       "source": {
         "path": "docs/adr/0002-single-target-per-orchestrator-instance.md"
@@ -463,7 +464,8 @@
         "docs/operator-playbooks/hydra-grill.md",
         "docs/operator-playbooks/hydra-review.md",
         "docs/operator-playbooks/hydra-target-build.md",
-        "docs/operator-playbooks/hydra-target-experiment.md"
+        "docs/operator-playbooks/hydra-target-experiment.md",
+        "src/prospecting/CONTEXT.md"
       ],
       "source": {
         "path": "docs/adr/0013-swappable-single-target-builder.md"

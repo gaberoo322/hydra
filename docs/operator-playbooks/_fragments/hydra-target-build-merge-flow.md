@@ -77,7 +77,7 @@ PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCL
 PR_NUM="${PR_URL##*/}"
 ```
 
-Do NOT arm GitHub-native auto-merge and do NOT `gh pr merge` on the happy path:
+Do NOT arm GitHub-native auto-merge and do NOT merge on the happy path:
 the Target's own automerge workflow merges a green, unfenced PR. The build's job
 is to wait for CI in the foreground (the foreground-wait contract in the main
 playbook) and then observe the outcome per 7b.
@@ -221,7 +221,7 @@ done
   stop.
   Specifically:
   - **NEVER merge it yourself, retry the merge, or re-run the workflow.** An
-    explicit `gh pr merge` here is exactly the unreviewed merge the fence
+    explicit merge here is exactly the unreviewed merge the fence
     exists to prevent. There is no direct-to-main path at all — the PR is the
     only path any change, fenced or not, may take.
   - **Do NOT remove the fencing label** from the issue or from the PR itself
@@ -258,21 +258,26 @@ done
 
 - **PR is NOT merged, and the fence lookup SUCCEEDED with no fencing label**
   → give the Target's automerge one more foreground poll to land it, then
-  attempt the explicit merge yourself (`gh pr merge "$PR_NUM" --repo
-  "$TARGET_GH_REPO" --squash` — a PR merge, never a local `git merge` or a push
-  to `main`). **Record
+  merge through the effector, pinned to the commit this build verified and
+  pushed (its own HEAD, re-derived in the same Bash call; never the PR's
+  current head: a tautological pin), always `--mode merge`:
+
+  ```bash
+  JUDGED_SHA=$(git -C "${TARGET_WT:?}" rev-parse HEAD)
+  node --experimental-strip-types "$HOME/hydra/scripts/ci/qa-merge.ts" --pr "$PR_NUM" --repo "$TARGET_GH_REPO" --mode merge --judged-sha "$JUDGED_SHA"
+  ```
+
+  After a refusal (exit 1) re-read the PR once: state MERGED (the automerge
+  won the race) is the already-merged-post-green SUCCESS terminal, no cue;
+  otherwise it is the genuine merge failure, and the cue carries the result's
+  `reason`, `judgedSha` and `currentSha`. Never retry with another SHA. **Record
   friction (`target-automerge-lands-before-explicit-merge` or the
   genuine merge-failure cue) ONLY if that explicit merge actually fails.**
-  This is the only branch that records the cue — the genuine merge-failure
-  signal is preserved; suppression is narrowly the already-merged-post-green
-  case, nothing wider. A fenced skip — label match or lookup failure — is not
-  friction either — it is the fence working as designed; do not record a cue
-  for it. This branch is only reachable because the lookup above SUCCEEDED
-  across the PR's own labels, every linked issue AND the anchor — that
-  coverage is what makes the
-  explicit merge safe. A workflow fence-skip on any linked issue always
-  outranks the explicit merge; if the lookup failed, you are in the fenced
-  branch above, never here.
+  A fenced skip — label match or lookup failure — is not
+  friction either: it is the fence working as designed. Reachable only because the
+  lookup SUCCEEDED across the PR's own labels, every linked issue AND the anchor;
+  a workflow fence-skip on any linked issue always outranks the explicit merge, and
+  a lookup failure is the fenced branch above, never here.
 
 ### 7.5. Deploy verification — wait for the Target's own deploy
 

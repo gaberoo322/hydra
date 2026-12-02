@@ -1,0 +1,122 @@
+import { checkMeasure } from "./evidence.ts";
+import { LENSES, type ResultMap } from "./lenses.ts";
+import type {
+  Assessment,
+  EvidenceGap,
+  LensResult,
+  Measure,
+  Prospect,
+  Range,
+  ValidationExperiment,
+} from "./types.ts";
+
+export const MAX_EXPERIMENT_COST_USD = 100;
+export const MAX_EXPERIMENT_DAYS = 14;
+const BUILD_COST_FLOOR_PCT = 1;
+
+interface Inputs {
+  yieldPerUnit: Measure | null;
+  reach: Measure | null;
+  runCost: Measure | null;
+  buildCostPct: Measure | null;
+  days: Measure | null;
+}
+
+function evidenced(m: Measure | null | undefined, now: Date): Measure | null {
+  return m && checkMeasure(m, now).ok ? m : null;
+}
+
+function inputs(results: ResultMap, now: Date): Inputs {
+  const y = results.yield?.evidence;
+  const r = results.reach?.evidence;
+  const c = results["run-cost"]?.evidence;
+  const b = results["hydra-fit"]?.evidence;
+  const d = results["time-to-first-dollar"]?.evidence;
+  return {
+    yieldPerUnit: y?.lens === "yield" ? evidenced(y.yieldPerUnit, now) : null,
+    reach: r?.lens === "reach" ? evidenced(r.reach, now) : null,
+    runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
+    buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
+    days: d?.lens === "time-to-first-dollar" ? evidenced(d.days, now) : null,
+  };
+}
+
+/** Month-6 monthly revenue range; unevidenced revenue-side numbers count as 0. */
+function revenue(i: Inputs): Range {
+  if (!i.yieldPerUnit || !i.reach) return { low: 0, high: 0 };
+  return { low: i.yieldPerUnit.low * i.reach.low, high: i.yieldPerUnit.high * i.reach.high };
+}
+
+/** Provisional score used to pick the top 5 for stage C. */
+export function provisionalScore(results: ResultMap, now: Date): number {
+  const i = inputs(results, now);
+  const score = revenue(i).low / Math.max(i.buildCostPct?.low ?? 0, BUILD_COST_FLOOR_PCT);
+  // A build-cost gap can never raise a score.
+  return i.buildCostPct ? score : Math.min(score, 0);
+}
+
+export function validExperiment(x: ValidationExperiment | null | undefined): x is ValidationExperiment {
+  if (!x) return false;
+  const text = (s: unknown) => typeof s === "string" && s.trim() !== "";
+  return (
+    text(x.hypothesis) &&
+    text(x.method) &&
+    text(x.successMetric) &&
+    text(x.killCriterion) &&
+    Number.isFinite(x.costUsd) &&
+    x.costUsd >= 0 &&
+    x.costUsd <= MAX_EXPERIMENT_COST_USD &&
+    Number.isFinite(x.durationDays) &&
+    x.durationDays >= 0 &&
+    x.durationDays <= MAX_EXPERIMENT_DAYS
+  );
+}
+
+/** Fold a Prospect's lens results into an Assessment (deterministic). */
+export function foldAssessment(
+  prospect: Prospect,
+  results: ResultMap,
+  depth: number,
+  budgetExhausted: boolean,
+  now: Date,
+): Assessment {
+  const i = inputs(results, now);
+  const lenses: LensResult[] = LENSES.map(
+    (lens) =>
+      results[lens] ?? { lens, verdict: "not-run" as const, reason: "not reached", evidence: null, gaps: [] },
+  );
+  const fatal = lenses.find((r) => r.verdict === "fatal");
+
+  const rev = revenue(i);
+  // Cost-side unknowns (including lenses never run) clamp the low bound at <= 0.
+  const costGap = !i.runCost || !i.buildCostPct;
+  let profitLow = rev.low - (i.runCost?.high ?? 0);
+  if (costGap) profitLow = Math.min(profitLow, 0);
+  const profitHigh = rev.high - (i.runCost?.low ?? 0);
+
+  return {
+    prospect,
+    lenses,
+    killedBy: fatal ? { lens: fatal.lens, reason: fatal.reason } : null,
+    evidenceGaps: lenses.flatMap((r): EvidenceGap[] => r.gaps),
+    profit: { low: profitLow, high: profitHigh },
+    buildCostPct: i.buildCostPct?.low ?? null,
+    score: profitLow / Math.max(i.buildCostPct?.low ?? 0, BUILD_COST_FLOOR_PCT),
+    daysToFirstDollar: i.days?.low ?? null,
+    depth,
+    budgetExhausted,
+  };
+}
+
+/** Ranking comparator for non-killed Assessments paired with propose order. */
+export function compareRanked(
+  a: { assessment: Assessment; order: number },
+  b: { assessment: Assessment; order: number },
+): number {
+  if (a.assessment.depth !== b.assessment.depth) return b.assessment.depth - a.assessment.depth;
+  if (a.assessment.score !== b.assessment.score) return b.assessment.score - a.assessment.score;
+  const da = a.assessment.daysToFirstDollar ?? Number.POSITIVE_INFINITY;
+  const db = b.assessment.daysToFirstDollar ?? Number.POSITIVE_INFINITY;
+  if (da !== db) return da - db;
+  return a.order - b.order;
+}
