@@ -37,14 +37,16 @@ const sub = (a: string[]) => (a[0] === "-C" ? a[2] : a[0]);
 
 function harness(o: Opts = {}) {
   const files = o.files ?? [BASELINES[0], BASELINES[1]];
-  const calls = { git: [] as string[][], createPr: [] as unknown[], removed: [] as string[], removedDirs: [] as string[] };
+  const calls = { git: [] as string[][], createPr: [] as unknown[], removed: [] as string[], removedDirs: [] as string[], bodies: [] as string[] };
   const json = JSON.stringify({ files, baselines: o.baselines ?? BASELINES, crashedIds: ["zizmor-ratchet"], blocked: 2 });
   const deps = {
     repoRoot: "/repo",
     tmpRoot: "/tmp-root",
     makeTempDir: async (parent: string) => `${parent}/rt-1`,
     linkNodeModules: async () => {},
-    writeBody: async () => {},
+    writeBody: async (_path: string, body: string) => {
+      calls.bodies.push(body);
+    },
     removeDir: async (p: string) => {
       calls.removedDirs.push(p);
     },
@@ -96,6 +98,19 @@ describe("runRatchetTighten (issue #5775)", () => {
     const add = h.calls.git.find((a) => sub(a) === "add");
     assert.deepEqual(add?.slice(-3), ["--", BASELINES[0], BASELINES[1]], "staged by explicit path, never -A");
     assert.ok(!h.calls.git.some((a) => a.includes("-A") || a.includes("--all")));
+  });
+
+  test("PR body carries a '## Files in scope' section with one bullet per baseline (INV-11)", async () => {
+    const h = harness();
+    await runRatchetTighten(h.deps);
+    assert.equal(h.calls.bodies.length, 1);
+    const body = h.calls.bodies[0];
+    const section = body.split("## Files in scope")[1] ?? "";
+    assert.ok(body.includes("## Files in scope"), "scope-check needs the section heading");
+    const bullets = section.split("\n").filter((l) => l.startsWith("- `"));
+    assert.deepEqual(bullets, BASELINES.map((b) => `- \`${b}\``), "every baseline path, one bullet each");
+    assert.match(body, /^Tier: 3/m);
+    assert.match(body, /^Merge danger: /m);
   });
 
   test("an open tighten PR is force-updated and no second PR is created", async () => {

@@ -303,8 +303,9 @@ async function runHousekeeping(
     getRatchetTightenLastRun?: () => Promise<string | null>;
     /**
      * Injectable ratchet-tighten run (issue #5775). Defaults to the real
-     * {@link runRatchetTighten}, which creates a worktree, pushes and opens a PR, so a
-     * composition test must inject a fake (or stub the chore through `workOverrides`).
+     * {@link runRatchetTighten}, which creates a worktree, pushes and opens a PR; under the
+     * node test runner (`NODE_TEST_CONTEXT` set) the real run is never launched, so a
+     * composition test either injects a fake or lets the chore report skipped.
      */
     runRatchetTighten?: () => Promise<RatchetTightenResult>;
   } = {},
