@@ -527,11 +527,14 @@ the prior attempts, with transcript deep-links, *before* the prompt.
 Target `reframe` / `ready-for-human` row has an OPEN PR closing it and the
 operator resolves to continue that PR — the slot-1 escape hatch specialised to
 **"Fix forward on PR #N"**, or slot 2 *Provide implementation approach* chosen
-while an open PR exists — the resolution is: remove `reframe` and
-`ready-for-human`, ensure the needs-dev-resume label exists on $TREPO
+while an open PR exists — the resolution is: ensure the needs-dev-resume label exists on $TREPO
 (create it if absent: `gh label create needs-dev-resume --repo "$TREPO"
 --description "Held fix-forward: dev_target resumes the open PR" --color
-B60205 || true`), then add `needs-dev-resume` — **never `ready-for-agent`**.
+B60205 || true`), then run
+`npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume` from
+`~/hydra`, which strips `reframe` + `ready-for-human` and stamps
+`needs-dev-resume` — **never `ready-for-agent`**. A non-ok result is final:
+report it, never fall back to `gh` label writes.
 `ready-for-agent` would strand the PR: the autopilot's #4474 in-flight
 exclusion subtracts every `ready-for-agent` issue referenced by an open Target
 PR from `target_ready_for_agent`, so `dev_target` would never dispatch it.

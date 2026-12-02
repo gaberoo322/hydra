@@ -1,0 +1,1 @@
+- fix: Target board move accepts the reframe to needs-dev-resume fix-forward (#5893)

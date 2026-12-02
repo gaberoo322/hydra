@@ -78,6 +78,8 @@ export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
   { from: L.needsTriage, to: L.readyForHuman },
   { from: L.blocked, to: L.readyForAgent },
   { from: L.reframe, to: L.readyForAgent },
+  // /hydra-review fix-forward (#4739): an open PR closes the issue, so dev_target resumes it.
+  { from: L.reframe, to: L.needsDevResume },
   { from: L.inProgress, to: L.needsQa },
   { from: L.inProgress, to: L.readyForAgent },
   ...toClosed,
