@@ -74,3 +74,20 @@ export async function setCleanupLastDaily(value: string): Promise<void> {
   const r = getRedisConnection();
   await r.set(redisKeys.cleanupLastDaily(), value);
 }
+
+// ---------------------------------------------------------------------------
+// Ratchet-tighten chore cadence stamp (issue #5775)
+// ---------------------------------------------------------------------------
+//
+// The chore runs at most once a day. The stamp is written when a run SETTLES,
+// whatever the outcome, so a persistent failure retries daily, not hourly.
+
+export async function getRatchetTightenLastRun(): Promise<string | null> {
+  const r = getRedisConnection();
+  return r.get(redisKeys.ratchetTightenLastRun());
+}
+
+export async function setRatchetTightenLastRun(value: string): Promise<void> {
+  const r = getRedisConnection();
+  await r.set(redisKeys.ratchetTightenLastRun(), value);
+}

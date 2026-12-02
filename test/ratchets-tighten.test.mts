@@ -82,7 +82,54 @@ describe("ratchets-tighten: tightenAll over a fixture registry", () => {
     assert.deepEqual(after.calls, ["/root"]);
   });
 
+  test("the result names the written files, every walked ceiling baseline and the crashed ids", async () => {
+    const wrote = stub("w", { written: true, removed: ["x"] });
+    const clean = stub("c", {});
+    const boom = stub("boom", { crashed: true, advice: "[boom] exploded" });
+    const floor = stub("f", {}, "floor");
+    const res = await tightenAll([wrote.row, clean.row, boom.row, floor.row], "/root", () => {});
+    assert.deepEqual(res.files, ["w.json"]);
+    assert.deepEqual(res.baselines, ["w.json", "c.json", "boom.json"]);
+    assert.deepEqual(res.crashedIds, ["boom"]);
+  });
+
   test("main rejects any flag with exit 2 before touching a ratchet", async () => {
     assert.equal(await main(["--dry-run"]), 2);
+  });
+
+  async function captureMain(argv: string[], rows: unknown[]) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void err.push(a.join(" "));
+    try {
+      const code = await main(argv, rows as never, "/root");
+      return { code, out, err };
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
+  }
+
+  test("main --json prints exactly one parseable result line on stdout and the human lines on stderr", async () => {
+    const a = stub("a", { written: true, lowered: [{ key: "k", from: 3, to: 1 }] });
+    const { code, out, err } = await captureMain(["--json"], [a.row]);
+    assert.equal(code, 0);
+    assert.equal(out.length, 1);
+    const parsed = JSON.parse(out[0]);
+    assert.deepEqual(parsed.files, ["a.json"]);
+    assert.deepEqual(parsed.baselines, ["a.json"]);
+    assert.deepEqual(parsed.crashedIds, []);
+    assert.ok(err.includes("[a] a.json: lowered k 3 -> 1"));
+  });
+
+  test("main without --json keeps the human lines on stdout and prints no JSON line", async () => {
+    const a = stub("a", { written: true, lowered: [{ key: "k", from: 3, to: 1 }] });
+    const { out, err } = await captureMain([], [a.row]);
+    assert.ok(out.includes("[a] a.json: lowered k 3 -> 1"));
+    assert.ok(out.every((l) => !l.startsWith("{")));
+    assert.deepEqual(err, []);
   });
 });

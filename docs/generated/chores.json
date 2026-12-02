@@ -124,6 +124,14 @@
       "source": {
         "path": "src/scheduler/housekeeping.ts"
       }
+    },
+    {
+      "order": 15,
+      "name": "ratchet-tighten",
+      "cadence": "daily",
+      "source": {
+        "path": "src/scheduler/housekeeping.ts"
+      }
     }
   ]
 }

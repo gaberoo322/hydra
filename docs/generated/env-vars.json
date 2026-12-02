@@ -3343,6 +3343,18 @@
       }
     },
     {
+      "name": "NODE_TEST_CONTEXT",
+      "readSites": [
+        {
+          "path": "src/scheduler/chores/ratchet-tighten.ts"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "src/scheduler/chores/ratchet-tighten.ts"
+      }
+    },
+    {
       "name": "OPENAI_PROXY_PORT",
       "readSites": [
         {

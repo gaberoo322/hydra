@@ -213,6 +213,7 @@
           "mergeLock",
           "metrics",
           "metricsIndex",
+          "ratchetTightenLastRun",
           "reconcilerHealth",
           "reflection",
           "reflectionPrefix",
@@ -893,11 +894,13 @@
           "11 holdback-merge-watch",
           "12 cycle-merge-reconcile",
           "13 holdback-merge-event-enrol",
-          "14 pattern-cue-demotion"
+          "14 pattern-cue-demotion",
+          "15 ratchet-tighten"
         ],
         "env-vars": [
           "HYDRA_AUTO_CYCLE_INTERVAL_MS",
-          "HYDRA_ROLLING_EMPTY_RATE_WINDOW"
+          "HYDRA_ROLLING_EMPTY_RATE_WINDOW",
+          "NODE_TEST_CONTEXT"
         ]
       },
       "homes": [
