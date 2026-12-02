@@ -83,18 +83,22 @@ export async function tightenAll(
   return out;
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export async function main(
+  argv: readonly string[],
+  rows: readonly RatchetRow[] = RATCHETS,
+  root: string = REPO_ROOT,
+): Promise<number> {
   const flag = argv.find((a) => a.startsWith("--") && a !== "--json");
   if (flag) {
     console.error(`ratchets-tighten: unknown flag ${flag}; usage: npm run ratchets:tighten [-- --json]`);
     return 2;
   }
   if (argv.includes("--json")) {
-    const res = await tightenAll(RATCHETS, REPO_ROOT, (l) => console.error(l));
+    const res = await tightenAll(rows, root, (l) => console.error(l));
     console.log(JSON.stringify(res));
     return res.code;
   }
-  return (await tightenAll(RATCHETS, REPO_ROOT, (l) => console.log(l))).code;
+  return (await tightenAll(rows, root, (l) => console.log(l))).code;
 }
 
 if (isCliEntrypoint(import.meta.url)) {
