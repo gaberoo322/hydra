@@ -261,6 +261,18 @@
       "description": "probe-search — agent-callable semantic/structural code search over the Hydra"
     },
     {
+      "path": "scripts/prospect.ts",
+      "name": "prospect.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/prospect.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/prospect.ts: operator-invoked Prospecting entry point (#5879)."
+    },
+    {
       "path": "scripts/reap-stale-test-procs.sh",
       "name": "reap-stale-test-procs.sh",
       "execStart": null,

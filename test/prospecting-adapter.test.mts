@@ -1,0 +1,376 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
+import {
+  createClaudeResearcher,
+  PROSPECT_SENTINEL,
+  type WeeklyMeterReading,
+} from "../src/prospecting/claude-researcher.ts";
+import {
+  decodeSlateNames,
+  renderSlate,
+  scout,
+  type Prospect,
+} from "../src/prospecting/index.ts";
+import { runProspect, type GhPort, type ProspectDeps } from "../scripts/prospect.ts";
+
+const NOW = new Date("2026-12-01T00:00:00Z");
+
+const rec = () => ({ url: "https://example.com/s", retrievedAt: "2026-11-01", quote: "quoted passage" });
+const meas = (low: number, high = low) => ({ ...rec(), low, high });
+
+/** A spawn mock: each call answers with the next scripted behaviour. */
+type Behaviour = { stdout: string } | { never: true } | { throws: Error };
+function mockSpawn(script: Behaviour[]) {
+  const calls: string[][] = [];
+  const impl = ((_bin: string, args: string[]) => {
+    calls.push(args);
+    const b = script[Math.min(calls.length - 1, script.length - 1)];
+    if ("throws" in b) throw b.throws;
+    const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => void };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    if ("stdout" in b) {
+      setImmediate(() => {
+        child.stdout.emit("data", b.stdout);
+        child.emit("close", 0);
+      });
+    }
+    return child;
+  }) as never;
+  return { impl, calls };
+}
+
+const envelope = (result: unknown, isError = false) =>
+  JSON.stringify({ is_error: isError, result: typeof result === "string" ? result : JSON.stringify(result) });
+
+const fixedMeter = (percent = 10) => async (): Promise<WeeklyMeterReading> => ({
+  percent,
+  resetsAt: "2026-12-05T00:00:00Z",
+  emergencyStop: false,
+});
+
+const proposal = (names: string[]) => ({
+  prospects: names.map((name) => ({ name, revenueModel: "affiliate" })),
+});
+
+describe("claude researcher adapter", () => {
+  it("reports a schema-invalid, timed-out or error-envelope response as an unknown lens, never a pass", async () => {
+    for (const bad of [
+      { stdout: envelope({ lens: "fragility", evidence: "not-an-array" }) },
+      { stdout: envelope("this is not json at all") },
+      { stdout: envelope("boom", true) },
+      { never: true as const },
+    ]) {
+      const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }, bad]);
+      const researcher = createClaudeResearcher({
+        spawnImpl: spawn.impl,
+        meter: fixedMeter(),
+        cwd: process.cwd(),
+        timeoutMs: 50,
+      });
+      const slate = await scout({}, researcher, { now: NOW });
+      assert.equal(slate.full.length, 0);
+      assert.equal(slate.rows.length, 1);
+      assert.equal(slate.rows[0].killedBy, null);
+      assert.ok(researcher.diagnostics.length >= 1);
+      assert.equal(researcher.diagnostics[0].call, "investigate:fragility:P");
+    }
+  });
+
+  it("returns an unknown (not pass) verdict for a lens mismatch", async () => {
+    const spawn = mockSpawn([
+      { stdout: envelope({ lens: "demand", evidence: [], demandSignal: null }) },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = await researcher.investigate("fragility", { name: "P", revenueModel: "x" });
+    assert.ok("lens" in out && out.lens === "fragility");
+    assert.deepEqual((out as { evidence: unknown[] }).evidence, []);
+    assert.equal(researcher.diagnostics[0].code, "schema-invalid");
+  });
+
+  it("never lets the researcher supply a verdict: unknown keys are stripped", async () => {
+    const spawn = mockSpawn([
+      {
+        stdout: envelope({
+          lens: "run-cost",
+          evidence: [],
+          runCost: meas(20),
+          verdict: "pass",
+        }),
+      },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = await researcher.investigate("run-cost", { name: "P", revenueModel: "x" });
+    assert.equal("verdict" in out, false);
+  });
+
+  it("accepts a fenced JSON response and spawns only through the claude CLI argv", async () => {
+    const fenced = "```json\n" + JSON.stringify(proposal(["A", "B"])) + "\n```";
+    const spawn = mockSpawn([{ stdout: envelope(fenced) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = (await researcher.propose({ seeds: ["x"] })) as Prospect[];
+    assert.deepEqual(out.map((p) => p.name), ["A", "B"]);
+    const args = spawn.calls[0];
+    assert.deepEqual(args.slice(0, 4), ["--model", "sonnet", "--output-format", "json"]);
+    assert.ok(args.includes("WebSearch"));
+    assert.equal(args[args.length - 2], "-p");
+  });
+
+  it("returns budget-exhausted once the meter shows 5 points of spend, and scout still renders a Slate", async () => {
+    const readings = [80, 82, 85, 85, 85];
+    let i = 0;
+    const meter = async (): Promise<WeeklyMeterReading> => ({
+      percent: readings[Math.min(i++, readings.length - 1)],
+      resetsAt: "2026-12-05T00:00:00Z",
+      emergencyStop: false,
+    });
+    const spawn = mockSpawn([
+      { stdout: envelope(proposal(["P1", "P2"])) },
+      { stdout: envelope({ lens: "fragility", evidence: [], dependsOnTosOrLegalViolation: false, singleChannel: false }) },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter, cwd: process.cwd() });
+    const slate = await scout({}, researcher, { now: NOW });
+    assert.equal(slate.budgetExhausted, true);
+    assert.equal(spawn.calls.length, 2, "the third call is refused before spawning");
+    const md = renderSlate(slate, { date: "2026-12-01" });
+    assert.match(md, /Budget exhausted/);
+    assert.deepEqual(decodeSlateNames(md).sort(), ["P1", "P2"]);
+  });
+
+  it("sums spend across a weekly-window reset", async () => {
+    const readings: WeeklyMeterReading[] = [
+      { percent: 90, resetsAt: "A", emergencyStop: false },
+      { percent: 93, resetsAt: "A", emergencyStop: false },
+      { percent: 1, resetsAt: "B", emergencyStop: false },
+      { percent: 3, resetsAt: "B", emergencyStop: false },
+    ];
+    let i = 0;
+    const researcher = createClaudeResearcher({
+      spawnImpl: mockSpawn([{ stdout: envelope(proposal(["P"])) }]).impl,
+      meter: async () => readings[i++],
+      cwd: process.cwd(),
+    });
+    const p = { name: "P", revenueModel: "x" };
+    assert.ok(Array.isArray(await researcher.propose({})));
+    assert.ok(!("kind" in (await researcher.investigate("demand", p))));
+    assert.ok(!("kind" in (await researcher.investigate("demand", p))));
+    assert.deepEqual(await researcher.investigate("demand", p), { kind: "budget-exhausted" });
+  });
+
+  it("fails closed on an unreadable meter or an emergency stop, and stays exhausted", async () => {
+    const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
+    const nullMeter = createClaudeResearcher({ spawnImpl: spawn.impl, meter: async () => null, cwd: process.cwd() });
+    assert.deepEqual(await nullMeter.propose({}), { kind: "budget-exhausted" });
+    const stop = createClaudeResearcher({
+      spawnImpl: spawn.impl,
+      meter: async () => ({ percent: 1, resetsAt: null, emergencyStop: true }),
+      cwd: process.cwd(),
+    });
+    assert.deepEqual(await stop.propose({}), { kind: "budget-exhausted" });
+    assert.equal(spawn.calls.length, 0);
+  });
+
+  it("opens every prompt with the hydra-prospect sentinel that deriveSkill attributes", async () => {
+    const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    await researcher.propose({});
+    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    for (const args of spawn.calls) {
+      const prompt = args[args.length - 1];
+      assert.equal(prompt.split("\n")[0], "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
+      assert.equal(deriveSkill(prompt), "hydra-prospect");
+      assert.equal(parseSentinel(prompt)?.dispatchId, null);
+      assert.equal(parseSentinel(prompt)?.runId, null);
+    }
+    assert.equal(PROSPECT_SENTINEL, "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
+  });
+
+  it("keeps child_process out of the adapter and Redis/logger out of the pure core", () => {
+    const read = (f: string) => readFileSync(resolve("src/prospecting", f), "utf8");
+    assert.doesNotMatch(read("claude-researcher.ts"), /node:child_process/);
+    for (const f of ["engine.ts", "lenses.ts", "evidence.ts", "fold.ts", "types.ts", "render.ts", "researcher-schema.ts"]) {
+      assert.doesNotMatch(read(f), /from "(node:(fs|child_process|http|https|net)|\.\.\/redis|\.\.\/logger)/, f);
+    }
+  });
+});
+
+// ---- scripts/prospect.ts -------------------------------------------------
+
+interface GhHarness {
+  gh: GhPort;
+  execCalls: string[][];
+  listCalls: number;
+}
+
+function ghHarness(opts: { slateBodies?: string[]; listFails?: boolean } = {}): GhHarness {
+  const h: GhHarness = { execCalls: [], listCalls: 0 } as GhHarness;
+  h.gh = {
+    exec: (async (args: string[]) => {
+      h.execCalls.push(args);
+      return { ok: true, data: { stdout: "https://github.com/x/y/issues/1\n", stderr: "" } };
+    }) as never,
+    listByLabel: (async () => {
+      h.listCalls++;
+      if (opts.listFails) return { ok: false, code: "gh-failed" };
+      return {
+        ok: true,
+        rows: (opts.slateBodies ?? []).map((body, i) => ({ number: i + 1, title: "", url: "", createdAt: "", labels: [], body, state: "" })),
+      };
+    }) as never,
+  };
+  return h;
+}
+
+const lensJson = {
+  fragility: { lens: "fragility", evidence: [rec()], dependsOnTosOrLegalViolation: false, singleChannel: false },
+  "hydra-fit": { lens: "hydra-fit", evidence: [rec()], revenueApi: "stripe", needsRecurringLabour: false, buildCostPct: meas(2) },
+  demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
+  reach: { lens: "reach", evidence: [rec()], incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: meas(1000, 2000) },
+  yield: { lens: "yield", evidence: [], yieldPerUnit: meas(1, 2), runCostFloor: meas(10) },
+  "run-cost": { lens: "run-cost", evidence: [], runCost: meas(20, 30) },
+  "time-to-first-dollar": {
+    lens: "time-to-first-dollar",
+    evidence: [],
+    days: meas(30),
+    experiment: { hypothesis: "h", method: "m", costUsd: 50, durationDays: 7, successMetric: "s", killCriterion: "k" },
+  },
+};
+
+function goodSpawn(names: string[]) {
+  const impl = ((_bin: string, args: string[]) => {
+    const prompt = args[args.length - 1];
+    const lens = /"lens" set to "([a-z-]+)"/.exec(prompt)?.[1];
+    const body = lens ? lensJson[lens as keyof typeof lensJson] : proposal(names);
+    const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => void };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      child.stdout.emit("data", envelope(body));
+      child.emit("close", 0);
+    });
+    return child;
+  }) as never;
+  return impl;
+}
+
+function deps(h: GhHarness, names: string[], out: string[], spawnImpl = goodSpawn(names)): ProspectDeps {
+  return {
+    gh: h.gh,
+    createResearcher: () => createClaudeResearcher({ spawnImpl, meter: fixedMeter(), cwd: process.cwd() }),
+    now: () => NOW,
+    out: (t) => out.push(t),
+  };
+}
+
+describe("scripts/prospect.ts", () => {
+  it("dry-run writes nothing to GitHub", async () => {
+    const h = ghHarness();
+    const out: string[] = [];
+    const code = await runProspect([], deps(h, ["Alpha"], out));
+    assert.equal(code, 0);
+    assert.equal(h.execCalls.length, 0);
+    assert.match(out.join("\n"), /Prospect Slate 2026-12-01/);
+  });
+
+  it("--post files exactly one issue labelled prospect-slate and keep-open after an idempotent label create", async () => {
+    const h = ghHarness();
+    const code = await runProspect(["--post"], deps(h, ["Alpha"], []));
+    assert.equal(code, 0);
+    assert.equal(h.execCalls.length, 2);
+    assert.deepEqual(h.execCalls[0].slice(0, 4), ["label", "create", "prospect-slate", "--force"]);
+    const create = h.execCalls[1];
+    assert.deepEqual(create.slice(0, 2), ["issue", "create"]);
+    const labels = create.flatMap((a, i) => (a === "--label" ? [create[i + 1]] : []));
+    assert.deepEqual(labels, ["prospect-slate", "keep-open"]);
+  });
+
+  it("excludes every Prospect named in earlier open and closed slates", async () => {
+    const earlier = (names: string[]) =>
+      renderSlate(
+        {
+          full: [],
+          rows: names.map((name) => ({ name, revenueModel: "x", rank: null, killedBy: null, note: "n" })),
+          budgetExhausted: false,
+        },
+        { date: "2026-11-01" },
+      );
+    const h = ghHarness({ slateBodies: [earlier(["Old One", "Old Two"]), earlier(["Closed Three"]), "no marker here"] });
+    const prompts: string[] = [];
+    const inner = goodSpawn(["Old One", "Fresh"]);
+    const spawnImpl = ((bin: string, args: string[]) => {
+      prompts.push(args[args.length - 1]);
+      return (inner as never as (b: string, a: string[]) => unknown)(bin, args);
+    }) as never;
+    const out: string[] = [];
+    await runProspect(["--seed", "indie tools"], deps(h, [], out, spawnImpl));
+    const propose = prompts[0];
+    for (const n of ["Old One", "Old Two", "Closed Three"]) assert.ok(propose.includes(n), n);
+    assert.match(propose, /indie tools/);
+    assert.match(out.join("\n"), /excluded from earlier Slates: 3/);
+  });
+
+  it("aborts before any researcher call when earlier slates cannot be read", async () => {
+    const h = ghHarness({ listFails: true });
+    let created = 0;
+    const d = deps(h, ["A"], []);
+    const code = await runProspect(["--post"], {
+      ...d,
+      createResearcher: () => {
+        created++;
+        return d.createResearcher();
+      },
+    });
+    assert.equal(code, 1);
+    assert.equal(created, 0);
+    assert.equal(h.execCalls.length, 0);
+  });
+
+  it("prints but never posts a Slate whose propose call failed, and exits 1", async () => {
+    const h = ghHarness();
+    const failing = mockSpawn([{ stdout: envelope("not json") }]).impl;
+    const out: string[] = [];
+    const code = await runProspect(["--post"], deps(h, [], out, failing));
+    assert.equal(code, 1);
+    assert.equal(h.execCalls.length, 0);
+    assert.ok(out.length > 0);
+  });
+
+  it("--assess without --revenue-model exits 1 and never posts", async () => {
+    const h = ghHarness();
+    const code = await runProspect(["--assess", "a pitch"], deps(h, [], []));
+    assert.equal(code, 1);
+    assert.equal(h.execCalls.length, 0);
+  });
+
+  it("--assess prints one Assessment and never posts", async () => {
+    const h = ghHarness();
+    const out: string[] = [];
+    const code = await runProspect(["--assess", "a pitch", "--revenue-model", "affiliate", "--post"], deps(h, [], out));
+    assert.equal(code, 0);
+    assert.equal(h.execCalls.length, 0);
+    assert.equal(h.listCalls, 0);
+    assert.match(out.join("\n"), /### a pitch/);
+  });
+});
+
+describe("renderSlate names marker", () => {
+  it("round-trips names containing pipes and unicode", () => {
+    const names = ["A | B", "Café Ünïcode"];
+    const md = renderSlate(
+      {
+        full: [],
+        rows: names.map((name) => ({ name, revenueModel: "x", rank: null, killedBy: null, note: "n" })),
+        budgetExhausted: false,
+      },
+      { date: "2026-12-01" },
+    );
+    assert.deepEqual(decodeSlateNames(md), names);
+    assert.deepEqual(decodeSlateNames("<!-- prospect-slate-names: ***corrupt*** -->"), []);
+  });
+});
