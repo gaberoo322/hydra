@@ -752,6 +752,12 @@
       "tier": "module-map",
       "route": "/docs/area/src-cost",
       "title": "`src/cost/` — Cost module map"
+    },
+    {
+      "path": "src/prospecting/CONTEXT.md",
+      "tier": "module-map",
+      "route": "/docs/area/src-prospecting",
+      "title": "`src/prospecting/` — Prospecting module map"
     }
   ]
 }
