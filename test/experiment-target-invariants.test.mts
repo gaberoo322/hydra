@@ -33,12 +33,24 @@ describe("Orchestrator carries no Target domain vocabulary (INV-1, INV-10)", () 
     "src/schemas/target-experiment-status.ts",
   ];
   const banned = [/strategy\/grid/i, /backtest/i, /hold-out/i, /admission packet/i, /\bpaper\b/i];
+  const budgetNumbers = [/\b2 in[- ]flight\b/i, /\b10 looks?\b/i, /\b500 grid points?\b/i, /\b3\/15\b/, /\b15 retirements?\b/i];
   for (const f of files) {
     test(`${f} has no banned Target vocabulary`, () => {
       const text = read(f);
       for (const re of banned) assert.ok(!re.test(text), `${f} matches ${re}`);
     });
   }
+  for (const f of files) {
+    test(`${f} carries no Target loop-budget numbers`, () => {
+      const text = read(f);
+      for (const re of budgetNumbers) assert.ok(!re.test(text), `${f} matches ${re}`);
+    });
+  }
+  test("sibling guard: the budget patterns match a budget-number sample but not an unrelated count", () => {
+    const sample = "2 in flight, 10 looks, 500 grid points, 3/15 retirements";
+    assert.ok(budgetNumbers.every((re) => re.test(sample)));
+    assert.ok(!budgetNumbers.some((re) => re.test("2 slots in the table, 10 retries per hour")));
+  });
   test("classes.json experiment_target notes carry no banned vocabulary", () => {
     const row = JSON.parse(read("scripts/autopilot/classes.json")).classes.find((c: any) => c.name === "experiment_target");
     for (const re of banned) assert.ok(!re.test(row.notes), `notes match ${re}`);
