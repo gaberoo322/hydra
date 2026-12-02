@@ -8,11 +8,11 @@ only; it produces swap candidates, never a Target change (ADR-0002, ADR-0013).*
 
 These five terms are module-local, not in the root glossary, by operator decision on #5881.
 
-- **Prospect** — a candidate business: a name plus a free-text revenue model. Never an enum, never defaulted.
-- **Lens** — one of seven ordered questions asked of a Prospect (Fragility, Hydra-fit, Demand, Reach, Yield, Run cost, Time-to-first-dollar). The core computes the verdict; the researcher only supplies typed, cited fields.
-- **Assessment** — one Prospect's seven lens results folded with its evidence gaps, month-6 profit range and score.
-- **Slate** — the ranked output of `scout()`: at most three full entries plus one row for every other Prospect.
-- **Validation experiment** — a designed, never-run test: hypothesis, method, at most $100, at most 14 days, success metric and a kill criterion written in advance.
+- Prospect — a candidate business: a name plus a free-text revenue model. Never an enum, never defaulted.
+- Lens — one of seven ordered questions asked of a Prospect (Fragility, Hydra-fit, Demand, Reach, Yield, Run cost, Time-to-first-dollar). The core computes the verdict; the researcher only supplies typed, cited fields.
+- Assessment — one Prospect's seven lens results folded with its evidence gaps, month-6 profit range and score.
+- Slate — the ranked output of `scout()`: at most three full entries plus one row for every other Prospect.
+- Validation experiment — a designed, never-run test: hypothesis, method, at most $100, at most 14 days, success metric and a kill criterion written in advance.
 
 ## File ownership
 
