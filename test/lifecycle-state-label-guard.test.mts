@@ -572,7 +572,7 @@ describe("lifecycle-state-label-guard: Target board is sanctioned only through t
   });
 });
 
-describe("lifecycle-state-label-guard: Orchestrator deny text is byte-stable (QA round fix)", () => {
+describe("lifecycle-state-label-guard: Orchestrator deny text is byte-stable", () => {
   const ORCH_REASON =
     "lifecycle-state-label-guard: refusing this Bash command — it writes the lifecycle STATE label 'needs-qa' directly on a GitHub issue. State labels move only through the lifecycle writer seam (ADR-0047 D3), which journals the transition and enforces the table: npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v] [--reason R --rationale T]. A refusal from the CLI is final — do not fall back to gh. Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, ...) and 'gh pr edit' labels are unaffected.\n";
 
