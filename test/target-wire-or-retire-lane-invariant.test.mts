@@ -169,27 +169,26 @@ describe("hydra-wire-or-retire playbook — WIRE/RETIRE vs UNCLEAR label transit
     return worSrc.slice(start, end);
   }
 
-  test("WIRE removes BOTH needs-triage and wire-or-retire", () => {
+  test("WIRE moves to ready-for-agent through the board move, then removes wire-or-retire", () => {
     const section = decideSection();
     const wireBullet = section.slice(section.indexOf("**(a) WIRE**"), section.indexOf("**(b) RETIRE**"));
-    assert.match(wireBullet, /--remove-label needs-triage/);
+    assert.match(wireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
     assert.match(wireBullet, /--remove-label wire-or-retire/);
-    assert.match(wireBullet, /--add-label ready-for-agent/);
+    assert.doesNotMatch(wireBullet, /--add-label|--remove-label needs-triage/);
   });
 
-  test("RETIRE removes BOTH needs-triage and wire-or-retire", () => {
+  test("RETIRE moves to ready-for-agent through the board move, then removes wire-or-retire", () => {
     const section = decideSection();
     const retireBullet = section.slice(section.indexOf("**(b) RETIRE**"), section.indexOf("**(c) UNCLEAR**"));
-    assert.match(retireBullet, /--remove-label needs-triage/);
+    assert.match(retireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
     assert.match(retireBullet, /--remove-label wire-or-retire/);
-    assert.match(retireBullet, /--add-label ready-for-agent/);
+    assert.doesNotMatch(retireBullet, /--add-label|--remove-label needs-triage/);
   });
 
-  test("UNCLEAR removes ONLY needs-triage — wire-or-retire is deliberately kept", () => {
+  test("UNCLEAR moves to ready-for-human through the board move — wire-or-retire is deliberately kept", () => {
     const section = decideSection();
     const unclearBullet = section.slice(section.indexOf("**(c) UNCLEAR**"));
-    assert.match(unclearBullet, /--remove-label needs-triage/);
-    assert.match(unclearBullet, /--add-label ready-for-human/);
+    assert.match(unclearBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-human/);
     assert.doesNotMatch(
       unclearBullet!,
       /--remove-label wire-or-retire/,

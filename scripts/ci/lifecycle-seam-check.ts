@@ -63,6 +63,19 @@ const STATE_SET: ReadonlySet<string> = new Set(LIFECYCLE_STATE_NAMES);
 
 export const LIFECYCLE_SEAM_BASELINE_REL = "test/fixtures/lifecycle-seam-baseline.json";
 
+/**
+ * The Target-scope playbook set: `hydra-target-*.md` (fragments included),
+ * `hydra-wire-or-retire.md`, `hydra-design-qa.md`. One home for the predicate;
+ * the seam exemption below and the Target board-move test both consume it.
+ */
+export function isTargetScopePlaybook(relPath: string): boolean {
+  return (
+    /^docs\/operator-playbooks\/(?:_fragments\/)?hydra-target-[^/]*\.md$/.test(relPath) ||
+    relPath === "docs/operator-playbooks/hydra-wire-or-retire.md" ||
+    relPath === "docs/operator-playbooks/hydra-design-qa.md"
+  );
+}
+
 /** Exemptions: the ONLY carve-outs, one reason each. */
 export const LIFECYCLE_EXEMPTIONS: ReadonlyArray<{
   matches: (relPath: string) => boolean;
@@ -75,10 +88,7 @@ export const LIFECYCLE_EXEMPTIONS: ReadonlyArray<{
   { matches: (p) => p === "scripts/lifecycle.ts", reason: "the CLI adapter over the seam" },
   { matches: (p) => p === "scripts/ci/lifecycle-seam-check.ts", reason: "this checker" },
   {
-    matches: (p) =>
-      /^docs\/operator-playbooks\/(?:_fragments\/)?hydra-target-[^/]*\.md$/.test(p) ||
-      p === "docs/operator-playbooks/hydra-wire-or-retire.md" ||
-      p === "docs/operator-playbooks/hydra-design-qa.md",
+    matches: isTargetScopePlaybook,
     reason: "Target-scope playbooks: ADR-0047 scopes the seam to the Orchestrator board",
   },
   {

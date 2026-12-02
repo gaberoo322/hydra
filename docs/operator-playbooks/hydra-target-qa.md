@@ -363,8 +363,9 @@ rm -f "$PRIOR_FILE"
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
-  (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$ANCHOR_NUM" none)
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
+  A refused move is final: report its JSON `code`; never relabel by hand.
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
   stamp the reframe label pair so `/hydra-review` (per-Target drain) picks it up. Do NOT escalate
   through any other channel and do NOT open a remediation loop.
@@ -372,8 +373,9 @@ rm -f "$PRIOR_FILE"
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
-  (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$ANCHOR_NUM" reframe)
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe
   ```
+  (The move stamps the `reframe` + `ready-for-human` pair.) A refused move is final: report its JSON `code`.
 
   **Where fix-forwards enter (issue #4739 — this routing is unchanged).** The
   FAIL still goes to the operator first: the `reframe` + `ready-for-human`

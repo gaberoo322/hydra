@@ -58,8 +58,10 @@ For each open `needs-triage` issue:
 2. **Wire-or-retire exemption** — carries the `wire-or-retire` label? → **not sweep-promotable, skip this item entirely.** `wire-or-retire` is a *qualifier on* the `needs-triage` lane, never a lane of its own, and `hydra-wire-or-retire` (armed by the `wire_or_retire_target` signal) is the **only** writer permitted to retire the `needs-triage` + `wire-or-retire` pairing. These items name a specific module file and carry ledger context, so they legitimately pass the well-described test below on their merits — do NOT let step 3 promote them. Leave both labels untouched, log the skip, and move to the next item.
 3. **Well-described?** = specific title (names file/function/behavior) + a body with context.
 4. **Auto-promote** well-described → relabel to `ready-for-agent`:
-   `(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts $NUM ready-for-agent)`
+   `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`
 5. **Flag vague** items — log for operator (leave `needs-triage`), don't block sweep.
+
+**Board moves (every step below).** A refused move (non-zero exit) is final: log `<branch>-move-refused:<code>` from its JSON line and skip the item.
 
 ### 3. Process blocked lane (`blocked` issues)
 
@@ -67,7 +69,7 @@ For each open `needs-triage` issue:
 
 For each open `blocked` issue:
 1. Read the blocker reason from the issue body / `blocked-by #N` reference.
-2. Blocker issue now closed → unblock: `(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts $NUM ready-for-agent)`
+2. Blocker issue now closed → unblock: the board move to `ready-for-agent`
 3. External dependency (vendor / operator) → leave, log.
 4. Stale reason (>7 days, `updated_at`) → log for operator review.
 5. Work was done by a different issue / cycle → close as completed with a pointer comment.
@@ -80,7 +82,7 @@ Each `reframe`-labelled issue carries the reframe context in its body (reason, p
 2. Still failing — is the failure reason actionable without operator input?
    - "No code changes produced" → too vague. Leave `reframe` + `ready-for-human` for the operator.
    - "Verification failed" → narrow the scope and re-queue by editing the issue title/body to the narrowed reference, then relabel to `ready-for-agent`:
-     `gh issue edit $NUM --repo $REPO --title "<narrowed title>"`, then `(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts $NUM ready-for-agent)` (the move strips the `reframe` + `ready-for-human` pair)
+     `gh issue edit $NUM --repo $REPO --title "<narrowed title>"`, then the board move to `ready-for-agent` (the move strips the `reframe` + `ready-for-human` pair)
      (append a body note: `Reframed after <N> failures: <specific narrowing>`.)
    - "Scope gate blocked" → too broad. Leave for operator (`reframe` + `ready-for-human`).
    - "Regression" → fragile area. Leave for operator.
@@ -128,7 +130,7 @@ For each row printed (number, age, title):
      ```bash
      gh issue comment $NUM --repo $REPO \
        --body "Shipped by merged PR #<n> — closing (stall-recovery reconciler)."
-     (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts $NUM closed --close-reason completed)
+     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM closed --close-reason completed || echo "shipped-close-refused: #$NUM" >&2
      ```
      The move strips the state label and closes in one step. A refusal is reported, never worked around with raw `gh`.
    - **Else a linked PR still `open` → PROGRESSING: skip.**
@@ -175,7 +177,7 @@ For each row printed (number, age, title):
        rm -f "$BODY_FILE"
      fi
      if [ -n "$PR_URL" ]; then
-       (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$NUM" needs-qa) \
+       npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$NUM" needs-qa \
          || echo "pr-opened-relabel-failed: #$NUM ($PR_URL)" >&2
        gh api -X POST "repos/$REPO/issues/$NUM/comments" \
          -f body="> *hydra-target-sweep:* Recovered: the build pushed \`$BRANCH\` but died before opening a PR. Opened $PR_URL from that branch; in-progress → needs-qa (stall recovery, #5167)." --silent \
@@ -184,7 +186,7 @@ For each row printed (number, age, title):
      ```
      Log it as `pushed-branch-pr-opened` (or `pr-opened-relabel-failed` if the relabel failed; the PR exists, so the next sweep classifies the issue as PROGRESSING and never rebuilds it). If the POST failed (`$PR_URL` empty), leave the issue `in-progress` untouched and log `pr-create-failed`. Never edit, rebase or force-push the recovered branch.
    - **Else no linked PR, no open child, no pushed branch, and `$LOOKUP_FAILED` empty → genuinely stalled: recover.**
-     `(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts $NUM ready-for-agent)`
+     the board move to `ready-for-agent`
 3. Log under "Stall recoveries" with number, age, and which branch fired (`shipped-closed` / `progressing-skipped` / `parent-progressing` / `pushed-branch-pr-opened` / `pr-opened-relabel-failed` / `pr-create-failed` / `linked-lookup-failed` / `child-lookup-failed` / `branch-lookup-failed` / `stalled-90min`).
 4. If the same issue shows up here on consecutive sweeps, flag it for operator attention — repeated stalls usually mean a structural blocker, not a transient agent crash.
 

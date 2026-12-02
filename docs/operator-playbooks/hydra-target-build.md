@@ -225,8 +225,10 @@ git push origin "HEAD:${RESUME_BRANCH}"
 After a successful push, hand the new head back to QA — the label flip is the idempotency key the whole resume loop keys on:
 
 ```bash
-(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$RESUME_ISSUE" needs-qa)
+npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$RESUME_ISSUE" needs-qa
 ```
+
+A non-zero exit is final: report its JSON `code` in the summary and friction report, leave `needs-dev-resume` in place, and relabel nothing else.
 
 `qa_target` then re-reviews the new head through the ordinary `target_needs_qa` lane (hydra-target-qa's own flow is unchanged — this is a normal needs-qa arrival, not a special QA mode).
 
@@ -301,12 +303,10 @@ If operator gave a task, use it. Otherwise priority order:
      -f sort=created -f order=asc \
      --jq '.items[0].number // empty')
    if [ -n "$ANCHOR_NUM" ]; then
-     ANCHOR_REF="issue-${ANCHOR_NUM}"
-     # Claim it: relabel ready-for-agent -> in-progress (the label-driven claim).
-     # The Target board move command is REST-only — no GraphQL on the hot path.
-     (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$ANCHOR_NUM" in-progress)
+     # Claim it (ready-for-agent -> in-progress, REST-only); a refused move is final: drop the anchor, never a raw `gh` relabel.
+     if npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" in-progress; then ANCHOR_REF="issue-${ANCHOR_NUM}"; else ANCHOR_NUM=""; fi
    fi
-   # No open `ready-for-agent` issue -> fall through to the priorities doc.
+   # No open `ready-for-agent` issue, or the claim was refused -> fall through to the priorities doc.
    ```
    Empty `ANCHOR_NUM` → fall through to step 4.
 4. Priorities doc (skip "What's been completed").

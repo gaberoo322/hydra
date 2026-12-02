@@ -118,19 +118,15 @@ describe("Target board-label manifest drift guard (issue #3720)", () => {
     );
   });
 
-  test("hydra-target-sweep.md's remove-label loop no longer treats 'queued' as a label (regression)", () => {
+  test("hydra-target-sweep.md's shipped branch moves to closed and never treats 'queued' as a label (regression)", () => {
     const doc = readRepoFile("docs/operator-playbooks/hydra-target-sweep.md");
-    const loopLine = doc
+    const closeLine = doc
       .split("\n")
-      .find((l) => l.includes("for L in ready-for-agent"));
+      .find((l) => l.includes("target-board-move.ts") && l.includes("closed --close-reason completed"));
+    assert.ok(closeLine, "expected the shipped-close board-move line in hydra-target-sweep.md");
     assert.ok(
-      loopLine,
-      "expected to find the remove-label loop line in hydra-target-sweep.md",
-    );
-    assert.doesNotMatch(
-      loopLine!,
-      /\bqueued\b/,
-      "the remove-label loop must not treat the retired 'queued' lane name as a label again",
+      !doc.split("\n").some((l) => l.includes("target-board-move.ts") && /\bqueued\b/.test(l)),
+      "no board-move line may name the retired 'queued' lane as a state",
     );
   });
 

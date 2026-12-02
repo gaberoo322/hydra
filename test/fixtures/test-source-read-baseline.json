@@ -240,6 +240,7 @@
   "reader\ttest/target-capabilities.test.mts\tdrift-guard": 1,
   "reader\ttest/target-coupling-check.test.mts\tgrandfathered": 1,
   "reader\ttest/target-design-concept.test.mts\tgrandfathered": 1,
+  "reader\ttest/target-playbook-board-moves.test.mts\tdrift-guard": 1,
   "reader\ttest/target-playbook-capability-branches.test.mts\tdrift-guard": 1,
   "reader\ttest/target-qa-verdict.test.mts\tgrandfathered": 1,
   "reader\ttest/target-reframe.test.mts\tbehaviour": 1,

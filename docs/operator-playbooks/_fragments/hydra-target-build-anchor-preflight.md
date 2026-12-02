@@ -45,7 +45,7 @@ if [ -n "${ANCHOR_NUM:-}" ]; then
     # 1. NON-DESTRUCTIVE skip: NEVER close the board issue and
     #    never relabel it. The only board write is clearing our own claim
     #    label. REST-only (the Target board move command); never GraphQL (ADR-0031 Decision 6).
-    (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$ANCHOR_NUM" none) || true  # intentional: best-effort claim release; the command prints its own refusal JSON
+    npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none >/dev/null 2>&1 || true  # intentional: best-effort claim release, the re-select proceeds either way
     # 2. Emit the friction cue (pattern-memory bookkeeping — MUST still fire
     #    on every positive verdict).
     hydra raw POST /memory/subagent-friction "{
