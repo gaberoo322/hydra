@@ -146,14 +146,14 @@ describe("moveTargetBoardIssue", () => {
     assert.deepEqual(r, { ok: true, issue: 3, from: "reframe", to: "ready-for-agent", labels: ["wire-or-retire", "ready-for-agent"] });
   });
 
-  test("the reframe pair fix-forwards to needs-dev-resume and drops both", () => {
+  test("the reframe pair moves to needs-dev-resume and drops both", () => {
     const { adapter, calls } = fake({ labels: ["reframe", "ready-for-human", "money-critical"] });
     const r = moveTargetBoardIssue({ issue: 357, to: "needs-dev-resume" }, adapter);
     assert.deepEqual(r, { ok: true, issue: 357, from: "reframe", to: "needs-dev-resume", labels: ["money-critical", "needs-dev-resume"] });
     assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
   });
 
-  test("only the reframe pair may resume a PR: bare ready-for-human and reframe>needs-qa stay refused", () => {
+  test("bare ready-for-human and reframe>needs-qa stay refused", () => {
     for (const [labels, to] of [[["ready-for-human"], "needs-dev-resume"], [["reframe", "ready-for-human"], "needs-qa"]] as const) {
       const { adapter, calls } = fake({ labels: [...labels] });
       const r = moveTargetBoardIssue({ issue: 9, to }, adapter);
