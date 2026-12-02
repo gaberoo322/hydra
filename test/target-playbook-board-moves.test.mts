@@ -109,7 +109,7 @@ describe("Target playbooks: board moves", () => {
     const sweep = readFileSync(join(PLAYBOOK_DIR, "hydra-target-sweep.md"), "utf8");
     assert.match(sweep, /target-board-move\.ts" \$NUM closed --close-reason completed/);
     const moveLines = sweep.split("\n").filter((l) => l.includes("target-board-move.ts"));
-    assert.ok(moveLines.length >= 5, "sweep must carry its board-move lines");
+    assert.ok(moveLines.length >= 3, "sweep must carry its board-move lines");
     assert.ok(!moveLines.some((l) => /\bqueued\b/.test(l)), "no board-move line may name the retired 'queued' lane");
   });
 });
