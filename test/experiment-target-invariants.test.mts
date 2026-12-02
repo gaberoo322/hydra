@@ -1,8 +1,7 @@
 /**
- * experiment_target design-concept invariants (issue #5829, QA round 1):
- * INV-9 cost-gate membership, INV-1/INV-10 Orchestrator vocabulary drift guard,
- * INV-5 operator-only surface guard kept in the playbook. Decide-side
- * re-fire / priority pins live in decide-signal-classes.test.mts.
+ * Drift guard: experiment_target design-concept invariants (cost-gate membership,
+ * Orchestrator vocabulary, operator-only surface guard prose). Decide-side
+ * re-fire and priority pins live in decide-signal-classes.test.mts.
  */
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";

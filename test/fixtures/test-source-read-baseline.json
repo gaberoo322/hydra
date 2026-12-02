@@ -159,6 +159,7 @@
   "reader\ttest/docs-prose-drift.test.mts\tdrift-guard": 1,
   "reader\ttest/event-bus-vocabulary.test.mts\tgrandfathered": 1,
   "reader\ttest/exec-with-timeout.test.mts\tgrandfathered": 1,
+  "reader\ttest/experiment-target-invariants.test.mts\tdrift-guard": 1,
   "reader\ttest/generated-inventories-drift.test.mts\tdrift-guard": 1,
   "reader\ttest/git-remote-fence.test.mts\tbehaviour": 1,
   "reader\ttest/github-issues.test.mts\tgrandfathered": 1,
