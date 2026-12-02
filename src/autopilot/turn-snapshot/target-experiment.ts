@@ -187,29 +187,34 @@ export async function collectTargetExperiment(deps: TargetExperimentDeps): Promi
   const status = parseStatusResponse(res);
   if (status.ok === false) return closed("status", status.reason);
 
-  // Own-PR single flight (INV-3).
-  const prRead = await deps.github.listOpenPrs(deps.ghListLimit);
-  if (prRead.kind !== "ok") return closed("openPrs", prRead.kind === "empty" ? DEGRADE.EMPTY_PAYLOAD : DEGRADE.UNPARSEABLE);
-  const reqRead = await deps.github.requiredStatusContexts();
-  const required = reqRead.kind === "ok" ? parseRequiredStatusContexts({ contexts: reqRead.data }) : null;
-  if (required === null) return closed("requiredContexts", DEGRADE.REQUIRED_CONTEXTS_UNREADABLE);
-  const own = ownPrVerdict(prRead.data, new Set(required));
-  if (own === null) return closed("openPrs", DEGRADE.NOT_A_LIST);
+  try {
+    // Own-PR single flight (INV-3).
+    const prRead = await deps.github.listOpenPrs(deps.ghListLimit);
+    if (prRead.kind !== "ok") return closed("openPrs", prRead.kind === "empty" ? DEGRADE.EMPTY_PAYLOAD : DEGRADE.UNPARSEABLE);
+    const reqRead = await deps.github.requiredStatusContexts();
+    const required = reqRead.kind === "ok" ? parseRequiredStatusContexts({ contexts: reqRead.data }) : null;
+    if (required === null) return closed("requiredContexts", DEGRADE.REQUIRED_CONTEXTS_UNREADABLE);
+    const own = ownPrVerdict(prRead.data, new Set(required));
+    if (own === null) return closed("openPrs", DEGRADE.NOT_A_LIST);
 
-  // Escalation drift (INV-7): both directions.
-  const issueRead = await deps.github.listOpenIssuesByLabelRest(EXPERIMENT_ESCALATION_FLAG_LABEL, deps.ghListLimit);
-  if (issueRead.kind !== "ok") return closed("escalationIssues", issueRead.kind === "empty" ? DEGRADE.EMPTY_PAYLOAD : DEGRADE.UNPARSEABLE);
-  const diff = escalationDiff(
-    status.value.escalations.map((e) => e.key),
-    openEscalationIssues(issueRead.data).map((i) => i.key),
-  );
-  const escalationDrift = diff.missing.length > 0 || diff.stale.length > 0;
+    // Escalation drift (INV-7): both directions.
+    const issueRead = await deps.github.listOpenIssuesByLabelRest(EXPERIMENT_ESCALATION_FLAG_LABEL, deps.ghListLimit);
+    if (issueRead.kind !== "ok") return closed("escalationIssues", issueRead.kind === "empty" ? DEGRADE.EMPTY_PAYLOAD : DEGRADE.UNPARSEABLE);
+    const diff = escalationDiff(
+      status.value.escalations.map((e) => e.key),
+      openEscalationIssues(issueRead.data).map((i) => i.key),
+    );
+    const escalationDrift = diff.missing.length > 0 || diff.stale.length > 0;
 
-  // Paused means no loop step (INV-4); a red own PR is fixed forward first; any other open own PR holds the slot.
-  let due: boolean;
-  if (status.value.paused) due = false;
-  else if (own.open > 0) due = own.red;
-  else due = status.value.nextSteps.length > 0;
+    // Paused means no loop step (INV-4); a red own PR is fixed forward first; any other open own PR holds the slot.
+    let due: boolean;
+    if (status.value.paused) due = false;
+    else if (own.open > 0) due = own.red;
+    else due = status.value.nextSteps.length > 0;
 
-  return { collector: TARGET_EXPERIMENT_COLLECTOR, value: { due, escalationDrift }, degraded, notes: [] };
+    return { collector: TARGET_EXPERIMENT_COLLECTOR, value: { due, escalationDrift }, degraded, notes: [] };
+  } catch (err) {
+    /* intentional: fail closed — a thrown read renders as the degraded marker, never a fallback eligibility */
+    return closed("reads", degradeDetail(err instanceof Error ? err.message : String(err)));
+  }
 }

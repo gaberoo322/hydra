@@ -1,0 +1,1 @@
+- feat: add the experiment_target autopilot slot, which reads the Target's experiment-loop status route and runs one loop step per dispatch, failing closed when the route is absent (#5829)
