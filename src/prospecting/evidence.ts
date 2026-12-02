@@ -16,6 +16,7 @@ export function checkEvidence(rec: EvidenceRecord | null | undefined, now: Date)
   try {
     url = new URL(rec.url);
   } catch {
+    // intentional: an unparseable URL is the expected "bad-url" outcome, reported as a gap
     return { ok: false, reason: "bad-url" };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: "bad-url" };
