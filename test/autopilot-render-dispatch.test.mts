@@ -157,6 +157,13 @@ function researchTargetAction(intent?: Record<string, unknown>): Record<string, 
   return a;
 }
 
+/** An experiment_target dispatch action carrying a typed Dispatch Intent (#5829). */
+function experimentTargetAction(intent?: Record<string, unknown>): Record<string, unknown> {
+  const a = action("experiment_target", "hydra-target-experiment", { isolation: "self", intent: intent ?? { kind: "TargetExperimentDue", mode: "step" } });
+  delete a.prompt_args;
+  return a;
+}
+
 /** The right action builder for a class: intent-bearing slots get an intent, the rest a plain action. */
 function actionFor(cls: string): Record<string, unknown> {
   if (cls === "dev_orch") return devAction();
@@ -167,6 +174,7 @@ function actionFor(cls: string): Record<string, unknown> {
   if (cls === "wayfinder_orch") return wayfinderAction();
   if (cls === "research_orch") return researchOrchAction();
   if (cls === "research_target") return researchTargetAction();
+  if (cls === "experiment_target") return experimentTargetAction();
   return action(cls, "hydra-x");
 }
 
@@ -336,6 +344,9 @@ describe("render-dispatch.py — dev_orch is a pure function of the Dispatch Int
   const RESEARCH_TARGET_SIGNATURE: Record<string, RegExp> = {
     TargetResearchDue: /The Target board has zero `ready-for-agent`/,
   };
+  const EXPERIMENT_TARGET_SIGNATURE: Record<string, RegExp> = {
+    TargetExperimentDue: /The Target reports a loop step is due/,
+  };
   const SAMPLE_BY_SLOT: Record<string, { build: (i?: Record<string, unknown>) => Record<string, unknown>; sig: Record<string, RegExp> }> = {
     dev_orch: { build: devAction, sig: SIGNATURE },
     qa_orch: { build: qaAction, sig: QA_SIGNATURE },
@@ -345,6 +356,7 @@ describe("render-dispatch.py — dev_orch is a pure function of the Dispatch Int
     wayfinder_orch: { build: wayfinderAction, sig: WAYFINDER_SIGNATURE },
     research_orch: { build: researchOrchAction, sig: RESEARCH_ORCH_SIGNATURE },
     research_target: { build: researchTargetAction, sig: RESEARCH_TARGET_SIGNATURE },
+    experiment_target: { build: experimentTargetAction, sig: EXPERIMENT_TARGET_SIGNATURE },
   };
 
   test("completeness: every kind of every slot in INTENT_KINDS_BY_SLOT renders (a kind without a renderer, or a slot without a test signature, turns this red)", () => {
@@ -425,6 +437,7 @@ describe("render-dispatch.py — dev_orch is a pure function of the Dispatch Int
       wayfinder_orch: { ticket: "issue-9", ticket_type: "task" },
       research_orch: { scope: "orch" },
       research_target: { scope: "target" },
+      experiment_target: { mode: "step" },
     };
     for (const [slot, bag] of Object.entries(bags)) {
       const res = run(slot, [{ type: "dispatch", slot, skill: "x", prompt_args: bag }]);
@@ -822,6 +835,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
       ["wayfinder_orch", wayfinderAction, "Grill"],
       ["research_orch", researchOrchAction, "TargetResearchDue"],
       ["research_target", researchTargetAction, "ResearchNeeded"],
+      ["experiment_target", experimentTargetAction, "ResearchNeeded"],
     ] as const) {
       const bogus = run(slot, [build({ kind: "Bogus" })]);
       assert.equal(bogus.status, 2, slot);

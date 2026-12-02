@@ -2121,6 +2121,7 @@ print(json.dumps({"stamped": out, "scope": m.CLASS_SCOPE}))
     ["dev_target", "self"],
     ["qa_target", "self"],
     ["research_target", "self"],
+    ["experiment_target", "self"],
     ["cleanup_target", "self"],
     ["design_qa_target", "self"],
     ["sweep_target", "worktree"],
@@ -2134,7 +2135,7 @@ print(json.dumps({"stamped": out, "scope": m.CLASS_SCOPE}))
     });
   }
 
-  test("the verdict table covers exactly the eight *_target classes plus health", () => {
+  test("the verdict table covers exactly the nine *_target classes plus health", () => {
     const needs = Object.entries(stamped.scope as Record<string, string>)
       .filter(([, s]) => s === "target" || s === "both")
       .map(([n]) => n)
@@ -2170,6 +2171,76 @@ print(json.dumps({"stamped": out, "scope": m.CLASS_SCOPE}))
     const res = validateMutated(`policy["sweep_target"] = "none"`);
     assert.equal(res.raised, true);
     assert.match(res.msg ?? "", /sweep_target/);
+  });
+});
+}
+
+// ===========================================================================
+// experiment_target pipeline slot (issue #5829, ADR-0013)
+// ===========================================================================
+{
+describe("experiment_target pipeline slot", () => {
+  const findAction = (plan: any, predicate: (a: any) => boolean): any | undefined => (plan.actions ?? []).find(predicate);
+  const experimentTarget = (a: any) => a.type === "dispatch" && a.slot === "experiment_target";
+  const dispatched = (signals: Record<string, unknown>, o: StateOverrides = {}) =>
+    findAction(runDecide(classState({ ...o, signals }), null), experimentTarget);
+
+  test("experiment_target_due dispatches hydra-target-experiment in step mode, self-isolated", () => {
+    const a = dispatched({ experiment_target_due: true });
+    assert.ok(a, "a due step must dispatch the slot");
+    assert.equal(a.skill, "hydra-target-experiment");
+    assert.equal(a.isolation, "self");
+    assert.deepEqual(a.intent, { kind: "TargetExperimentDue", mode: "step" });
+  });
+
+  test("escalation drift alone dispatches escalate mode (the paused-loop path)", () => {
+    const a = dispatched({ experiment_target_due: false, experiment_target_escalation_drift: true });
+    assert.ok(a);
+    assert.deepEqual(a.intent, { kind: "TargetExperimentDue", mode: "escalate" });
+  });
+
+  test("a due step outranks drift", () => {
+    const a = dispatched({ experiment_target_due: true, experiment_target_escalation_drift: true });
+    assert.equal(a.intent.mode, "step");
+  });
+
+  test("neither signal dispatches nothing", () => {
+    assert.equal(dispatched({ experiment_target_due: false, experiment_target_escalation_drift: false }), undefined);
+    assert.equal(dispatched({}), undefined);
+  });
+
+  test("a recent plan-time stamp suppresses a re-fire (the 30 minute guard)", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const a = dispatched({ experiment_target_due: true }, { signal_last_fired: { experiment_target: now - 60 } });
+    assert.equal(a, undefined);
+    const old = dispatched({ experiment_target_due: true }, { signal_last_fired: { experiment_target: now - 3600 } });
+    assert.ok(old, "an hour-old stamp no longer suppresses");
+  });
+
+  test("an orch-only scope mask excludes the Target slot", () => {
+    assert.equal(dispatched({ experiment_target_due: true }, { scope: "orch-only" }), undefined);
+  });
+
+  test("the classes.json row matches the design-concept row", () => {
+    const row = JSON.parse(readFileSync(join(REPO_ROOT, "scripts/autopilot/classes.json"), "utf8")).classes.find(
+      (c: any) => c.name === "experiment_target",
+    );
+    const { notes: _notes, ...rest } = row;
+    assert.deepEqual(rest, {
+      name: "experiment_target",
+      kind: "pipeline",
+      skill: "hydra-target-experiment",
+      stage: "target",
+      model: "fable",
+      cycleRecord: false,
+      worktreeGc: true,
+      reflectionDeposit: false,
+      costClass: "dev-target",
+      learningAgent: null,
+      cooldownSeconds: null,
+      scope: "target",
+      provenanceLabel: null,
+    });
   });
 });
 }

@@ -45,7 +45,6 @@ measured there.
 | `health` | Structured diagnosis; rare small fixes. |
 | `research_orch` | Bounded codebase and web enrichment, not design. |
 | `research_target` | Strategic; watch priority quality and revert on drift. |
-| `experiment_target` | Drives one step of the Target's experiment loop per dispatch; the Target's own runbook owns the judgment and CI gates any code. Frontier because the work is hypothesis-and-backtest authoring on a money-critical Target. |
 | `architecture_orch` | Non-interactive Explore-and-emit wrapper. |
 | `scout_orch` | Search plus rubric scoring; low frequency, modest ROI. |
 | `cleanup_orch` | Deterministic knip output; the LLM only formats findings into issues. |

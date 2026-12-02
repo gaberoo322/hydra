@@ -2664,7 +2664,7 @@ describe("decide.py — plan shape contract", () => {
     // Issue #466 (Phase B of #437) added the 7th pipeline slot.
     assert.deepEqual(firstLine.pipeline_slots.sort(), [
       "design_concept_orch",
-      "dev_orch", "dev_target", "qa_orch", "qa_target", "research_orch", "research_target",
+      "dev_orch", "dev_target", "experiment_target", "qa_orch", "qa_target", "research_orch", "research_target",
     ]);
     // Issue #509 added the 10th action type `wait_or_reap` — the silent-
     // wedge fallback emitted when an active slot ages past

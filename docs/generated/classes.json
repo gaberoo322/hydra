@@ -159,7 +159,7 @@
       "cycleRecord": false,
       "worktreeGc": true,
       "reflectionDeposit": false,
-      "notes": "Drives the Target's experiment loop one step per dispatch (issue #5829, ADR-0013). A pipeline slot, so single-flight; decide.py's PIPELINE_REFIRE_SEC['experiment_target'] (30 min, env HYDRA_EXPERIMENT_TARGET_REFIRE_SEC) is only a re-fire guard because the Target's own loop budget is the real bound. Eligibility is the Target's GET /api/experiment-loop/status folded by the Turn Snapshot into experiment_target_due / experiment_target_escalation_drift; no Target budget number lives in the Orchestrator. mode=escalate only reconciles escalation issues. The class never admits anything to paper.",
+      "notes": "Drives the Target's experiment loop one step per dispatch (issue #5829, ADR-0013). A pipeline slot, so single-flight; decide.py's PIPELINE_REFIRE_SEC['experiment_target'] (30 min, env HYDRA_EXPERIMENT_TARGET_REFIRE_SEC) is only a re-fire guard because the Target's own loop budget is the real bound. Eligibility is the Target's GET /api/experiment-loop/status folded by the Turn Snapshot into experiment_target_due / experiment_target_escalation_drift; no Target budget number lives in the Orchestrator. mode=escalate only reconciles escalation issues. Model fable: hypothesis-and-backtest authoring on a money-critical Target is judgment work, so the class takes the frontier tier. The class never admits anything to paper.",
       "home": "/now",
       "secondaryHome": "/runs",
       "source": {

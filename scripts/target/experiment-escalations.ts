@@ -83,9 +83,9 @@ function gh(args: string[], input?: string): { ok: true; stdout: string } | { ok
 }
 
 export const ghEscalationAdapter: EscalationGh = {
-  listOpen(repo) {
-    const r = gh(["api", `repos/${repo}/issues?labels=${EXPERIMENT_ESCALATION_FLAG_LABEL}&state=open&per_page=100`]);
-    if (!r.ok) return { error: r.error };
+  listOpen(targetRepo) {
+    const r = gh(["api", `repos/${targetRepo}/issues?labels=${EXPERIMENT_ESCALATION_FLAG_LABEL}&state=open&per_page=100`]);
+    if (r.ok === false) return { error: r.error };
     try {
       return { rows: JSON.parse(r.stdout) };
     } catch (err) {
@@ -93,20 +93,20 @@ export const ghEscalationAdapter: EscalationGh = {
       return { error: "unparseable issue list" };
     }
   },
-  ensureLabel(repo) {
-    const r = gh(["label", "create", EXPERIMENT_ESCALATION_FLAG_LABEL, "--repo", repo, "--force", "--description", "Experiment-loop escalation for the operator"]);
-    return r.ok ? null : r.error;
+  ensureLabel(targetRepo) {
+    const r = gh(["label", "create", EXPERIMENT_ESCALATION_FLAG_LABEL, "--repo", targetRepo, "--force", "--description", "Experiment-loop escalation for the operator"]);
+    return r.ok === false ? r.error : null;
   },
-  create(repo, title, body) {
+  create(targetRepo, title, body) {
     const r = gh([
-      "issue", "create", "--repo", repo, "--title", title, "--body-file", "-",
+      "issue", "create", "--repo", targetRepo, "--title", title, "--body-file", "-",
       "--label", EXPERIMENT_ESCALATION_STATE_LABEL, "--label", EXPERIMENT_ESCALATION_FLAG_LABEL,
     ], body);
-    return r.ok ? null : r.error;
+    return r.ok === false ? r.error : null;
   },
-  close(repo, issue, comment) {
-    const r = gh(["issue", "close", String(issue), "--repo", repo, "--comment", comment]);
-    return r.ok ? null : r.error;
+  close(targetRepo, issue, comment) {
+    const r = gh(["issue", "close", String(issue), "--repo", targetRepo, "--comment", comment]);
+    return r.ok === false ? r.error : null;
   },
 };
 

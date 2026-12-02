@@ -418,7 +418,7 @@ const STAMP_ROWS = ["target_triage_item_stamps", "orch_triage_item_stamps", "tar
 const HISTORICAL_SIGNAL_KEYS = [
   "architecture_orch", "cleanup_orch", "cleanup_target", "design_qa_target",
   "discover_orch", "discover_target", "health", "retro_orch", "research_target",
-  "scout_orch", "skill_prune", "sweep_orch", "sweep_target", "tickets_orch",
+  "experiment_target", "scout_orch", "skill_prune", "sweep_orch", "sweep_target", "tickets_orch",
   "wayfinder_orch", "wire_or_retire_target",
 ];
 // 1792911953 = 2026-10-25T07:05:53Z
@@ -431,7 +431,7 @@ describe("run_ledger golden key sets survive the derivation (issue #5073)", () =
       assert.deepEqual(Object.keys(golden.signal_last_fired).sort(), [...HISTORICAL_SIGNAL_KEYS].sort());
       assert.deepEqual(Object.keys(golden.slots), [
         "dev_orch", "qa_orch", "research_orch", "dev_target", "qa_target", "research_target",
-        "design_concept_orch",
+        "experiment_target", "design_concept_orch",
       ]);
     }
   });
@@ -702,9 +702,10 @@ describe("run_ledger carry set is derived, never enumerated (issue #5073 INV-2/I
         .filter((c: any) => c.kind === "signal" && c.cooldownSeconds > 900 && c.name !== "discover_target")
         .map((c: any) => c.name),
       "research_target",
+      "experiment_target",
     ];
     assert.deepEqual(r.stdout.trim().split("\n"), expected);
-    assert.equal(expected.length, 12);
+    assert.equal(expected.length, 13);
   });
 
   test("PACE_GATE_RELAUNCH_SEC equals the systemd timer's OnUnitActiveSec (parsed, not retyped)", () => {

@@ -164,11 +164,11 @@ any playbook prose:
   (issue refs and protocol pointers); the model reasoning is in the dispatch
   reference's Model routing rationale.
 
-The one structural fact the table cannot carry — which classes are pipeline
+The one structural fact the table cannot carry — which are pipeline
 slots vs signal classes — is the section title above and the slot semantics
 below. Pipeline slots: `dev_orch` (implement), `qa_orch` (review),
 `research_orch`, `dev_target`, `qa_target`, `research_target`,
-`experiment_target` (drives the Target's experiment loop, see below),
+`experiment_target`,
 `design_concept_orch` (spec); everything else is a signal class.
 
 > **One-lineage stage bindings (ADR-0030 Decision 2; ADR-0035 supersedes the spec-stage base).** The three code-writing pipeline stages compose against the *same* vendored upstream Pocock skills the operator runs interactively (lineage home `docs/operator-playbooks/_vendor/`, ADR-0030 Decision 4 / Option C): the **implement** stage (`dev_orch` → `hydra-dev`) rides `_vendor/implement.md`, the **review** stage (`qa_orch` → `hydra-qa`) rides `_vendor/code-review.md`, and the **spec** stage (`design_concept_orch` → `hydra-grill`) composes on NO upstream base. The `decide.py` `make_dispatch` string literals (`hydra-dev` / `hydra-qa` / `hydra-grill`) **stay live and unchanged** — they are the class rows that *select* these composed stages, not a second inline copy of the pattern. The grill-before-build sequencing (the #628 gate; post-#3711 `dev_orch` yields **per-anchor** rather than board-wide — see the Signal wiring table) is a documentation/lineage rebind here, **not** a change to that `decide.py` gate.
@@ -211,35 +211,6 @@ still ANDs with the ladder) are enrolled (`ZERO_YIELD_BACKOFF_CLASSES` —
 enrolling a sibling is a new table row + a read branch or membership in an
 existing one). `research_target` is
 deliberately not enrolled: its own 6h re-fire is within budget. `decide.py` is authoritative.
-
-## `experiment_target` (issue #5829)
-
-A Target-scope **pipeline slot** (single-flight, `self` isolation, skill
-`hydra-target-experiment`) that drives the Target's experiment loop one step per
-dispatch. It holds no Target domain knowledge and no budget number (ADR-0013):
-the Turn Snapshot's `target-experiment` collector reads the Target's
-`GET /api/experiment-loop/status` (version 1: `paused`, `nextSteps`,
-`escalations`, `runbook`) and emits two signals, both false when that read fails
-or is not version 1 (fail closed):
-
-- `experiment_target_due`: false while the Target reports the loop paused or lists
-  no next step, and while the class's own PR (head branch ending
-  `-experiment_target`) is open and not red; true when that PR is red (fix forward
-  first) or a step is due. The slot dispatches `TargetExperimentDue(mode="step")`.
-- `experiment_target_escalation_drift`: the Target's reported escalation keys and
-  the open Target issues labelled `ready-for-human` + `experiment-loop` (body marker
-  `<!-- hydra-experiment-escalation key=<key> -->`) disagree in either direction.
-  With nothing due (including paused) the slot dispatches `mode="escalate"`, which
-  only runs `scripts/target/experiment-escalations.ts reconcile`. Those issues
-  reach the operator through `/hydra-review`'s existing `ready-for-human` lane.
-
-Priority sits right after `dev_target` (behind `qa_orch` / `qa_target` /
-`dev_target`); the re-fire guard is `PIPELINE_REFIRE_SEC["experiment_target"]` =
-30 min (env `HYDRA_EXPERIMENT_TARGET_REFIRE_SEC`), a back-to-back guard only,
-because the Target's own budget is the real bound. The 2-in-flight cap limits
-*starting* a Hypothesis, never advancing one: the Target simply lists no start
-step at the cap. The class is shed with `research_target` at the 60% 5h tier and
-never admits anything to paper.
 
 ## Action-to-tool table
 
