@@ -111,6 +111,8 @@ function runStep21(opts: RunOpts): RunResult {
         "gh",
         `#!/usr/bin/env bash\nif [ "$1" = "api" ]; then\n  printf 'gh %s\\n' "$*" >> "\${API_LOG:?}"\n  if [ "\${GH_FAIL:-0}" = "1" ]; then exit 1; fi\n  cat "${join(dir, "pulls.json")}"\n  exit 0\nfi\nprintf 'gh %s\\n' "$*" >> "\${GH_LOG:?}"\nexit 0\n`,
       ],
+      // The claim-clear goes through the Target board move command (npx tsx ...); logged with the board writes.
+      ["npx", `#!/usr/bin/env bash\nprintf 'npx %s\\n' "$*" >> "\${GH_LOG:?}"\nexit 0\n`],
       ["hydra", `#!/usr/bin/env bash\nprintf 'hydra %s\\n' "$*" >> "\${HYDRA_LOG:?}"\nexit 0\n`],
     ];
     for (const [name, body] of stubs) {
@@ -236,7 +238,7 @@ test("a positive verdict clears the in-progress claim label", () => {
   });
   assert.equal(r.shipped, 1, "scenario must produce a positive verdict");
   assert.ok(
-    r.ghLog.includes("issue edit") && r.ghLog.includes("--remove-label in-progress"),
+    r.ghLog.includes("scripts/target/target-board-move.ts 431 none") && !r.ghLog.includes("issue edit"),
     `claim-clear is the one sanctioned board write; saw: ${r.ghLog}`,
   );
 });

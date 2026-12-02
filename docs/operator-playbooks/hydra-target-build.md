@@ -225,8 +225,7 @@ git push origin "HEAD:${RESUME_BRANCH}"
 After a successful push, hand the new head back to QA — the label flip is the idempotency key the whole resume loop keys on:
 
 ```bash
-gh issue edit "$RESUME_ISSUE" --repo "$TARGET_GH_REPO" \
-  --remove-label needs-dev-resume --add-label needs-qa
+(cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$RESUME_ISSUE" needs-qa)
 ```
 
 `qa_target` then re-reviews the new head through the ordinary `target_needs_qa` lane (hydra-target-qa's own flow is unchanged — this is a normal needs-qa arrival, not a special QA mode).
@@ -304,9 +303,8 @@ If operator gave a task, use it. Otherwise priority order:
    if [ -n "$ANCHOR_NUM" ]; then
      ANCHOR_REF="issue-${ANCHOR_NUM}"
      # Claim it: relabel ready-for-agent -> in-progress (the label-driven claim).
-     # `gh issue edit` is a REST call under the hood — no GraphQL on the hot path.
-     gh issue edit "$ANCHOR_NUM" --repo "$TARGET_GH_REPO" \
-       --remove-label ready-for-agent --add-label in-progress
+     # The Target board move command is REST-only — no GraphQL on the hot path.
+     (cd "$HOME/hydra" && npx tsx scripts/target/target-board-move.ts "$ANCHOR_NUM" in-progress)
    fi
    # No open `ready-for-agent` issue -> fall through to the priorities doc.
    ```
