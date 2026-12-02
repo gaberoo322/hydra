@@ -604,6 +604,12 @@
       "title": "Hydra PRD"
     },
     {
+      "path": "docs/operator-playbooks/hydra-prospect.md",
+      "tier": "playbook",
+      "route": "/docs/skill/hydra-prospect",
+      "title": "Hydra Prospect: rank candidate next Targets"
+    },
+    {
       "path": "docs/operator-playbooks/hydra-qa.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-qa",

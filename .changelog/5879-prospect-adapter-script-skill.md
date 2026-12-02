@@ -1,0 +1,1 @@
+- feat: add the operator-invoked /hydra-prospect run with a Claude web-search researcher, Slate rendering and a prospect-slate issue (#5879)

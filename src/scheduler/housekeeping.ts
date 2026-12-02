@@ -36,7 +36,8 @@
  *   - holdback-merge-watch,
  *   - cycle-merge-reconcile (the merge-to-done reconciler),
  *   - holdback-merge-event-enrol (unregistered T2+ merges, #4632),
- *   - pattern-cue-demotion.
+ *   - pattern-cue-demotion,
+ *   - ratchet-tighten (daily; the scheduled tighten PR, #5775).
  *
  * Blocked-item re-escalation, done-lane pruning and work-queue hygiene were
  * retired with the Redis backlog (ADR-0031, #3439).
@@ -56,6 +57,7 @@ import {
   getMemoryLastConsolidation,
   getCleanupLastDaily,
   getUsageSnapshotLastWeekly,
+  getRatchetTightenLastRun,
 } from "../redis/housekeeping.ts";
 import type { PublishableBus } from "../event-bus-seams.ts";
 
@@ -73,6 +75,7 @@ import { runHoldbackMergeWatch } from "./chores/holdback-merge-watch.ts";
 import { runMergeEventEnrol } from "./chores/holdback-merge-event-enrol.ts";
 import { runCycleMergeReconcile } from "./chores/cycle-merge-reconcile.ts";
 import { runPatternCueDemotion } from "./chores/pattern-cue-demotion.ts";
+import { launchRatchetTighten, type RatchetTightenResult } from "./chores/ratchet-tighten.ts";
 import { runAttributionRecord } from "../outcome-attribution/index.ts";
 
 // ---------------------------------------------------------------------------
@@ -296,6 +299,15 @@ async function runHousekeeping(
      * composition tests inject a no-op so `runHousekeeping` touches no board.
      */
     runLifecycleReconcile?: () => Promise<unknown>;
+    /** Injectable ratchet-tighten cadence reader (issue #5775); defaults to the Redis accessor. */
+    getRatchetTightenLastRun?: () => Promise<string | null>;
+    /**
+     * Injectable ratchet-tighten run (issue #5775). Defaults to the real
+     * {@link runRatchetTighten}, which creates a worktree, pushes and opens a PR; under the
+     * node test runner (`NODE_TEST_CONTEXT` set) the real run is never launched, so a
+     * composition test either injects a fake or lets the chore report skipped.
+     */
+    runRatchetTighten?: () => Promise<RatchetTightenResult>;
   } = {},
 ): Promise<{ ran: string[]; skipped: string[] }> {
   const ran: string[] = [];
@@ -555,6 +567,18 @@ async function runHousekeeping(
       work: async () => {
         await runPatternCueDemotion();
       },
+    },
+
+    {
+      // Issue #5775: once a day, lower every stale ceiling baseline to the tree through ONE
+      // tighten PR (opened, or force-updated when already open). The run takes ~80-90s, longer
+      // than the timer's 30s curl budget, so `work` launches it detached behind a single-flight
+      // latch and returns at once; `false` (skipped) while a run is in flight. The cadence stamp is
+      // written when the run settles. Never throws: the run returns a result object.
+      name: "ratchet-tighten",
+      guard: () =>
+        choreGuard(deps.getRatchetTightenLastRun ?? getRatchetTightenLastRun, DAY_MS, deps.now),
+      work: async () => launchRatchetTighten({ run: deps.runRatchetTighten, now: deps.now }),
     },
   ];
 

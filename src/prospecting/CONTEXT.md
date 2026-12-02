@@ -25,6 +25,9 @@ These five terms are module-local, not in the root glossary, by operator decisio
 | `fold.ts` | The profit fold, ranking comparator and experiment validity |
 | `types.ts` | Data shapes and the `ProspectResearcher` seam (`propose`, `investigate`) |
 | `fixture-researcher.ts` | Canned researcher adapter for tests, with a call budget and call log |
+| `claude-researcher.ts` | The production researcher: headless `claude -p --model sonnet` through the Claude CLI Adapter, the 5% weekly-quota budget, and the `hydra-prospect` attribution sentinel. The only file here that does I/O |
+| `researcher-schema.ts` | The zod contracts for researcher JSON (typed fields only, unknown keys stripped) |
+| `render.ts` | Pure markdown for a Slate or Assessment, plus the hidden `prospect-slate-names` marker and its decoder |
 
 ## Funnel
 
@@ -32,7 +35,8 @@ These five terms are module-local, not in the root glossary, by operator decisio
 
 ## Traps
 
-- **Pure core.** No fs, network, Redis, logger or child process under this directory; the clock enters only as `opts.now`. The production researcher adapter (#5879) owns all I/O and the quota budget.
+- **Pure core.** No fs, network, Redis, logger or child process under this directory, except `claude-researcher.ts`, the single I/O file; the clock enters only as `opts.now`. That adapter owns all I/O and the quota budget.
 - **Missing evidence is a gap, never a kill and never a pass.** An unsourced number counts as 0 for the revenue low bound and clamps profit at or below 0 when it is a cost.
 - **`scout()` never calls `assess()`.** `assess()` ignores the funnel; both share the one runner in `engine.ts`.
-- **No rendering or posting here.** Markdown and the `prospect-slate` issue belong to #5879.
+- **Rendering lives here, posting does not.** `render.ts` is pure; filing the `prospect-slate` issue belongs to `scripts/prospect.ts`.
+- **Adapter failure is `unknown`, never `pass`.** Any spawn, envelope, JSON or schema failure becomes `emptyEvidence(lens)` (owned by `lenses.ts`) plus a diagnostic, and the seam is unchanged.

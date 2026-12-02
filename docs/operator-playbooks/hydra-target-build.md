@@ -225,9 +225,10 @@ git push origin "HEAD:${RESUME_BRANCH}"
 After a successful push, hand the new head back to QA — the label flip is the idempotency key the whole resume loop keys on:
 
 ```bash
-gh issue edit "$RESUME_ISSUE" --repo "$TARGET_GH_REPO" \
-  --remove-label needs-dev-resume --add-label needs-qa
+npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$RESUME_ISSUE" needs-qa
 ```
+
+A non-zero exit is final: print the JSON line, take no other relabel (never a raw `gh` label write), and report the refusal in the summary and the friction report.
 
 `qa_target` then re-reviews the new head through the ordinary `target_needs_qa` lane (hydra-target-qa's own flow is unchanged — this is a normal needs-qa arrival, not a special QA mode).
 
@@ -292,7 +293,7 @@ Target work is tracked as **GitHub Issues on `$TARGET_GH_REPO`**, orch-style lab
 If operator gave a task, use it. Otherwise priority order:
 1. Failing tests
 2. Typecheck errors
-3. **`ready-for-agent` board pick** — read the board via **REST** (`gh api`, never `gh --json` / GraphQL — ADR-0031 Decision 6, the money-critical Target loop stays off the Orchestrator's saturated GraphQL pool), then claim by relabeling `in-progress` (mirrors the Orchestrator `hydra-dev` claim).:
+3. **`ready-for-agent` board pick** — read the board via **REST** (`gh api`, never `gh --json` / GraphQL — ADR-0031 Decision 6, the money-critical Target loop stays off the Orchestrator's saturated GraphQL pool), then claim by moving it to `in-progress` through the Target board move command (mirrors the Orchestrator `hydra-dev` claim).:
    ```bash
    # Pick the highest-priority open `ready-for-agent` Target issue via the REST
    # search pool. Priority label ordering (priority/high > priority/medium > …)
@@ -303,10 +304,10 @@ If operator gave a task, use it. Otherwise priority order:
      --jq '.items[0].number // empty')
    if [ -n "$ANCHOR_NUM" ]; then
      ANCHOR_REF="issue-${ANCHOR_NUM}"
-     # Claim it: relabel ready-for-agent -> in-progress (the label-driven claim).
-     # `gh issue edit` is a REST call under the hood — no GraphQL on the hot path.
-     gh issue edit "$ANCHOR_NUM" --repo "$TARGET_GH_REPO" \
-       --remove-label ready-for-agent --add-label in-progress
+     # Claim it: move ready-for-agent -> in-progress through the Target board
+     # move command (REST under the hood — no GraphQL on the hot path). A refusal is
+     # final: never fall back to a raw label write; drop the anchor and fall through.
+     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" in-progress || { ANCHOR_NUM=""; ANCHOR_REF=""; }
    fi
    # No open `ready-for-agent` issue -> fall through to the priorities doc.
    ```

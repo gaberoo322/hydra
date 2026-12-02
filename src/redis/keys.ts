@@ -377,6 +377,7 @@ export const redisKeys = {
   // composition level so the per-skill rollup is persisted at most once per
   // ISO week.
   usageSnapshotLastWeekly: () => "hydra:metrics:usage-snapshot:last-weekly",
+  ratchetTightenLastRun: () => "hydra:housekeeping:ratchet-tighten:last-run",
 
   // ---------------------------------------------------------------------------
   // Regression Hunt

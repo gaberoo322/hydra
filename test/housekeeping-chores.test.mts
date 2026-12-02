@@ -25,6 +25,7 @@ import {
   runHousekeeping,
   choreGuard,
 } from "../src/scheduler/housekeeping.ts";
+import { resetRatchetTightenLatch } from "../src/scheduler/chores/ratchet-tighten.ts";
 
 // The runBlockedItemEscalation chore (and its isolated tests) was retired with
 // the Redis backlog subsystem — ADR-0031 contract phase, issue #3439. It read
@@ -235,6 +236,8 @@ const SLOW_CHORE_STUBS = {
   "pattern-cue-demotion": noopWork,
   // ~2.2 s of live gh/git reconcile per runHousekeeping call (6 calls in this file).
   "cycle-merge-reconcile": noopWork,
+  // Creates a worktree, pushes and opens a PR: no test may reach the real run (issue #5775).
+  "ratchet-tighten": noopWork,
 };
 
 describe("runHousekeeping — cadence guards injectable without Redis (issue #3091)", () => {
@@ -384,6 +387,7 @@ describe("runHousekeeping — target-outcomes-publish registration (issue #4477)
       publishTargetOutcomes: async () => {
         calls += 1;
       },
+      workOverrides: { "ratchet-tighten": noopWork },
     });
     assert.equal(calls, 1, "the injected publisher is called exactly once per run");
     assert.ok(summary.ran.includes("target-outcomes-publish"), "an unguarded chore that returns reports ran");
@@ -452,5 +456,52 @@ describe("runHousekeeping — attribution-record runs before holdback-merge-watc
         "read-only recorder opens its windows before the watch drains the " +
         `pending-enroll registry (issue #3113); order was ${JSON.stringify(arr)}`,
     );
+  });
+});
+
+describe("runHousekeeping — ratchet-tighten registry wiring (issue #5775, INV-10/INV-12)", () => {
+  const now = 1_700_000_000_000;
+  const makeBus = () => ({ async publish() { return "fake-id"; } });
+  const { ["ratchet-tighten"]: _unused, ...otherStubs } = SLOW_CHORE_STUBS;
+  const baseDeps = {
+    now: () => now,
+    runGlmEligibilitySweep: async () => 0,
+    runLifecycleReconcile: async () => null,
+    publishTargetOutcomes: async () => {},
+    workOverrides: otherStubs,
+  };
+  const okResult = { outcome: "no-slack" as const, files: [], crashedRatchets: [], blocked: 0 };
+
+  test("a fresh daily stamp skips the chore and never calls the injected run", async () => {
+    resetRatchetTightenLatch();
+    let runs = 0;
+    const summary = await runHousekeeping(makeBus() as any, {
+      ...baseDeps,
+      getRatchetTightenLastRun: async () => String(now - 60_000),
+      runRatchetTighten: async () => {
+        runs += 1;
+        return okResult;
+      },
+    });
+    assert.ok(summary.skipped.includes("ratchet-tighten"));
+    assert.ok(!summary.ran.includes("ratchet-tighten"));
+    assert.equal(runs, 0);
+  });
+
+  test("a stale stamp runs the chore through the injected run exactly once", async () => {
+    resetRatchetTightenLatch();
+    let runs = 0;
+    const summary = await runHousekeeping(makeBus() as any, {
+      ...baseDeps,
+      getRatchetTightenLastRun: async () => String(now - 25 * 60 * 60 * 1000),
+      runRatchetTighten: async () => {
+        runs += 1;
+        return okResult;
+      },
+    });
+    assert.ok(summary.ran.includes("ratchet-tighten"));
+    assert.equal(runs, 1);
+    await new Promise((r) => setTimeout(r, 50));
+    resetRatchetTightenLatch();
   });
 });

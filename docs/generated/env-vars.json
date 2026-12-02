@@ -243,6 +243,9 @@
         },
         {
           "path": "scripts/qa/route.ts"
+        },
+        {
+          "path": "src/prospecting/claude-researcher.ts"
         }
       ],
       "inEnvExample": false,
@@ -3337,6 +3340,18 @@
       "inEnvExample": false,
       "source": {
         "path": "src/instrument.ts"
+      }
+    },
+    {
+      "name": "NODE_TEST_CONTEXT",
+      "readSites": [
+        {
+          "path": "src/scheduler/chores/ratchet-tighten.ts"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "src/scheduler/chores/ratchet-tighten.ts"
       }
     },
     {

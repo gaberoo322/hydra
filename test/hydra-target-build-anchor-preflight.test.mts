@@ -109,7 +109,7 @@ function runStep21(opts: RunOpts): RunResult {
     const stubs: Array<[string, string]> = [
       [
         "gh",
-        `#!/usr/bin/env bash\nif [ "$1" = "api" ]; then\n  printf 'gh %s\\n' "$*" >> "\${API_LOG:?}"\n  if [ "\${GH_FAIL:-0}" = "1" ]; then exit 1; fi\n  cat "${join(dir, "pulls.json")}"\n  exit 0\nfi\nprintf 'gh %s\\n' "$*" >> "\${GH_LOG:?}"\nexit 0\n`,
+        `#!/usr/bin/env bash\nif [ "$1" = "api" ]; then\n  printf 'gh %s\\n' "$*" >> "\${API_LOG:?}"\n  if [ "\${GH_FAIL:-0}" = "1" ]; then exit 1; fi\n  case "$*" in\n    *"-X GET"*"repos/example/target/issues/"*) printf '{"state":"open","labels":[{"name":"in-progress"}]}'; exit 0;;\n    *"-X PUT"*"repos/example/target/issues/"*"/labels"*) printf '[]'; exit 0;;\n  esac\n  cat "${join(dir, "pulls.json")}"\n  exit 0\nfi\nprintf 'gh %s\\n' "$*" >> "\${GH_LOG:?}"\nexit 0\n`,
       ],
       ["hydra", `#!/usr/bin/env bash\nprintf 'hydra %s\\n' "$*" >> "\${HYDRA_LOG:?}"\nexit 0\n`],
     ];
@@ -140,6 +140,7 @@ function runStep21(opts: RunOpts): RunResult {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         HYDRA_ROOT: REPO_ROOT,
+        HYDRA_TARGET_GITHUB_REPO: "example/target",
         GH_LOG: ghLogPath,
         API_LOG: apiLogPath,
         HYDRA_LOG: hydraLogPath,
@@ -236,9 +237,11 @@ test("a positive verdict clears the in-progress claim label", () => {
   });
   assert.equal(r.shipped, 1, "scenario must produce a positive verdict");
   assert.ok(
-    r.ghLog.includes("issue edit") && r.ghLog.includes("--remove-label in-progress"),
-    `claim-clear is the one sanctioned board write; saw: ${r.ghLog}`,
+    /-X GET .*repos\/example\/target\/issues\/431\b/.test(r.apiLog) &&
+      /-X PUT .*repos\/example\/target\/issues\/431\/labels/.test(r.apiLog),
+    `claim-clear is the one sanctioned board write, through the board move; saw: ${r.apiLog}`,
   );
+  assert.ok(!r.ghLog.includes("--remove-label"), `no raw label write; saw: ${r.ghLog}`);
 });
 
 test("a positive verdict still posts the friction cue", () => {
@@ -432,6 +435,7 @@ function runStep31(opts: Run31Opts): Run31Result {
         GH_LOG: ghLogPath,
         HYDRA_LOG: hydraLogPath,
         HYDRA_ROOT: REPO_ROOT,
+        HYDRA_TARGET_GITHUB_REPO: "example/target",
       },
     });
     const all = (res.stdout ?? "").split("\n").filter((l) => l.length > 0);
