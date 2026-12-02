@@ -93,6 +93,8 @@ const HOUSEKEEPING_STUBS = {
     "usage-weekly-snapshot": noopWork,
     "holdback-merge-event-enrol": noopWork,
     "pattern-cue-demotion": noopWork,
+    // Creates a worktree, pushes and opens a PR: no test may reach the real run (issue #5775).
+    "ratchet-tighten": noopWork,
   },
 };
 

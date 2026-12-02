@@ -235,6 +235,8 @@ const SLOW_CHORE_STUBS = {
   "pattern-cue-demotion": noopWork,
   // ~2.2 s of live gh/git reconcile per runHousekeeping call (6 calls in this file).
   "cycle-merge-reconcile": noopWork,
+  // Creates a worktree, pushes and opens a PR: no test may reach the real run (issue #5775).
+  "ratchet-tighten": noopWork,
 };
 
 describe("runHousekeeping — cadence guards injectable without Redis (issue #3091)", () => {
@@ -384,6 +386,7 @@ describe("runHousekeeping — target-outcomes-publish registration (issue #4477)
       publishTargetOutcomes: async () => {
         calls += 1;
       },
+      workOverrides: { "ratchet-tighten": noopWork },
     });
     assert.equal(calls, 1, "the injected publisher is called exactly once per run");
     assert.ok(summary.ran.includes("target-outcomes-publish"), "an unguarded chore that returns reports ran");

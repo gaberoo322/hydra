@@ -82,6 +82,17 @@ describe("ratchets-tighten: tightenAll over a fixture registry", () => {
     assert.deepEqual(after.calls, ["/root"]);
   });
 
+  test("the result names the written files, every walked ceiling baseline and the crashed ids", async () => {
+    const wrote = stub("w", { written: true, removed: ["x"] });
+    const clean = stub("c", {});
+    const boom = stub("boom", { crashed: true, advice: "[boom] exploded" });
+    const floor = stub("f", {}, "floor");
+    const res = await tightenAll([wrote.row, clean.row, boom.row, floor.row], "/root", () => {});
+    assert.deepEqual(res.files, ["w.json"]);
+    assert.deepEqual(res.baselines, ["w.json", "c.json", "boom.json"]);
+    assert.deepEqual(res.crashedIds, ["boom"]);
+  });
+
   test("main rejects any flag with exit 2 before touching a ratchet", async () => {
     assert.equal(await main(["--dry-run"]), 2);
   });
