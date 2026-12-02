@@ -118,20 +118,15 @@ describe("Target board-label manifest drift guard (issue #3720)", () => {
     );
   });
 
-  test("hydra-target-sweep.md's remove-label loop no longer treats 'queued' as a label (regression)", () => {
+  test("hydra-target-sweep.md's shipped branch closes through the board move and never names the retired 'queued' lane", () => {
     const doc = readRepoFile("docs/operator-playbooks/hydra-target-sweep.md");
-    const loopLine = doc
-      .split("\n")
-      .find((l) => l.includes("for L in ready-for-agent"));
-    assert.ok(
-      loopLine,
-      "expected to find the remove-label loop line in hydra-target-sweep.md",
+    assert.match(
+      doc,
+      /target-board-move\.ts" "\$NUM" closed --close-reason completed/,
+      "the shipped branch must close through the Target board move command",
     );
-    assert.doesNotMatch(
-      loopLine!,
-      /\bqueued\b/,
-      "the remove-label loop must not treat the retired 'queued' lane name as a label again",
-    );
+    assert.doesNotMatch(doc, /for L in ready-for-agent/, "the raw label DELETE loop is retired");
+    assert.doesNotMatch(doc, /(?:--remove-label|labels\/|for L in)[^\n]*\bqueued\b/, "the retired 'queued' lane name must not come back");
   });
 
   test("docs that reference ubiquitous-language / skip-changelog / design-qa cite labels present in the manifest", () => {
