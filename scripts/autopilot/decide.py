@@ -493,7 +493,7 @@ TARGET_ISOLATION: dict[str, str] = {
     "dev_target": "self",        # hydra-target-build Step 0.6 `git worktree add`
     "qa_target": "self",         # stash/checkout + e2e:smoke screenshots in the PR worktree
     "research_target": "self",   # writes direction docs + branch/commit/push
-    "experiment_target": "self", # writes the Target tree (Strategy/grid PR) in a nested Target worktree
+    "experiment_target": "self", # writes the Target tree in a nested Target worktree
     "cleanup_target": "self",    # fetch + ff-merge in the Target, knip run (observed hard-abort)
     "design_qa_target": "self",  # route-smoke Playwright run builds/serves + writes artifacts
     # worktree — read-only against the Target tree

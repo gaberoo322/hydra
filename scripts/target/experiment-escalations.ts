@@ -15,8 +15,8 @@
  * clears.
  *
  * This is the ONLY thing the `mode=escalate` dispatch runs: no ledger write, no
- * hold-out look, no branch, no PR. It never approves or rejects an admission
- * packet. Fail closed: an unreadable status or issue list changes nothing.
+ * Target-side look, no branch, no PR. It never approves or rejects an
+ * operator-gated packet. Fail closed: an unreadable status or issue list changes nothing.
  *
  * Prints exactly one JSON line. Exit 0 ok / 1 refused-or-failed / 2 usage.
  */

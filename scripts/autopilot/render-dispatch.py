@@ -662,15 +662,15 @@ def _render_experiment_target(intent, skill: str | None) -> list[str]:
         return [
             f"Invoke the `{skill}` skill (via the Skill tool; scope: target; mode: escalate). Escalate mode runs ONLY "
             "`npx tsx scripts/target/experiment-escalations.ts reconcile` and reports its JSON line: no ledger write, no "
-            "hold-out look, no branch, no PR.",
+            "Target-side look, no branch, no PR.",
             "Final message: the reconcile JSON line verbatim.",
         ]
     return [
         f"Invoke the `{skill}` skill (via the Skill tool; scope: target; mode: step) and follow it end to end. The Target "
         "reports a loop step is due; its status route names the runbook and the next steps, and the skill defers every "
         "procedural step to that runbook.",
-        "Never approve or reject an admission packet, never call a Target operator write-guarded route, never admit anything "
-        "to paper, and never push a diff that overlaps the Target Manifest risk surface.",
+        "Never approve or reject an operator-gated packet, never call a Target operator write-guarded route, never admit anything "
+        "the Target gates behind the operator, and never push a diff that overlaps the Target Manifest surface.",
         "Final message: the step taken (ref + one line), the PR opened or updated (if any), and what you deliberately did not do.",
     ]
 

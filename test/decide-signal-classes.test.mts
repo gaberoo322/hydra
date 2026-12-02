@@ -2217,6 +2217,35 @@ describe("experiment_target pipeline slot", () => {
     assert.ok(old, "an hour-old stamp no longer suppresses");
   });
 
+  const AUTOPILOT_DIR = join(REPO_ROOT, "scripts/autopilot");
+  const pyEval = (expr: string, env: Record<string, string> = {}) =>
+    spawnSync(
+      "python3",
+      ["-c", `import sys, json; sys.path.insert(0, sys.argv[1]); import decide; print(json.dumps(${expr}))`, AUTOPILOT_DIR],
+      { encoding: "utf-8", env: { ...process.env, ...env } },
+    ).stdout.trim();
+
+  test("re-fire window defaults to 1800s: 1700s ago suppresses, 1900s ago dispatches (INV-8)", () => {
+    const now = Math.floor(Date.now() / 1000);
+    assert.equal(dispatched({ experiment_target_due: true }, { signal_last_fired: { experiment_target: now - 1700 } }), undefined);
+    assert.ok(dispatched({ experiment_target_due: true }, { signal_last_fired: { experiment_target: now - 1900 } }));
+    assert.equal(pyEval("decide.PIPELINE_REFIRE_SEC['experiment_target']", { HYDRA_EXPERIMENT_TARGET_REFIRE_SEC: "" }), "1800");
+  });
+
+  test("HYDRA_EXPERIMENT_TARGET_REFIRE_SEC overrides the window; research_target keeps its own (INV-8)", () => {
+    const out = pyEval("[decide.PIPELINE_REFIRE_SEC['experiment_target'], decide.PIPELINE_REFIRE_SEC['research_target']]", {
+      HYDRA_EXPERIMENT_TARGET_REFIRE_SEC: "7200",
+      HYDRA_RESEARCH_TARGET_REFIRE_SEC: "",
+    });
+    assert.deepEqual(JSON.parse(out), [7200, 21600]);
+  });
+
+  test("PIPELINE_PRIORITY places experiment_target directly after dev_target (INV-9)", () => {
+    const order: string[] = JSON.parse(pyEval("list(decide.PIPELINE_PRIORITY)"));
+    assert.equal(order.indexOf("experiment_target"), order.indexOf("dev_target") + 1);
+    assert.equal(order[order.indexOf("experiment_target") + 1], "research_orch");
+  });
+
   test("an orch-only scope mask excludes the Target slot", () => {
     assert.equal(dispatched({ experiment_target_due: true }, { scope: "orch-only" }), undefined);
   });
