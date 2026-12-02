@@ -275,7 +275,7 @@ done
   genuine merge-failure cue) ONLY if that explicit merge actually fails.**
   A fenced skip — label match or lookup failure — is not
   friction either: it is the fence working as designed. Reachable only because the
-  lookup SUCCEEDED across the PR's labels, linked issues AND the anchor;
+  lookup SUCCEEDED across the PR's own labels, every linked issue AND the anchor;
   a workflow fence-skip on any linked issue always outranks the explicit merge, and
   a lookup failure is the fenced branch above, never here.
 
