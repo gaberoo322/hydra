@@ -1,8 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultClaudeSpawn, runClaudeCli, type SpawnFn } from "../claude-cli/exec.ts";
-import { HydraError } from "../errors.ts";
+import {
+  defaultClaudeSpawn,
+  runClaudeCli,
+  type ClaudeCliSpawnResult,
+  type SpawnFn,
+} from "../claude-cli/exec.ts";
 import { logger } from "../logger.ts";
 import { emptyEvidence } from "./lenses.ts";
 import {
@@ -30,6 +34,8 @@ import type {
 /** Spend (in weekly-quota percentage points) after which every call is `budget-exhausted`. */
 export const BUDGET_POINTS = 5;
 const CALL_TIMEOUT_MS = 600_000;
+/** How much of a failed CLI run's output a diagnostic carries. */
+const DETAIL_TAIL_CHARS = 500;
 
 /**
  * First line of every spawned prompt. The `hydra-dispatch` sentinel attributes the session to
@@ -48,9 +54,20 @@ export interface WeeklyMeterReading {
 
 export type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 
+/** Every way a researcher call can degrade. Discriminate on this, never on `detail`. */
+export type ResearcherDiagnosticCode =
+  | "spawn-failed"
+  | "claude-cli-timeout"
+  | "cli-exit-nonzero"
+  | "cli-error-envelope"
+  | "unparseable-response"
+  | "empty-result"
+  | "no-research"
+  | "schema-invalid";
+
 export interface ResearcherDiagnostic {
   call: string;
-  code: string;
+  code: ResearcherDiagnosticCode;
   detail: string;
 }
 
@@ -64,8 +81,18 @@ export interface ClaudeResearcherOptions {
   now?: () => Date;
 }
 
+export interface ResearcherDegradation {
+  /** Investigate calls that actually spawned; budget-exhausted short-circuits are not calls. */
+  calls: number;
+  /** How many of those recorded a diagnostic. */
+  degraded: number;
+  /** Degraded investigate calls per diagnostic code. */
+  codes: Record<string, number>;
+}
+
 export interface ClaudeResearcher extends ProspectResearcher {
   readonly diagnostics: ResearcherDiagnostic[];
+  degradation(): ResearcherDegradation;
   /** Remove the per-run temp dir. Safe to call more than once. */
   close(): Promise<void>;
 }
@@ -127,24 +154,105 @@ function investigatePrompt(lens: Lens, prospect: Prospect, today: string): strin
   return (
     header() +
     `Today is ${today}. Use web search to research one lens of one candidate business.\n` +
+    "You MUST run at least one WebSearch before answering; an answer given without searching is discarded.\n" +
     `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}\n` +
     `Lens: ${lens}. ${LENS_GUIDE[lens]}\n${EVIDENCE_RULE}\n` +
     `Report facts only; do not give a verdict. Respond with ONLY a JSON object matching this JSON schema, with "lens" set to "${lens}", no prose:\n${jsonSchemaFor(LENS_SCHEMAS[lens])}`
   );
 }
 
-/** Pull the JSON payload out of the CLI envelope's `result` text. Throws on anything unparseable. */
-function extractJson(stdout: string): unknown {
-  const envelope = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-  if (envelope.is_error === true) throw new HydraError("schema-validation-failed", "cli-error-envelope");
-  if (typeof envelope.result !== "string") throw new HydraError("schema-validation-failed", "envelope-without-result");
-  let text = envelope.result.trim();
+type Called =
+  | { ok: true; json: unknown }
+  | { ok: false; code: ResearcherDiagnosticCode; detail: string };
+
+interface CliEnvelope {
+  is_error?: unknown;
+  result?: unknown;
+  num_turns?: unknown;
+  stop_reason?: unknown;
+  terminal_reason?: unknown;
+  usage?: { server_tool_use?: { web_search_requests?: unknown; web_fetch_requests?: unknown } };
+  modelUsage?: Record<string, { webSearchRequests?: unknown } | null>;
+}
+
+function parseEnvelope(stdout: string): CliEnvelope | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as CliEnvelope) : null;
+  } catch {
+    // intentional: the caller turns a missing envelope into a named diagnostic, logged by record()
+    return null;
+  }
+}
+
+/** Pull the JSON payload out of the envelope's `result` text. Throws on anything unparseable. */
+function extractJson(result: string): unknown {
+  let text = result.trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text);
   if (fence) text = fence[1] ?? text;
   const first = text.indexOf("{");
   const last = text.lastIndexOf("}");
   if (first > 0 && last > first) text = text.slice(first, last + 1);
   return JSON.parse(text);
+}
+
+/**
+ * Searches and fetches the envelope counted, or null when it carries no counter. The CLI runs
+ * WebSearch as a side query on another model, so `usage.server_tool_use` (the main loop only)
+ * reads 0 after a real search; `modelUsage[*].webSearchRequests` is where it is counted.
+ */
+function retrievalCount(envelope: CliEnvelope): number | null {
+  const main = envelope.usage?.server_tool_use;
+  const counters = [
+    main?.web_search_requests,
+    main?.web_fetch_requests,
+    ...Object.values(envelope.modelUsage ?? {}).map((m) => m?.webSearchRequests),
+  ].filter((n): n is number => typeof n === "number");
+  return counters.length === 0 ? null : counters.reduce((sum, n) => sum + n, 0);
+}
+
+function exitDetail(run: ClaudeCliSpawnResult): string {
+  const tail = run.stderr.replace(/\s+/g, " ").trim().slice(-DETAIL_TAIL_CHARS);
+  return `exit ${run.code ?? "signal"}; stderr: ${tail || "(empty)"}`;
+}
+
+/** Classify one finished CLI run. The first matching failure wins. */
+function readRun(run: ClaudeCliSpawnResult, requireResearch: boolean): Called {
+  const fail = (code: ResearcherDiagnosticCode, detail: string): Called => ({ ok: false, code, detail });
+  const envelope = parseEnvelope(run.stdout);
+  if (!envelope) {
+    return run.code !== 0
+      ? fail("cli-exit-nonzero", exitDetail(run))
+      : fail("unparseable-response", "stdout is not a JSON envelope");
+  }
+  if (envelope.is_error === true) {
+    const said = typeof envelope.result === "string" ? envelope.result.slice(0, DETAIL_TAIL_CHARS) : "(no result)";
+    return fail("cli-error-envelope", `${said}; ${exitDetail(run)}`);
+  }
+  if (run.code !== 0) return fail("cli-exit-nonzero", exitDetail(run));
+  if (typeof envelope.result !== "string") return fail("unparseable-response", "envelope without a result string");
+  if (envelope.result.trim() === "") {
+    const why = (["num_turns", "stop_reason", "terminal_reason"] as const)
+      .filter((k) => envelope[k] !== undefined && envelope[k] !== null)
+      .map((k) => `${k}=${String(envelope[k])}`);
+    return fail("empty-result", ["the envelope result is empty", ...why].join("; "));
+  }
+  let json: unknown;
+  try {
+    json = extractJson(envelope.result);
+  } catch (err) {
+    /* intentional: the failure is returned as a diagnostic and logged by record() */
+    return fail("unparseable-response", err instanceof Error ? err.message : String(err));
+  }
+  if (requireResearch && retrievalCount(envelope) === 0) {
+    return fail("no-research", "the envelope counts no web search or fetch");
+  }
+  return { ok: true, json };
+}
+
+/** The diagnostic code for a rejected `runClaudeCli`: its typed timeout, else a spawn failure. */
+function rejectionCode(err: unknown): ResearcherDiagnosticCode {
+  return (err as { code?: unknown } | null)?.code === "claude-cli-timeout" ? "claude-cli-timeout" : "spawn-failed";
 }
 
 const EXHAUSTED: BudgetExhausted = { kind: "budget-exhausted" };
@@ -156,6 +264,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
   const timeoutMs = opts.timeoutMs ?? CALL_TIMEOUT_MS;
   const now = opts.now ?? (() => new Date());
   const diagnostics: ResearcherDiagnostic[] = [];
+  const investigations: ResearcherDegradation = { calls: 0, degraded: 0, codes: {} };
 
   let tempDir: string | null = null;
   const ownsCwd = opts.cwd === undefined;
@@ -202,12 +311,10 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     return tempDir;
   }
 
-  type Called = { ok: true; json: unknown } | { ok: false; code: string; detail: string };
-
-  async function callClaude(prompt: string): Promise<Called> {
-    let stdout: string;
+  async function callClaude(prompt: string, requireResearch: boolean): Promise<Called> {
+    let run: ClaudeCliSpawnResult;
     try {
-      const res = await runClaudeCli(
+      run = await runClaudeCli(
         spawnImpl,
         "claude",
         [
@@ -216,39 +323,38 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
           "--tools", "WebSearch", "WebFetch",
           "--allowedTools", "WebSearch", "WebFetch",
           "--strict-mcp-config",
+          // Load no user, project or local settings, so no hooks run: a blocking Stop hook
+          // empties `result`. Not `--bare`, which never reads OAuth.
+          "--setting-sources", "",
           "-p", prompt,
         ],
         timeoutMs,
         { label: "prospect-researcher", cwd: await workingDir() },
       );
-      stdout = res.stdout;
     } catch (err) {
       /* intentional: the failure is returned as a diagnostic and logged by record() */
-      const code = (err as { code?: unknown } | null)?.code;
-      return {
-        ok: false,
-        code: typeof code === "string" ? code : "spawn-failed",
-        detail: err instanceof Error ? err.message : String(err),
-      };
+      return { ok: false, code: rejectionCode(err), detail: err instanceof Error ? err.message : String(err) };
     }
-    try {
-      return { ok: true, json: extractJson(stdout) };
-    } catch (err) {
-      /* intentional: the failure is returned as a diagnostic and logged by record() */
-      return { ok: false, code: "unparseable-response", detail: err instanceof Error ? err.message : String(err) };
-    }
+    return readRun(run, requireResearch);
   }
 
-  function record(call: string, code: string, detail: string): void {
+  function record(call: string, code: ResearcherDiagnosticCode, detail: string): void {
     diagnostics.push({ call, code, detail });
     logger.warn({ call, code, detail }, "[prospecting] researcher call degraded");
   }
 
+  function recordInvestigation(call: string, code: ResearcherDiagnosticCode, detail: string): void {
+    investigations.degraded++;
+    investigations.codes[code] = (investigations.codes[code] ?? 0) + 1;
+    record(call, code, detail);
+  }
+
   return {
     diagnostics,
+    degradation: () => ({ ...investigations, codes: { ...investigations.codes } }),
     async propose(brief: Brief): Promise<Prospect[] | BudgetExhausted> {
       if (!(await withinBudget())) return EXHAUSTED;
-      const called = await callClaude(proposePrompt(brief, now().toISOString().slice(0, 10)));
+      const called = await callClaude(proposePrompt(brief, now().toISOString().slice(0, 10)), false);
       if (called.ok === false) {
         record("propose", called.code, called.detail);
         return [];
@@ -263,14 +369,15 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     async investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
       if (!(await withinBudget())) return EXHAUSTED;
       const call = `investigate:${lens}:${prospect.name}`;
-      const called = await callClaude(investigatePrompt(lens, prospect, now().toISOString().slice(0, 10)));
+      investigations.calls++;
+      const called = await callClaude(investigatePrompt(lens, prospect, now().toISOString().slice(0, 10)), true);
       if (called.ok === false) {
-        record(call, called.code, called.detail);
+        recordInvestigation(call, called.code, called.detail);
         return emptyEvidence(lens);
       }
       const parsed = parseLensEvidence(lens, called.json);
       if (parsed.ok === false) {
-        record(call, "schema-invalid", parsed.detail);
+        recordInvestigation(call, "schema-invalid", parsed.detail);
         return emptyEvidence(lens);
       }
       return parsed.value;
