@@ -32,6 +32,9 @@ interface Opts {
   throwIn?: "runTighten" | "createPr";
 }
 
+/** The git subcommand of an argv (`-C <dir> <sub> ...`). */
+const sub = (a: string[]) => (a[0] === "-C" ? a[2] : a[0]);
+
 function harness(o: Opts = {}) {
   const files = o.files ?? [BASELINES[0], BASELINES[1]];
   const calls = { git: [] as string[][], createPr: [] as unknown[], removed: [] as string[], removedDirs: [] as string[] };
@@ -47,11 +50,10 @@ function harness(o: Opts = {}) {
     },
     git: async (args: string[]) => {
       calls.git.push(args);
-      const sub = args.filter((a) => !a.startsWith("-") && a !== "/repo" && !a.startsWith("/tmp-root"))[0];
-      if (o.failGit === sub) return { ok: false as const, code: "gh-failed" as const, stderr: "boom" };
+      if (o.failGit === sub(args)) return { ok: false as const, code: "gh-failed" as const, stderr: "boom" };
       let stdout = "";
-      if (args.includes("status")) stdout = o.status ?? files.map((f) => ` M ${f}`).join("\n") + "\n?? node_modules\n";
-      if (args.includes("diff")) stdout = o.branchDiff ?? "";
+      if (sub(args) === "status") stdout = o.status ?? files.map((f) => ` M ${f}`).join("\n") + "\n?? node_modules\n";
+      if (sub(args) === "diff") stdout = o.branchDiff ?? "";
       return { ok: true as const, data: { stdout, stderr: "" } };
     },
     runTighten: async () => {
@@ -73,7 +75,7 @@ function harness(o: Opts = {}) {
     },
   };
   const mutations = () =>
-    calls.git.filter((a) => ["add", "commit", "push"].some((m) => a.includes(m)));
+    calls.git.filter((a) => ["add", "commit", "push"].includes(sub(a)));
   return { deps: deps as never, calls, mutations };
 }
 
@@ -91,7 +93,7 @@ describe("runRatchetTighten (issue #5775)", () => {
     assert.equal(input.head, TIGHTEN_BRANCH);
     assert.equal(input.base, "master");
     assert.equal(input.label, "skip-changelog");
-    const add = h.calls.git.find((a) => a.includes("add"));
+    const add = h.calls.git.find((a) => sub(a) === "add");
     assert.deepEqual(add?.slice(-3), ["--", BASELINES[0], BASELINES[1]], "staged by explicit path, never -A");
     assert.ok(!h.calls.git.some((a) => a.includes("-A") || a.includes("--all")));
   });
@@ -102,7 +104,7 @@ describe("runRatchetTighten (issue #5775)", () => {
     assert.equal(res.outcome, "updated");
     assert.equal(res.prNumber, 7);
     assert.equal(h.calls.createPr.length, 0);
-    const push = h.calls.git.find((a) => a.includes("push"));
+    const push = h.calls.git.find((a) => sub(a) === "push");
     assert.ok(push?.includes("--force"));
     assert.ok(push?.includes(`HEAD:refs/heads/${TIGHTEN_BRANCH}`));
   });

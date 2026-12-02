@@ -973,6 +973,21 @@
       }
     },
     {
+      "builder": "ratchetTightenLastRun",
+      "pattern": "hydra:housekeeping:ratchet-tighten:last-run",
+      "params": [],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/housekeeping.ts"
+      ],
+      "servedBy": [],
+      "home": null,
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
       "builder": "reconcilerHealth",
       "pattern": "hydra:backlog:reconciler:health",
       "params": [],
