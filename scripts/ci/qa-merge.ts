@@ -11,14 +11,22 @@
  * There is no override flag: the only way past a denial is the operator's
  * `QA-Override:` recipe.
  *
+ * Two judges, one pin. The Orchestrator repo is ALWAYS judged by the QA merge
+ * guard (no bypass flag). The configured Target repo's QA verdicts live on the
+ * linked Target issue, not in `QA-Verdict:` trailers the guard reads, so its
+ * build passes `--judged-sha`: the commit it verified and pushed. That path
+ * skips the guard but keeps every other check: head re-read, `head-moved`
+ * refusal with both SHAs, and the same `buildMergeArgs` pin.
+ *
  * CLI:
- *   node --experimental-strip-types scripts/ci/qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm]
+ *   node --experimental-strip-types scripts/ci/qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm] [--judged-sha <40-hex>]
  * Prints the result JSON. Exit 0 = merged|armed, 1 = refused, 2 = usage error.
  */
 
 import { execFileSync } from "node:child_process";
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { getTargetGithubRepo } from "../../src/target-config.ts";
 import {
   createGhQaMergeGuardFetcher,
   ghApiLines,
@@ -37,7 +45,18 @@ export type QaMergeRefusalReason =
   | "head-moved"
   | "not-mergeable"
   | "gh-refused"
-  | "adapter-threw";
+  | "adapter-threw"
+  | "judge-not-allowed"
+  | "unknown-repo"
+  | "judged-sha-required";
+
+/** The Orchestrator repo: always judged by the QA merge guard. */
+export const ORCHESTRATOR_REPO = "gaberoo322/hydra";
+
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+/** True for a full 40-hex commit SHA (the only shape `--judged-sha` accepts). */
+export const isFullSha = (s: string): boolean => FULL_SHA.test(s);
 
 export interface QaMergePrState {
   headSha: string;
@@ -58,7 +77,14 @@ export interface QaMergeAdapter {
 }
 
 export type QaMergeResult =
-  | { outcome: "merged" | "armed"; pr: number; judgedSha: string; guard: QaMergeGuardResult }
+  | {
+      outcome: "merged" | "armed";
+      pr: number;
+      judgedSha: string;
+      judge: "qa-guard" | "caller";
+      /** Null on the caller-judged (Target) path: no guard ran. */
+      guard: QaMergeGuardResult | null;
+    }
   | {
       outcome: "refused";
       reason: QaMergeRefusalReason;
@@ -80,24 +106,55 @@ export function buildMergeArgs(judgedSha: string, arm: boolean): string[] {
 }
 
 export interface RunQaMergeOptions {
-  fetcher: QaMergeGuardFetcher;
+  /** Required on the QA-guard path (the Orchestrator repo). */
+  fetcher?: QaMergeGuardFetcher;
   adapter: QaMergeAdapter;
   mode?: QaMergeMode;
+  /** The repo being merged; defaults to the Orchestrator repo. */
+  repo?: string;
+  /** Caller-judged path, Target repo only: the commit the caller verified. */
+  judgedSha?: string;
+  /** The configured Target repo; defaults to `getTargetGithubRepo()`. */
+  targetRepo?: string;
 }
 
-/** Guard, then merge or arm, pinned to the judged head. Never throws. */
+const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** Which judge may decide this merge, or the refusal reason. Pure; runs before any gh call. */
+function selectJudge(opts: RunQaMergeOptions): "qa-guard" | "caller" | QaMergeRefusalReason {
+  const repo = opts.repo ?? ORCHESTRATOR_REPO;
+  if (sameRepo(repo, ORCHESTRATOR_REPO)) return opts.judgedSha === undefined ? "qa-guard" : "judge-not-allowed";
+  if (!sameRepo(repo, opts.targetRepo ?? getTargetGithubRepo())) return "unknown-repo";
+  return opts.judgedSha === undefined ? "judged-sha-required" : "caller";
+}
+
+/** Judge (QA guard, or the caller for the Target), then merge or arm, pinned to the judged head. Never throws. */
 export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
   const mode = opts.mode ?? "auto";
   let guard: QaMergeGuardResult | null = null;
   let judgedSha: string | null = null;
   try {
-    guard = runQaMergeGuard(pr, opts.fetcher);
-    if (!guard.allowed) {
-      return { outcome: "refused", reason: "guard-denied", pr, guard, judgedSha: null };
+    const judge = selectJudge(opts);
+    if (judge !== "qa-guard" && judge !== "caller") {
+      return { outcome: "refused", reason: judge, pr, guard: null, judgedSha: null };
     }
-    judgedSha = guard.headSha;
-    if (judgedSha === "") {
-      return { outcome: "refused", reason: "head-unknown", pr, guard, judgedSha: null };
+    if (judge === "caller") {
+      judgedSha = (opts.judgedSha ?? "").trim().toLowerCase();
+      if (!isFullSha(judgedSha)) {
+        return { outcome: "refused", reason: "head-unknown", pr, guard: null, judgedSha: null, detail: "malformed judged sha" };
+      }
+    } else {
+      if (opts.fetcher === undefined) {
+        return { outcome: "refused", reason: "adapter-threw", pr, guard: null, judgedSha: null, detail: "qa-guard judge needs a fetcher" };
+      }
+      guard = runQaMergeGuard(pr, opts.fetcher);
+      if (!guard.allowed) {
+        return { outcome: "refused", reason: "guard-denied", pr, guard, judgedSha: null };
+      }
+      judgedSha = guard.headSha;
+      if (judgedSha === "") {
+        return { outcome: "refused", reason: "head-unknown", pr, guard, judgedSha: null };
+      }
     }
 
     const state = opts.adapter.readPr(pr);
@@ -126,7 +183,7 @@ export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
     }
 
     const written = opts.adapter.merge(pr, buildMergeArgs(judgedSha, arm));
-    if (written.ok) return { outcome: arm ? "armed" : "merged", pr, judgedSha, guard };
+    if (written.ok) return { outcome: arm ? "armed" : "merged", pr, judgedSha, judge, guard };
 
     // gh refused: re-read the head so a moved head is reported with both SHAs.
     const after = opts.adapter.readPr(pr);
@@ -184,11 +241,20 @@ if (isEntrypoint(import.meta.url)) {
   const repo = parseArg("--repo", "gaberoo322/hydra");
   const pr = Number.parseInt(parseArg("--pr", ""), 10);
   const mode = parseArg("--mode", "auto");
-  if (!Number.isInteger(pr) || pr < 1 || !["auto", "merge", "arm"].includes(mode)) {
-    console.error("usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm]");
+  const judgedRaw = parseArg("--judged-sha", "");
+  const hasJudged = process.argv.includes("--judged-sha");
+  if (
+    !Number.isInteger(pr) ||
+    pr < 1 ||
+    !["auto", "merge", "arm"].includes(mode) ||
+    (hasJudged && !isFullSha(judgedRaw))
+  ) {
+    console.error("usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm] [--judged-sha <40-hex>]");
     process.exit(2);
   }
   const result = runQaMerge(pr, {
+    repo,
+    ...(hasJudged ? { judgedSha: judgedRaw } : {}),
     fetcher: createGhQaMergeGuardFetcher(repo),
     adapter: createGhQaMergeAdapter(repo),
     mode: mode as QaMergeMode,
