@@ -1,0 +1,1 @@
+- feat: state-label guard hook sanctions Target state moves only through the Target board move command and fails closed on unresolvable label removals (#5782)
