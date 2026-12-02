@@ -3,7 +3,7 @@
  *
  *   1. the AUTOPILOT WEDGE check (issue #508, ported to TypeScript in #5095) —
  *      pure decideWedge + runWedge over an in-memory fake of the typed ports
- *      (src/watchdog/ports.ts). No PATH-shimmed binaries, no env test hooks, no
+ *      (each check module under src/watchdog/). No PATH-shimmed binaries, no env test hooks, no
  *      source-text slicing, and the fake's sleep resolves immediately so the
  *      30 s SIGKILL grace is never waited.
  *   2. the SERVICE LIVENESS check (issue #5096, ported from bash; boot-window
@@ -16,7 +16,7 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { WATCHDOG_CHECKS } from "../src/watchdog/checks.ts";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -24,21 +24,24 @@ import {
   throwIfTimedOut,
 } from "./_helpers/watchdog-timeouts.mts";
 import { RESTART_TIMEOUT_MS } from "../src/host-probe/probe.ts";
-import { decideWedge, newestSlotActivity, runWedge, type WedgeConfig } from "../src/watchdog/wedge.ts";
 import {
   createProductionWedgeDeps,
+  createSlotEventsReader,
+  decideWedge,
+  newestSlotActivity,
   parseStatePid,
   parseStateSlots,
-  probeTunnel,
-  readPendingWork,
   readHeartbeatMtimeEpoch,
-  type LivenessDeps,
+  runWedge,
+  type WedgeConfig,
   type WedgeDeps,
   type WedgeState,
-  createSlotEventsReader,
-} from "../src/watchdog/ports.ts";
+} from "../src/watchdog/wedge.ts";
 import {
   WATCHDOG_STARTUP_GRACE_S,
+  probeTunnel,
+  readPendingWork,
+  type LivenessDeps,
   decidePendingWork,
   parseStartupGraceS,
   runLiveness,
@@ -683,9 +686,12 @@ describe("watchdog liveness verdicts (decideLiveness / runLiveness over fake por
   test("the pending-work read has exactly one call site in src/watchdog (never on the hot tick); no child_process", () => {
     const src = readFileSync(join(REPO_ROOT, "src", "watchdog", "liveness.ts"), "utf-8");
     assert.equal((src.match(/work\.pendingWork\(\)/g) ?? []).length, 1);
-    assert.ok(!/node:child_process/.test(src), "liveness.ts must not import node:child_process");
-    const ports = readFileSync(join(REPO_ROOT, "src", "watchdog", "ports.ts"), "utf-8");
-    assert.ok(!/from "node:child_process"/.test(ports), "ports.ts must not import node:child_process");
+    const wdDir = join(REPO_ROOT, "src", "watchdog");
+    const wdFiles = readdirSync(wdDir).filter((f) => f.endsWith(".ts"));
+    assert.ok(wdFiles.length >= 10, "enumerated the watchdog modules");
+    for (const f of wdFiles) {
+      assert.ok(!/node:child_process/.test(readFileSync(join(wdDir, f), "utf-8")), `${f} must not import node:child_process`);
+    }
     const cli = readFileSync(WATCHDOG_CLI, "utf-8");
     assert.ok(!/from "node:child_process"/.test(cli), "the CLI must not import node:child_process");
   });

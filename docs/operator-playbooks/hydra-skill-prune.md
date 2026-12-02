@@ -127,7 +127,7 @@ EVAL_RC=$?
   re-file candidate lists every 7d cooldown. Under dry-run, just print
   that list.
 
-@include _fragments/issue-first-state.md
+  @include _fragments/issue-first-state.md
 
 > **Scope of the offline eval:** the echo-provider
 > eval verifies load-bearing contract-token **PRESERVATION** across the prune —
@@ -156,7 +156,7 @@ When Step 3 passed AND `--apply` is set, in a fresh worktree:
    to confirm the prune compiled cleanly and the size dropped. The live mirror
    updates automatically on merge, via `scripts/deploy.sh`.
 3. **Auto-tighten the ratchet, shrink-only.** Lower ONLY the pruned file's
-   `body` count in `scripts/ci/skill-size-baseline.json` to its new (smaller)
+   row in `scripts/ci/skill-size-baseline.json` to its new (smaller)
    value (rows are `"<path>": words`): `npx tsx scripts/ci/skill-size-ratchet.ts --write-baseline`
    only tightens (it refuses growth), but you MUST verify the diff **only lowers**
    the pruned file's row and raises nothing (the shrink-only invariant).

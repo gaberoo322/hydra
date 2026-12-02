@@ -390,7 +390,11 @@ function runStep31(opts: Run31Opts): Run31Result {
     }
 
     const stubs: Array<[string, string]> = [
-      ["gh", `#!/usr/bin/env bash\nprintf 'gh %s\\n' "$*" >> "\${GH_LOG:?}"\nexit 0\n`],
+      // Answers the Target board move's GET (an in-progress issue) and PUT (echoes the reframe label set).
+      [
+        "gh",
+        `#!/usr/bin/env bash\nprintf 'gh %s\\n' "$*" >> "\${GH_LOG:?}"\ncase "$*" in\n*"-X GET"*) echo '{"state":"open","labels":[{"name":"in-progress"}]}';;\n*"-X PUT"*) echo '[{"name":"reframe"}]';;\nesac\nexit 0\n`,
+      ],
       ["hydra", `#!/usr/bin/env bash\nprintf 'hydra %s\\n' "$*" >> "\${HYDRA_LOG:?}"\nexit 0\n`],
     ];
     for (const [name, body] of stubs) {
@@ -604,7 +608,7 @@ test("a repo-root Target ledger row intersecting the scope stops the build with 
     r.lines.some((l) => l.trim().startsWith("src/example-module/example-file.ts (hits scope:")),
     `the hit must name the clean first-column path (no backticks, no table debris); saw: ${JSON.stringify(r.lines)}`,
   );
-  assert.match(r.ghLog, /--add-label reframe/, `the anchor must be relabelled reframe; saw: ${r.ghLog}`);
+  assert.match(r.ghLog, /-X PUT .*issues\/431\/labels/, `the anchor must be relabelled reframe; saw: ${r.ghLog}`);
 });
 
 test("a nested web Target ledger row intersecting the scope still stops the build", () => {
@@ -619,7 +623,7 @@ test("a nested web Target ledger row intersecting the scope still stops the buil
     r.lines.some((l) => l.trim().startsWith("web/src/example-module/example-file.ts (hits scope:")),
     `the hit must name the clean first-column path; saw: ${JSON.stringify(r.lines)}`,
   );
-  assert.match(r.ghLog, /--add-label reframe/, `the anchor must be relabelled reframe; saw: ${r.ghLog}`);
+  assert.match(r.ghLog, /-X PUT .*issues\/431\/labels/, `the anchor must be relabelled reframe; saw: ${r.ghLog}`);
 });
 
 // ---------------------------------------------------------------------------

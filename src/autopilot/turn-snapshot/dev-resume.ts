@@ -29,7 +29,12 @@
  * resume label. Pure — no I/O; never throws unless a caller callback does.
  */
 
-import type { PrPick } from "./pr-gate.ts";
+/** `<anchor>:<pr>:<headRefName>` - a pinned dispatch target (the shape {@link pickDevResume} returns). */
+export interface PrPick {
+  readonly issue: number;
+  readonly pr: number;
+  readonly headRefName: string;
+}
 
 type DevResumePolicy = "lowest-pr" | "lowest-unambiguous-issue";
 

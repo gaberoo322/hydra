@@ -1,0 +1,1 @@
+- feat: add a tested Target board move command with a transition table; target-reframe uses it (#5781)

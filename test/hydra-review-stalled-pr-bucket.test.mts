@@ -193,8 +193,8 @@ describe("hydra-review playbook — Stalled PRs bucket (issue #3963)", () => {
     // in the operator's choice, never in the commands available — so these two
     // assertions are unchanged from the pre-#4185 five-option contract.
     assert.match(section, /gh pr update-branch/, "Update branch option must be present");
-    assert.match(section, /gh pr merge <PR> --auto/, "the arm-auto-merge mechanism must survive inside Land it");
-    assert.match(section, /gh pr merge <PR> --squash/, "the merge-now mechanism must survive inside Land it");
+    assert.match(section, /--mode arm/, "the arm-auto-merge mechanism must survive inside Land it");
+    assert.match(section, /qa-merge\.ts --pr <PR> --repo <RREPO> --mode merge/, "the merge-now mechanism must survive inside Land it");
     assert.match(
       section,
       /\*\*Land it\*\*/,

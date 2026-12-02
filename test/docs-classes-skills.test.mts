@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { buildNameIndex, buildViews } from "../dashboard/vite-plugins/docs-core.js";
-import { BRAIN_SKILL, deriveSkillStage } from "../scripts/docs/inventories/skills.ts";
+import { BRAIN_SKILL, deriveSkillStage, includeTargets } from "../scripts/docs/inventories/skills.ts";
 import { SKILL_STAGES } from "../src/taxonomy/classes.ts";
 import type { ClassRow, SkillRow } from "../scripts/docs/inventories/envelope.ts";
 
@@ -336,5 +336,17 @@ describe("docs classes + skills families and surface (#4592)", () => {
     for (const s of skillsGen.rows) {
       ok(viewKeys.has(s.route.replace(/^\/docs\//, "")), `${s.name} route ${s.route} is a built view`);
     }
+  });
+});
+
+describe("includeTargets shares the resolver include predicate (#5819)", () => {
+  it("accepts tab-indented and space-indented includes, in order", () => {
+    deepStrictEqual(includeTargets("- a\n\t@include _fragments/x.md\n  @include _fragments/y.md\n"), [
+      "_fragments/x.md",
+      "_fragments/y.md",
+    ]);
+  });
+  it("ignores near-miss lines that are not includes", () => {
+    deepStrictEqual(includeTargets("text @include _fragments/x.md\n@includes foo\n@include a b\n"), []);
   });
 });

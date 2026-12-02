@@ -104,8 +104,6 @@ export const DEGRADE = {
   DEGRADED_OR_INCOMPLETE_BODY: "degraded-or-incomplete-body",
   /** A decoded value is not iterable. */
   NOT_ITERABLE: "not-iterable",
-  /** A verdict recheck that was not evaluated this turn. */
-  NOT_EVALUATED: "not-evaluated",
   /** The PR re-poll reducer failed. */
   REDUCER_FAILED: "reducer-failed",
   /** The pr-refs predicate is unavailable. */

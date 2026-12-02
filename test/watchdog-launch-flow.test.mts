@@ -46,7 +46,7 @@ import {
   runLaunchFlow,
   type LaunchFlowConfig,
 } from "../src/watchdog/launch-flow.ts";
-import { GH_EXEC_TIMEOUT_MS } from "../src/watchdog/ports.ts";
+import { GH_EXEC_TIMEOUT_MS } from "../src/watchdog/launch-flow.ts";
 import { T0, firedOf, makeHarness, memoryEpisodeStore, seedFired, seedSince, sinceOf } from "./_helpers/launch-flow-fakes.mts";
 
 const HOUR = 3_600_000;

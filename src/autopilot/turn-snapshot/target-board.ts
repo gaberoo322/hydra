@@ -64,10 +64,10 @@ import { parseQaVerdictTrailers, qaVerdictShaMatches } from "../../qa/verdict-tr
 import { TARGET_BOARD_LABELS } from "../../target-board-labels.ts";
 import { eachValue } from "./json-values.ts";
 import { DEGRADE, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
-import { pickDevResume } from "./dev-resume.ts";
+import { pickDevResume, type PrPick } from "./dev-resume.ts";
 import { parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
-import { DEFAULT_PR_REF_PREDICATES, type PrPick, type PrRefsAvailability } from "./pr-gate.ts";
+import { DEFAULT_PR_REF_PREDICATES, type PrRefsAvailability } from "./pr-gate-inputs.ts";
 
 export const TARGET_BOARD_COLLECTOR = "target-board";
 

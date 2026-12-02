@@ -16,7 +16,10 @@
  */
 
 import { WATCHDOG_SUBAGENT_SHIELD_CEILING_S } from "../autopilot/stale-thresholds.ts";
-import type { SlotEventRaw, WedgeDeps, WedgeSlotRef, WedgeState } from "./ports.ts";
+import { readFileSync, statSync } from "node:fs";
+import { isLivePid, signalPid } from "../process-probe.ts";
+import { readServiceStatus } from "../host-probe/probe.ts";
+import { readRecentSlotEvents } from "../redis/slot-events.ts";
 
 export interface WedgeConfig {
   /** systemd --user unit that owns the autopilot (a stopped unit means a human owns it). */
@@ -214,4 +217,185 @@ export async function runWedge(deps: WedgeDeps, config: WedgeConfig): Promise<We
     say(`PID ${pid} exited cleanly after SIGTERM`);
   }
   return verdict;
+}
+
+/** Parsed autopilot state.json: absent, present-without-pid, or the live-candidate pid + run id. */
+export type WedgeState = "missing" | "no-pid" | { pid: number; runId: string };
+
+export interface WedgeHost {
+  /** `true`/`false` for the unit's active state; `null` when the probe itself failed. */
+  serviceActive(unit: string): Promise<boolean | null>;
+  pidAlive(pid: number): boolean;
+  signal(pid: number, sig: "SIGTERM" | "SIGKILL"): boolean;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface WedgeFiles {
+  readStatePid(path: string): WedgeState;
+  /** OS-heartbeat epoch seconds (file mtime, as the bash block read it), or `null` when missing/unreadable. */
+  heartbeatEpochS(path: string): number | null;
+  /** Occupied slots (non-null, bare-hex task_id) of state.json; `[]` when missing/unparseable. */
+  readSlotRefs(path: string): WedgeSlotRef[];
+}
+
+/** One occupied autopilot slot: the dispatch class and its bare-hex harness task id. */
+export interface WedgeSlotRef {
+  class: string;
+  taskId: string;
+}
+
+/** One raw slot-events stream entry (stream id + decoded field map). */
+export interface SlotEventRaw {
+  id: string;
+  fields: Record<string, string>;
+}
+
+export interface WedgeSlotEvents {
+  /**
+   * Newest slot-events entries, or `null` when the read failed / timed out /
+   * Redis is down (unknown activity never shields, issue #5349).
+   */
+  readRecent(): Promise<SlotEventRaw[] | null>;
+}
+
+interface WedgeClock {
+  nowEpochS(): number;
+}
+
+export interface WedgeDeps {
+  host: WedgeHost;
+  files: WedgeFiles;
+  slotEvents: WedgeSlotEvents;
+  clock: WedgeClock;
+  log: (line: string) => void;
+}
+
+/** Bound on the slot-events read: the wedge tick must never hang on Redis. */
+const SLOT_EVENTS_READ_TIMEOUT_MS = 5000;
+
+/**
+ * Occupied slots from state.json text. Pure. Only non-null slot objects whose
+ * `task_id` is a bare lowercase-hex harness agent id count (an unstamped slot
+ * cannot be joined to the event stream, so it can never shield).
+ */
+export function parseStateSlots(raw: string): WedgeSlotRef[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    /* intentional: unparseable state.json == no occupied slots == nothing can shield */
+    return [];
+  }
+  const slots = (parsed as { slots?: unknown } | null)?.slots;
+  if (slots === null || typeof slots !== "object" || Array.isArray(slots)) return [];
+  const out: WedgeSlotRef[] = [];
+  for (const [cls, slot] of Object.entries(slots as Record<string, unknown>)) {
+    if (slot === null || typeof slot !== "object") continue;
+    const taskId = (slot as { task_id?: unknown }).task_id;
+    if (typeof taskId === "string" && /^[0-9a-f]+$/.test(taskId)) out.push({ class: cls, taskId });
+  }
+  return out;
+}
+
+/** Parse state.json text into a {@link WedgeState}. Pure; unparseable JSON or a non-positive pid is `no-pid`. */
+export function parseStatePid(raw: string): WedgeState {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    /* intentional: unparseable state.json == no usable pid (bash: jq failure -> "0") */
+    return "no-pid";
+  }
+  const obj = (parsed ?? {}) as { pid?: unknown; run_id?: unknown };
+  const pid = Number(obj.pid);
+  if (!Number.isInteger(pid) || pid <= 0) return "no-pid";
+  const runId = typeof obj.run_id === "string" && obj.run_id ? obj.run_id : "unknown";
+  return { pid, runId };
+}
+
+/**
+ * Heartbeat epoch (seconds) from the file's mtime ONLY — the faithful port of
+ * the bash block's `stat -c %Y`. Deliberately NOT readOsHeartbeatEpoch (which
+ * prefers an in-file epoch token): this value gates the irreversible SIGKILL,
+ * so the age source stays exactly what the bash watchdog used. `null` when the
+ * file is missing/unreadable.
+ */
+export function readHeartbeatMtimeEpoch(path: string): number | null {
+  try {
+    const mtimeS = Math.floor(statSync(path).mtimeMs / 1000);
+    return Number.isFinite(mtimeS) && mtimeS > 0 ? mtimeS : null;
+  } catch {
+    /* intentional: missing heartbeat file -> age unknown -> decideWedge logs WARN, never kills */
+    return null;
+  }
+}
+
+/**
+ * Bounded slot-events read (INV-4): resolves null (shield off) on timeout or
+ * reader failure, logging a WARN either way so a Redis hang is distinguishable
+ * from an empty stream. Reader and timeout are injectable for tests.
+ */
+export function createSlotEventsReader<T>(
+  read: () => Promise<T>,
+  timeoutMs: number,
+  log: (line: string) => void,
+): () => Promise<T | null> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, timeoutMs);
+      });
+      const r = await Promise.race([read(), timeout]);
+      if (timedOut) log(`hydra-autopilot-watchdog: WARN slot-events read timed out after ${timeoutMs}ms; activity unknown, shield off`);
+      return r;
+    } catch (err) {
+      log(`hydra-autopilot-watchdog: WARN slot-events read failed (${err instanceof Error ? err.message : String(err)}); activity unknown, shield off`);
+      return null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+}
+
+export function createProductionWedgeDeps(log: (line: string) => void): WedgeDeps {
+  return {
+    host: {
+      async serviceActive(unit) {
+        const r = await readServiceStatus(unit);
+        return r.ok ? r.data === "active" : null;
+      },
+      pidAlive: (pid) => isLivePid(pid),
+      signal: (pid, sig) => signalPid(pid, sig),
+      sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    },
+    files: {
+      readStatePid(path) {
+        let raw: string;
+        try {
+          raw = readFileSync(path, "utf8");
+        } catch {
+          /* intentional: no state file is the expected fresh-boot case */
+          return "missing";
+        }
+        return parseStatePid(raw);
+      },
+      heartbeatEpochS: (path) => readHeartbeatMtimeEpoch(path),
+      readSlotRefs(path) {
+        try {
+          return parseStateSlots(readFileSync(path, "utf8"));
+        } catch {
+          /* intentional: unreadable state.json == no occupied slots == nothing can shield */
+          return [];
+        }
+      },
+    },
+    slotEvents: { readRecent: createSlotEventsReader(readRecentSlotEvents, SLOT_EVENTS_READ_TIMEOUT_MS, log) },
+    clock: { nowEpochS: () => Math.floor(Date.now() / 1000) },
+    log,
+  };
 }

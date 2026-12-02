@@ -20,14 +20,14 @@ Every block prints raw output; none of them parses anything.
 
 ### Collectors
 ```bash
-cd ~/hydra && npx tsx scripts/ops-collect.ts --collectors cycles,board,alerts,memory,redis-server,timers,redis-backup,journal-errors,target-git,kill-chain --text --count 20 || echo "ops-collect unavailable"
+cd ~/hydra && npx tsx --env-file-if-exists ~/.config/hydra/target.env scripts/ops-collect.ts --collectors cycles,board,alerts,memory,redis-server,timers,redis-backup,journal-errors,target-git,kill-chain --text --count 20 || echo "ops-collect unavailable"
 ```
 One line per collector, detail rows indented; field meanings: `npx tsx scripts/ops-collect.ts --help`. A line reading `<collector>: <code> (<reason>)` means no data for that probe, so keep going; `ops-collect unavailable` means the CLI crashed (the lines printed just before it are the cause): a finding.
 
 - The first line is `target:`. `<unresolved>` is a Target-config finding; the Target collectors then print `skipped (Target unresolved)` and the rest still run.
 - `cycles` carries `coverage.classesNotRecorded`: those classes write no cycle record, so their absence is not a zero.
-- `timers` lists every repo-owned timer and the Target's timers; each `TIMER NOT ENABLED`, `TIMER NEVER FIRED` or `TIMER NOT SCHEDULED` entry is a finding.
-- `kill-chain` prints `quiet` or `FLAG`. It is surfaced only and never a gate.
+- `timers` lists every repo-owned timer and the Target's timers; each `TIMER NOT ENABLED`, `TIMER NEVER FIRED` or `TIMER NOT SCHEDULED` entry is a finding. Target timers print `enabled=unknown` by design.
+- `kill-chain` prints `quiet` or `FLAG`. It is surfaced only and never a gate. `quiet (ledger absent)` is normal.
 
 ### Core health
 ```bash
@@ -35,7 +35,6 @@ hydra health
 hydra scheduler status
 curl -s -o /dev/null -w "External: %{http_code}\n" https://admin.clawstreetbets.xyz/api/health
 ```
-The `curl` line checks the public tunnel.
 
 ### Deployed-build drift
 ```bash
@@ -43,16 +42,16 @@ cd ~/hydra && npx tsx scripts/deploy-drift-check.ts --text --alert 2>/dev/null |
 ```
 Read-only. The verdict line is what matters:
 
-- `in-sync`: the running build is `origin/master`.
+- `in sync`: the running build is `origin/master`.
 - `settling`: a deploy is probably mid-flight; re-check next run.
-- `drift`: prod is running stale code even though health says ok. A `probable cause: ... dirty tree` note names the tracked modification that blocked the deploy.
-- `unknown`: a SHA could not be resolved (service down, detached origin). Information only.
+- `DRIFT`: prod is running stale code even though health says ok. A `probable cause: ... dirty tree` note names the tracked modification that blocked the deploy.
+- `UNKNOWN`: a SHA could not be resolved (service down, detached origin). Information only.
 
 ### Tool currency
 ```bash
 cd ~/hydra && npx tsx scripts/tool-currency-check.ts --table --alert 2>/dev/null || echo "tool-currency check unavailable"
 ```
-Read-only. `unknown` means the upstream feed was unreachable, not that a tool is wrong.
+Read-only. `outdated` (a major behind, or a stale release) is a finding; `stale` (minor-version lag) is a Metrics note; `unknown` means no reachable upstream feed, not a wrong tool.
 
 ### Services
 ```bash
@@ -83,7 +82,7 @@ No match means the cleanup script could remove the production Postgres container
 Report only what the output shows.
 
 - **Cycles**: merge rate, fix-to-feature split, repeated task titles.
-- **Deployed-build drift**: never report a `drift` verdict as healthy.
+- **Deployed-build drift**: never report a `DRIFT` verdict as healthy.
 - **Blockers**: a dirty `~/hydra` tree; stale cycles.
 - **External access**: a non-200 from the tunnel check.
 - **Services**: for each failed unit, name the root-cause error from its log, not just "service X failed". Classify: DB connection refused (is Postgres running?), API validation error (did the upstream API change?), module not found (broken dependency), rate limited (back off).
@@ -111,7 +110,7 @@ Quick wins:
 - Restart hydra-tunnel when external check is non-200.
 - Restart a failed service only after fixing its root cause; a blind restart fails again.
 - Start Postgres if missing: `cd ~/hydra && docker compose up -d postgres`.
-- Converge a `drift` verdict only by running `scripts/deploy.sh` from the `~/hydra` master checkout. If the drift check names a dirty-tree cause, report the path instead.
+- Converge a `DRIFT` verdict only by running `scripts/deploy.sh` from the `~/hydra` master checkout. If the drift check names a dirty-tree cause, report the path instead.
 - Close a duplicate board issue: `gh issue close <N> --repo gaberoo322/hydra --comment "Duplicate of #<other>" --reason "not planned"`.
 - Dismiss stale alerts: `hydra alerts dismiss-all`.
 

@@ -236,7 +236,7 @@ describe("PASS leaves needs-qa reachably (issues #974, #5317)", () => {
 
   test("the playbook keeps the merge call AFTER the route stub, so the seam call has already run", () => {
     const route = PLAYBOOK.indexOf("scripts/qa/route.ts");
-    const merge = PLAYBOOK.indexOf("gh pr merge $pr_number --repo gaberoo322/hydra --auto --squash --delete-branch");
+    const merge = PLAYBOOK.indexOf("qa-merge.ts --pr");
     assert.ok(route > 0 && merge > route, "route (which advances off needs-qa) runs before the retained merge fence");
   });
 });

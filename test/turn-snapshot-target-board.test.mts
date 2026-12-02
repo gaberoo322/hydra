@@ -37,7 +37,7 @@ import { main, parseArgs, productionTargetDeps } from "../scripts/autopilot/turn
 import { createTurnSnapshotGithub, type GhJsonRead, type GhTransport, type TurnSnapshotGithub } from "../src/autopilot/turn-snapshot/github-port.ts";
 import { createTurnSnapshotHydra, type HydraRead, type HydraTransport, type TurnSnapshotHydra } from "../src/autopilot/turn-snapshot/hydra-http.ts";
 import { pickDevResume } from "../src/autopilot/turn-snapshot/dev-resume.ts";
-import type { PrRefsAvailability } from "../src/autopilot/turn-snapshot/pr-gate.ts";
+import type { PrRefsAvailability } from "../src/autopilot/turn-snapshot/pr-gate-inputs.ts";
 import { targetRiskSurfaceBlob } from "../src/autopilot/turn-snapshot/json-snapshot.ts";
 import {
   adjustedReadyForAgent,

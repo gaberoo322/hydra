@@ -467,7 +467,7 @@ describe("watchdog page kinds and the service unit (ADR-0045 D2, issue #5046)", 
 describe("watchdog port boundaries (issues #5097, #5098, #5099)", () => {
   const cli = (): string => readFileSync(join(REPO_ROOT, "scripts", "hydra-watchdog.ts"), "utf-8");
   const read = (f: string): string => readFileSync(join(REPO_ROOT, "src", "watchdog", f), "utf-8");
-  const launchModules = (): string[] => ["launch-flow.ts", "episode.ts", "ports.ts"].map(read);
+  const launchModules = (): string[] => ["launch-flow.ts", "episode.ts"].map(read);
 
   test("the predicates are imported, never re-typed: no 45-min / 90-min literals in the CLI or src/watchdog (INV-1)", () => {
     for (const src of [cli(), ...launchModules()]) {

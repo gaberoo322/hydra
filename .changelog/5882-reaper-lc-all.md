@@ -1,0 +1,1 @@
+- fix: pin the tmp reaper's enumeration find to LC_ALL=C so vanished-child ENOENT is tolerated under UTF-8 locales (#5882)

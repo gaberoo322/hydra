@@ -275,6 +275,25 @@ manifest-sourced `classifyRisk`.
 
 ### 3. Run the reviewer sub-agents for the chosen path
 
+**Load the Target's coding-standards catalog first** — before any reviewer is
+spawned, from the Target's BASE checkout `$TARGET_WS` (never the PR-head
+worktree, so a PR is not graded against its own edit to the catalog), through the
+one repo-agnostic loader (no `cat` of the file, no second rule-ID regex):
+
+```bash
+STD=$(cd "$HOME/hydra" && npx tsx src/qa/standards-loader.ts --repo-root "$TARGET_WS") \
+  || { echo "[hydra-target-qa] ERROR: standards catalog unreadable — abort before any reviewer" >&2; exit 1; }
+```
+
+Any non-zero exit (1 unreadable, 2 usage) aborts the run with NO verdict posted; read `.found` with `jq -r .found <<<"$STD"`. `.found == false` (the Target
+carries no root `CODING_STANDARDS.md`) is a logged skip, never a FAIL: record
+`standards: skipped (Target carries no CODING_STANDARDS.md)` in the verdict
+comment and run the Standards reviewer on this playbook's checklist plus the
+smell battery as today. When found, inline `.text` into the **Standards**
+reviewer's prompt ONLY — the Spec and adversarial reviewers never receive it. A
+catalog finding's text BEGINS with the rule ID token (`STD-<AREA>-<NAME>: ...`),
+and only IDs in `.ruleIds` may be cited; a smell cites the exact Fowler smell name.
+
 - **safe** — one **Standards** reviewer sub-agent. Collect its `PASS` / `FAIL`.
 - **risk-critical** — run, in parallel independent sub-agents:
   1. **Standards**,

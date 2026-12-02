@@ -1,0 +1,1 @@
+- refactor: Target build merges through the merge effector pinned to the verified commit (#5787)

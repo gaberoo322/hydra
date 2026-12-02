@@ -14,9 +14,13 @@
  * disk.ts's DISK_PAGE_KIND).
  */
 
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { readUnitEnabledState } from "../host-probe/probe.ts";
+import { operatorChannel } from "../operator-channel/channel.ts";
 import type { OperatorChannel } from "../operator-channel/channel.ts";
 import { redisBackupEpisodeKeys } from "../redis/watchdog-episodes.ts";
-import { runEpisode, type EpisodeStore } from "./episode.ts";
+import { createProductionEpisodeStore, runEpisode, type EpisodeStore } from "./episode.ts";
 
 export const REDIS_BACKUP_LOG_PREFIX = "hydra-redis-backup-freshness-watchdog:";
 
@@ -147,4 +151,41 @@ export async function runRedisBackup(deps: RedisBackupDeps, config: RedisBackupC
   } catch (err) {
     say(`WARN redis-backup tick failed: ${msg(err)}`);
   }
+}
+
+export function createProductionRedisBackupDeps(log: (line: string) => void): RedisBackupDeps {
+  return {
+    files: {
+      newestBackup(dir): NewestBackup | null {
+        let names: string[];
+        try {
+          names = readdirSync(dir);
+        } catch {
+          /* intentional: a missing/unreadable backup dir IS the 'missing' verdict input */
+          return null;
+        }
+        let best: NewestBackup | null = null;
+        for (const name of names) {
+          if (!/^hydra-redis-.*\.rdb\.gz$/.test(name)) continue;
+          try {
+            const mtimeS = Math.floor(statSync(join(dir, name)).mtimeMs / 1000);
+            if (best === null || mtimeS > best.mtimeS) best = { name, mtimeS };
+          } catch {
+            /* intentional: a file that vanished between readdir and stat is simply not a candidate */
+          }
+        }
+        return best;
+      },
+    },
+    host: {
+      async timerState(unit) {
+        const r = await readUnitEnabledState(unit);
+        return r.ok ? r.data : "unknown";
+      },
+    },
+    store: createProductionEpisodeStore(),
+    channel: operatorChannel,
+    clock: { nowMs: () => Date.now() },
+    log,
+  };
 }

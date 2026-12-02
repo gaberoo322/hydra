@@ -1655,7 +1655,7 @@ def should_auto_merge(
 ) -> str:
     """Return one of:
 
-      "auto-merge"  — call `gh pr review --approve && gh pr merge`
+      "auto-merge"  — run the merge effector (`scripts/ci/qa-merge.ts`: QA merge guard, then merge or arm pinned to the judged head SHA; no approve step)
       "hold"        — required verification depth not (yet) provably met; do nothing
 
     POLICY COLLAPSE (issue #742, ADR-0015): merge eligibility is gated

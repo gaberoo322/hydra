@@ -10,6 +10,9 @@
  * AFTER the action so a failed deploy/resync retries next grace window.
  */
 
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { fetchJson } from "./fetch-json.ts";
+
 /** Epoch-seconds first-seen marker file port. */
 export interface DriftMarkerPort {
   /** Raw file text, or `null` when the file is absent/unreadable. */
@@ -65,4 +68,43 @@ export function decideAutoAction(input: {
 export function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw === "") return fallback;
   return /^[0-9]+$/.test(raw) ? Number(raw) : fallback;
+}
+
+/** An epoch-seconds FILE marker at `path` (same path and format as the bash blocks, INV-6). */
+export function createFileDriftMarker(path: string, log: (line: string) => void): DriftMarkerPort {
+  return {
+    read() {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        /* intentional: no marker file == no drift episode in flight */
+        return null;
+      }
+    },
+    write(epochS) {
+      try {
+        writeFileSync(path, `${epochS}\n`);
+      } catch (err) {
+        log(`WARN could not write drift marker ${path}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    clear() {
+      try {
+        unlinkSync(path);
+      } catch {
+        /* intentional: rm -f semantics — an absent marker is already cleared */
+      }
+    },
+  };
+}
+
+/** GET /api/scheduler/status (5s bound) -> `stopReason`; `null` when the API is unreachable (does not block). */
+export function createSchedulerStopPort(baseUrl: string): SchedulerStopPort {
+  return {
+    async stopReason() {
+      const body = (await fetchJson(`${baseUrl}/api/scheduler/status`)) as Record<string, unknown> | null;
+      if (body === null || typeof body !== "object") return null;
+      return typeof body.stopReason === "string" && body.stopReason ? body.stopReason : null;
+    },
+  };
 }
