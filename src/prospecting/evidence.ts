@@ -30,7 +30,7 @@ export function checkEvidence(rec: EvidenceRecord | null | undefined, now: Date)
 
 export function checkMeasure(m: Measure | null | undefined, now: Date): EvidenceCheck {
   if (!m) return { ok: false, reason: "missing" };
-  if (!Number.isFinite(m.low) || !Number.isFinite(m.high) || m.low > m.high) {
+  if (!Number.isFinite(m.low) || !Number.isFinite(m.high) || m.low > m.high || m.low < 0) {
     return { ok: false, reason: "bad-number" };
   }
   return checkEvidence(m, now);

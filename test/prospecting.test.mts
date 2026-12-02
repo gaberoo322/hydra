@@ -223,6 +223,75 @@ describe("assess", () => {
     assert.ok(b.profit.low <= 0);
     assert.ok(b.score <= 0);
   });
+
+  it("rejects negative evidenced numbers so they can never raise a score or pass a gate", async () => {
+    const r = createFixtureResearcher({
+      prospects: [],
+      lenses: {
+        P: good({ "run-cost": { lens: "run-cost", evidence: [], runCost: meas(-5000, -5000) } }),
+        Q: good({
+          "time-to-first-dollar": {
+            lens: "time-to-first-dollar",
+            evidence: [],
+            days: meas(-10),
+            experiment: experiment(),
+          },
+        }),
+        R: good({ "run-cost": { lens: "run-cost", evidence: [], runCost: meas(0, 0) } }),
+      },
+    });
+    const p = await assess(prospect("P"), r, opts);
+    assert.ok(p.profit.low <= 0, "negative run cost must not inflate profit");
+    assert.ok(p.evidenceGaps.some((g) => g.lens === "run-cost"));
+    const q = await assess(prospect("Q"), r, opts);
+    assert.equal(q.lenses.find((l) => l.lens === "time-to-first-dollar")?.verdict, "unknown");
+    // sibling shape: zero is a valid evidenced number and keeps its verdict
+    const z = await assess(prospect("R"), r, opts);
+    assert.equal(z.lenses.find((l) => l.lens === "run-cost")?.verdict, "pass");
+  });
+
+  it("qualitative flags are fatal when sourced and unknown when unsourced", async () => {
+    const cases: Array<[Lens, Record<string, unknown>]> = [
+      ["hydra-fit", { revenueApi: null }],
+      ["hydra-fit", { needsRecurringLabour: true }],
+      ["reach", { incumbentsOwnResults: true }],
+      ["reach", { aiAnswersAbsorbQuery: true }],
+    ];
+    for (const [lens, flag] of cases) {
+      for (const sourced of [true, false]) {
+        const base = good()[lens] as Record<string, unknown>;
+        const ev = { ...base, ...flag, evidence: sourced ? [rec()] : [] } as unknown as LensEvidence;
+        const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ [lens]: ev }) } });
+        const a = await assess(prospect("P"), r, opts);
+        if (sourced) assert.equal(a.killedBy?.lens, lens, JSON.stringify(flag));
+        else assert.equal(a.killedBy, null, JSON.stringify(flag));
+      }
+    }
+  });
+
+  it("fragility: sourced singleChannel fails without killing", async () => {
+    const ev: LensEvidence = {
+      lens: "fragility",
+      evidence: [rec()],
+      dependsOnTosOrLegalViolation: false,
+      singleChannel: true,
+    };
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.lenses.find((l) => l.lens === "fragility")?.verdict, "fail");
+    assert.equal(a.killedBy, null);
+  });
+
+  it("evidence with a non-http URL form is a gap, never a pass", async () => {
+    for (const url of ["not a url", "ftp://example.com/x", "file:///etc/passwd"]) {
+      const r = createFixtureResearcher({
+        prospects: [],
+        lenses: { P: { demand: { lens: "demand", evidence: [], demandSignal: { ...meas(100), url } } } },
+      });
+      const a = await assess(prospect("P"), r, opts);
+      assert.equal(a.lenses.find((l) => l.lens === "demand")?.verdict, "unknown", url);
+    }
+  });
 });
 
 describe("scout", () => {
