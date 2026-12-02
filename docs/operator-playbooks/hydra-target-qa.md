@@ -363,7 +363,7 @@ rm -f "$PRIOR_FILE"
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
-  gh issue edit "$ANCHOR_NUM" --repo "$REPO" --remove-label needs-qa
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
   stamp the reframe label pair so `/hydra-review` (per-Target drain) picks it up. Do NOT escalate
@@ -372,9 +372,9 @@ rm -f "$PRIOR_FILE"
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
-  gh issue edit "$ANCHOR_NUM" --repo "$REPO" \
-    --remove-label needs-qa --add-label reframe --add-label ready-for-human
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe
   ```
+  (The move stamps the `reframe` + `ready-for-human` pair itself.) A refused move is final: the verdict already posted, so report the JSON line; never write the label by hand.
 
   **Where fix-forwards enter (issue #4739 — this routing is unchanged).** The
   FAIL still goes to the operator first: the `reframe` + `ready-for-human`
