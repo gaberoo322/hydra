@@ -531,7 +531,7 @@ while an open PR exists — the resolution is: ensure the needs-dev-resume label
 (`gh label create needs-dev-resume --repo "$TREPO" --color B60205 || true`),
 then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume`
 from `~/hydra` (strips the pair, stamps `needs-dev-resume`) — **never
-`ready-for-agent`**. A non-ok result is final; no `gh` label fallback.
+`ready-for-agent`**. A non-ok result is final.
 `ready-for-agent` would strand the PR: the autopilot's #4474 in-flight
 exclusion subtracts every `ready-for-agent` issue referenced by an open Target
 PR from `target_ready_for_agent`, so `dev_target` would never dispatch it.
