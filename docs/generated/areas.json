@@ -871,7 +871,8 @@
         ],
         "env-vars": [
           "HYDRA_AUTO_CYCLE_INTERVAL_MS",
-          "HYDRA_ROLLING_EMPTY_RATE_WINDOW"
+          "HYDRA_ROLLING_EMPTY_RATE_WINDOW",
+          "NODE_TEST_CONTEXT"
         ]
       },
       "homes": [
