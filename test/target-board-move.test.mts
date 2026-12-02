@@ -105,7 +105,7 @@ describe("moveTargetBoardIssue", () => {
       "ready-for-agent>in-progress", "needs-dev-resume>needs-qa", "in-progress>none", "needs-qa>none",
       "needs-qa>reframe", "in-progress>reframe", "ready-for-agent>reframe", "needs-triage>ready-for-agent",
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
-      "in-progress>needs-qa", "in-progress>ready-for-agent",
+      "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
       ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent"].map((f) => `${f}>closed`),
     ].sort();
     assert.deepEqual(pairs, expected);
@@ -144,6 +144,22 @@ describe("moveTargetBoardIssue", () => {
     const { adapter } = fake({ labels: ["reframe", "ready-for-human", "wire-or-retire"] });
     const r = moveTargetBoardIssue({ issue: 3, to: "ready-for-agent" }, adapter);
     assert.deepEqual(r, { ok: true, issue: 3, from: "reframe", to: "ready-for-agent", labels: ["wire-or-retire", "ready-for-agent"] });
+  });
+
+  test("the reframe pair moves to needs-dev-resume and drops both", () => {
+    const { adapter, calls } = fake({ labels: ["reframe", "ready-for-human", "money-critical"] });
+    const r = moveTargetBoardIssue({ issue: 357, to: "needs-dev-resume" }, adapter);
+    assert.deepEqual(r, { ok: true, issue: 357, from: "reframe", to: "needs-dev-resume", labels: ["money-critical", "needs-dev-resume"] });
+    assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+  });
+
+  test("bare ready-for-human and reframe>needs-qa stay refused", () => {
+    for (const [labels, to] of [[["ready-for-human"], "needs-dev-resume"], [["reframe", "ready-for-human"], "needs-qa"]] as const) {
+      const { adapter, calls } = fake({ labels: [...labels] });
+      const r = moveTargetBoardIssue({ issue: 9, to }, adapter);
+      assert.deepEqual(r, { ok: false, issue: 9, code: "illegal-transition", written: false });
+      assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+    }
   });
 
   test("none clears the state label and adds nothing", () => {
