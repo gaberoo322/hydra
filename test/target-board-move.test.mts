@@ -153,7 +153,7 @@ describe("moveTargetBoardIssue", () => {
     assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
   });
 
-  test("only the reframe pair may fix-forward: bare ready-for-human and reframe>needs-qa stay refused", () => {
+  test("only the reframe pair may resume a PR: bare ready-for-human and reframe>needs-qa stay refused", () => {
     for (const [labels, to] of [[["ready-for-human"], "needs-dev-resume"], [["reframe", "ready-for-human"], "needs-qa"]] as const) {
       const { adapter, calls } = fake({ labels: [...labels] });
       const r = moveTargetBoardIssue({ issue: 9, to }, adapter);
