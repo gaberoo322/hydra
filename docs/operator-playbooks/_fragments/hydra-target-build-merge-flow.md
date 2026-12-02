@@ -260,8 +260,7 @@ done
   → give the Target's automerge one more foreground poll to land it, then
   merge through the effector, pinned to the commit this build verified and
   pushed (its own HEAD, re-derived in the same Bash call; never the PR's
-  current head: a tautological pin). Always `--mode merge`;
-  native auto-merge stays forbidden:
+  current head: a tautological pin), always `--mode merge`:
 
   ```bash
   JUDGED_SHA=$(git -C "${TARGET_WT:?}" rev-parse HEAD)
@@ -269,14 +268,14 @@ done
   ```
 
   After a refusal (exit 1) re-read the PR once: state MERGED (the automerge
-  won the race) is the already-merged-post-green SUCCESS terminal, no friction
-  cue; otherwise it is the genuine merge failure, and the cue carries the result's
+  won the race) is the already-merged-post-green SUCCESS terminal, no cue;
+  otherwise it is the genuine merge failure, and the cue carries the result's
   `reason`, `judgedSha` and `currentSha`. Never retry with another SHA. **Record
   friction (`target-automerge-lands-before-explicit-merge` or the
   genuine merge-failure cue) ONLY if that explicit merge actually fails.**
   A fenced skip — label match or lookup failure — is not
   friction either: it is the fence working as designed. Reachable only because the
-  lookup SUCCEEDED across the PR's own labels, every linked issue AND the anchor;
+  lookup SUCCEEDED across the PR's labels, linked issues AND the anchor;
   a workflow fence-skip on any linked issue always outranks the explicit merge, and
   a lookup failure is the fenced branch above, never here.
 
