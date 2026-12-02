@@ -127,11 +127,11 @@ For each row printed (number, age, title):
 2. **Branch five ways on `$LINKED`, in this order. Only the last may re-arm the issue, and only when `$LOOKUP_FAILED` is empty:**
    - **A linked PR with a non-empty `merged_at` → SHIPPED: close it.** Recovering it would re-dispatch an anchor already satisfied. This is also what keeps Step 5 from undoing Step 7.
      ```bash
-     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$NUM" closed --close-reason completed \
-       && gh issue comment $NUM --repo $REPO \
-         --body "Shipped by merged PR #<n> — closing (stall-recovery reconciler)."
+     gh issue comment $NUM --repo $REPO \
+       --body "Shipped by merged PR #<n> — closing (stall-recovery reconciler)."
+     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$NUM" closed --close-reason completed
      ```
-     The move strips the state labels and closes in one command, and the comment posts only when it exits 0. A refusal such as `state-ambiguous` leaves the issue open with no comment, so nothing repeats each sweep; the repeat-offender rule below flags it.
+     The move strips the state labels and closes in one command. A refusal such as `state-ambiguous` leaves the issue open: log `shipped-close-refused:<code>`; the repeat-offender rule below flags it.
    - **Else a linked PR still `open` → PROGRESSING: skip.**
    - **Else an open issue names this one its parent → PROGRESSING: skip (#5167).** A parent moves through its children's `Refs #NUM` PRs, so it looks stalled; re-queuing would build the whole parent.
      ```bash

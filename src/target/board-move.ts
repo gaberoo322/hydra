@@ -90,7 +90,6 @@ export type MoveCode =
   | "state-missing"
   | "state-ambiguous"
   | "unknown-target-state"
-  | "drop-label-is-state"
   | "illegal-transition"
   | "orchestrator-repo-refused"
   | "write-failed"
@@ -112,8 +111,6 @@ export interface MoveRequest {
   to: string;
   /** state_reason for a `closed` move; defaults to `completed`. */
   closeReason?: "completed" | "not_planned";
-  /** A non-state flag label (e.g. `wire-or-retire`) removed in the same single label write. */
-  dropLabel?: string;
   /**
    * Normalise path, honoured ONLY for `to: "reframe"`: skip state detection and
    * the table, strip every state label and stamp `reframe`. Reframe is a STOP
@@ -172,10 +169,6 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
     return fail("unknown-target-state");
   }
 
-  if (req.dropLabel !== undefined && TARGET_STATES.includes(req.dropLabel)) {
-    return fail("drop-label-is-state");
-  }
-
   const base = `repos/${repo}/issues/${issue}`;
   const got = adapter.api("GET", base);
   const body = got.ok && got.json && typeof got.json === "object" ? (got.json as IssueShape) : null;
@@ -211,7 +204,7 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
   // Derived from the GET set; only state labels are filtered, flags survive.
   // Known race: GET-then-PUT of the whole set drops a label another writer adds
   // between the two calls; accepted because one lane owns a Target issue at a time.
-  const next = [...current.filter((l) => !stripped.includes(l) && l !== req.dropLabel), ...adds];
+  const next = [...current.filter((l) => !stripped.includes(l)), ...adds];
 
   const put = adapter.api("PUT", `${base}/labels`, { labels: next });
   if (!put.ok) return fail("write-failed");

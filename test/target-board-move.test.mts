@@ -146,33 +146,6 @@ describe("moveTargetBoardIssue", () => {
     assert.deepEqual(r, { ok: true, issue: 3, from: "reframe", to: "ready-for-agent", labels: ["wire-or-retire", "ready-for-agent"] });
   });
 
-  test("dropLabel removes a non-state flag in the same single write as the move", () => {
-    const { adapter, calls } = fake({ labels: ["needs-triage", "wire-or-retire", "money-critical"] });
-    const r = moveTargetBoardIssue({ issue: 3, to: "ready-for-agent", dropLabel: "wire-or-retire" }, adapter);
-    assert.deepEqual(r, { ok: true, issue: 3, from: "needs-triage", to: "ready-for-agent", labels: ["money-critical", "ready-for-agent"] });
-    assert.equal(calls.filter((c) => c.method === "PUT").length, 1);
-  });
-
-  test("dropLabel naming a state label is refused before any write", () => {
-    const { adapter, calls } = fake({ labels: ["needs-triage", "wire-or-retire"] });
-    const r = moveTargetBoardIssue({ issue: 3, to: "ready-for-agent", dropLabel: "needs-triage" }, adapter);
-    assert.deepEqual(r, { ok: false, issue: 3, code: "drop-label-is-state", written: false });
-    assert.equal(calls.some((c) => c.method === "PUT"), false);
-  });
-
-  test("a refused move with dropLabel leaves the flag in place (no write)", () => {
-    const { adapter, calls } = fake({ labels: ["ready-for-human", "wire-or-retire"] });
-    const r = moveTargetBoardIssue({ issue: 3, to: "ready-for-agent", dropLabel: "wire-or-retire" }, adapter);
-    assert.equal(r.ok, false);
-    assert.equal(calls.some((c) => c.method === "PUT"), false);
-  });
-
-  test("without dropLabel a flag survives the move (sibling shape)", () => {
-    const { adapter } = fake({ labels: ["needs-triage", "wire-or-retire"] });
-    const r = moveTargetBoardIssue({ issue: 3, to: "ready-for-agent" }, adapter);
-    assert.deepEqual(r, { ok: true, issue: 3, from: "needs-triage", to: "ready-for-agent", labels: ["wire-or-retire", "ready-for-agent"] });
-  });
-
   test("none clears the state label and adds nothing", () => {
     const { adapter } = fake({ labels: ["in-progress", "design-qa"] });
     const r = moveTargetBoardIssue({ issue: 3, to: "none" }, adapter);
@@ -319,15 +292,6 @@ describe("target-board-move CLI parsing", () => {
     assert.ok("error" in parseMoveArgs(["x", "needs-qa"]));
     assert.ok("error" in parseMoveArgs(["12", "closed", "--close-reason", "nope"]));
     assert.equal(runMove(["12"]).exit, 2);
-  });
-
-  test("--drop-label parses; a trailing one is a usage error", () => {
-    assert.deepEqual(parseMoveArgs(["12", "ready-for-agent", "--drop-label", "wire-or-retire"]), {
-      issue: 12,
-      to: "ready-for-agent",
-      dropLabel: "wire-or-retire",
-    });
-    assert.ok("error" in parseMoveArgs(["12", "ready-for-agent", "--drop-label"]));
   });
 
   test("a valid request parses issue, target and close reason", () => {
