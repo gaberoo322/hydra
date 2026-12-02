@@ -1,0 +1,1 @@
+- fix: Prospecting researcher runs without user hooks, requires a real web search, and refuses fully degraded runs (#5895)

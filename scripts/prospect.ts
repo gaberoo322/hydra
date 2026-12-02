@@ -122,6 +122,24 @@ function reportDiagnostics(researcher: ClaudeResearcher): void {
   }
 }
 
+/** What a run's investigate calls say about whether its output can be trusted. */
+function degradationVerdict(researcher: ClaudeResearcher): { refusal: string | null; note: string | null } {
+  const { calls, degraded, codes } = researcher.degradation();
+  if (degraded === 0) return { refusal: null, note: null };
+  const byCode = Object.entries(codes).map(([code, n]) => `${code}: ${n}`).join(", ");
+  if (degraded === calls) {
+    return { refusal: `researcher-degraded: ${degraded}/${calls} investigate calls degraded (${byCode})`, note: null };
+  }
+  return { refusal: null, note: `Researcher degraded on ${degraded} of ${calls} investigate calls (${byCode})` };
+}
+
+/** Print and log the refusal of an all-degraded run; returns the exit code. */
+function refuseDegraded(deps: ProspectDeps, refusal: string): number {
+  deps.out(refusal);
+  logger.error({ code: "researcher-degraded" }, `[prospect] ${refusal}`);
+  return 1;
+}
+
 async function runAssess(flags: Flags, deps: ProspectDeps): Promise<number> {
   if (!flags.revenueModel) {
     throw new InvalidArgumentError('--assess requires --revenue-model "<model>" (the revenue model is never defaulted)');
@@ -131,7 +149,10 @@ async function runAssess(flags: Flags, deps: ProspectDeps): Promise<number> {
     const prospect = { name: flags.assess as string, revenueModel: flags.revenueModel, description: flags.assess as string };
     const a = await assess(prospect, researcher, { now: deps.now() });
     reportDiagnostics(researcher);
-    deps.out(renderAssessment(a));
+    const { refusal, note } = degradationVerdict(researcher);
+    if (refusal) return refuseDegraded(deps, refusal);
+    const body = renderAssessment(a);
+    deps.out(note ? `${body}\n${note}\n` : body);
     return 0;
   } finally {
     await researcher.close();
@@ -146,8 +167,11 @@ async function runScout(flags: Flags, deps: ProspectDeps): Promise<number> {
     const now = deps.now();
     const slate = await scout(brief, researcher, { now });
     reportDiagnostics(researcher);
+    const { refusal, note } = degradationVerdict(researcher);
+    if (refusal) return refuseDegraded(deps, refusal);
     const date = now.toISOString().slice(0, 10);
-    const body = renderSlate(slate, { date, brief });
+    const rendered = renderSlate(slate, { date, brief });
+    const body = note ? `${rendered}\n${note}\n` : rendered;
     deps.out(body);
     if (slate.full.length + slate.rows.length === 0) {
       logger.error(
