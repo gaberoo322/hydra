@@ -260,7 +260,7 @@ done
   → give the Target's automerge one more foreground poll to land it, then
   merge through the effector, pinned to the commit this build verified and
   pushed (its own HEAD, re-derived in the same Bash call; never the PR's
-  current head, which would make the pin tautological). Always `--mode merge`;
+  current head: a tautological pin). Always `--mode merge`;
   native auto-merge stays forbidden:
 
   ```bash
@@ -274,9 +274,9 @@ done
   friction (`target-automerge-lands-before-explicit-merge` or the
   genuine merge-failure cue) ONLY if that explicit merge actually fails.**
   A fenced skip — label match or lookup failure — is not
-  friction either: it is the fence working as designed. A workflow fence-skip
-  on any linked issue outranks the explicit merge; if the lookup failed, you
-  are in the fenced branch above, never here.
+  friction either: it is the fence working as designed. Reachable only because the
+  lookup SUCCEEDED across the PR's own labels, every linked issue AND the anchor;
+  a lookup failure is the fenced branch above, never here.
 
 ### 7.5. Deploy verification — wait for the Target's own deploy
 
