@@ -169,22 +169,22 @@ describe("hydra-wire-or-retire playbook — WIRE/RETIRE vs UNCLEAR label transit
     return worSrc.slice(start, end);
   }
 
-  test("WIRE moves needs-triage to ready-for-agent and drops wire-or-retire in one board move", () => {
+  test("WIRE moves needs-triage to ready-for-agent, then removes wire-or-retire", () => {
     const section = decideSection();
     const wireBullet = section.slice(section.indexOf("**(a) WIRE**"), section.indexOf("**(b) RETIRE**"));
     assert.match(wireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
-    assert.match(wireBullet, /ready-for-agent --drop-label wire-or-retire/);
-    assert.doesNotMatch(wireBullet, /--remove-label/);
-    assert.doesNotMatch(wireBullet, /--add-label|--remove-label needs-triage/);
+    assert.match(wireBullet, /--remove-label wire-or-retire/);
+    assert.doesNotMatch(wireBullet, /--drop-label|--add-label|--remove-label needs-triage/);
+    assert.ok(wireBullet.indexOf("target-board-move.ts") < wireBullet.indexOf("--remove-label wire-or-retire"), "move precedes the flag removal");
   });
 
-  test("RETIRE moves needs-triage to ready-for-agent and drops wire-or-retire in one board move", () => {
+  test("RETIRE moves needs-triage to ready-for-agent, then removes wire-or-retire", () => {
     const section = decideSection();
     const retireBullet = section.slice(section.indexOf("**(b) RETIRE**"), section.indexOf("**(c) UNCLEAR**"));
     assert.match(retireBullet, /target-board-move\.ts" \$ANCHOR_NUM ready-for-agent/);
-    assert.match(retireBullet, /ready-for-agent --drop-label wire-or-retire/);
-    assert.doesNotMatch(retireBullet, /--remove-label/);
-    assert.doesNotMatch(retireBullet, /--add-label|--remove-label needs-triage/);
+    assert.match(retireBullet, /--remove-label wire-or-retire/);
+    assert.doesNotMatch(retireBullet, /--drop-label|--add-label|--remove-label needs-triage/);
+    assert.ok(retireBullet.indexOf("target-board-move.ts") < retireBullet.indexOf("--remove-label wire-or-retire"), "move precedes the flag removal");
   });
 
   test("UNCLEAR moves to ready-for-human via the board move — wire-or-retire is deliberately kept", () => {
