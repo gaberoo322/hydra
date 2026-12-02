@@ -46,6 +46,7 @@ KNOWN_SLOTS=(
   qa_target
   research_orch
   research_target
+  experiment_target
   research
   sweep_orch
   sweep_target

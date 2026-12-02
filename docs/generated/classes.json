@@ -145,6 +145,29 @@
     },
     {
       "order": 6,
+      "name": "experiment_target",
+      "kind": "pipeline",
+      "skill": "hydra-target-experiment",
+      "stage": "target",
+      "model": "fable",
+      "skill_by_ticket_type": null,
+      "costClass": "dev-target",
+      "learningAgent": null,
+      "cooldownSeconds": null,
+      "scope": "target",
+      "provenanceLabel": null,
+      "cycleRecord": false,
+      "worktreeGc": true,
+      "reflectionDeposit": false,
+      "notes": "Drives the Target's experiment loop one step per dispatch (issue #5829, ADR-0013). A pipeline slot, so single-flight; decide.py's PIPELINE_REFIRE_SEC['experiment_target'] (30 min, env HYDRA_EXPERIMENT_TARGET_REFIRE_SEC) is only a re-fire guard because the Target's own loop budget is the real bound. Eligibility is the Target's GET /api/experiment-loop/status folded by the Turn Snapshot into experiment_target_due / experiment_target_escalation_drift; no Target budget number lives in the Orchestrator. mode=escalate only reconciles escalation issues. The class never admits anything to paper.",
+      "home": "/now",
+      "secondaryHome": "/runs",
+      "source": {
+        "path": "scripts/autopilot/classes.json"
+      }
+    },
+    {
+      "order": 7,
       "name": "design_concept_orch",
       "kind": "pipeline",
       "skill": "hydra-grill",
@@ -167,7 +190,7 @@
       }
     },
     {
-      "order": 7,
+      "order": 8,
       "name": "health",
       "kind": "signal",
       "skill": "hydra-doctor",
@@ -190,7 +213,7 @@
       }
     },
     {
-      "order": 8,
+      "order": 9,
       "name": "sweep_orch",
       "kind": "signal",
       "skill": "hydra-sweep",
@@ -213,7 +236,7 @@
       }
     },
     {
-      "order": 9,
+      "order": 10,
       "name": "sweep_target",
       "kind": "signal",
       "skill": "hydra-target-sweep",
@@ -236,7 +259,7 @@
       }
     },
     {
-      "order": 10,
+      "order": 11,
       "name": "discover_orch",
       "kind": "signal",
       "skill": "hydra-discover",
@@ -259,7 +282,7 @@
       }
     },
     {
-      "order": 11,
+      "order": 12,
       "name": "discover_target",
       "kind": "signal",
       "skill": "hydra-target-discover",
@@ -282,7 +305,7 @@
       }
     },
     {
-      "order": 12,
+      "order": 13,
       "name": "scout_orch",
       "kind": "signal",
       "skill": "hydra-tool-scout",
@@ -305,7 +328,7 @@
       }
     },
     {
-      "order": 13,
+      "order": 14,
       "name": "architecture_orch",
       "kind": "signal",
       "skill": "hydra-architecture-scan",
@@ -328,7 +351,7 @@
       }
     },
     {
-      "order": 14,
+      "order": 15,
       "name": "retro_orch",
       "kind": "signal",
       "skill": "hydra-retro",
@@ -351,7 +374,7 @@
       }
     },
     {
-      "order": 15,
+      "order": 16,
       "name": "cleanup_orch",
       "kind": "signal",
       "skill": "hydra-cleanup",
@@ -374,7 +397,7 @@
       }
     },
     {
-      "order": 16,
+      "order": 17,
       "name": "cleanup_target",
       "kind": "signal",
       "skill": "hydra-target-cleanup",
@@ -397,7 +420,7 @@
       }
     },
     {
-      "order": 17,
+      "order": 18,
       "name": "wire_or_retire_target",
       "kind": "signal",
       "skill": "hydra-wire-or-retire",
@@ -420,7 +443,7 @@
       }
     },
     {
-      "order": 18,
+      "order": 19,
       "name": "design_qa_target",
       "kind": "signal",
       "skill": "hydra-design-qa",
@@ -443,7 +466,7 @@
       }
     },
     {
-      "order": 19,
+      "order": 20,
       "name": "skill_prune",
       "kind": "signal",
       "skill": "hydra-skill-prune",
@@ -466,7 +489,7 @@
       }
     },
     {
-      "order": 20,
+      "order": 21,
       "name": "wayfinder_orch",
       "kind": "signal",
       "skill": "hydra-issue-research",
@@ -492,7 +515,7 @@
       }
     },
     {
-      "order": 21,
+      "order": 22,
       "name": "tickets_orch",
       "kind": "signal",
       "skill": "hydra-tickets",

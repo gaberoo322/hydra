@@ -11,7 +11,7 @@
   "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runSlice2Collector(NEEDS_QA_COLLECTOR, deps, args.ghListLimit, io)": 1,
   "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runSlice2Collector(ORCH_BOARD_COLLECTOR, deps, args.ghListLimit, io)": 1,
   "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runSlice2Collector(UNTRIAGED_ORPHANS_COLLECTOR, deps, args.ghListLimit, io)": 1,
-  "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runTargetCollectors( [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR], { ...args, targetLaneDegraded: targetBoard.laneDegraded }, targetDeps, io, )": 1,
+  "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runTargetCollectors( [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR], { ...args, targetLaneDegraded: targetBoard.laneDegraded }, targetDeps, io, )": 1,
   "unguarded-await\tscripts/autopilot/turn-snapshot.ts\trunJsonSnapshot\tawait runTargetCollectors([TARGET_BOARD_COLLECTOR], args, targetDeps, io)": 1,
   "unguarded-await\tscripts/ci/fail-loud-ratchet.ts\tscanTrackedFiles\tawait listTrackedFiles( // A git pathspec `*` crosses `/`, so `src/*.ts` covers nested dirs too // (`src/**/*.ts` would NOT match top-level files). [\"src\", \"scripts\", \"test\"].flatMap((d) => [\"ts\", \"mts\", \"py\", \"sh\"].map((e) => `${d}/*.${e}`)), )": 1,
   "unguarded-await\tscripts/cost/weighted-quota-report.ts\tscanSinceReset\tawait listTranscriptFiles(root)": 1,

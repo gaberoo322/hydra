@@ -35,7 +35,7 @@
  *     <5B>                 scout, arch-cleanup-boards, hitl-grill,
  *                          retro, wayfinder-frontier, tickets; a consecutive
  *                          run of them reads concurrently
- *     target-board | target-scan-boards | target-risk-surface
+ *     target-board | target-scan-boards | target-risk-surface | target-experiment
  *                          the Target board family, against the Target
  *                          repo/workspace/manifest from src/target-config.ts
  *   --target-lane-degraded 0|1   target-scan-boards run alone: the lane accumulator
@@ -90,7 +90,7 @@ import {
   type PassthroughDeps,
 } from "../../src/autopilot/turn-snapshot/passthrough.ts";
 import { createQaVerdictRunner, createTurnSnapshotHost } from "../../src/autopilot/turn-snapshot/host-port.ts";
-import { getTargetGithubRepo, getTargetWorkspace } from "../../src/target-config.ts";
+import { getTargetGithubRepo, getTargetWebUrl, getTargetWorkspace } from "../../src/target-config.ts";
 import { isTargetCollector, runTargetCollectors, TARGET_COLLECTORS, type TargetCliDeps } from "../../src/autopilot/turn-snapshot/target-cli.ts";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
 import { isRemainingCollector, REMAINING_COLLECTORS, runRemainingCollectors } from "../../src/autopilot/turn-snapshot/remaining.ts";
@@ -105,6 +105,7 @@ import {
   type TurnSnapshotValues,
 } from "../../src/autopilot/turn-snapshot/json-snapshot.ts";
 import { TARGET_BOARD_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-board.ts";
+import { fetchExperimentStatus, TARGET_EXPERIMENT_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
 import { TARGET_RISK_SURFACE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-risk-surface.ts";
 import { TARGET_SCAN_BOARDS_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
 
@@ -379,6 +380,7 @@ export async function main(argv: readonly string[], deps: CliDeps, io: CliIo): P
       if (t.values.targetBoard !== undefined) values[TARGET_BOARD_COLLECTOR] = t.values.targetBoard;
       if (t.values.targetScan !== undefined) values[TARGET_SCAN_BOARDS_COLLECTOR] = t.values.targetScan;
       if (t.values.targetRiskSurface !== undefined) values[TARGET_RISK_SURFACE_COLLECTOR] = t.values.targetRiskSurface;
+      if (t.values.targetExperiment !== undefined) values[TARGET_EXPERIMENT_COLLECTOR] = t.values.targetExperiment;
     } else if (name === PR_GATE_COLLECTOR || name === PICKS_COLLECTOR) {
       if (prGateBlockDone) continue;
       prGateBlockDone = true;
@@ -459,7 +461,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   // 7. Target scan boards + risk surface, fed the lane accumulator
   const targetBoard = tb.values.targetBoard as NonNullable<typeof tb.values.targetBoard>;
   const ts = await runTargetCollectors(
-    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR],
+    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR],
     { ...args, targetLaneDegraded: targetBoard.laneDegraded },
     targetDeps,
     io,
@@ -488,6 +490,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     hitlGrill: rv["hitl-grill"],
     targetScan: ts.values.targetScan as NonNullable<typeof ts.values.targetScan>,
     targetRiskSurface: ts.values.targetRiskSurface as NonNullable<typeof ts.values.targetRiskSurface>,
+    targetExperiment: ts.values.targetExperiment,
     retro: rv.retro,
     wayfinder: rv["wayfinder-frontier"],
     tickets: rv.tickets,
@@ -588,6 +591,7 @@ export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: Tu
     hydra: opts.hydra ?? createTurnSnapshotHydra(),
     workspace: () => process.env.HYDRA_TARGET_REPO || quietTargetConfig(getTargetWorkspace),
     facts: () => quietTargetConfig(() => collectTargetFacts()),
+    experimentStatus: () => fetchExperimentStatus(quietTargetConfig(getTargetWebUrl)),
     now: () => Date.now(),
   };
 }

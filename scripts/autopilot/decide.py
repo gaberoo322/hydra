@@ -358,6 +358,7 @@ from decide_selectors.discover import (
     _select_signal_discover_orch,
     _select_signal_discover_target,
 )
+from decide_selectors.experiment import _select_slot_experiment_target
 from decide_selectors.health import _select_signal_health
 from decide_selectors.qa import (
     _select_slot_qa_orch,
@@ -492,6 +493,7 @@ TARGET_ISOLATION: dict[str, str] = {
     "dev_target": "self",        # hydra-target-build Step 0.6 `git worktree add`
     "qa_target": "self",         # stash/checkout + e2e:smoke screenshots in the PR worktree
     "research_target": "self",   # writes direction docs + branch/commit/push
+    "experiment_target": "self", # writes the Target tree (Strategy/grid PR) in a nested Target worktree
     "cleanup_target": "self",    # fetch + ff-merge in the Target, knip run (observed hard-abort)
     "design_qa_target": "self",  # route-smoke Playwright run builds/serves + writes artifacts
     # worktree — read-only against the Target tree
@@ -565,6 +567,9 @@ PIPELINE_PRIORITY = (
     "design_concept_orch",
     "dev_orch",
     "dev_target",
+    # experiment_target (issue #5829) sits right after dev_target: behind
+    # qa_orch/qa_target/dev_target, a single pipeline slot like each of them.
+    "experiment_target",
     "research_orch",
     "research_target",
 )
@@ -690,12 +695,22 @@ RESEARCH_TARGET_REFIRE_SEC = int(
     os.environ.get("HYDRA_RESEARCH_TARGET_REFIRE_SEC") or (6 * 60 * 60)
 )
 
+# Issue #5829 — minimum re-fire interval for the `experiment_target` pipeline
+# slot. Only a back-to-back re-fire guard: the Target's own loop budget is the
+# real bound (the Orchestrator holds no budget number, ADR-0013). Read from
+# `signal_last_fired`, which decide.py stamps at plan time, following the
+# research_target precedent; classes.json `cooldownSeconds` stays null.
+EXPERIMENT_TARGET_REFIRE_SEC = int(
+    os.environ.get("HYDRA_EXPERIMENT_TARGET_REFIRE_SEC") or 1800
+)
+
 # Issue #4611 — the pipeline classes carrying a re-fire interval. Keyed table so
 # `_rule_pipeline_dispatch` stays class-agnostic (`.get(cls, 0)`); every class
 # absent from it (dev_*, qa_*, research_orch, design_concept_orch) dispatches
 # exactly as before.
 PIPELINE_REFIRE_SEC: dict[str, int] = {
     "research_target": RESEARCH_TARGET_REFIRE_SEC,
+    "experiment_target": EXPERIMENT_TARGET_REFIRE_SEC,
 }
 
 # Issue #4999 — the enrolment list (INV-9): a future enrolment
@@ -4372,6 +4387,7 @@ _SLOT_SELECTORS: dict[str, Callable[..., dict | None]] = {
     "dev_target": _select_slot_dev_target,
     "research_orch": _select_slot_research_orch,
     "research_target": _select_slot_research_target,
+    "experiment_target": _select_slot_experiment_target,
     "design_concept_orch": _select_slot_design_concept_orch,
 }
 

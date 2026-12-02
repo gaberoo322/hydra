@@ -459,6 +459,17 @@
       }
     },
     {
+      "name": "EXPERIMENT_STATUS_VERSION",
+      "file": "src/schemas/target-experiment-status.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/target-experiment.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-experiment-status.ts"
+      }
+    },
+    {
       "name": "EligibilityQuerySchema",
       "file": "src/schemas/usage.ts",
       "importedBy": [
@@ -495,6 +506,17 @@
       ],
       "source": {
         "path": "src/schemas/design-concept.ts"
+      }
+    },
+    {
+      "name": "ExperimentStatusSchema",
+      "file": "src/schemas/target-experiment-status.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/target-experiment.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-experiment-status.ts"
       }
     },
     {

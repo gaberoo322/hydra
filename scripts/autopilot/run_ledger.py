@@ -300,7 +300,7 @@ FIELDS = [
         # re-armed by design. pipeline_refire_stamps: pipeline slots whose
         # plan-time re-fire stamp lives here (== decide.PIPELINE_REFIRE_SEC).
         rearm_each_run=("discover_target",),
-        pipeline_refire_stamps=("research_target",),
+        pipeline_refire_stamps=("research_target", "experiment_target"),
     ),
     # Per-item sweep triage verdict-stability stamps (#3939/#3729/#5167): carried so
     # the guard spans a Pace Gate relaunch (#5717). CARRY, not MIRRORED: a reboot

@@ -463,6 +463,26 @@
       }
     },
     {
+      "name": "hydra-target-experiment",
+      "path": "docs/operator-playbooks/hydra-target-experiment.md",
+      "stage": "target",
+      "description": "Drive the Target's experiment loop one step per dispatch. The Target's loop-status route names the next steps and the runbook; this skill follows that runbook, opens a normal CI-gated Target PR for any code it writes, and never admits anything to paper. Escalate mode only reconciles the escalation issues.",
+      "dispatchedBy": [
+        {
+          "class": "experiment_target",
+          "via": "default"
+        }
+      ],
+      "composedFrom": [
+        "docs/operator-playbooks/_fragments/target-seam-preamble.md",
+        "docs/operator-playbooks/_fragments/slot-lifecycle-hook.md"
+      ],
+      "route": "/docs/skill/hydra-target-experiment",
+      "source": {
+        "path": "docs/operator-playbooks/hydra-target-experiment.md"
+      }
+    },
+    {
       "name": "hydra-target-incident",
       "path": "docs/operator-playbooks/hydra-target-incident.md",
       "stage": "operator-interactive",
