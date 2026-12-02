@@ -24,7 +24,7 @@ Under ADR-0031 the Target board **is** the GitHub-Issues board on the Target rep
 | `reframe-queue`       | open issue labelled `reframe` (+ `ready-for-human` for the operator drain) |
 | `done`               | **closed** issue |
 
-**Hard read constraint (ADR-0031 Decision 6).** Board reads on the hot path use **REST** (`gh api repos/...`), never `gh --json` / GraphQL — the GraphQL pool is saturated by the running Orchestrator loop, and the money-critical Target loop must draw from the separate, ~100×-headroom REST pool. Every board read below uses `gh api repos/$TARGET_GH_REPO/issues`. Every state move goes through the Target board move command (`npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" <issue> <to>`), and a non-zero exit from it is final: print the JSON line and never fall back to a raw label write. Other writes are `gh issue edit` (no state label) / `gh issue close` / `gh issue comment` on the same repo — never the retired `hydra backlog` / `/backlog` API or `docker exec redis-cli`.
+**Hard read constraint (ADR-0031 Decision 6).** Board reads on the hot path use **REST** (`gh api repos/...`), never `gh --json` / GraphQL — the GraphQL pool is saturated by the running Orchestrator loop, and the money-critical Target loop must draw from the separate, ~100×-headroom REST pool. Every board read below uses `gh api repos/$TARGET_GH_REPO/issues`. Every state move goes through the Target board move command (`npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" <issue> <to>`), and a refused move (non-zero exit) is final: log `<branch>-move-refused:<code>`, skip the item, and never fall back to a raw label write. Other writes are `gh issue edit` (no state label) / `gh issue close` / `gh issue comment` on the same repo — never the retired `hydra backlog` / `/backlog` API or `docker exec redis-cli`.
 
 ## Context management
 
@@ -59,7 +59,6 @@ For each open `needs-triage` issue:
 3. **Well-described?** = specific title (names file/function/behavior) + a body with context.
 4. **Auto-promote** well-described → move to `ready-for-agent`:
    `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`
-   Refused (non-zero exit): log `triage-move-refused:<code>` and skip the item.
 5. **Flag vague** items — log for operator (leave `needs-triage`), don't block sweep.
 
 ### 3. Process blocked lane (`blocked` issues)
@@ -68,7 +67,7 @@ For each open `needs-triage` issue:
 
 For each open `blocked` issue:
 1. Read the blocker reason from the issue body / `blocked-by #N` reference.
-2. Blocker issue now closed → unblock: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`. Refused: log `unblock-move-refused:<code>` and skip the item.
+2. Blocker issue now closed → unblock: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`.
 3. External dependency (vendor / operator) → leave, log.
 4. Stale reason (>7 days, `updated_at`) → log for operator review.
 5. Work was done by a different issue / cycle → close as completed with a pointer comment.
@@ -83,7 +82,6 @@ Each `reframe`-labelled issue carries the reframe context in its body (reason, p
    - "Verification failed" → narrow the scope and re-queue by editing the issue title/body to the narrowed reference, then move it to `ready-for-agent`. Edit the title first (no state label), then move:
      `gh issue edit $NUM --repo $REPO --title "<narrowed title>"`
      `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`
-     Refused: log `reframe-move-refused:<code>` and skip the item.
      (append a body note: `Reframed after <N> failures: <specific narrowing>`.)
    - "Scope gate blocked" → too broad. Leave for operator (`reframe` + `ready-for-human`).
    - "Regression" → fragile area. Leave for operator.
@@ -133,7 +131,7 @@ For each row printed (number, age, title):
        --body "Shipped by merged PR #<n> — closing (stall-recovery reconciler)."
      npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$NUM" closed --close-reason completed
      ```
-     The move strips the state labels and closes in one command. Refused (e.g. `state-ambiguous`): log `shipped-close-refused:<code>` and leave the issue open; the repeat-offender rule below flags it.
+     The move strips the state labels and closes in one command. A refusal such as `state-ambiguous` leaves the issue open; the repeat-offender rule below flags it.
    - **Else a linked PR still `open` → PROGRESSING: skip.**
    - **Else an open issue names this one its parent → PROGRESSING: skip (#5167).** A parent moves through its children's `Refs #NUM` PRs, so it looks stalled; re-queuing would build the whole parent.
      ```bash
@@ -187,7 +185,7 @@ For each row printed (number, age, title):
      ```
      Log it as `pushed-branch-pr-opened` (or `pr-opened-relabel-failed` if the relabel failed; the PR exists, so the next sweep classifies the issue as PROGRESSING and never rebuilds it). If the POST failed (`$PR_URL` empty), leave the issue `in-progress` untouched and log `pr-create-failed`. Never edit, rebase or force-push the recovered branch.
    - **Else no linked PR, no open child, no pushed branch, and `$LOOKUP_FAILED` empty → genuinely stalled: recover.**
-     `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent`. Refused: log `stalled-move-refused:<code>` and skip the issue.
+     `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" $NUM ready-for-agent` (releases the claim).
 3. Log under "Stall recoveries" with number, age, and which branch fired (`shipped-closed` / `progressing-skipped` / `parent-progressing` / `pushed-branch-pr-opened` / `pr-opened-relabel-failed` / `pr-create-failed` / `linked-lookup-failed` / `child-lookup-failed` / `branch-lookup-failed` / `stalled-90min`).
 4. If the same issue shows up here on consecutive sweeps, flag it for operator attention — repeated stalls usually mean a structural blocker, not a transient agent crash.
 

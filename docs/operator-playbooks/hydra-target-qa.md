@@ -365,7 +365,6 @@ rm -f "$PRIOR_FILE"
     --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
-  A non-zero exit is final: the verdict comment already posted, so report the JSON line and never fall back to a raw label write.
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
   stamp the reframe label pair so `/hydra-review` (per-Target drain) picks it up. Do NOT escalate
   through any other channel and do NOT open a remediation loop.
@@ -375,7 +374,7 @@ rm -f "$PRIOR_FILE"
     --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe
   ```
-  The needs-qa to reframe row stamps the `reframe` + `ready-for-human` pair itself. A non-zero exit is final: the verdict comment already posted, so report the JSON line and never fall back to a raw label write.
+  (The move stamps the `reframe` + `ready-for-human` pair itself.) A refused move is final: the verdict already posted, so report the JSON line; never write the label by hand.
 
   **Where fix-forwards enter (issue #4739 — this routing is unchanged).** The
   FAIL still goes to the operator first: the `reframe` + `ready-for-human`

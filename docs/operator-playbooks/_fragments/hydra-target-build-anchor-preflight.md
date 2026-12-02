@@ -44,8 +44,7 @@ if [ -n "${ANCHOR_NUM:-}" ]; then
     echo "shipped-on-main: a MERGED PR carries a closing verb for #$ANCHOR_NUM — skipping anchor (non-destructive) + re-selecting"
     # 1. NON-DESTRUCTIVE skip: NEVER close the board issue and
     #    never relabel it. The only board write is clearing our own claim
-    #    label, released through the Target board move command (in-progress -> none).
-    #    REST-only; never GraphQL (ADR-0031 Decision 6).
+    #    label, released through the Target board move command (REST-only).
     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none >/dev/null 2>&1 || true
     # 2. Emit the friction cue (pattern-memory bookkeeping — MUST still fire
     #    on every positive verdict).
