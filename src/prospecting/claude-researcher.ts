@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultClaudeSpawn, runClaudeCli, type SpawnFn } from "../claude-cli/exec.ts";
+import { HydraError } from "../errors.ts";
 import { logger } from "../logger.ts";
 import { emptyEvidence } from "./lenses.ts";
 import {
@@ -135,8 +136,8 @@ function investigatePrompt(lens: Lens, prospect: Prospect, today: string): strin
 /** Pull the JSON payload out of the CLI envelope's `result` text. Throws on anything unparseable. */
 function extractJson(stdout: string): unknown {
   const envelope = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
-  if (envelope.is_error === true) throw new Error("cli-error-envelope");
-  if (typeof envelope.result !== "string") throw new Error("envelope-without-result");
+  if (envelope.is_error === true) throw new HydraError("schema-validation-failed", "cli-error-envelope");
+  if (typeof envelope.result !== "string") throw new HydraError("schema-validation-failed", "envelope-without-result");
   let text = envelope.result.trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text);
   if (fence) text = fence[1] ?? text;
@@ -222,6 +223,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       );
       stdout = res.stdout;
     } catch (err) {
+      /* intentional: the failure is returned as a diagnostic and logged by record() */
       const code = (err as { code?: unknown } | null)?.code;
       return {
         ok: false,
@@ -232,6 +234,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     try {
       return { ok: true, json: extractJson(stdout) };
     } catch (err) {
+      /* intentional: the failure is returned as a diagnostic and logged by record() */
       return { ok: false, code: "unparseable-response", detail: err instanceof Error ? err.message : String(err) };
     }
   }
