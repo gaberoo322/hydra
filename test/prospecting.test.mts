@@ -107,6 +107,19 @@ describe("assess", () => {
     assert.equal(a.score, 970 / 2);
   });
 
+  it("stops at the first budget-exhausted result and records unreached Lenses as not-run", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() }, callBudget: 3 });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(r.calls.length, 3);
+    assert.equal(a.budgetExhausted, true);
+    const verdicts = a.lenses.map((l) => l.verdict);
+    assert.deepEqual(verdicts.slice(0, 3), ["pass", "pass", "pass"]);
+    assert.ok(verdicts.slice(3).every((v) => v === "not-run"));
+    assert.equal(verdicts.length, 7);
+    // Revenue and run cost were never reached: the cost gap clamps profit to zero or below.
+    assert.ok(a.profit.low <= 0);
+  });
+
   it("treats a number without a citation as unknown, never pass, and lists the gap", async () => {
     const stale = { ...meas(100), quote: "   " };
     const r = createFixtureResearcher({
