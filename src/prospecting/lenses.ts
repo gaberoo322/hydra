@@ -42,6 +42,26 @@ function result(
   return { lens, verdict, reason, evidence, gaps };
 }
 
+/** An evidence-less result for a lens: the adapter-failure shape. */
+export function emptyEvidence(lens: Lens): LensEvidence {
+  switch (lens) {
+    case "fragility":
+      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, singleChannel: false };
+    case "hydra-fit":
+      return { lens, evidence: [], revenueApi: "unknown", needsRecurringLabour: false, buildCostPct: null };
+    case "demand":
+      return { lens, evidence: [], demandSignal: null };
+    case "reach":
+      return { lens, evidence: [], incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
+    case "yield":
+      return { lens, evidence: [], yieldPerUnit: null, runCostFloor: null };
+    case "run-cost":
+      return { lens, evidence: [], runCost: null };
+    case "time-to-first-dollar":
+      return { lens, evidence: [], days: null, experiment: null };
+  }
+}
+
 /** The evidenced reach measure from an earlier Reach result, if any. */
 function evidencedReach(results: ResultMap, now: Date): Measure | null {
   const ev = results.reach?.evidence;

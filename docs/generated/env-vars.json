@@ -243,6 +243,9 @@
         },
         {
           "path": "scripts/qa/route.ts"
+        },
+        {
+          "path": "src/prospecting/claude-researcher.ts"
         }
       ],
       "inEnvExample": false,

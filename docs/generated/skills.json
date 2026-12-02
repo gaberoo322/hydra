@@ -289,6 +289,18 @@
       }
     },
     {
+      "name": "hydra-prospect",
+      "path": "docs/operator-playbooks/hydra-prospect.md",
+      "stage": "operator-interactive",
+      "description": "Operator-invoked Prospecting run. Researches candidate next-Target businesses with headless Claude web search, ranks them by pessimistic profit per unit of quota, and files the ranked Slate as one prospect-slate GitHub issue. Dry-run by default; never an autopilot class.",
+      "dispatchedBy": [],
+      "composedFrom": [],
+      "route": "/docs/skill/hydra-prospect",
+      "source": {
+        "path": "docs/operator-playbooks/hydra-prospect.md"
+      }
+    },
+    {
       "name": "hydra-qa",
       "path": "docs/operator-playbooks/hydra-qa.md",
       "stage": "review",
