@@ -198,6 +198,12 @@ describe("QA merge guard — every playbook merge call site (issue #4738)", () =
     assert.doesNotMatch(frag, /JUDGED_SHA=.*(headRefOid|\.head\.sha)/, "never read from the PR's current head");
   });
 
+  test("the Target fragment keeps the fence-outranks-merge rule and the refusal cue context (INV-7, INV-8)", () => {
+    const frag = read("_fragments/hydra-target-build-merge-flow.md").replace(/\s+/g, " ");
+    assert.match(frag, /fence-skip on any linked issue always outranks the explicit merge/);
+    assert.match(frag, /cue carries the result's `reason`, `judgedSha` and `currentSha`/);
+  });
+
   test("a guard invocation in the same block does not exempt a direct merge", () => {
     const [site] = callSites("x.md", "```bash\nnode scripts/ci/qa-merge-guard.ts --pr 1\ngh pr merge 1\n```\n");
     assert.ok(site.block.includes(GUARD), "the synthetic block does carry the guard");

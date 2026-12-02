@@ -6,7 +6,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import {
   buildMergeArgs,
@@ -215,5 +215,31 @@ describe("qa-merge effector (#5785)", () => {
       encoding: "utf8",
     });
     assert.equal(r.status, 2);
+  });
+  const cli = (args: string[]) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", "scripts/ci/qa-merge.ts", ...args], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      // A PATH with no gh: a refusal must come back before any gh call.
+      env: { ...process.env, PATH: dirname(process.execPath), HYDRA_TARGET_GITHUB_REPO: "acme/target" },
+    });
+  const refusalOf = (r: ReturnType<typeof cli>): string => (JSON.parse(r.stdout.trim().split("\n").pop() as string) as { reason: string }).reason;
+
+  test("CLI: --judged-sha on the Orchestrator repo is refused judge-not-allowed (exit 1)", () => {
+    const r = cli(["--pr", "1", "--repo", "gaberoo322/hydra", "--judged-sha", HEAD]);
+    assert.equal(r.status, 1);
+    assert.equal(refusalOf(r), "judge-not-allowed");
+  });
+
+  test("CLI: an unknown repo is refused unknown-repo (exit 1)", () => {
+    const r = cli(["--pr", "1", "--repo", "someone/else", "--judged-sha", HEAD]);
+    assert.equal(r.status, 1);
+    assert.equal(refusalOf(r), "unknown-repo");
+  });
+
+  test("CLI: the Target repo without --judged-sha is refused judged-sha-required (exit 1)", () => {
+    const r = cli(["--pr", "1", "--repo", "acme/target"]);
+    assert.equal(r.status, 1);
+    assert.equal(refusalOf(r), "judged-sha-required");
   });
 });
