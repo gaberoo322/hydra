@@ -16,7 +16,7 @@ import { isEntrypoint as rawIsEntrypoint } from "../lib/entrypoint.mjs";
 import { HydraError } from "../../src/errors.ts";
 import type { CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
-import { runQaVerdictPhase, type QaVerdictFetchers } from "../../src/qa/phases.ts";
+import { runQaVerdictPhase, type QaPhaseResult, type QaVerdictFetchers } from "../../src/qa/phases.ts";
 import { parseQaVerdictInput, type QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
 export const DEFAULT_REPO = "gaberoo322/hydra";
@@ -64,7 +64,7 @@ export interface PlumbingPorts {
   /** The engine's fact fetchers (gh/git in production, fixtures in tests). */
   fetchers: QaVerdictFetchers;
   /** Run one engine phase in-process. */
-  phase(phase: QaVerdictPhase, input: unknown): Promise<Record<string, unknown>>;
+  phase<P extends QaVerdictPhase>(phase: P, input: unknown): Promise<QaPhaseResult<P>>;
 }
 
 /** Value of `--name <value>`, or undefined. */
@@ -105,8 +105,7 @@ export function phaseRunner(fetchers: QaVerdictFetchers): PlumbingPorts["phase"]
     if ("issues" in parsed) {
       throw new UsageError(`invalid '${phase}' phase input`, parsed.issues);
     }
-    // Spread: an interface-based result has no implicit index signature (flips to the typed map in #5790).
-    return { ...(await runQaVerdictPhase(phase, parsed.data, fetchers)) };
+    return runQaVerdictPhase(phase, parsed.data, fetchers);
   };
 }
 

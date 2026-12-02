@@ -25,7 +25,6 @@ import {
   createProductionPorts,
   flagValue,
   isEntrypoint,
-  isRecord,
   runCli,
   tryParse,
   DEFAULT_API_BASE,
@@ -125,9 +124,8 @@ export async function runPacket(
   let rereviewDiffBase = "";
   try {
     const ctx = await ports.phase("prior-context", { pr: prNumber, tier: pre.tier.num });
-    const c = isRecord(ctx.context) ? ctx.context : {};
-    if (c.includeFindings === true && typeof ctx.priorFindings === "string") priorFindings = ctx.priorFindings;
-    if (c.includeDiff === true && typeof c.baseSha === "string") rereviewDiffBase = c.baseSha;
+    if (ctx.context.includeFindings) priorFindings = ctx.priorFindings;
+    if (ctx.context.includeDiff && ctx.context.baseSha !== null) rereviewDiffBase = ctx.context.baseSha;
   } catch (err) {
     console.error("[hydra-qa] WARN: prior-context call failed — no re-review context:", err);
     degraded.push("prior-context");

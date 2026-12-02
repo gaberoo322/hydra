@@ -280,16 +280,16 @@ describe("qa-verdict phases for the reviewer commit", () => {
 
   test("a stage supplied by route (read at the fixed point) wins over the adapter's cwd tree (issue #5415 INV-2)", async () => {
     const f = fetchers({ rolloutStage: async () => "A" });
-    const out = (await runQaVerdictPhase("reviewer-commit", { ...phaseInput, stage: "off" }, f)) as any;
+    const out = (await runQaVerdictPhase("reviewer-commit", { ...phaseInput, stage: "off" }, f));
     assert.equal(out.action, "none");
     assert.equal(out.reason, "stage-off");
     // sibling: with no supplied stage the adapter's value still drives the decision
-    const viaAdapter = (await runQaVerdictPhase("reviewer-commit", phaseInput, f)) as any;
+    const viaAdapter = (await runQaVerdictPhase("reviewer-commit", phaseInput, f));
     assert.equal(viaAdapter.action, "commit-a");
   });
 
   test("reads stage, diff and body through the port", async () => {
-    const out = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers())) as any;
+    const out = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers()));
     assert.equal(out.action, "commit-a");
     assert.deepEqual(out.degraded, []);
   });
@@ -303,7 +303,7 @@ describe("qa-verdict phases for the reviewer commit", () => {
         prBody: async () => { reads.push("body"); return ""; },
         changedFiles: async () => { reads.push("changed"); return []; },
       });
-    const off = (await runQaVerdictPhase("reviewer-commit", phaseInput, spy("off"))) as any;
+    const off = (await runQaVerdictPhase("reviewer-commit", phaseInput, spy("off")));
     assert.equal(off.action, "none");
     assert.equal(off.reason, "stage-off");
     await runQaVerdictPhase("reviewer-commit", phaseInput, spy(null));
@@ -316,7 +316,7 @@ describe("qa-verdict phases for the reviewer commit", () => {
   test("an adapter without the new getters degrades to none", async () => {
     const f = fetchers();
     delete (f as any).rolloutStage;
-    const out = (await runQaVerdictPhase("reviewer-commit", phaseInput, f)) as any;
+    const out = (await runQaVerdictPhase("reviewer-commit", phaseInput, f));
     assert.equal(out.action, "none");
     assert.ok(out.degraded.includes("rollout-stage"));
   });
@@ -325,19 +325,19 @@ describe("qa-verdict phases for the reviewer commit", () => {
     const out = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers({
       changedFiles: async () => null as never,
       prDiff: async () => TWO_WAY_DIFF.replaceAll("src/widget.ts", "src/untouchable.ts"),
-    }))) as any;
+    })));
     assert.equal(out.action, "none");
     assert.ok(out.degraded.includes("changed-paths"));
     // sibling shape: a readable list with the same diff still commits
-    const ok = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers())) as any;
+    const ok = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers()));
     assert.equal(ok.action, "commit-a");
   });
 
   test("an unreadable diff or body degrades to none", async () => {
-    const noDiff = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers({ prDiff: async () => null }))) as any;
+    const noDiff = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers({ prDiff: async () => null })));
     assert.equal(noDiff.action, "none");
     assert.ok(noDiff.degraded.includes("diff"));
-    const noBody = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers({ prBody: async () => null }))) as any;
+    const noBody = (await runQaVerdictPhase("reviewer-commit", phaseInput, fetchers({ prBody: async () => null })));
     assert.equal(noBody.action, "none");
     assert.ok(noBody.degraded.includes("pr-body"));
   });
@@ -347,7 +347,7 @@ describe("qa-verdict phases for the reviewer commit", () => {
       "trailer",
       { pr: 7, verdict: "PASS-pending-CI", blockers: 0, maxSeverity: "none", headSha: "fedcba9876543210fedc", qaFixes: ["fedcba987654aa"] },
       fetchers(),
-    )) as any;
+    ));
     const t = parseQaVerdictTrailer(out.trailer);
     assert.equal(t?.verdict, "PASS-pending-CI");
     assert.equal(t?.sha, "fedcba987654");
