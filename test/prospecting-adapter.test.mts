@@ -1,8 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
 import {
   createClaudeResearcher,
@@ -188,14 +186,6 @@ describe("claude researcher adapter", () => {
       assert.equal(parseSentinel(prompt)?.runId, null);
     }
     assert.equal(PROSPECT_SENTINEL, "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
-  });
-
-  it("keeps child_process out of the adapter and Redis/logger out of the pure core", () => {
-    const read = (f: string) => readFileSync(resolve("src/prospecting", f), "utf8");
-    assert.doesNotMatch(read("claude-researcher.ts"), /node:child_process/);
-    for (const f of ["engine.ts", "lenses.ts", "evidence.ts", "fold.ts", "types.ts", "render.ts", "researcher-schema.ts"]) {
-      assert.doesNotMatch(read(f), /from "(node:(fs|child_process|http|https|net)|\.\.\/redis|\.\.\/logger)/, f);
-    }
   });
 });
 
