@@ -134,7 +134,6 @@
   "unguarded-await\tsrc/outcome-regression.ts\tsnapshotLeadingOutcomes\tawait loadOutcomes(filePath)": 1,
   "unguarded-await\tsrc/pattern-memory/agent-memory.ts\trecordPattern\tawait loadPatterns(agentName, namespace)": 1,
   "unguarded-await\tsrc/pattern-memory/agent-memory.ts\trecordPattern\tawait savePatterns(agentName, patterns, namespace)": 1,
-  "unguarded-await\tsrc/pattern-memory/escalation.ts\tfetchIssueHistory\tawait ghJson<any>([ \"issue\", \"view\", String(issueNumber), \"--repo\", REPO, \"--json\", \"createdAt,body,comments\", ])": 1,
   "unguarded-await\tsrc/redis/attribution-ledger.ts\tgetObservations\tawait getLedger()": 1,
   "unguarded-await\tsrc/redis/autopilot.ts\tgetGlmDrainerLastPick\tawait readGlmDrainerLastPick()": 1,
   "unguarded-await\tsrc/redis/bounded-list.ts\tread\tawait r.lrange(key, 0, Math.max(limit, 1) - 1)": 1,
