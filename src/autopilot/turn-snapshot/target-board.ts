@@ -87,7 +87,7 @@ export const TARGET_STALE_IN_PROGRESS_SECONDS = 90 * 60;
 /** The board-count lines, already in emit order (healthy and fallback orders differ). */
 export type TargetBoardCounts = readonly (readonly [key: string, value: string])[];
 
-export interface TargetWip {
+interface TargetWip {
   readonly limit: number;
   readonly inProgress: number;
   readonly live: number;
@@ -240,7 +240,7 @@ async function deriveFallbackBoard(
 // ---------------------------------------------------------------------------
 
 /** The healthy board-state payload, or `null` when the endpoint read must fall back. */
-export function parseHealthyBoard(body: string): Row | null {
+function parseHealthyBoard(body: string): Row | null {
   const parsed = parseJsonRead(body);
   if (parsed.kind !== "ok") return null;
   const d = parsed.data;
@@ -294,7 +294,7 @@ export function adjustedReadyForAgent(inputs: {
 }
 
 /** WIP liveness (target-wip.py `wip_status`): live = |InProgress ∩ referenced(P)|. */
-export function wipStatus(inProgress: readonly unknown[], prs: readonly PrRefRow[], referenced: (rows: readonly PrRefRow[]) => ReadonlySet<number>): TargetWip {
+function wipStatus(inProgress: readonly unknown[], prs: readonly PrRefRow[], referenced: (rows: readonly PrRefRow[]) => ReadonlySet<number>): TargetWip {
   const ip = new Set(inProgress.filter((n): n is number => typeof n === "number" && Number.isInteger(n)));
   const refs = referenced(prs);
   let live = 0;
@@ -411,7 +411,7 @@ export function resolveNeedsQaPr(
 }
 
 /** #4739: the Target dev-resume pick over the REST payloads, through the shared pick. */
-export function targetDevResumePick(issues: readonly unknown[], prs: readonly unknown[], closing: (rows: readonly PrRefRow[]) => ReadonlySet<number>): PrPick | null {
+function targetDevResumePick(issues: readonly unknown[], prs: readonly unknown[], closing: (rows: readonly PrRefRow[]) => ReadonlySet<number>): PrPick | null {
   const candidates: { pr: number; headRefName: string | null; row: Row }[] = [];
   for (const pr of prs) {
     if (!isObj(pr) || pr.draft === true) continue;
