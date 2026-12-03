@@ -40,7 +40,6 @@
   "src/qa/verdict-trailer.ts": 2,
   "src/redis/alerts.ts": 2,
   "src/review-pickup.ts": 2,
-  "src/scheduler/housekeeping.ts": 2,
   "src/schemas/qa-plumbing-cli.ts": 2,
   "src/target-config.ts": 2,
   "src/target/board-move.ts": 2,

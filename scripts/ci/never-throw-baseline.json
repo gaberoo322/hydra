@@ -158,7 +158,6 @@
   "unguarded-await\tsrc/scheduler/chores/holdback-merge-watch.ts\trunHoldbackMergeWatch\tawait listPending()": 1,
   "unguarded-await\tsrc/scheduler/chores/holdback-merge-watch.ts\trunHoldbackMergeWatch\tawait persistHealth(setHealth, result)": 2,
   "unguarded-await\tsrc/scheduler/chores/holdback-merge-watch.ts\trunHoldbackMergeWatch\tawait processOne(entry, { removePending, wasEnrolled, mark, fetchMergeStatus, enroll, recordCycleRecord, recordCapacitySide, publishShareMetric, recordPrLink, recordEnrolOutcome: recordEnrolOutcomeFn, recordEnrolAttemptFailure: recordEnrolAttemptFailureFn, result, })": 1,
-  "unguarded-await\tsrc/scheduler/chores/wiring-liveness-dark-alarm.ts\tfileNeedsTriage\tawait fileIssue([ \"issue\", \"create\", \"--repo\", REPO, \"--title\", buildTitle(verdict.name), \"--body\", buildBody(verdict, darkForMs), \"--label\", \"needs-triage\", ])": 1,
   "unguarded-await\tsrc/scheduler/chores/wiring-liveness-outcomes.ts\tevaluateDarkOutcomes\tawait load(outcomesPath)": 1,
   "unguarded-await\tsrc/scheduler/chores/wiring-liveness-outcomes.ts\tevaluateDarkOutcomes\tawait readValue(outcome)": 1,
   "unguarded-await\tsrc/scheduler/housekeeping.ts\trunHousekeeping\tawait runChore(override ? { ...chore, work: override } : chore, ran, skipped)": 1,
