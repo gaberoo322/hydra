@@ -148,13 +148,21 @@ export async function runReconcileCheck(deps: RunDeps): Promise<ReconcileRunResu
     readFile: deps.readFile,
   });
   if (violations.length === 0) {
-    const advisories = await collectAdvisories(deps, payload.pull_request.number, artifact, prBody);
+    let advisories: ModulesAdvisory[] = [];
+    try {
+      advisories = await collectAdvisories(deps, payload.pull_request.number, artifact, prBody);
+    } catch (err: any) {
+      console.error(`[dc-reconcile] advisory modulesTouched arm skipped: ${err?.message ?? err}`);
+    }
     return advisories.length > 0 ? { outcome: "pass", anchorRef, advisories } : { outcome: "pass", anchorRef };
   }
   return { outcome: "violation", anchorRef, message: formatViolations(violations, anchorRef) };
 }
 
-/** Advisory modulesTouched arm (#5727). Fail-open: any failure yields no findings. */
+/**
+ * Advisory modulesTouched arm (#5727). May reject; the caller in
+ * `runReconcileCheck` fails it open (logs, no findings), so it never alters the verdict.
+ */
 async function collectAdvisories(
   deps: RunDeps,
   prNumber: unknown,
@@ -162,14 +170,9 @@ async function collectAdvisories(
   prBody: string,
 ): Promise<ModulesAdvisory[]> {
   if (!deps.fetchChangedFiles || typeof prNumber !== "number") return [];
-  try {
-    const files = await deps.fetchChangedFiles(prNumber);
-    if (files === null) return [];
-    return findUntouchedModules(artifact.modulesTouched, files, extractReconciliationSection(prBody));
-  } catch (err: any) {
-    console.error(`[dc-reconcile] advisory modulesTouched arm skipped: ${err?.message ?? err}`);
-    return [];
-  }
+  const files = await deps.fetchChangedFiles(prNumber);
+  if (files === null) return [];
+  return findUntouchedModules(artifact.modulesTouched, files, extractReconciliationSection(prBody));
 }
 
 /** REST `pulls/:n/files` (paginated). Null on a missing token, non-2xx or transport failure. */

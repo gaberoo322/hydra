@@ -153,16 +153,22 @@ async function fileNeedsTriage(
   verdict: DarkVerdict,
   darkForMs: number,
 ): Promise<{ ok: true; issueNumber: number } | { ok: false; reason: string }> {
-  const result = await fileIssue([
-    "issue",
-    "create",
-    "--repo",
-    resolveGithubRepo(),
-    "--title",
-    buildTitle(verdict.name),
-    "--body",
-    buildBody(verdict, darkForMs),
-  ]);
+  let result: FilerOk | FilerFail;
+  try {
+    result = await fileIssue([
+      "issue",
+      "create",
+      "--repo",
+      resolveGithubRepo(),
+      "--title",
+      buildTitle(verdict.name),
+      "--body",
+      buildBody(verdict, darkForMs),
+    ]);
+  } catch (err) {
+    logger.error({ name: verdict.name, err }, "wiring-liveness dark-alarm: gh issue create threw");
+    return { ok: false, reason: "file-threw" };
+  }
   if (isFilerFailure(result)) {
     logger.error(
       { name: verdict.name, code: result.code },

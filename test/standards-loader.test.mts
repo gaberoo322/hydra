@@ -54,6 +54,19 @@ describe("Target root CODING_STANDARDS.md loading", () => {
     assert.deepEqual(logs, []);
   });
 
+  it("a throw escaping the loader fails closed with exit 1 instead of rejecting", async () => {
+    const r = await runStandardsCli(["--repo-root", "/target"], {
+      readFile: async () => {
+        throw enoent();
+      },
+      log: () => {
+        throw new Error("log sink closed");
+      },
+    });
+    assert.equal(r.exitCode, 1);
+    assert.match((r.output as { error: string }).error, /^standards-load-threw: log sink closed$/);
+  });
+
   it("missing --repo-root is a usage error", async () => {
     assert.equal((await runStandardsCli([])).exitCode, 2);
   });

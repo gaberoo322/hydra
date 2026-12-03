@@ -197,6 +197,20 @@ describe("runDarkOutcomeAlarm (#2805)", () => {
     assert.equal((o as any).reason, "gh-timeout");
   });
 
+  test("a throwing issue filer records file-failed with reason file-threw (never throws)", async () => {
+    const { deps, darkSince, filed } = fakes();
+    deps.fileIssue = async () => {
+      throw new Error("spawn gh ENOENT");
+    };
+    darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
+    const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
+    assert.equal(res.filed.length, 0);
+    assert.ok(!filed.has("brier"), "a thrown file must not set the dedup marker");
+    const o = res.outcomes[0];
+    assert.equal(o.action, "file-failed");
+    assert.equal((o as any).reason, "file-threw");
+  });
+
   test("recovery clears the streak/marker for each recovered name (stateless recovery)", async () => {
     const { deps, cleared, darkSince, filed, fileCalls } = fakes();
     // Pre-seed a stale streak + filed marker that recovery must wipe.
