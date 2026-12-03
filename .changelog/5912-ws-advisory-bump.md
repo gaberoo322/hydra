@@ -1,0 +1,1 @@
+- fix: bump ws to 8.23.1 to clear a high-severity memory-exhaustion denial-of-service advisory (#5912)

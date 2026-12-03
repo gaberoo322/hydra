@@ -54,6 +54,7 @@
 
 import { ghJson } from "../github/gh.ts";
 import { isGhFailure } from "../github/exec.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { PROMOTION_THRESHOLD } from "./constants.ts";
 import { logger } from "../logger.ts";
 import {
@@ -66,7 +67,6 @@ import {
   setDemotedIssueMarker as setDemotedIssueMarkerReal,
 } from "../redis/agent-memory.ts";
 
-const REPO = process.env.HYDRA_GH_REPO || "gaberoo322/hydra";
 const META_FRICTION_LABEL = "meta-friction";
 
 /**
@@ -202,7 +202,7 @@ async function fetchClosedMetaFrictionIssues(): Promise<ClosedMetaIssue[]> {
     "issue",
     "list",
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--label",
     META_FRICTION_LABEL,
     "--state",

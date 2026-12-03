@@ -68,7 +68,8 @@
 #   HYDRA_GLM_DRAINER_TIMEOUT_RESUME_CAP   per-issue timeout cap (default 2).
 #   HYDRA_GLM_DRAINER_QUOTA_RESET_TZ_OFFSET  z.ai 429 reset-clause timezone.
 #   HYDRA_GLM_DRAINER_WORKTREE_ROOT        where tick worktrees are created.
-#   HYDRA_AUTOPILOT_REPO                   GitHub repo (default gaberoo322/hydra).
+#   HYDRA_AUTOPILOT_REPO                   repo for the gh calls; else HYDRA_GITHUB_REPO,
+#                                          else the default (src/github/repo-handle.ts).
 #   HYDRA_GLM_DRAINER_REPO_ROOT            the checkout whose scripts/, src/ and
 #       worktree base the tick uses (defaults to this script's own repo).
 #

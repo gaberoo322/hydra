@@ -208,6 +208,7 @@
   "reader\ttest/operator-channel.test.mts\tgrandfathered": 1,
   "reader\ttest/operator-notify-cli.test.mts\tbehaviour": 1,
   "reader\ttest/ops-collect.test.mts\tbehaviour": 1,
+  "reader\ttest/orchestrator-repo-literal-guard.test.mts\tbehaviour": 1,
   "reader\ttest/otel-ingest.test.mts\tgrandfathered": 1,
   "reader\ttest/pace-gate-allow.test.mts\tbehaviour": 1,
   "reader\ttest/pr-body-edit.test.mts\tbehaviour": 1,

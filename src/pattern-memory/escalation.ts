@@ -54,6 +54,7 @@
 
 import { ghExec, ghJson } from "../github/gh.ts";
 import { isGhFailure } from "../github/exec.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { advance, defaultSeamDeps } from "../lifecycle/index.ts";
 import { logger } from "../logger.ts";
 // Issue #3850 / #4073 — the rate-vs-baseline gate for steady-rate cues is
@@ -71,7 +72,6 @@ import {
   RATE_ESCALATION_MULTIPLIER,
 } from "./cue-policy.ts";
 
-const REPO = process.env.HYDRA_GH_REPO || "gaberoo322/hydra";
 const META_FRICTION_LABEL = "meta-friction";
 const META_LESSON_LABEL = "meta-friction"; // share the label; titles distinguish
 
@@ -205,7 +205,7 @@ export async function findExistingIssue(cue: string): Promise<ExistingIssue | nu
     "issue",
     "list",
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--search",
     `in:title "${cue}" label:${META_FRICTION_LABEL}`,
     "--state",
@@ -270,7 +270,7 @@ async function fetchIssueHistory(issueNumber: number): Promise<IssueHistory | nu
     "view",
     String(issueNumber),
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--json",
     "createdAt,body,comments",
   ]);
@@ -298,7 +298,7 @@ async function ensureLabel(): Promise<void> {
     "create",
     META_FRICTION_LABEL,
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--description",
     "Auto-escalated friction or lesson pattern from the learning system (issue #512)",
     "--color",
@@ -323,7 +323,7 @@ async function createIssue(input: EscalationInput): Promise<number> {
     "issue",
     "create",
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--title",
     title,
     "--body",
@@ -345,7 +345,7 @@ async function commentOnIssue(issueNumber: number, input: EscalationInput): Prom
     "comment",
     String(issueNumber),
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--body",
     body,
   ]);
@@ -353,7 +353,7 @@ async function commentOnIssue(issueNumber: number, input: EscalationInput): Prom
 }
 
 async function reopenIssue(issueNumber: number): Promise<void> {
-  const result = await ghExec(["issue", "reopen", String(issueNumber), "--repo", REPO]);
+  const result = await ghExec(["issue", "reopen", String(issueNumber), "--repo", resolveGithubRepo()]);
   if (isGhFailure(result)) throw new GhInvocationError(result.code, result.stderr);
 }
 

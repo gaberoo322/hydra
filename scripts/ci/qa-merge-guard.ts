@@ -35,6 +35,7 @@
 import { execFileSync } from "node:child_process";
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   isFailVerdict,
   parseQaFixCommitTrailer,
@@ -351,7 +352,7 @@ if (isEntrypoint(import.meta.url)) {
     return process.argv[idx + 1] as string;
   };
 
-  const repo = parseArg("--repo", "gaberoo322/hydra");
+  const repo = parseArg("--repo", resolveGithubRepo());
   const pr = Number.parseInt(parseArg("--pr", ""), 10);
   if (!Number.isInteger(pr) || pr < 1) {
     console.error("usage: qa-merge-guard.ts --pr <N> [--repo owner/name]");

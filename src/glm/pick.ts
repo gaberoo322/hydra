@@ -37,6 +37,7 @@ import {
   type IssueReadResult,
   type IssueRow,
 } from "../github/issues.ts";
+import { resolveAutopilotGhRepo } from "../github/repo-handle.ts";
 import { listOpenPrs, type PrRow } from "../github/prs.ts";
 import { gitExec, lsRemoteHeads } from "../github/git.ts";
 import { GLM_BRANCH_PREFIX } from "./provenance.ts";
@@ -334,7 +335,7 @@ const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..",
 
 /** Build the production deps from an env (names match what bash read). */
 export function buildDefaultPickDeps(env: NodeJS.ProcessEnv = process.env): PickDeps {
-  const ghRepo = env.HYDRA_AUTOPILOT_REPO || "gaberoo322/hydra";
+  const ghRepo = resolveAutopilotGhRepo(env);
   // Lifecycle keyspace repo (INV-7): same string defaultSeamDeps stamps.
   const repo = resolveGithubRepo();
   const dcUrl =
@@ -387,8 +388,8 @@ export function buildDefaultPickDeps(env: NodeJS.ProcessEnv = process.env): Pick
       return rows;
     },
     // One keyspace (INV-7): the SAME repo string defaultSeamDeps stamps into
-    // claim/journal keys (resolveGithubRepo()); HYDRA_AUTOPILOT_REPO stays for
-    // gh-facing reads only.
+    // claim/journal keys (resolveGithubRepo()); `ghRepo` is for gh-facing reads
+    // only.
     readJournal: (issue) => readLifecycleJournal(repo, issue),
     readClaim: (issue) => readDispatchClaim(repo, issue),
     publishLastPick: (verdict) => setGlmDrainerLastPick(verdict),
