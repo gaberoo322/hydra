@@ -62,9 +62,9 @@ describe("Orchestrator carries no Target domain vocabulary (INV-1, INV-10)", () 
 
 describe("operator-only surface guard stays in the experiment playbook (INV-5)", () => {
   const playbook = read("docs/operator-playbooks/hydra-target-experiment.md");
-  test("the one push block runs the guard script and pushes only when it clears", () => {
+  test("the one push command runs the guard script and pushes only when it clears", () => {
     assert.match(playbook, /before EVERY push/);
-    assert.match(playbook, /experiment-surface-guard\.ts --repo "\$\{TARGET_WT:\?\}" \\\n\s+&& git -C "\$\{TARGET_WT:\?\}" push/);
+    assert.match(playbook, /experiment-surface-guard\.ts --repo "\$\{TARGET_WT:\?\}" && git -C "\$\{TARGET_WT:\?\}" push/);
     assert.match(playbook, /abort without pushing/);
     assert.equal(playbook.match(/git (?:-C \S+ )?push/g)?.length, 1, "no second push path bypasses the guard");
   });
@@ -79,11 +79,11 @@ describe("step mode orders the status read, the red own PR repair and the reconc
   test("the status read comes first and stops only on an explicit pause", () => {
     assert.match(step(2), /Read the status/);
     assert.match(step(2), /only if it says `paused: true`/);
-    assert.match(step(2), /unreachable or non-version-1 status does not block step 3/);
+    assert.match(step(2), /unreachable or non-version-1 status never blocks the repair/);
     assert.match(step(3), /Fix a red own PR forward/);
   });
   test("an unusable status stops only the new step, after the red own PR repair", () => {
-    assert.match(step(4), /Stop and report if the status was unreachable or not version 1/);
+    assert.match(step(4), /Stop if the status was unusable/);
   });
   test("the red own PR repair goes through isolation and the guarded push before the final reconcile", () => {
     assert.match(step(3), /\*\*Isolate\*\*.*\*\*Commit, guard, push\*\*.*\*\*Reconcile again\*\*, and stop/);
