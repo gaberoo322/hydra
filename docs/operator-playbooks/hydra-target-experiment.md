@@ -21,14 +21,25 @@ Run `cd "$HOME/hydra" && npx tsx scripts/target/experiment-escalations.ts reconc
 ## mode: step
 
 1. **Reconcile escalations** (`mode: escalate`); report a failure and continue.
-2. **Fix a red own PR forward, before reading status.** If an open Target PR with head suffix `EXPERIMENT_BRANCH_SUFFIX` in `src/autopilot/turn-snapshot/target-experiment.ts` fails required checks: **Isolate** with `$TARGET_WT_BASE` = `origin/<that head>`, fix, apply **Operator-only surface guard**, **Commit and push** with `git push origin HEAD:<that head>`, **Reconcile again**, and stop.
-3. **Read the status** with `curl -sf --max-time 5 "$TARGET_WEB_URL/api/experiment-loop/status"`. Stop and report if it is unreachable, not version 1, or `paused` is true. Your one step is the first entry of `nextSteps` (`ref`, `summary`).
-4. **Read the runbook**: `runbook` is a path relative to `$TARGET_WS`. It owns what a step is, may write and must record; apply no rule from memory.
-5. **Isolate** with the canonical create-and-verify block in `_fragments/target-self-isolation-preamble.md`, naming the branch `feature/<cycle-id>-experiment_target` (the suffix is how the Turn Snapshot recognises this class's PR; never omit it). Write only there.
-6. **Do the step.** Code or config goes through a normal PR using the Target's `$TARGET_VERIFY_*` commands; CI is the merge gate. Recording a result via a runbook-sanctioned route needs no PR.
-7. **Operator-only surface guard, before EVERY push.** Intersect the diff (`git diff --name-only origin/main...HEAD`) with `$TARGET_RISK_SURFACE_JSON`. On any overlap, abort without pushing and report it: gate, risk-template and invariant edits stay operator-only.
-8. **Commit and push before verifying**, then verify in the foreground.
+2. **Read the status** with `curl -sf --max-time 5 "$TARGET_WEB_URL/api/experiment-loop/status"`. Stop and report here only if it says `paused: true`; an unreachable or non-version-1 status does not block step 3.
+3. **Fix a red own PR forward.** If an open Target PR with head suffix `EXPERIMENT_BRANCH_SUFFIX` in `src/autopilot/turn-snapshot/target-experiment.ts` fails required checks: **Isolate** with `$TARGET_WT_BASE` = `origin/<that head>`, fix, **Commit, guard, push** to `<that head>`, **Reconcile again**, and stop.
+4. **Pick the step.** Stop and report if the status was unreachable or not version 1. Your one step is the first entry of `nextSteps` (`ref`, `summary`).
+5. **Read the runbook**: `runbook` is a path relative to `$TARGET_WS`. It owns what a step is, may write and must record; apply no rule from memory.
+6. **Isolate** with the canonical create-and-verify block in `_fragments/target-self-isolation-preamble.md`, naming the branch `feature/<cycle-id>-experiment_target` (the suffix is how the Turn Snapshot recognises this class's PR; never omit it). Write only there.
+7. **Do the step.** Code or config goes through a normal PR using the Target's `$TARGET_VERIFY_*` commands; CI is the merge gate. Recording a result via a runbook-sanctioned route needs no PR.
+8. **Commit, guard, push** before verifying, then verify in the foreground.
 9. **Reconcile again** (`mode: escalate`), filing any new escalation this session.
+
+## Commit, guard, push
+
+**Operator-only surface guard, before EVERY push.** Commit first; push only if the guard clears the committed range:
+
+```bash
+cd "$HOME/hydra" && npx tsx scripts/target/experiment-surface-guard.ts --repo "${TARGET_WT:?}" \
+  && git -C "${TARGET_WT:?}" push origin "HEAD:<head branch>"
+```
+
+On `dirty-tree`, commit or remove the leftovers and rerun. On any other refusal, abort without pushing and report it: gate, risk-template and invariant edits stay operator-only.
 
 ## Never
 

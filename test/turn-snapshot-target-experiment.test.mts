@@ -11,11 +11,14 @@ import {
   escalationMarker,
   EXPERIMENT_BRANCH_SUFFIX,
   openEscalationIssues,
+  parseEscalationMarker,
   parseStatusResponse,
   type StatusResponse,
   type TargetExperimentDeps,
 } from "../src/autopilot/turn-snapshot/target-experiment.ts";
 import { applyPlan, planReconcile, type EscalationGh } from "../scripts/target/experiment-escalations.ts";
+import { productionTargetDeps } from "../scripts/autopilot/turn-snapshot.ts";
+import { ExperimentStatusSchema } from "../src/schemas/target-experiment-status.ts";
 import { ALL_DEGRADED_SIGNALS } from "../src/schemas/turn-snapshot.ts";
 import { DEGRADE } from "../src/autopilot/turn-snapshot/collector.ts";
 
@@ -181,6 +184,80 @@ describe("the snapshot carries both signals", () => {
   test("ALL_DEGRADED_SIGNALS defaults both false", () => {
     assert.equal(ALL_DEGRADED_SIGNALS.experiment_target_due, false);
     assert.equal(ALL_DEGRADED_SIGNALS.experiment_target_escalation_drift, false);
+  });
+});
+
+describe("required contexts come from the Target's own default branch", () => {
+  test("a repo with no master protection but a protected main yields main's contexts", async () => {
+    const calls: string[] = [];
+    const redOnRequired = [{ ...red[0], name: "typecheck-and-test" }];
+    const target = productionTargetDeps({
+      transport: async (args) => {
+        const path = args[1] ?? "";
+        calls.push(args.join(" "));
+        const reply = (stdout: string) => ({ ok: true, stdout, stderr: "" });
+        if (args[0] === "pr") {
+          return reply(JSON.stringify([{ number: 5, headRefName: `feature/x${EXPERIMENT_BRANCH_SUFFIX}`, statusCheckRollup: redOnRequired }]));
+        }
+        if (args.includes(".default_branch")) return reply("main\n");
+        if (path.includes("/branches/main/protection/")) return reply('["typecheck-and-test"]\n');
+        if (path.includes("/branches/")) return { ok: false, stdout: "", stderr: "HTTP 404: Branch not found" };
+        return reply("[]");
+      },
+    });
+    assert.deepEqual(await target.github.requiredStatusContexts(), { kind: "ok", data: ["typecheck-and-test"] });
+    const out = await collectTargetExperiment({ github: target.github, fetchStatus: async () => status({ nextSteps: [] }), ghListLimit: 100 });
+    assert.deepEqual(out.degraded, []);
+    assert.equal(out.value.due, true, "the red required check on main makes the own PR due");
+    assert.ok(!calls.some((c) => c.includes("/branches/master/")), "master is never read for the Target");
+  });
+
+  test("an unreadable default branch fails closed without guessing a branch", async () => {
+    const calls: string[] = [];
+    const target = productionTargetDeps({
+      transport: async (args) => {
+        calls.push(args.join(" "));
+        return { ok: false, stdout: "", stderr: "boom" };
+      },
+    });
+    assert.deepEqual(await target.github.requiredStatusContexts(), { kind: "empty" });
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe("escalation key grammar (INV-7)", () => {
+  const doc = (key: string) => ({ version: 1, paused: false, nextSteps: [], escalations: [{ key, title: "t", summary: "s", url: null }], runbook: "r.md" });
+
+  test("every key the schema accepts round-trips through the issue marker", () => {
+    for (const key of ["a", "stop-rule:family/a", "packet#12", "a--", "->", "--", "x>y", "a--b", "<!--x", "key=1", "é_ü"]) {
+      assert.ok(ExperimentStatusSchema.safeParse(doc(key)).success, key);
+      assert.equal(parseEscalationMarker(`text\n${escalationMarker(key)}\n`), key);
+    }
+  });
+
+  test("a key that could not parse back fails validation and is never written", () => {
+    for (const key of ["", "two words", "tab\there", "line\nbreak", "a-->b", "-->", "nbsp\u00a0key"]) {
+      assert.equal(ExperimentStatusSchema.safeParse(doc(key)).success, false, JSON.stringify(key));
+      assert.equal(parseStatusResponse(status({ escalations: doc(key).escalations })).ok, false, JSON.stringify(key));
+      assert.throws(() => escalationMarker(key), { code: "invalid-argument" });
+    }
+  });
+
+  test("applyPlan reports a bad key without filing an issue for it", () => {
+    const created: string[] = [];
+    const adapter: EscalationGh = {
+      listOpen: () => ({ rows: [] }),
+      ensureLabel: () => null,
+      create: (_r, title) => {
+        created.push(title);
+        return null;
+      },
+      close: () => null,
+    };
+    const res = applyPlan({ create: [...doc("bad key").escalations, ...doc("good").escalations], close: [] }, "owner/repo", adapter);
+    assert.deepEqual(res.created, ["good"]);
+    assert.equal(created.length, 1);
+    assert.equal(res.ok, false);
   });
 });
 

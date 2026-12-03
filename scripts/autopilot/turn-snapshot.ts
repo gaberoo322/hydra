@@ -71,7 +71,7 @@ import {
   type PrGateDeps,
   type PrGateSnapshot,
 } from "../../src/autopilot/turn-snapshot/pr-gate.ts";
-import { createTurnSnapshotGithub, type GhTransport, type TurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/github-port.ts";
+import { createTurnSnapshotGithub, REPO_DEFAULT_BRANCH, type GhTransport, type TurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/github-port.ts";
 import { collectPicks, picksFallbackSnapshot, PICKS_COLLECTOR, type PicksSnapshot } from "../../src/autopilot/turn-snapshot/picks.ts";
 import { createTurnSnapshotHydra, type TurnSnapshotHydra } from "../../src/autopilot/turn-snapshot/hydra-http.ts";
 import {
@@ -587,7 +587,11 @@ function quietTargetConfig<T>(read: () => T): T {
  */
 export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: TurnSnapshotHydra } = {}): TargetCliDeps {
   return {
-    github: createTurnSnapshotGithub({ repo: quietTargetConfig(getTargetGithubRepo), transport: opts.transport }),
+    github: createTurnSnapshotGithub({
+      repo: quietTargetConfig(getTargetGithubRepo),
+      protectedBranch: REPO_DEFAULT_BRANCH,
+      transport: opts.transport,
+    }),
     hydra: opts.hydra ?? createTurnSnapshotHydra(),
     workspace: () => process.env.HYDRA_TARGET_REPO || quietTargetConfig(getTargetWorkspace),
     facts: () => quietTargetConfig(() => collectTargetFacts()),

@@ -32,7 +32,7 @@ import {
   parseStatusResponse,
   type OpenEscalationIssue,
 } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
-import type { ExperimentStatus } from "../../src/schemas/target-experiment-status.ts";
+import { EscalationKeySchema, type ExperimentStatus } from "../../src/schemas/target-experiment-status.ts";
 
 type Escalation = ExperimentStatus["escalations"][number];
 
@@ -127,6 +127,10 @@ export function applyPlan(plan: ReconcilePlan, repo: string, adapter: Escalation
     if (labelErr !== null) errors.push(`ensure-label: ${labelErr}`);
   }
   for (const e of plan.create) {
+    if (!EscalationKeySchema.safeParse(e.key).success) {
+      errors.push(`create ${JSON.stringify(e.key)}: key outside the marker grammar`);
+      continue;
+    }
     const err = adapter.create(repo, e.title, escalationBody(e));
     if (err === null) created.push(e.key);
     else errors.push(`create ${e.key}: ${err}`);

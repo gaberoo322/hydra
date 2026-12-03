@@ -28,7 +28,14 @@
  */
 
 import { TARGET_BOARD_LABELS } from "../../target-board-labels.ts";
-import { ExperimentStatusSchema, EXPERIMENT_STATUS_VERSION, type ExperimentStatus } from "../../schemas/target-experiment-status.ts";
+import {
+  ESCALATION_KEY_PATTERN,
+  EscalationKeySchema,
+  ExperimentStatusSchema,
+  EXPERIMENT_STATUS_VERSION,
+  type ExperimentStatus,
+} from "../../schemas/target-experiment-status.ts";
+import { InvalidArgumentError } from "../../errors.ts";
 import { parseRequiredStatusContexts } from "../../github/prs.ts";
 import { DEGRADE, degradeDetail, type Classified, type CollectorOutcome, type DegradedMarker, type DegradeReason } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
@@ -49,10 +56,13 @@ export const EXPERIMENT_ESCALATION_STATE_LABEL = TARGET_BOARD_LABELS.ready_for_h
 export const EXPERIMENT_STATUS_TIMEOUT_MS = 3_000;
 
 const MARKER_PREFIX = "<!-- hydra-experiment-escalation key=";
-const MARKER_RE = /<!--\s*hydra-experiment-escalation\s+key=(\S+?)\s*-->/;
+const MARKER_RE = new RegExp(String.raw`<!--\s*hydra-experiment-escalation\s+key=(${ESCALATION_KEY_PATTERN})\s*-->`);
 
-/** The body marker that identifies the escalation issue for `key`. */
+/** The body marker that identifies the escalation issue for `key`; a key outside the grammar throws. */
 export function escalationMarker(key: string): string {
+  if (!EscalationKeySchema.safeParse(key).success) {
+    throw new InvalidArgumentError(`escalation key outside the marker grammar: ${JSON.stringify(key)}`);
+  }
   return `${MARKER_PREFIX}${key} -->`;
 }
 

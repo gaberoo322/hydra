@@ -17,11 +17,22 @@ import { z } from "zod";
 /** The only status-document version the Orchestrator understands. */
 export const EXPERIMENT_STATUS_VERSION = 1;
 
+/**
+ * The ONE escalation-key grammar: non-empty, no whitespace, no `-->`. A key
+ * rides inside an HTML-comment marker on its escalation issue, so a key outside
+ * this grammar would never parse back and every reconcile would file it again.
+ * This schema, the marker writer and the marker parser
+ * (src/autopilot/turn-snapshot/target-experiment.ts) all build on it.
+ */
+export const ESCALATION_KEY_PATTERN = String.raw`(?:(?!-->)\S)+`;
+
+export const EscalationKeySchema = z.string().regex(new RegExp(`^${ESCALATION_KEY_PATTERN}$`));
+
 const NextStepSchema = z.object({ ref: z.string().min(1), summary: z.string() }).passthrough();
 
 const EscalationSchema = z
   .object({
-    key: z.string().min(1),
+    key: EscalationKeySchema,
     title: z.string().min(1),
     summary: z.string(),
     url: z.string().nullable(),

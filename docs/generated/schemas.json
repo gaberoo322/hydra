@@ -446,6 +446,17 @@
       }
     },
     {
+      "name": "ESCALATION_KEY_PATTERN",
+      "file": "src/schemas/target-experiment-status.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/target-experiment.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-experiment-status.ts"
+      }
+    },
+    {
       "name": "EXEMPT_LOG_DEFAULT_LIMIT",
       "file": "src/schemas/design-concept.ts",
       "importedBy": [
@@ -480,6 +491,17 @@
       ],
       "source": {
         "path": "src/schemas/usage.ts"
+      }
+    },
+    {
+      "name": "EscalationKeySchema",
+      "file": "src/schemas/target-experiment-status.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/target-experiment.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-experiment-status.ts"
       }
     },
     {

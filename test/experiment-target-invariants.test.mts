@@ -62,32 +62,35 @@ describe("Orchestrator carries no Target domain vocabulary (INV-1, INV-10)", () 
 
 describe("operator-only surface guard stays in the experiment playbook (INV-5)", () => {
   const playbook = read("docs/operator-playbooks/hydra-target-experiment.md");
-  test("intersects the diff with TARGET_RISK_SURFACE_JSON and aborts before pushing on overlap", () => {
+  test("the one push block runs the guard script and pushes only when it clears", () => {
     assert.match(playbook, /before EVERY push/);
-    assert.match(playbook, /git diff --name-only origin\/main\.\.\.HEAD/);
-    assert.match(playbook, /TARGET_RISK_SURFACE_JSON/);
+    assert.match(playbook, /experiment-surface-guard\.ts --repo "\$\{TARGET_WT:\?\}" \\\n\s+&& git -C "\$\{TARGET_WT:\?\}" push/);
     assert.match(playbook, /abort without pushing/);
+    assert.equal(playbook.match(/git (?:-C \S+ )?push/g)?.length, 1, "no second push path bypasses the guard");
   });
   test("the dispatch task text also forbids overlapping the Target surface", () => {
     assert.match(read("scripts/autopilot/render-dispatch.py"), /never push a diff that overlaps the Target Manifest surface/);
   });
 });
 
-describe("step mode orders the red own PR repair and the reconcile (INV-3, INV-5, INV-7)", () => {
-  const stepMode = read("docs/operator-playbooks/hydra-target-experiment.md").split("## mode: step")[1].split("## Never")[0];
+describe("step mode orders the status read, the red own PR repair and the reconcile (INV-3, INV-4, INV-7)", () => {
+  const stepMode = read("docs/operator-playbooks/hydra-target-experiment.md").split("## mode: step")[1].split("## Commit, guard, push")[0];
   const step = (n: number) => stepMode.split("\n").find((l) => l.startsWith(`${n}. `)) ?? "";
-  test("the red own PR branch precedes the status read", () => {
-    assert.match(step(2), /Fix a red own PR forward/);
-    assert.match(step(3), /Read the status/);
+  test("the status read comes first and stops only on an explicit pause", () => {
+    assert.match(step(2), /Read the status/);
+    assert.match(step(2), /only if it says `paused: true`/);
+    assert.match(step(2), /unreachable or non-version-1 status does not block step 3/);
+    assert.match(step(3), /Fix a red own PR forward/);
   });
-  test("the red own PR push goes through isolation, the surface guard and commit/push before the final reconcile", () => {
-    assert.match(step(2), /\*\*Isolate\*\* with `\$TARGET_WT_BASE` = `origin\/<that head>`.*\*\*Operator-only surface guard\*\*.*\*\*Commit and push\*\*.*\*\*Reconcile again\*\*, and stop/);
-    assert.match(step(5), /\*\*Isolate\*\*/);
-    assert.match(step(7), /Operator-only surface guard, before EVERY push/);
-    assert.match(step(8), /Commit and push/);
+  test("an unusable status stops only the new step, after the red own PR repair", () => {
+    assert.match(step(4), /Stop and report if the status was unreachable or not version 1/);
+  });
+  test("the red own PR repair goes through isolation and the guarded push before the final reconcile", () => {
+    assert.match(step(3), /\*\*Isolate\*\*.*\*\*Commit, guard, push\*\*.*\*\*Reconcile again\*\*, and stop/);
+    assert.match(step(8), /\*\*Commit, guard, push\*\*/);
   });
   test("the ordinary step still reconciles again after the work is done", () => {
-    assert.match(step(6), /\*\*Do the step\.\*\*/);
+    assert.match(step(7), /\*\*Do the step\.\*\*/);
     assert.match(step(9), /\*\*Reconcile again\*\*/);
   });
 });
