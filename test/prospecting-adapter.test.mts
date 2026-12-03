@@ -21,7 +21,7 @@ const rec = () => ({ url: "https://example.com/s", retrievedAt: "2026-11-01", qu
 const meas = (low: number, high = low) => ({ ...rec(), low, high });
 
 /** A spawn mock: each call answers with the next scripted behaviour. */
-type Behaviour = { stdout: string } | { never: true } | { throws: Error };
+type Behaviour = { stdout: string; code?: number; stderr?: string } | { never: true } | { throws: Error };
 function mockSpawn(script: Behaviour[]) {
   const calls: string[][] = [];
   const impl = ((_bin: string, args: string[]) => {
@@ -34,8 +34,9 @@ function mockSpawn(script: Behaviour[]) {
     child.kill = () => {};
     if ("stdout" in b) {
       setImmediate(() => {
+        if (b.stderr) child.stderr.emit("data", b.stderr);
         child.stdout.emit("data", b.stdout);
-        child.emit("close", 0);
+        child.emit("close", b.code ?? 0);
       });
     }
     return child;
@@ -43,8 +44,14 @@ function mockSpawn(script: Behaviour[]) {
   return { impl, calls };
 }
 
-const envelope = (result: unknown, isError = false) =>
-  JSON.stringify({ is_error: isError, result: typeof result === "string" ? result : JSON.stringify(result) });
+const envelope = (result: unknown, isError = false, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ is_error: isError, result: typeof result === "string" ? result : JSON.stringify(result), ...extra });
+
+/** The envelope counters as the live CLI reports them: WebSearch is counted on a side-query model. */
+const counters = (searches: number) => ({
+  usage: { server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 } },
+  modelUsage: { "claude-sonnet": { webSearchRequests: 0 }, "claude-haiku": { webSearchRequests: searches } },
+});
 
 const fixedMeter = (percent = 10) => async (): Promise<WeeklyMeterReading> => ({
   percent,
@@ -171,6 +178,86 @@ describe("claude researcher adapter", () => {
     });
     assert.deepEqual(await stop.propose({}), { kind: "budget-exhausted" });
     assert.equal(spawn.calls.length, 0);
+  });
+
+  it("spawns every call with an empty --setting-sources, never --bare, keeping -p last", async () => {
+    const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    await researcher.propose({});
+    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    assert.equal(spawn.calls.length, 2);
+    for (const args of spawn.calls) {
+      const at = args.indexOf("--setting-sources");
+      assert.ok(at >= 0);
+      assert.equal(args[at + 1], "");
+      assert.equal(args.indexOf("-p"), args.length - 2);
+      assert.equal(args.includes("--bare"), false);
+    }
+    assert.match(spawn.calls[1][spawn.calls[1].length - 1], /MUST run at least one WebSearch/);
+  });
+
+  it("names each failed run with its own diagnostic code and returns an unknown lens", async () => {
+    const answer = { lens: "demand", evidence: [], demandSignal: null };
+    const cases: [Behaviour, string][] = [
+      [{ stdout: "", code: 1, stderr: "auth expired" }, "cli-exit-nonzero"],
+      [{ stdout: "garbage" }, "unparseable-response"],
+      [{ stdout: envelope("quota", true), code: 1, stderr: "limit" }, "cli-error-envelope"],
+      [{ stdout: envelope(answer), code: 2 }, "cli-exit-nonzero"],
+      [{ stdout: JSON.stringify({ is_error: false }) }, "unparseable-response"],
+      [{ stdout: envelope("", false, { num_turns: 10, ...counters(0) }) }, "empty-result"],
+      [{ stdout: envelope("not json", false, counters(0)) }, "unparseable-response"],
+      [{ stdout: envelope(answer, false, counters(0)) }, "no-research"],
+      [{ stdout: envelope({ lens: "demand" }, false, counters(1)) }, "schema-invalid"],
+      [{ throws: new Error("ENOENT") }, "spawn-failed"],
+      [{ never: true }, "claude-cli-timeout"],
+    ];
+    for (const [behaviour, expected] of cases) {
+      const researcher = createClaudeResearcher({
+        spawnImpl: mockSpawn([behaviour]).impl,
+        meter: fixedMeter(),
+        cwd: process.cwd(),
+        timeoutMs: 50,
+      });
+      const out = await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+      assert.deepEqual((out as { evidence: unknown[] }).evidence, [], expected);
+      assert.equal(researcher.diagnostics[0].code, expected);
+      assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 1, codes: { [expected]: 1 } });
+    }
+  });
+
+  it("carries the exit code and a bounded stderr tail on a non-zero exit, and turn counts on an empty result", async () => {
+    const spawn = mockSpawn([
+      { stdout: "", code: 7, stderr: `${"x".repeat(900)}\n\n  the real   cause` },
+      { stdout: envelope("", false, { num_turns: 10, stop_reason: "end_turn" }) },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const p = { name: "P", revenueModel: "x" };
+    await researcher.investigate("demand", p);
+    await researcher.investigate("demand", p);
+    const [exited, empty] = researcher.diagnostics.map((d) => d.detail);
+    assert.match(exited, /exit 7/);
+    assert.match(exited, /the real cause$/);
+    assert.ok(exited.length < 600);
+    assert.match(empty, /num_turns=10/);
+    assert.match(empty, /stop_reason=end_turn/);
+  });
+
+  it("accepts an answer whose search was counted on a side-query model, or whose envelope has no counter", async () => {
+    const answer = { lens: "demand", evidence: [], demandSignal: null };
+    const spawn = mockSpawn([{ stdout: envelope(answer, false, counters(1)) }, { stdout: envelope(answer) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    assert.deepEqual(researcher.degradation(), { calls: 2, degraded: 0, codes: {} });
+  });
+
+  it("counts neither propose calls nor budget-exhausted short-circuits as investigate calls", async () => {
+    const spawn = mockSpawn([{ stdout: envelope("not json") }]);
+    const proposing = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    await proposing.propose({});
+    const stopped = createClaudeResearcher({ spawnImpl: spawn.impl, meter: async () => null, cwd: process.cwd() });
+    await stopped.investigate("demand", { name: "P", revenueModel: "x" });
+    for (const r of [proposing, stopped]) assert.deepEqual(r.degradation(), { calls: 0, degraded: 0, codes: {} });
   });
 
   it("opens every prompt with the hydra-prospect sentinel that deriveSkill attributes", async () => {
@@ -346,6 +433,68 @@ describe("scripts/prospect.ts", () => {
     assert.equal(h.execCalls.length, 0);
     assert.equal(h.listCalls, 0);
     assert.match(out.join("\n"), /### a pitch/);
+  });
+});
+
+/** Proposals and every lens answer well, except the lenses `broken` picks, which return an empty result. */
+function degradingSpawn(names: string[], broken: (lens: string) => boolean) {
+  type Spawn = (bin: string, args: string[]) => unknown;
+  const good = goodSpawn(names) as never as Spawn;
+  const empty = mockSpawn([{ stdout: envelope("") }]).impl as never as Spawn;
+  return ((bin: string, args: string[]) => {
+    const lens = /"lens" set to "([a-z-]+)"/.exec(args[args.length - 1])?.[1];
+    return lens && broken(lens) ? empty(bin, args) : good(bin, args);
+  }) as never;
+}
+
+describe("scripts/prospect.ts researcher degradation", () => {
+  const assessArgs = ["--assess", "a pitch", "--revenue-model", "affiliate"];
+
+  it("refuses an --assess whose every investigate call degraded and renders no Assessment", async () => {
+    const out: string[] = [];
+    const code = await runProspect(assessArgs, deps(ghHarness(), [], out, degradingSpawn([], () => true)));
+    assert.equal(code, 1);
+    assert.equal(out.length, 1);
+    assert.match(out[0], /^researcher-degraded: (\d+)\/\1 .*empty-result: \1/);
+  });
+
+  it("refuses an all-degraded Slate before posting it", async () => {
+    const h = ghHarness();
+    const out: string[] = [];
+    const code = await runProspect(["--post"], deps(h, [], out, degradingSpawn(["Alpha"], () => true)));
+    assert.equal(code, 1);
+    assert.equal(h.execCalls.length, 0);
+    assert.equal(out.length, 1);
+    assert.match(out[0], /^researcher-degraded:/);
+  });
+
+  it("renders a partially degraded --assess with the degradation count", async () => {
+    const out: string[] = [];
+    const code = await runProspect(assessArgs, deps(ghHarness(), [], out, degradingSpawn([], (l) => l === "demand")));
+    assert.equal(code, 0);
+    assert.match(out.join("\n"), /### a pitch/);
+    assert.match(out.join("\n"), /Researcher degraded on 1 of \d+ investigate calls \(empty-result: 1\)/);
+  });
+
+  it("appends the degradation count to a posted partially degraded Slate", async () => {
+    const h = ghHarness();
+    const code = await runProspect(["--post"], deps(h, [], [], degradingSpawn(["Alpha"], (l) => l === "demand")));
+    assert.equal(code, 0);
+    const create = h.execCalls[1];
+    const body = create[create.indexOf("--body") + 1];
+    assert.match(body, /Researcher degraded on 1 of \d+ investigate calls \(empty-result: 1\)/);
+    assert.deepEqual(decodeSlateNames(body), ["Alpha"]);
+  });
+
+  it("keeps the budget-exhausted rendering when no investigate call spawned", async () => {
+    const out: string[] = [];
+    const d = deps(ghHarness(), [], out);
+    const code = await runProspect(assessArgs, {
+      ...d,
+      createResearcher: () => createClaudeResearcher({ spawnImpl: goodSpawn([]), meter: async () => null, cwd: process.cwd() }),
+    });
+    assert.equal(code, 0);
+    assert.match(out.join("\n"), /research budget ran out/);
   });
 });
 
