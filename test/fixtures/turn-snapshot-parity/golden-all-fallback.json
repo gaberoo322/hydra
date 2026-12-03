@@ -37,6 +37,8 @@
     "wire_or_retire_target_available": false,
     "design_qa_target_due": false,
     "design_qa_target_saturated": true,
+    "experiment_target_due": false,
+    "experiment_target_escalation_drift": false,
     "retro_run_available": false,
     "retro_run_drillable": false,
     "review_retro_due": false,

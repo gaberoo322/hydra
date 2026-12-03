@@ -81,6 +81,7 @@ KNOWN_SLOTS=(
   qa_target
   research_orch
   research_target
+  experiment_target
   research
   sweep_orch
   sweep_target
@@ -183,6 +184,7 @@ if [ "$slot" = "unknown" ] && [ -n "$subagent_type" ]; then
     hydra-qa)             slot="qa_orch" ;;
     hydra-research|hydra-issue-research) slot="research_orch" ;;
     hydra-target-research) slot="research_target" ;;
+    hydra-target-experiment) slot="experiment_target" ;;
     hydra-sweep)          slot="sweep_orch" ;;
     hydra-target-sweep)   slot="sweep_target" ;;
     hydra-discover)       slot="discover_orch" ;;

@@ -14,6 +14,7 @@
  *   target-scan-boards    takes the lane-degraded accumulator
  *                         (`--target-lane-degraded 0|1` when run alone)
  *   target-risk-surface   the Target Manifest risk surface
+ *   target-experiment     the experiment_target dispatch signals (#5829)
  */
 
 import { InvariantViolationError } from "../../errors.ts";
@@ -21,6 +22,13 @@ import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector
 import type { TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
 import type { PrRefsAvailability } from "./pr-gate-inputs.ts";
+import {
+  collectTargetExperiment,
+  targetExperimentFallbackSnapshot,
+  TARGET_EXPERIMENT_COLLECTOR,
+  type StatusResponse,
+  type TargetExperimentSnapshot,
+} from "./target-experiment.ts";
 import { collectTargetBoard, targetBoardFallbackSnapshot, TARGET_BOARD_COLLECTOR, type TargetBoardSnapshot } from "./target-board.ts";
 import {
   collectTargetRiskSurface,
@@ -34,7 +42,7 @@ import {
   type TargetScanSnapshot,
 } from "./target-scan-boards.ts";
 
-export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR];
+export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR];
 
 /** What the Target collectors need — production values come from the CLI's factory. */
 export interface TargetCliDeps {
@@ -45,6 +53,8 @@ export interface TargetCliDeps {
   readonly workspace: () => string;
   /** The Target facts (print-target-facts.ts's `collectTargetFacts`). */
   readonly facts: () => unknown;
+  /** The Target loop-status route read (#5829); may reject. Absent = the host is not wired (fail closed). */
+  readonly experimentStatus?: () => Promise<StatusResponse>;
   /** Epoch milliseconds — the board collector's degraded-arm `deriveBoardState` clock. */
   readonly now: () => number;
   readonly prRefs?: PrRefsAvailability;
@@ -65,6 +75,7 @@ interface TargetValues {
   targetBoard?: TargetBoardSnapshot;
   targetScan?: TargetScanSnapshot;
   targetRiskSurface?: TargetRiskSurfaceSnapshot;
+  targetExperiment?: TargetExperimentSnapshot;
 }
 
 /** A run's output: the typed values and their degraded markers. */
@@ -162,6 +173,18 @@ export async function runTargetCollectors(
         degraded,
       );
       values.targetRiskSurface = s;
+    } else if (collector === TARGET_EXPERIMENT_COLLECTOR) {
+      const s: TargetExperimentSnapshot = await guarded(
+        collector,
+        io,
+        () => {
+          const d = getDeps();
+          return collectTargetExperiment({ github: d.github, fetchStatus: d.experimentStatus, ghListLimit: args.ghListLimit });
+        },
+        () => targetExperimentFallbackSnapshot(),
+        degraded,
+      );
+      values.targetExperiment = s;
     }
   }
   return { values, degraded };

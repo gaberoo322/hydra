@@ -664,6 +664,12 @@
       "title": "Hydra Target Discover"
     },
     {
+      "path": "docs/operator-playbooks/hydra-target-experiment.md",
+      "tier": "playbook",
+      "route": "/docs/skill/hydra-target-experiment",
+      "title": "Hydra Target Experiment (one loop step per dispatch)"
+    },
+    {
       "path": "docs/operator-playbooks/hydra-target-incident.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-target-incident",

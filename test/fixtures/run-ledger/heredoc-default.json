@@ -33,6 +33,7 @@
     "dev_target": null,
     "qa_target": null,
     "research_target": null,
+    "experiment_target": null,
     "design_concept_orch": null
   },
   "signal_last_fired": {
@@ -51,7 +52,8 @@
     "skill_prune": 0,
     "wayfinder_orch": 0,
     "tickets_orch": 0,
-    "research_target": 0
+    "research_target": 0,
+    "experiment_target": 0
   },
   "target_triage_item_stamps": {},
   "orch_triage_item_stamps": {},

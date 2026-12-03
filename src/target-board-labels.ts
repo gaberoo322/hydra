@@ -95,6 +95,12 @@ export const TARGET_SPECIFIC_LABELS = {
    * step 6.7). Graceful no-op until the Target repo adopts `.changelog/`.
    */
   skip_changelog: "skip-changelog",
+  /**
+   * The flag label on an experiment-loop escalation issue (#5829), beside
+   * `ready-for-human`; one open issue per escalation key, marker-deduped
+   * (src/autopilot/turn-snapshot/target-experiment.ts).
+   */
+  experiment_loop: "experiment-loop",
 } as const;
 
 /**

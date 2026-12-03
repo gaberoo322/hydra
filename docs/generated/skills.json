@@ -475,6 +475,26 @@
       }
     },
     {
+      "name": "hydra-target-experiment",
+      "path": "docs/operator-playbooks/hydra-target-experiment.md",
+      "stage": "target",
+      "description": "Drive the Target's experiment loop one step per dispatch by following the runbook its loop-status route names; open a normal CI-gated Target PR for any code; never admit anything to paper. Escalate mode only reconciles escalation issues.",
+      "dispatchedBy": [
+        {
+          "class": "experiment_target",
+          "via": "default"
+        }
+      ],
+      "composedFrom": [
+        "docs/operator-playbooks/_fragments/target-seam-preamble.md",
+        "docs/operator-playbooks/_fragments/slot-lifecycle-hook.md"
+      ],
+      "route": "/docs/skill/hydra-target-experiment",
+      "source": {
+        "path": "docs/operator-playbooks/hydra-target-experiment.md"
+      }
+    },
+    {
       "name": "hydra-target-incident",
       "path": "docs/operator-playbooks/hydra-target-incident.md",
       "stage": "operator-interactive",

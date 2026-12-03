@@ -172,7 +172,9 @@ function renderPrompt(slot: string, isolation: "worktree" | "self", opts: Render
                   ? { intent: opts.intent ?? { kind: "ResearchNeeded" } }
                   : slot === "research_target"
                     ? { intent: opts.intent ?? { kind: "TargetResearchDue" } }
-                    : { prompt_args: opts.promptArgs ?? { anchor: "issue-1234", scope: "orch" } }),
+                    : slot === "experiment_target"
+                      ? { intent: opts.intent ?? { kind: "TargetExperimentDue", mode: "step" } }
+                      : { prompt_args: opts.promptArgs ?? { anchor: "issue-1234", scope: "orch" } }),
     worktreeBranch: `worktree-agent-4dfd1dc9-t4-${slot}`,
     isolation,
     dispatchSentinel: `<!-- hydra-dispatch v1 skill=${skill} dispatchId=worktree-agent-4dfd1dc9-t4-${slot} runId=${runId} -->`,

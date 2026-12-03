@@ -27,8 +27,11 @@ export const PR_GATE_PR_FIELDS = "number,headRefName,body,mergeStateStatus,statu
 /** The `--json` field list of the ready-for-agent issue read the grill picks and Candidate Exclusions share (slice 3). */
 export const READY_FOR_AGENT_ISSUE_FIELDS = "number,updatedAt,body,labels,title";
 
-/** The branch whose protection defines the required status contexts. */
-const PROTECTED_BRANCH = "master";
+/** The branch whose protection defines the required status contexts, unless the port is built with another. */
+const ORCH_PROTECTED_BRANCH = "master";
+
+/** {@link TurnSnapshotGithubOptions.protectedBranch}: read the repo's own `default_branch` first. */
+export const REPO_DEFAULT_BRANCH: unique symbol = Symbol("repo-default-branch");
 
 /**
  * A JSON read as the collector sees it: parsed data, an EMPTY read (the call
@@ -58,7 +61,7 @@ export interface TurnSnapshotGithub {
   listOpenPrMergeStates(limit: number): Promise<MergeStateRepollRead>;
   /** The newest workflow run's `created_at` for one event, or `null` on an empty/failed read. */
   latestWorkflowRunCreatedAt(event: WorkflowRunEvent): Promise<string | null>;
-  /** Branch protection's required status contexts (`.contexts`) for {@link PROTECTED_BRANCH}. */
+  /** Branch protection's required status contexts (`.contexts`) for the port's protected branch. */
   requiredStatusContexts(): Promise<GhJsonRead>;
   /** Open issue numbers carrying `label` (`[{"number": N}, …]`). */
   openIssueNumbersByLabel(label: string, limit: number): Promise<GhJsonRead>;
@@ -217,12 +220,15 @@ export interface TurnSnapshotGithubOptions {
   transport?: GhTransport;
   /** Override the repo handle. Defaults to `resolveOrchestratorRepo()`. */
   repo?: string;
+  /** The branch whose required contexts the port reads. Defaults to `master`; {@link REPO_DEFAULT_BRANCH} asks the repo. */
+  protectedBranch?: string | typeof REPO_DEFAULT_BRANCH;
 }
 
 /** The production port over the GitHub CLI Adapter. */
 export function createTurnSnapshotGithub(opts: TurnSnapshotGithubOptions = {}): TurnSnapshotGithub {
   const run = opts.transport ?? ghExecTransport;
   const repo = opts.repo ?? resolveOrchestratorRepo();
+  const protectedBranch = opts.protectedBranch ?? ORCH_PROTECTED_BRANCH;
 
   const read = async (args: string[]): Promise<string> => {
     const res = await run(args);
@@ -250,8 +256,10 @@ export function createTurnSnapshotGithub(opts: TurnSnapshotGithubOptions = {}): 
       return out === "" ? null : out;
     },
     async requiredStatusContexts() {
+      const branch = protectedBranch === REPO_DEFAULT_BRANCH ? await read(["api", `repos/${repo}`, "--jq", ".default_branch"]) : protectedBranch;
+      if (branch === "") return { kind: "empty" };
       return parseJsonRead(
-        await read(["api", `repos/${repo}/branches/${PROTECTED_BRANCH}/protection/required_status_checks`, "--jq", ".contexts"]),
+        await read(["api", `repos/${repo}/branches/${encodeURIComponent(branch)}/protection/required_status_checks`, "--jq", ".contexts"]),
       );
     },
     async openIssueNumbersByLabel(label, limit) {
