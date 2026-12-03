@@ -639,6 +639,7 @@ export function fileCleanupIssue(title: string, body: string, lane: CleanupLane,
       { input: body },
     );
   } catch (err) {
+    /* intentional: a non-zero exit still carries the result line; it is logged or rethrown below */
     failure = err;
     stdout = String((err as { stdout?: unknown }).stdout ?? "");
   }
