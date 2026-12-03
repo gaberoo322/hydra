@@ -50,6 +50,8 @@ import {
   writeFakeLifecycleCli,
   type FakeLifecycleCli,
 } from "./_helpers/fake-lifecycle-cli.mts";
+import { resolveAutopilotGhRepo } from "../src/github/repo-handle.ts";
+import { REPO_ENV_CASES, repoChildEnv } from "./_helpers/repo-env-cases.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
@@ -746,5 +748,19 @@ describe("hydra-dev parent-flow fragment — no unblock-dependents step (INV-12,
     assert.doesNotMatch(fragment, /Then unblock dependents/);
     assert.doesNotMatch(fragment, /--remove-label\s+"?blocked"?/);
     assert.match(fragment, /Dependents are NOT unblocked here/);
+  });
+});
+
+describe("recover-stale.sh — repo precedence (#5898)", () => {
+  test("resolves REPO like resolveAutopilotGhRepo", () => {
+    for (const repoEnv of REPO_ENV_CASES) {
+      // No stale lists: the script resolves REPO and has nothing to act on.
+      const r = spawnSync("bash", ["-x", join(SCRIPTS, "recover-stale.sh")], {
+        env: repoChildEnv(repoEnv),
+        encoding: "utf-8",
+      });
+      const traced = /^\+ REPO=(.*)$/m.exec(r.stderr)?.[1];
+      assert.equal(traced, resolveAutopilotGhRepo(repoEnv), JSON.stringify(repoEnv));
+    }
   });
 });

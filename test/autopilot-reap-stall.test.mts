@@ -32,6 +32,8 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
+import { resolveAutopilotGhRepo } from "../src/github/repo-handle.ts";
+import { REPO_ENV_CASES, repoChildEnv } from "./_helpers/repo-env-cases.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS = join(REPO_ROOT, "scripts", "autopilot");
@@ -118,5 +120,19 @@ print("NOOP_OK")
     assert.equal(r.status, 0, `python probe failed: ${r.stderr}`);
     assert.equal(r.stdout.trim(), "NOOP_OK");
     assert.equal(r.stderr.trim(), "", `expected zero gh invocations, got stderr: ${r.stderr}`);
+  });
+});
+
+describe("scripts/autopilot/reap_ghrefs.py — repo precedence (#5898)", () => {
+  test("resolves REPO like resolveAutopilotGhRepo", () => {
+    const program =
+      "import sys; sys.path.insert(0, sys.argv[1]); import reap_ghrefs; print(reap_ghrefs.REPO)";
+    for (const repoEnv of REPO_ENV_CASES) {
+      // The Target repo override keeps the import from spawning the Target facts seam.
+      const env = { ...repoChildEnv(repoEnv), HYDRA_TARGET_GITHUB_REPO: "acme/target" };
+      const r = spawnSync("python3", ["-B", "-c", program, SCRIPTS], { env, encoding: "utf-8" });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), resolveAutopilotGhRepo(repoEnv), JSON.stringify(repoEnv));
+    }
   });
 });
