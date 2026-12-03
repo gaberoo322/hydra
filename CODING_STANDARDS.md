@@ -104,7 +104,7 @@ enforced-by: reviewer
 
 ## Design
 
-Diff-level deep-module checking uses the vendored Fowler smell battery; do not restate its smells as repo rules. Whole-codebase design questions belong to `architecture_orch`, not the reviewer.
+Diff-level deep-module checking uses the vendored Fowler smell battery; do not restate them as repo rules. Whole-codebase design questions belong to `architecture_orch`, not the reviewer.
 
 Design findings default to low, non-blocking follow-ups. The one medium case is STD-DESIGN-NO-REIMPLEMENT where drift lets two modules decide one question differently (a gate, a label predicate, a path rule). Pass-through, a one-adapter seam, Speculative Generality and STD-DESIGN-DEEPEN stay low. Cite a `STD-DESIGN-*` ID or an exact Fowler smell name.
 
@@ -128,7 +128,7 @@ enforced-by: reviewer
 
 ## Playbooks
 
-Authoring standard for `docs/operator-playbooks/` and its fragments, the source of every generated skill. A shrink-only per-file baseline counts the mechanical part; a one-line `Historical:` note is exempt (that line only).
+Authoring standard for `docs/operator-playbooks/` and its fragments. A shrink-only per-file baseline counts the mechanical part; a one-line `Historical:` note is exempt (that line only).
 
 ### STD-PLAYBOOK-POINT-DONT-RESTATE
 
@@ -144,7 +144,7 @@ enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
 ### STD-PLAYBOOK-CURRENT-BEHAVIOUR
 
-Describe only what happens now: no rollout phase, no status or history phrase, no retired glossary term, no "retired" note on a step that still runs. History belongs in git and the ADRs.
+Describe only what happens now: no rollout phase, no status or history phrase, no retired glossary term, no "retired" note on a step that still runs, no prose describing what the diff removed. History belongs in git and the ADRs.
 
 enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
