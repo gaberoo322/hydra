@@ -54,7 +54,7 @@ import {
   type OpenIssueRef,
   type PullRequestRef,
 } from "./hydra-cleanup-render.ts";
-import { InvalidArgumentError } from "../../src/errors.ts";
+import { InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { runEmitShell, type EmitShellSpec, type EmitShellIo } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
@@ -593,96 +593,63 @@ function parseJsonLine(out: string): Record<string, unknown> | null {
   return null;
 }
 
-/** One `lifecycle.ts advance` call; returns null on success, else the refusal code (never throws). */
-function seamAdvance(exec: ExecFn, issue: number, to: CleanupLane | "needs-triage", extra: string[]): string | null {
-  try {
-    exec("npx", ["tsx", "scripts/lifecycle.ts", "advance", String(issue), to, ...extra, "--actor", "hydra-cleanup"]);
-    return null;
-  } catch (err) {
-    const stdout = (err as { stdout?: unknown }).stdout;
-    const res = parseJsonLine(typeof stdout === "string" ? stdout : String(stdout ?? ""));
-    console.error(
-      `  [lifecycle advance #${issue} -> ${to}] refused:`,
-      res ? JSON.stringify(res) : err instanceof Error ? err.message : String(err),
-    );
-    return typeof res?.code === "string" ? res.code : "advance-failed";
-  }
-}
-
-/** True when the issue already carries `lane` (a reconcile backstop raced our advance). */
-function alreadyInState(exec: ExecFn, issue: number, lane: string): boolean {
-  try {
-    const out = exec("gh", ["issue", "view", String(issue), "--repo", resolveGithubRepo(), "--json", "labels"]);
-    const labels = (JSON.parse(out) as { labels?: Array<{ name?: string }> }).labels ?? [];
-    return labels.some((l) => l.name === lane);
-  } catch (err) {
-    console.error(`  [lifecycle] could not re-read #${issue} state:`, err instanceof Error ? err.message : String(err));
-    return false;
-  }
-}
+const LANE_MOVE: Record<CleanupLane, { reason: string; rationale: string }> = {
+  "hitl-grill": {
+    reason: "scope-negotiation",
+    rationale:
+      "Self-filed orchestrator dead-code batch: parked per the admission rule (hydra-autopilot, Self-filed work); the operator admits it to the dispatch queue.",
+  },
+  "ready-for-agent": {
+    reason: "scoped",
+    rationale:
+      "Mechanical dead-code batch, operator override lane; acceptance is a green npm test and tsc after the deletion.",
+  },
+};
 
 /**
- * File one batch: `gh issue create` carries FLAG labels only (ADR-0047 D3);
- * the first state is then written through the lifecycle seam: `needs-triage`
- * (the one gate-free move from no state), then the chosen lane. A refused
- * advance is final for that step (ADR-0047 D4): reported, never retried with
- * other arguments, never a direct label write, never a delete.
+ * File one batch through the lifecycle seam's `file` verb (ADR-0047 D3, #5899):
+ * flag labels at create, then the first state and the chosen lane. A refused
+ * state write is final (D4) and reported with the issue number. THROWS when no
+ * numbered issue came back, so the emit shell reports the batch as failed and
+ * carries on with the rest.
  */
 export function fileCleanupIssue(title: string, body: string, lane: CleanupLane, exec: ExecFn = defaultExec): string {
-  const out = exec(
-    "gh",
-    [
-      "issue",
-      "create",
-      "--repo",
-      resolveGithubRepo(),
-      "--title",
-      title,
-      "--label",
-      "cleanup-scan",
-      // Cleanup-scan findings are mechanically-verifiable dead-code deletions that
-      // never go through hydra-grill, so they carry no design-concept artifact.
-      // The design-concept-exempt label tells hydra-qa to skip the Spec axis rather
-      // than logging a QA resolve MISS and falling through in Phase A shadow mode
-      // (issue #3013).
-      "--label",
-      "design-concept-exempt",
-      "--body-file",
-      "-",
-    ],
-    { input: body },
+  const { reason, rationale } = LANE_MOVE[lane];
+  let stdout = "";
+  let failure: unknown = null;
+  try {
+    stdout = exec(
+      "npx",
+      [
+        "tsx", "scripts/lifecycle.ts", "file",
+        "--title", title,
+        "--body-file", "-",
+        "--label", "cleanup-scan",
+        // Cleanup-scan findings are mechanically-verifiable dead-code deletions that
+        // never go through hydra-grill, so they carry no design-concept artifact.
+        // The design-concept-exempt label tells hydra-qa to skip the Spec axis rather
+        // than logging a QA resolve MISS and falling through in Phase A shadow mode
+        // (issue #3013).
+        "--label", "design-concept-exempt",
+        "--lane", lane,
+        "--reason", reason,
+        "--rationale", rationale,
+        "--actor", "hydra-cleanup",
+      ],
+      { input: body },
+    );
+  } catch (err) {
+    failure = err;
+    stdout = String((err as { stdout?: unknown }).stdout ?? "");
+  }
+  const res = parseJsonLine(stdout);
+  if (res?.ok === true) return `filed as #${res.issue} in ${lane}`;
+  console.error(
+    "  [lifecycle file] failed:",
+    res ? JSON.stringify(res) : failure instanceof Error ? failure.message : String(failure),
   );
-  const m = out.trim().match(/github\.com\/.*\/issues\/(\d+)/);
-  if (!m) throw new InvalidArgumentError(`could not parse issue number from gh issue create output: ${out.trim()}`);
-  const n = Number(m[1]);
-
-  const tri = seamAdvance(exec, n, "needs-triage", []);
-  // A reconcile backstop may have already put the issue in needs-triage (race):
-  // an illegal-transition whose observed state equals the target is success.
-  if (tri !== null && !(tri === "illegal-transition" && alreadyInState(exec, n, "needs-triage"))) {
-    return `filed as #${n} (state write refused: ${tri})`;
-  }
-
-  const laneArgs =
-    lane === "hitl-grill"
-      ? [
-          "--reason",
-          "scope-negotiation",
-          "--rationale",
-          "Self-filed orchestrator dead-code batch: parked per the admission rule (hydra-autopilot, Self-filed work); the operator admits it to the dispatch queue.",
-        ]
-      : [
-          "--reason",
-          "scoped",
-          "--rationale",
-          "Mechanical dead-code batch, operator override lane; acceptance is a green npm test and tsc after the deletion.",
-        ];
-  const code = seamAdvance(exec, n, lane, laneArgs);
-  if (code !== null) {
-    if (code === "illegal-transition" && alreadyInState(exec, n, lane)) return `filed as #${n} in ${lane}`;
-    return `filed as #${n} (state write refused: ${code})`;
-  }
-  return `filed as #${n} in ${lane}`;
+  if (typeof res?.issue === "number") return `filed as #${res.issue} (state write refused: ${res.code})`;
+  throw failure ?? new NotFoundError("lifecycle file printed no result line");
 }
 
 /** Read the open `hitl-grill` count once. THROWS on failure (caller fails closed). */
