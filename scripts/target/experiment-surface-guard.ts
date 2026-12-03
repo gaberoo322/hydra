@@ -50,14 +50,19 @@ export async function guardOperatorSurface(repoDir: string, readSurface: () => S
     console.error(`[experiment-surface-guard] operator-only surface unreadable or empty: ${read.ok === false ? read.error : "no entries"}`);
     return { ok: false, code: "surface-unreadable" };
   }
-  const tree = await gitExec(["status", "--porcelain", "--untracked-files=all"], { cwd: repoDir });
-  if (tree.ok === false) return { ok: false, code: "git-failed" };
-  if (tree.data.stdout.trim() !== "") return { ok: false, code: "dirty-tree" };
-  const diff = await gitExec(["diff", "--name-only", "--no-renames", "-z", GUARDED_RANGE], { cwd: repoDir });
-  if (diff.ok === false) return { ok: false, code: "git-failed" };
-  const changed = diff.data.stdout.split("\0").filter((path) => path !== "");
-  const risk = classifyRisk(changed, read.surface);
-  return risk.riskCritical ? { ok: false, code: "surface-overlap", matched: risk.matchedPaths } : { ok: true, changed: changed.length };
+  try {
+    const tree = await gitExec(["status", "--porcelain", "--untracked-files=all"], { cwd: repoDir });
+    if (tree.ok === false) return { ok: false, code: "git-failed" };
+    if (tree.data.stdout.trim() !== "") return { ok: false, code: "dirty-tree" };
+    const diff = await gitExec(["diff", "--name-only", "--no-renames", "-z", GUARDED_RANGE], { cwd: repoDir });
+    if (diff.ok === false) return { ok: false, code: "git-failed" };
+    const changed = diff.data.stdout.split("\0").filter((path) => path !== "");
+    const risk = classifyRisk(changed, read.surface);
+    return risk.riskCritical ? { ok: false, code: "surface-overlap", matched: risk.matchedPaths } : { ok: true, changed: changed.length };
+  } catch (err) {
+    console.error(`[experiment-surface-guard] judging ${repoDir} threw; refusing:`, err);
+    return { ok: false, code: "git-failed" };
+  }
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
