@@ -17,6 +17,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { parseReviewFindingsComment, reconcileReviewFindings } from "../../src/qa/review-findings-extract.ts";
 import type { StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
 import { loadCodingStandards } from "../../src/qa/standards-loader.ts";
@@ -63,7 +64,7 @@ if (isEntrypoint(import.meta.url)) {
     const i = process.argv.indexOf(flag);
     return i === -1 || i === process.argv.length - 1 ? null : (process.argv[i + 1] as string);
   };
-  const repo = arg("--repo") ?? "gaberoo322/hydra";
+  const repo = arg("--repo") ?? resolveGithubRepo();
   const since = arg("--since") ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const dryRun = process.argv.includes("--dry-run");
   const pruneUnknownRule = process.argv.includes("--prune-unknown-rules");

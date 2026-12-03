@@ -48,6 +48,7 @@
  * ioredis/pino edge.
  */
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import type { QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
 export {
@@ -156,7 +157,7 @@ if (isEntrypoint(import.meta.url)) {
     try {
       const { createGhQaVerdictFetchers } = await import("../../src/qa/fetchers.ts");
       const { runQaVerdictPhase } = await import("../../src/qa/phases.ts");
-      const fetchers = createGhQaVerdictFetchers(flag("--repo", "gaberoo322/hydra"));
+      const fetchers = createGhQaVerdictFetchers(flag("--repo", resolveGithubRepo()));
       const result = await runQaVerdictPhase(phase as QaVerdictPhase, parsed.data, fetchers);
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return 0;

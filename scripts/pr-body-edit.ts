@@ -18,6 +18,7 @@
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { readFileSync } from "node:fs";
 import { ghExec, ghJson } from "../src/github/gh.ts";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 import { extractAnchorRefFromPrBody } from "./ci/design-concept-reconcile-check.ts";
 import {
   defaultDeps,
@@ -25,8 +26,6 @@ import {
   type ReconcileRunResult,
   type RunDeps,
 } from "./ci/design-concept-reconcile-run.ts";
-
-export const PR_BODY_REPO = "gaberoo322/hydra";
 
 export type PrBodyEditCode =
   | "empty-body"
@@ -130,11 +129,11 @@ export function defaultPrBodyEditDeps(): PrBodyEditDeps {
       }
     },
     viewBody: async (pr) => {
-      const res = await ghJson<{ body?: string }>(["pr", "view", String(pr), "--repo", PR_BODY_REPO, "--json", "body"]);
+      const res = await ghJson<{ body?: string }>(["pr", "view", String(pr), "--repo", resolveGithubRepo(), "--json", "body"]);
       return res.ok ? (res.data.body ?? "") : null;
     },
     editBody: async (pr, bodyFile) => {
-      const res = await ghExec(["pr", "edit", String(pr), "--repo", PR_BODY_REPO, "--body-file", bodyFile]);
+      const res = await ghExec(["pr", "edit", String(pr), "--repo", resolveGithubRepo(), "--body-file", bodyFile]);
       return res.ok;
     },
     reconcile: (input) => runLocalReconcileCheck(input, reconcileDeps),

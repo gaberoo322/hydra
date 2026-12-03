@@ -86,6 +86,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   isFailVerdict,
   parseQaVerdictErrors,
@@ -390,7 +391,7 @@ if (isEntrypoint(import.meta.url)) {
     return process.argv[idx + 1] as string;
   };
 
-  const repo = parseArg("--repo", "gaberoo322/hydra");
+  const repo = parseArg("--repo", resolveGithubRepo());
   const limit = Number.parseInt(parseArg("--limit", "60"), 10) || 60;
 
   type RawPr = {

@@ -19,8 +19,8 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
-  DEFAULT_REPO,
   UsageError,
   createProductionPorts,
   flagValue,
@@ -200,7 +200,7 @@ if (isEntrypoint(import.meta.url)) {
     const argv = process.argv.slice(2);
     const file = flagValue(argv, "--preflight");
     if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name]");
-    const repo = flagValue(argv, "--repo") ?? DEFAULT_REPO;
+    const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const pre = readPreflight(file);
     const ports = await createProductionPorts(repo, process.env.HYDRA_API_BASE || DEFAULT_API_BASE);
     return PacketResultSchema.parse(await runPacket(pre, repo, ports, { loadStandards: loadCodingStandards }));

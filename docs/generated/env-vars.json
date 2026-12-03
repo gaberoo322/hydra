@@ -1400,30 +1400,18 @@
       }
     },
     {
-      "name": "HYDRA_GH_REPO",
-      "readSites": [
-        {
-          "path": "src/pattern-memory/demotion.ts"
-        },
-        {
-          "path": "src/pattern-memory/escalation.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/pattern-memory/demotion.ts"
-      }
-    },
-    {
       "name": "HYDRA_GITHUB_REPO",
       "readSites": [
         {
-          "path": "src/github/issues.ts"
+          "path": "scripts/autopilot/recover-stale.sh"
+        },
+        {
+          "path": "src/github/repo-handle.ts"
         }
       ],
       "inEnvExample": false,
       "source": {
-        "path": "src/github/issues.ts"
+        "path": "scripts/autopilot/recover-stale.sh"
       }
     },
     {

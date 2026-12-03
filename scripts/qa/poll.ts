@@ -15,8 +15,8 @@
  * completion in-turn.
  */
 
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
-  DEFAULT_REPO,
   UsageError,
   flagValue,
   intFlag,
@@ -81,7 +81,7 @@ if (isEntrypoint(import.meta.url)) {
     const argv = process.argv.slice(2);
     const pr = intFlag(argv, "--pr");
     if (pr === undefined) throw new UsageError("usage: poll.ts --pr N [--repo owner/name] [--iterations 40] [--interval 15]");
-    const repo = flagValue(argv, "--repo") ?? DEFAULT_REPO;
+    const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const { runExec, ghBin } = await import("../../src/github/exec.ts");
     const result = await runPoll(
       { pr, repo, iterations: intFlag(argv, "--iterations") ?? 40, intervalSeconds: intFlag(argv, "--interval") ?? 15 },

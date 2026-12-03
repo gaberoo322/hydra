@@ -43,9 +43,9 @@
  */
 
 import { readFileSync } from "node:fs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   DEFAULT_API_BASE,
-  DEFAULT_REPO,
   UsageError,
   createProductionPorts,
   flagValue,
@@ -751,7 +751,7 @@ if (isEntrypoint(import.meta.url)) {
         "usage: route.ts --preflight <file> --findings <file> --summaries <file> [--packet <file>] [--defer] [--dry-run] [--repo owner/name] [--reviewer-fixed <sha40> | --reviewer-commit-aborted]",
       );
     }
-    const repo = flagValue(argv, "--repo") ?? DEFAULT_REPO;
+    const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const pre = readPreflight(preflightPath);
     const ports = await createProductionPorts(repo, process.env.HYDRA_API_BASE || DEFAULT_API_BASE);
     const result = await runRoute(

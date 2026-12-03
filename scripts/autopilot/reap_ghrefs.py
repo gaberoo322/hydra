@@ -41,7 +41,13 @@ from pathlib import Path
 # to the real CLI / network. Whitespace-split so a multi-word override works.
 GH_CLI_OVERRIDE = os.environ.get("HYDRA_AUTOPILOT_GH_CLI", "").strip()
 
-REPO = os.environ.get("HYDRA_AUTOPILOT_REPO", "gaberoo322/hydra")
+# Same precedence as resolveAutopilotGhRepo (src/github/repo-handle.ts):
+# HYDRA_AUTOPILOT_REPO, else HYDRA_GITHUB_REPO, else the default; blank = unset.
+REPO = (
+    os.environ.get("HYDRA_AUTOPILOT_REPO", "").strip()
+    or os.environ.get("HYDRA_GITHUB_REPO", "").strip()
+    or "gaberoo322/hydra"
+)
 
 # Issue #4195: the Target board's GitHub repo. Every gh call the dev_target
 # no-PR stall check makes targets THIS repo, never the orch REPO — a

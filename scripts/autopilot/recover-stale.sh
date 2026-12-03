@@ -18,7 +18,13 @@
 
 set -uo pipefail
 
-REPO="${HYDRA_AUTOPILOT_REPO:-gaberoo322/hydra}"
+# Same precedence as resolveAutopilotGhRepo (src/github/repo-handle.ts):
+# HYDRA_AUTOPILOT_REPO, else HYDRA_GITHUB_REPO, else the default; blank = unset.
+_autopilot_repo="${HYDRA_AUTOPILOT_REPO:-}"
+_identity_repo="${HYDRA_GITHUB_REPO:-}"
+_autopilot_repo="${_autopilot_repo//[[:space:]]/}"
+_identity_repo="${_identity_repo//[[:space:]]/}"
+REPO="${_autopilot_repo:-${_identity_repo:-gaberoo322/hydra}}"
 
 # Directory of this script — pr-refs.py (the shared reference predicate) lives
 # next to it (issue #3852). Resolved to an absolute path so the predicate is
