@@ -16,6 +16,7 @@
  * its default rather than propagating `NaN` into a comparison.
  */
 
+import { resolveAutopilotGhRepo } from "../github/repo-handle.ts";
 import { glmDisabledFilePath } from "./disabled.ts";
 import { DEFAULT_PROVIDERS_PATH } from "./providers.ts";
 
@@ -28,7 +29,7 @@ export const DEFAULT_TIMEOUT_RESUME_CAP = 2;
 export interface DrainerConfig {
   /** `HYDRA_GLM_DRAINER_REPO_ROOT`; `null` = the caller's own checkout. */
   repoRoot: string | null;
-  /** `HYDRA_AUTOPILOT_REPO` — shared with recover-stale.sh. */
+  /** The `gh`-facing repo, per `resolveAutopilotGhRepo` (shared precedence with recover-stale.sh). */
   repo: string;
   /** `HYDRA_GLM_DRAINER_DRY_RUN=1`. */
   dryRun: boolean;
@@ -76,7 +77,7 @@ function nonNegativeInt(raw: string | undefined, fallback: number): number {
 export function loadDrainerConfig(env: NodeJS.ProcessEnv = process.env): DrainerConfig {
   return {
     repoRoot: env.HYDRA_GLM_DRAINER_REPO_ROOT || null,
-    repo: env.HYDRA_AUTOPILOT_REPO || "gaberoo322/hydra",
+    repo: resolveAutopilotGhRepo(env),
     dryRun: env.HYDRA_GLM_DRAINER_DRY_RUN === "1",
     lockfile: env.HYDRA_GLM_DRAINER_LOCKFILE || "/tmp/hydra-glm-drainer.lock",
     capDir: env.HYDRA_GLM_DRAINER_CAP_DIR || "/tmp",

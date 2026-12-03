@@ -11,7 +11,7 @@
  * field names, the parsed JSON shape). So ~10 aggregators each re-decided
  * "how do I read a GitHub issue?":
  *
- *   - the repo handle was re-spelled (`deps.githubRepo ?? "gaberoo322/hydra"`)
+ *   - the repo handle was re-spelled (`deps.githubRepo ?? <literal>`)
  *     in 8+ files, and
  *   - the `--json` field lists were copy-pasted verbatim, each parsed into a
  *     bespoke local issue shape.
@@ -19,9 +19,10 @@
  * This module is the *domain-read* seam that sits ABOVE the Adapter and BELOW
  * the aggregators. It owns, in exactly one place each:
  *
- *   1. **The repo handle** — {@link resolveGithubRepo} (env-overridable via
- *      `HYDRA_GITHUB_REPO`, default `gaberoo322/hydra`). Moving repos is now a
- *      one-env-var change, not a 10-file sweep.
+ *   1. **The repo handle** — {@link resolveGithubRepo}, re-exported from the
+ *      zero-import leaf `./repo-handle.ts`, which owns the default, the env
+ *      overrides and the separate `gh`-facing resolver for the autopilot and
+ *      drainer scripts. Moving repos is a one-env-var change.
  *   2. **The canonical issue field set + typed return shape** — {@link IssueRow},
  *      parsed once by {@link parseIssueRows}. (The PR-list shapes `PrRow` /
  *      `parsePrRows` were extracted to the focused `./prs.ts` Module, issue
@@ -77,33 +78,17 @@
  */
 
 import { ghJson, ghExec } from "./gh.ts";
+import { DEFAULT_GITHUB_REPO, resolveGithubRepo } from "./repo-handle.ts";
 import { logger } from "../logger.ts";
 import { isGhFailure, type GhErrorCode, type GhExecOptions, type GhResult } from "./exec.ts";
 import { viewPr as viewPrModule } from "./view-pr.ts";
 import type { ViewPrTransport, ViewPrCache } from "./view-pr.ts";
 
 // ---------------------------------------------------------------------------
-// 1. The repo handle — one place, env-overridable
+// 1. The repo handle — defined in the zero-import leaf `repo-handle.ts`
 // ---------------------------------------------------------------------------
 
-/** The default GitHub repo handle (`owner/name`) for the orchestrator's own issues. */
-export const DEFAULT_GITHUB_REPO = "gaberoo322/hydra";
-
-/**
- * Resolve the GitHub repo handle. Honors the `HYDRA_GITHUB_REPO` env override
- * (so a repo move is a single env change, not a 10-file sweep) and falls back
- * to {@link DEFAULT_GITHUB_REPO}. A caller-supplied `override` (the legacy
- * `deps.githubRepo` injection seam) wins over both so existing tests keep
- * pinning the repo explicitly. An empty-string override is treated as "skip"
- * and returned verbatim so the historical `if (!repo) return []` guard still
- * fires at the call site.
- */
-export function resolveGithubRepo(override?: string): string {
-  if (override !== undefined) return override;
-  const env = process.env.HYDRA_GITHUB_REPO;
-  if (typeof env === "string" && env.trim().length > 0) return env.trim();
-  return DEFAULT_GITHUB_REPO;
-}
+export { DEFAULT_GITHUB_REPO, resolveGithubRepo };
 
 // ---------------------------------------------------------------------------
 // 2. The canonical field set + typed return shapes

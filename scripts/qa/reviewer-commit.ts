@@ -27,7 +27,8 @@ import {
   diffHasHunkNearLine,
   reviewerCommitLocationRef,
 } from "../../src/qa/reviewer-commit.ts";
-import { DEFAULT_REPO, flagValue, isEntrypoint, isRecord, tryParse, UsageError, type CmdResult } from "./_lib.ts";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
+import { flagValue, isEntrypoint, isRecord, tryParse, UsageError, type CmdResult } from "./_lib.ts";
 
 /** The shared baseline a class-B test edit may regenerate (class `AB`). */
 export const SHARED_AB_BASELINES = ["test/fixtures/test-source-read-baseline.json"] as const;
@@ -490,7 +491,7 @@ async function main(): Promise<void> {
       }
       const text = ports.fs.read(planPath);
       result = await openReviewerCommit(
-        { plan: text === null ? undefined : tryParse(text), pr, repo: flagValue(argv, "--repo") ?? DEFAULT_REPO },
+        { plan: text === null ? undefined : tryParse(text), pr, repo: flagValue(argv, "--repo") ?? resolveGithubRepo() },
         ports,
       );
     } else if (sub === "finish" || sub === "abort") {

@@ -392,9 +392,9 @@ exit 0
 
     originalGhBin = process.env.HYDRA_GH_BIN;
     originalDisabled = process.env.HYDRA_ESCALATION_DISABLED;
-    originalRepo = process.env.HYDRA_GH_REPO;
+    originalRepo = process.env.HYDRA_GITHUB_REPO;
     process.env.HYDRA_GH_BIN = fakeGhPath;
-    process.env.HYDRA_GH_REPO = "gaberoo322/hydra";
+    process.env.HYDRA_GITHUB_REPO = "gaberoo322/hydra";
     process.env.FAKE_GH_INVOCATIONS_LOG = invocationsPath;
     delete process.env.HYDRA_ESCALATION_DISABLED;
 
@@ -415,8 +415,8 @@ exit 0
     else process.env.HYDRA_GH_BIN = originalGhBin;
     if (originalDisabled === undefined) delete process.env.HYDRA_ESCALATION_DISABLED;
     else process.env.HYDRA_ESCALATION_DISABLED = originalDisabled;
-    if (originalRepo === undefined) delete process.env.HYDRA_GH_REPO;
-    else process.env.HYDRA_GH_REPO = originalRepo;
+    if (originalRepo === undefined) delete process.env.HYDRA_GITHUB_REPO;
+    else process.env.HYDRA_GITHUB_REPO = originalRepo;
     delete process.env.FAKE_GH_INVOCATIONS_LOG;
     delete process.env.FAKE_GH_VIEW_FAILS;
     delete process.env.FAKE_GH_HISTORY_FILE;

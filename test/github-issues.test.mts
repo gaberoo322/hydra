@@ -33,6 +33,7 @@ import {
   _clearViewPrCache,
   ViewPrCache,
 } from "../src/github/issues.ts";
+import * as repoHandle from "../src/github/repo-handle.ts";
 import { viewIssue } from "../src/github/issue-actions.ts";
 import { decodePrStateAndHeadRef } from "../src/github/view-pr.ts";
 import { fetchPrStateViaGh } from "../src/scheduler/chores/cycle-merge-reconcile.ts";
@@ -77,6 +78,53 @@ describe("resolveGithubRepo", () => {
   test("blank env is ignored, falls back to default", () => {
     process.env.HYDRA_GITHUB_REPO = "   ";
     assert.equal(resolveGithubRepo(), DEFAULT_GITHUB_REPO);
+  });
+});
+
+describe("repo-handle precedence (#5898)", () => {
+  const saved = { id: process.env.HYDRA_GITHUB_REPO, gh: process.env.HYDRA_AUTOPILOT_REPO };
+  beforeEach(() => {
+    delete process.env.HYDRA_GITHUB_REPO;
+    delete process.env.HYDRA_AUTOPILOT_REPO;
+  });
+  after(() => {
+    if (saved.id === undefined) delete process.env.HYDRA_GITHUB_REPO;
+    else process.env.HYDRA_GITHUB_REPO = saved.id;
+    if (saved.gh === undefined) delete process.env.HYDRA_AUTOPILOT_REPO;
+    else process.env.HYDRA_AUTOPILOT_REPO = saved.gh;
+  });
+
+  test("issues.ts re-exports the leaf's resolver and default", () => {
+    assert.equal(resolveGithubRepo, repoHandle.resolveGithubRepo);
+    assert.equal(DEFAULT_GITHUB_REPO, repoHandle.DEFAULT_GITHUB_REPO);
+  });
+
+  test("resolveGithubRepo trims the env and never reads HYDRA_AUTOPILOT_REPO", () => {
+    process.env.HYDRA_AUTOPILOT_REPO = "acme/gh";
+    assert.equal(resolveGithubRepo(), DEFAULT_GITHUB_REPO);
+    process.env.HYDRA_GITHUB_REPO = "  acme/identity ";
+    assert.equal(resolveGithubRepo(), "acme/identity");
+    assert.equal(resolveGithubRepo(""), "");
+  });
+
+  test("resolveAutopilotGhRepo: autopilot alias, else identity env, else default", () => {
+    const cases: Array<[NodeJS.ProcessEnv, string]> = [
+      [{}, DEFAULT_GITHUB_REPO],
+      [{ HYDRA_AUTOPILOT_REPO: "  ", HYDRA_GITHUB_REPO: "" }, DEFAULT_GITHUB_REPO],
+      [{ HYDRA_GITHUB_REPO: " acme/identity " }, "acme/identity"],
+      [{ HYDRA_AUTOPILOT_REPO: "  ", HYDRA_GITHUB_REPO: "acme/identity" }, "acme/identity"],
+      [{ HYDRA_AUTOPILOT_REPO: " acme/gh ", HYDRA_GITHUB_REPO: "acme/identity" }, "acme/gh"],
+    ];
+    for (const [env, expected] of cases) {
+      assert.equal(repoHandle.resolveAutopilotGhRepo(env), expected, JSON.stringify(env));
+    }
+  });
+
+  test("resolveAutopilotGhRepo reads only the env object it is handed", () => {
+    process.env.HYDRA_AUTOPILOT_REPO = "acme/from-process";
+    process.env.HYDRA_GITHUB_REPO = "acme/identity-from-process";
+    assert.equal(repoHandle.resolveAutopilotGhRepo({}), DEFAULT_GITHUB_REPO);
+    assert.equal(repoHandle.resolveAutopilotGhRepo(), "acme/from-process");
   });
 });
 

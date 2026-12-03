@@ -26,6 +26,7 @@
 import { execFileSync } from "node:child_process";
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { getTargetGithubRepo } from "../../src/target-config.ts";
 import {
   createGhQaMergeGuardFetcher,
@@ -49,9 +50,6 @@ export type QaMergeRefusalReason =
   | "judge-not-allowed"
   | "unknown-repo"
   | "judged-sha-required";
-
-/** The Orchestrator repo: always judged by the QA merge guard. */
-export const ORCHESTRATOR_REPO = "gaberoo322/hydra";
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
@@ -110,7 +108,7 @@ export interface RunQaMergeOptions {
   fetcher?: QaMergeGuardFetcher;
   adapter: QaMergeAdapter;
   mode?: QaMergeMode;
-  /** The repo being merged; defaults to the Orchestrator repo. */
+  /** The repo being merged; defaults to the Orchestrator repo (`resolveGithubRepo()`). */
   repo?: string;
   /** Caller-judged path, Target repo only: the commit the caller verified. */
   judgedSha?: string;
@@ -122,8 +120,9 @@ const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 /** Which judge may decide this merge, or the refusal reason. Pure; runs before any gh call. */
 function selectJudge(opts: RunQaMergeOptions): "qa-guard" | "caller" | QaMergeRefusalReason {
-  const repo = opts.repo ?? ORCHESTRATOR_REPO;
-  if (sameRepo(repo, ORCHESTRATOR_REPO)) return opts.judgedSha === undefined ? "qa-guard" : "judge-not-allowed";
+  const orchRepo = resolveGithubRepo();
+  const repo = opts.repo ?? orchRepo;
+  if (sameRepo(repo, orchRepo)) return opts.judgedSha === undefined ? "qa-guard" : "judge-not-allowed";
   if (!sameRepo(repo, opts.targetRepo ?? getTargetGithubRepo())) return "unknown-repo";
   return opts.judgedSha === undefined ? "judged-sha-required" : "caller";
 }
@@ -238,7 +237,7 @@ if (isEntrypoint(import.meta.url)) {
     if (idx === -1 || idx === process.argv.length - 1) return fallback;
     return process.argv[idx + 1] as string;
   };
-  const repo = parseArg("--repo", "gaberoo322/hydra");
+  const repo = parseArg("--repo", resolveGithubRepo());
   const pr = Number.parseInt(parseArg("--pr", ""), 10);
   const mode = parseArg("--mode", "auto");
   const judgedRaw = parseArg("--judged-sha", "");

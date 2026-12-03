@@ -18,9 +18,9 @@
  * `runQaVerdictPhase`; nothing is re-implemented here.
  */
 
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   DEFAULT_API_BASE,
-  DEFAULT_REPO,
   createProductionPorts,
   flagValue,
   intFlag,
@@ -348,7 +348,7 @@ export async function runPreflight(opts: PreflightOptions, ports: PlumbingPorts)
 if (isEntrypoint(import.meta.url)) {
   await runCli("qa-preflight", async () => {
     const argv = process.argv.slice(2);
-    const repo = flagValue(argv, "--repo") ?? DEFAULT_REPO;
+    const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const opts: PreflightOptions = {
       issue: intFlag(argv, "--issue"),
       pr: intFlag(argv, "--pr"),

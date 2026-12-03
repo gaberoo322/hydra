@@ -73,6 +73,7 @@
  */
 
 import { logger } from "./logger.ts";
+import { resolveGithubRepo } from "./github/repo-handle.ts";
 import {
   loadDismissed as loadDismissedLedger,
   reconcileLedgers as reconcileLedgersDefault,
@@ -132,7 +133,7 @@ export interface AttentionFeedResult {
 export interface ComposerDeps {
   /** Wall-clock anchor — defaults to `new Date()`; forwarded to both aggregators. */
   now?: Date;
-  /** GitHub repo handle (`owner/name`). Defaults to `gaberoo322/hydra`. */
+  /** GitHub repo handle (`owner/name`). Defaults to `resolveGithubRepo()`. */
   githubRepo?: string;
   /** Override the per-line dismissed-episode ledger read. Tests inject a stub. */
   loadDismissed?: (now?: Date) => Promise<ReadonlyMap<string, ReadonlySet<string>>>;
@@ -161,8 +162,6 @@ export type AttentionFeedDeps = ComposerDeps &
   RepetitionBucketDeps &
   ParkedBucketDeps;
 
-const DEFAULT_REPO = "gaberoo322/hydra";
-
 // ---------------------------------------------------------------------------
 // Public entrypoint
 // ---------------------------------------------------------------------------
@@ -173,7 +172,7 @@ export async function getAttentionFeed(
   const loadDismissed = deps.loadDismissed ?? loadDismissedLedger;
   const reconcile = deps.reconcileLedgers ?? reconcileLedgersDefault;
   const registry = deps.registry ?? REGISTRY;
-  const repo = deps.githubRepo ?? DEFAULT_REPO;
+  const repo = resolveGithubRepo(deps.githubRepo);
   const nowDate = deps.now ?? new Date();
 
   const aggregatorDeps = { now: deps.now, githubRepo: deps.githubRepo };

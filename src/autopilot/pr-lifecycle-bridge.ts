@@ -81,7 +81,7 @@
 
 import { EventBus } from "../event-bus.ts";
 import { getTargetGithubRepo } from "../target-config.ts";
-import { listOpenPrs, isIssueReadFailure } from "../github/issues.ts";
+import { listOpenPrs, isIssueReadFailure, resolveGithubRepo } from "../github/issues.ts";
 import {
   prRowToSnapshot,
   diffPrSnapshots,
@@ -90,9 +90,6 @@ import {
   type PrLifecycleEvent,
 } from "./pr-lifecycle-snapshot.ts";
 import { logger } from "../logger.ts";
-
-/** The orchestrator's own repo — the one constant across target swaps. */
-const ORCHESTRATOR_REPO = "gaberoo322/hydra";
 
 export const SLOT_EVENTS_STREAM = "hydra:autopilot:slot-events";
 
@@ -130,7 +127,7 @@ function getDefaultEventBus(): EventBus {
  * env vars may be set after this module is imported.
  */
 function defaultRepos(): readonly string[] {
-  return [ORCHESTRATOR_REPO, getTargetGithubRepo()];
+  return [resolveGithubRepo(), getTargetGithubRepo()];
 }
 
 // ---------------------------------------------------------------------------

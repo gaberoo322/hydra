@@ -29,6 +29,7 @@
  */
 
 import { ghExec } from "../../github/gh.ts";
+import { resolveGithubRepo } from "../../github/repo-handle.ts";
 import { advance, defaultSeamDeps } from "../../lifecycle/index.ts";
 import type {
   OutcomeVerdict,
@@ -51,9 +52,6 @@ import { logger } from "../../logger.ts";
 // locally. The coordinator imports the aggregate `WiringLivenessResult` (which
 // embeds `DarkAlarmResult`) directly from the types leaf, so no re-export from this
 // module surface is needed.
-
-/** Repo the needs-triage issue is filed against (matches the rest of the repo). */
-const REPO = "gaberoo322/hydra";
 
 /**
  * Sustained-dark threshold (ms) before an alarm files a needs-triage issue.
@@ -159,7 +157,7 @@ async function fileNeedsTriage(
     "issue",
     "create",
     "--repo",
-    REPO,
+    resolveGithubRepo(),
     "--title",
     buildTitle(verdict.name),
     "--body",

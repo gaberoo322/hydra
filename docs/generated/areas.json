@@ -1014,8 +1014,7 @@
           "GET /api/learning/friction-patterns"
         ],
         "env-vars": [
-          "HYDRA_ESCALATION_DISABLED",
-          "HYDRA_GH_REPO"
+          "HYDRA_ESCALATION_DISABLED"
         ]
       },
       "homes": [
@@ -1871,6 +1870,7 @@
           "HYDRA_CONFIG_PATH",
           "HYDRA_DISPATCH_REGISTER_MARKER_DIR",
           "HYDRA_GH_ISSUE_LIST_LIMIT",
+          "HYDRA_GITHUB_REPO",
           "HYDRA_LIFECYCLE_BIN",
           "HYDRA_ORCH_DEV_RESUME_NOPR_QUIESCENCE_SECONDS",
           "HYDRA_ORCH_GLM_RED_QUIESCENCE_SECONDS",

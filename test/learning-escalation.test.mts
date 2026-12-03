@@ -126,9 +126,9 @@ describe("escalation to GitHub (issue #512)", () => {
 
     originalGhBin = process.env.HYDRA_GH_BIN;
     originalDisabled = process.env.HYDRA_ESCALATION_DISABLED;
-    originalRepo = process.env.HYDRA_GH_REPO;
+    originalRepo = process.env.HYDRA_GITHUB_REPO;
     process.env.HYDRA_GH_BIN = fakeGhPath;
-    process.env.HYDRA_GH_REPO = "gaberoo322/hydra";
+    process.env.HYDRA_GITHUB_REPO = "gaberoo322/hydra";
     delete process.env.HYDRA_ESCALATION_DISABLED;
 
     const mod = await import("../src/pattern-memory/escalation.ts");
@@ -149,8 +149,8 @@ describe("escalation to GitHub (issue #512)", () => {
     else process.env.HYDRA_GH_BIN = originalGhBin;
     if (originalDisabled === undefined) delete process.env.HYDRA_ESCALATION_DISABLED;
     else process.env.HYDRA_ESCALATION_DISABLED = originalDisabled;
-    if (originalRepo === undefined) delete process.env.HYDRA_GH_REPO;
-    else process.env.HYDRA_GH_REPO = originalRepo;
+    if (originalRepo === undefined) delete process.env.HYDRA_GITHUB_REPO;
+    else process.env.HYDRA_GITHUB_REPO = originalRepo;
     delete process.env.FAKE_GH_SCENARIO;
     await rm(workDir, { recursive: true, force: true });
   });
@@ -185,6 +185,19 @@ describe("escalation to GitHub (issue #512)", () => {
     process.env.FAKE_GH_SCENARIO = "none";
     const got = await findExistingIssue("some-cue");
     assert.equal(got, null);
+  });
+
+  test("findExistingIssue: resolves the repo at call time from HYDRA_GITHUB_REPO", async () => {
+    process.env.FAKE_GH_SCENARIO = "none";
+    const saved = process.env.HYDRA_GITHUB_REPO;
+    process.env.HYDRA_GITHUB_REPO = "acme/widgets";
+    try {
+      await findExistingIssue("some-cue");
+    } finally {
+      process.env.HYDRA_GITHUB_REPO = saved;
+    }
+    const invocations = await readInvocations();
+    assert.ok(invocations.some((l) => l.includes("--repo acme/widgets")), invocations.join("\n"));
   });
 
   test("findExistingIssue: returns OPEN match", async () => {

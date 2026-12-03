@@ -55,6 +55,7 @@ import {
   type PullRequestRef,
 } from "./hydra-cleanup-render.ts";
 import { InvalidArgumentError } from "../../src/errors.ts";
+import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { runEmitShell, type EmitShellSpec, type EmitShellIo } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
 
@@ -409,8 +410,6 @@ export function planCleanupEmit(
 // Thin CLI wrapper (the only part that touches fs / gh).
 // ---------------------------------------------------------------------------
 
-const REPO = "gaberoo322/hydra";
-
 /**
  * Scan src/ and scripts/ for `import * as` consumers and return the set of
  * repo-rooted module paths they consume (issue #1737). Runs in the impure CLI
@@ -473,8 +472,9 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
         }),
       );
 
+    const repo = resolveGithubRepo();
     const candidates: PullRequestRef[] = [];
-    const openRaw = fetchJson(`repos/${REPO}/pulls?state=open&per_page=100`, "[.[] | {number}]");
+    const openRaw = fetchJson(`repos/${repo}/pulls?state=open&per_page=100`, "[.[] | {number}]");
     for (const pr of Array.isArray(openRaw) ? openRaw : []) {
       const number = (pr as { number?: unknown }).number;
       if (typeof number === "number") candidates.push({ number, paths: [] });
@@ -482,7 +482,7 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
     // Closed PRs sorted by most-recently-updated: a PR merged within the last
     // 24h is necessarily near the top, so one 100-entry page covers the window.
     const closedRaw = fetchJson(
-      `repos/${REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
+      `repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
       "[.[] | {number, merged_at}]",
     );
     for (const pr of Array.isArray(closedRaw) ? closedRaw : []) {
@@ -494,7 +494,7 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
 
     const covering = filterPrsInDedupWindow(candidates, nowMs);
     for (const ref of covering) {
-      const filesRaw = fetchJson(`repos/${REPO}/pulls/${ref.number}/files?per_page=100`, "[.[].filename]");
+      const filesRaw = fetchJson(`repos/${repo}/pulls/${ref.number}/files?per_page=100`, "[.[].filename]");
       ref.paths = (Array.isArray(filesRaw) ? filesRaw : [])
         .map((f) => (typeof f === "string" ? f : ""))
         .filter((p) => p.length > 0);
@@ -518,7 +518,7 @@ function readBoardIssues(): OpenIssueRef[] {
   try {
     const out = execFileSync(
       "gh",
-      ["issue", "list", "--repo", REPO, "--state", "open", "--label", "cleanup-scan", "--json", "title,body", "--limit", "100"],
+      ["issue", "list", "--repo", resolveGithubRepo(), "--state", "open", "--label", "cleanup-scan", "--json", "title,body", "--limit", "100"],
       { encoding: "utf-8" },
     );
     const parsed = JSON.parse(out) as Array<{ title?: unknown; body?: unknown }>;
@@ -612,7 +612,7 @@ function seamAdvance(exec: ExecFn, issue: number, to: CleanupLane | "needs-triag
 /** True when the issue already carries `lane` (a reconcile backstop raced our advance). */
 function alreadyInState(exec: ExecFn, issue: number, lane: string): boolean {
   try {
-    const out = exec("gh", ["issue", "view", String(issue), "--repo", REPO, "--json", "labels"]);
+    const out = exec("gh", ["issue", "view", String(issue), "--repo", resolveGithubRepo(), "--json", "labels"]);
     const labels = (JSON.parse(out) as { labels?: Array<{ name?: string }> }).labels ?? [];
     return labels.some((l) => l.name === lane);
   } catch (err) {
@@ -635,7 +635,7 @@ export function fileCleanupIssue(title: string, body: string, lane: CleanupLane,
       "issue",
       "create",
       "--repo",
-      REPO,
+      resolveGithubRepo(),
       "--title",
       title,
       "--label",
@@ -688,7 +688,7 @@ export function fileCleanupIssue(title: string, body: string, lane: CleanupLane,
 /** Read the open `hitl-grill` count once. THROWS on failure (caller fails closed). */
 export function readHitlGrillOpenCount(exec: ExecFn = defaultExec): number {
   const out = exec("gh", [
-    "issue", "list", "--repo", REPO, "--label", "hitl-grill", "--state", "open", "--limit", "200", "--json", "number",
+    "issue", "list", "--repo", resolveGithubRepo(), "--label", "hitl-grill", "--state", "open", "--limit", "200", "--json", "number",
   ]);
   const parsed = JSON.parse(out) as unknown;
   if (!Array.isArray(parsed)) throw new InvalidArgumentError("gh issue list returned a non-array");

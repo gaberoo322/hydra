@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  PR_BODY_REPO,
   defaultPrBodyEditDeps,
   main,
   parsePrBodyEditArgs,
   runPrBodyEdit,
   type PrBodyEditDeps,
 } from "../scripts/pr-body-edit.ts";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 
 function makeDeps(over: Partial<PrBodyEditDeps> & { body?: string | null; live?: string | null } = {}) {
   const calls = { edit: 0, view: 0 };
@@ -123,7 +123,7 @@ describe("pr-body-edit success", () => {
 });
 
 describe("pr-body-edit defaultPrBodyEditDeps passes --repo on every gh call (INV-5)", () => {
-  test("viewBody and editBody argv both carry --repo <PR_BODY_REPO>", async () => {
+  test("viewBody and editBody argv both carry --repo <resolveGithubRepo()>", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pr-body-edit-gh-"));
     const log = join(dir, "argv.log");
     const fake = join(dir, "gh");
@@ -137,8 +137,8 @@ describe("pr-body-edit defaultPrBodyEditDeps passes --repo on every gh call (INV
       assert.equal(await deps.editBody(7, "b.md"), true);
       const lines = readFileSync(log, "utf8").trim().split("\n");
       assert.deepEqual(lines, [
-        `pr view 7 --repo ${PR_BODY_REPO} --json body`,
-        `pr edit 7 --repo ${PR_BODY_REPO} --body-file b.md`,
+        `pr view 7 --repo ${resolveGithubRepo()} --json body`,
+        `pr edit 7 --repo ${resolveGithubRepo()} --body-file b.md`,
       ]);
     } finally {
       if (prev === undefined) delete process.env.HYDRA_GH_BIN;

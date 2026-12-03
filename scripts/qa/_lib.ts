@@ -19,7 +19,6 @@ import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounc
 import { runQaVerdictPhase, type QaPhaseResult, type QaVerdictFetchers } from "../../src/qa/phases.ts";
 import { parseQaVerdictInput, type QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
-export const DEFAULT_REPO = "gaberoo322/hydra";
 export const DEFAULT_API_BASE = "http://localhost:4000";
 
 /** Result of one `gh` / `git` invocation. Never throws. */
