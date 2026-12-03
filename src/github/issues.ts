@@ -309,7 +309,7 @@ export async function listOpenIssues(
 }
 
 /** One issue/PR comment carrying a `QA-Verdict:` trailer (issue #5324). */
-export interface QaVerdictComment {
+interface QaVerdictComment {
   body: string;
   created_at: string;
 }
