@@ -200,7 +200,7 @@ export function parseNoPrResumeRows(read: GhJsonRead): Classified<readonly NoPrR
  * `inf` / `infinity` / `nan` in any case — the forms the windows have always
  * accepted (#4240, #4460, #4808).
  */
-export const WINDOW_SECONDS_RE = /^[+-]?(?:(?:\d(?:_?\d)*)?\.?\d(?:_?\d)*(?:[eE][+-]?\d(?:_?\d)*)?|\d(?:_?\d)*\.|inf(?:inity)?|nan)$/i;
+const WINDOW_SECONDS_RE = /^[+-]?(?:(?:\d(?:_?\d)*)?\.?\d(?:_?\d)*(?:[eE][+-]?\d(?:_?\d)*)?|\d(?:_?\d)*\.|inf(?:inity)?|nan)$/i;
 
 /**
  * One `HYDRA_ORCH_*_SECONDS` window: unset/empty → `fallback` silently; a

@@ -46,7 +46,7 @@ export function parseTierLine(body: unknown): number | null {
  * and has every required check settled and none red. No script run or read is
  * spent on anything else.
  */
-export function qaRecheckCandidates(
+function qaRecheckCandidates(
   prs: readonly unknown[],
   required: ReadonlySet<string>,
   parkedPrs: ReadonlySet<number> = new Set(),
@@ -70,7 +70,7 @@ export function qaRecheckCandidates(
 }
 
 /** A `qa-verdict-event.sh` stdout object as a typed entry, or `null` when it is not the expected shape. */
-export function parseQaRecheckEntry(raw: unknown, pr: number, tier: number): QaRecheckEntry | null {
+function parseQaRecheckEntry(raw: unknown, pr: number, tier: number): QaRecheckEntry | null {
   const e = asRow(raw);
   if (e === null) return null;
   if (e.pr_number !== pr || e.tier !== tier) return null;
@@ -81,8 +81,8 @@ export function parseQaRecheckEntry(raw: unknown, pr: number, tier: number): QaR
 }
 
 /** Max `qa-verdict-event.sh` runs in flight at once, and per snapshot turn (#5052 QA round 1). */
-export const QA_RECHECK_CONCURRENCY = 3; // matches the gh secondary-rate-limit-safe parallelism used elsewhere in the snapshot
-export const QA_RECHECK_MAX_PER_TURN = 12; // 4 waves at concurrency 3: ~1 minute typical, up to 4 x 90s per-script timeout worst case
+const QA_RECHECK_CONCURRENCY = 3; // matches the gh secondary-rate-limit-safe parallelism used elsewhere in the snapshot
+const QA_RECHECK_MAX_PER_TURN = 12; // 4 waves at concurrency 3: ~1 minute typical, up to 4 x 90s per-script timeout worst case
 /**
  * #5052 QA rounds 2-3: pick at most `max` candidates, starting at a pseudo-random
  * offset derived from a hash of the wall-clock millisecond and wrapping, so a
