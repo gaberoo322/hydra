@@ -455,6 +455,13 @@ const CLASS_ENTRY_SPECS: readonly ClassEntrySpec[] = [
     trigger: "a Target GitHub board empty of ready-for-agent work",
   },
   {
+    name: "experiment_target",
+    skill: "hydra-target-experiment",
+    args: "<mode>",
+    target: true,
+    trigger: "the Target's experiment-loop status reporting a step due, or drifted escalation issues",
+  },
+  {
     name: "design_concept_orch",
     skill: "hydra-grill",
     args: "<issue-number> orch",

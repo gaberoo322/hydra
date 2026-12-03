@@ -53,6 +53,7 @@ resolve_anchor_type_from_skill() {
     hydra-grill) echo "grill" ;;
     hydra-cleanup|hydra-target-cleanup) echo "cleanup" ;;
     hydra-research|hydra-issue-research|hydra-target-research) echo "research" ;;
+    hydra-target-experiment) echo "experiment" ;;
     hydra-sweep|hydra-target-sweep) echo "sweep" ;;
     hydra-discover|hydra-target-discover) echo "discover" ;;
     hydra-tool-scout) echo "scout" ;;

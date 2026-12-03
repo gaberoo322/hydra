@@ -103,6 +103,7 @@ export const ANCHOR_TYPE_BY_CLASS: Readonly<Record<string, string>> = {
   qa_target: "qa-review",
   research_orch: "research",
   research_target: "research",
+  experiment_target: "experiment",
   design_concept_orch: "grill",
   // Signal classes — the lanes that were missing pre-#3253.
   health: "health",

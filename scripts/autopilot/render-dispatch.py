@@ -657,6 +657,32 @@ def research_target_task(action: dict, skill: str | None) -> list[str]:
     return fn(intent, skill)
 
 
+def _render_experiment_target(intent, skill: str | None) -> list[str]:
+    if intent.mode == "escalate":
+        return [
+            f"Invoke the `{skill}` skill (via the Skill tool; scope: target; mode: escalate). Escalate mode runs ONLY "
+            "`npx tsx scripts/target/experiment-escalations.ts reconcile` and reports its JSON line: no ledger write, no "
+            "Target-side look, no branch, no PR.",
+            "Final message: the reconcile JSON line verbatim.",
+        ]
+    return [
+        f"Invoke the `{skill}` skill (via the Skill tool; scope: target; mode: step) and follow it end to end. The Target "
+        "reports a loop step is due; its status route names the runbook and the next steps, and the skill defers every "
+        "procedural step to that runbook.",
+        "Never approve or reject an operator-gated packet, never call a Target operator write-guarded route, never admit anything "
+        "the Target gates behind the operator, and never push a diff that overlaps the Target Manifest surface.",
+        "Final message: the step taken (ref + one line), the PR opened or updated (if any), and what you deliberately did not do.",
+    ]
+
+
+EXPERIMENT_TARGET_INTENT_RENDERERS = {"TargetExperimentDue": _render_experiment_target}
+
+
+def experiment_target_task(action: dict, skill: str | None) -> list[str]:
+    intent, fn = _intent_renderer("experiment_target", action, EXPERIMENT_TARGET_INTENT_RENDERERS)
+    return fn(intent, skill)
+
+
 def _render_research_orch(intent, skill: str | None) -> list[str]:
     return [
         f"Invoke the `{skill}` skill (via the Skill tool; scope: orch, repo {ORCH_REPO}) and follow it end to end in this "
@@ -697,6 +723,9 @@ def task_section(slot: str, action: dict, state: dict, skill: str | None) -> lis
 
     elif slot == "research_target":
         out.extend(research_target_task(action, skill))
+
+    elif slot == "experiment_target":
+        out.extend(experiment_target_task(action, skill))
 
     elif slot == "research_orch":
         out.extend(research_orch_task(action, skill))

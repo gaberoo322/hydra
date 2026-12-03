@@ -125,7 +125,7 @@ export interface PrGateInputs {
 }
 
 /** One orch-pre-qualified resume candidate (its required-check verdict read once). */
-export interface ResumeCandidate {
+interface ResumeCandidate {
   readonly pr: number;
   readonly headRefName: string | null;
   readonly row: Row;

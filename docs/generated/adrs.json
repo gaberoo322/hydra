@@ -466,6 +466,7 @@
         "docs/operator-playbooks/hydra-prospect.md",
         "docs/operator-playbooks/hydra-review.md",
         "docs/operator-playbooks/hydra-target-build.md",
+        "docs/operator-playbooks/hydra-target-experiment.md",
         "src/prospecting/CONTEXT.md"
       ],
       "source": {

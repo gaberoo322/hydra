@@ -484,6 +484,25 @@ class TargetResearchDue:
         return {"kind": self.kind}
 
 
+EXPERIMENT_MODES: tuple[str, ...] = ("step", "escalate")
+
+
+@dataclass(frozen=True)
+class TargetExperimentDue:
+    """The Target reports a loop step due (`mode="step"`), or only its escalation issues have
+    drifted (`mode="escalate"`, reconcile-only; issue #5829, ADR-0013)."""
+
+    kind: ClassVar[str] = "TargetExperimentDue"
+    mode: str = "step"
+
+    def __post_init__(self):
+        if self.mode not in EXPERIMENT_MODES:
+            raise ValueError(f"dispatch intent {self.kind!r}: mode must be one of {EXPERIMENT_MODES}, got {self.mode!r}")
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "mode": self.mode}
+
+
 DEV_INTENT_CLASSES = (
     Fresh,
     ResumeBranch,
@@ -507,6 +526,8 @@ RESEARCH_ORCH_INTENT_CLASSES = (ResearchNeeded,)
 RESEARCH_ORCH_INTENT_KINDS: tuple[str, ...] = tuple(c.kind for c in RESEARCH_ORCH_INTENT_CLASSES)
 RESEARCH_TARGET_INTENT_CLASSES = (TargetResearchDue,)
 RESEARCH_TARGET_INTENT_KINDS: tuple[str, ...] = tuple(c.kind for c in RESEARCH_TARGET_INTENT_CLASSES)
+EXPERIMENT_TARGET_INTENT_CLASSES = (TargetExperimentDue,)
+EXPERIMENT_TARGET_INTENT_KINDS: tuple[str, ...] = tuple(c.kind for c in EXPERIMENT_TARGET_INTENT_CLASSES)
 INTENT_KINDS_BY_SLOT: dict[str, tuple[str, ...]] = {
     "dev_orch": DEV_INTENT_KINDS,
     "qa_orch": QA_INTENT_KINDS,
@@ -516,6 +537,7 @@ INTENT_KINDS_BY_SLOT: dict[str, tuple[str, ...]] = {
     "wayfinder_orch": WAYFINDER_INTENT_KINDS,
     "research_orch": RESEARCH_ORCH_INTENT_KINDS,
     "research_target": RESEARCH_TARGET_INTENT_KINDS,
+    "experiment_target": EXPERIMENT_TARGET_INTENT_KINDS,
 }
 _ALL_INTENT_CLASSES = (
     DEV_INTENT_CLASSES
@@ -526,6 +548,7 @@ _ALL_INTENT_CLASSES = (
     + WAYFINDER_INTENT_CLASSES
     + RESEARCH_ORCH_INTENT_CLASSES
     + RESEARCH_TARGET_INTENT_CLASSES
+    + EXPERIMENT_TARGET_INTENT_CLASSES
 )
 _INTENT_REGISTRY = {c.kind: c for c in _ALL_INTENT_CLASSES}
 assert len(_INTENT_REGISTRY) == len(_ALL_INTENT_CLASSES), "intent kind names must be globally unique"

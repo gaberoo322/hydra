@@ -85,6 +85,7 @@ const EXPECTED_PIPELINE = [
   "dev_target",
   "qa_target",
   "research_target",
+  "experiment_target",
   "design_concept_orch",
 ];
 const EXPECTED_SIGNAL = [
@@ -198,10 +199,10 @@ describe("taxonomy: TS view agrees with classes.json", () => {
     }
   });
 
-  test("exactly the 22 known classes, in file (declaration) order — not the dispatch order (#4468)", () => {
+  test("exactly the 23 known classes, in file (declaration) order — not the dispatch order (#4468)", () => {
     assert.deepEqual(PIPELINE_SLOT_NAMES, EXPECTED_PIPELINE);
     assert.deepEqual(SIGNAL_CLASS_NAMES, EXPECTED_SIGNAL);
-    assert.equal(DISPATCH_CLASSES.length, 22);
+    assert.equal(DISPATCH_CLASSES.length, 23);
   });
 
   // Regression for issue #3421 (epic #3419, ADR-0030 Decision 2): the
@@ -361,7 +362,7 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     const order = [...tuple[1].matchAll(/^\s*"([a-z_]+)",/gm)].map((m) => m[1]);
     assert.deepEqual(order, [
       "qa_orch", "qa_target", "design_concept_orch", "dev_orch",
-      "dev_target", "research_orch", "research_target",
+      "dev_target", "experiment_target", "research_orch", "research_target",
     ]);
     assert.notDeepEqual(order, [...PIPELINE_SLOT_NAMES],
       "pipeline_priority must not collapse onto the taxonomy's row order");
@@ -584,7 +585,7 @@ describe("taxonomy: TS parser hard-fails with InvariantViolationError", () => {
   const validText = readFileSync(CLASSES_JSON, "utf-8");
 
   test("valid file parses clean", () => {
-    assert.equal(parseClassTaxonomy(validText).length, 22);
+    assert.equal(parseClassTaxonomy(validText).length, 23);
   });
 
   test("malformed JSON throws", () => {
@@ -685,6 +686,7 @@ describe("taxonomy: stage / model / skill_by_ticket_type columns (#4592)", () =>
       qa_orch: "sonnet",
       research_orch: "sonnet",
       research_target: "sonnet",
+      experiment_target: "fable",
       sweep_orch: "sonnet",
       sweep_target: "sonnet",
       health: "sonnet",
@@ -1123,7 +1125,7 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
     const pick = (col: "cycleRecord" | "worktreeGc" | "reflectionDeposit") =>
       [...new Set(DISPATCH_CLASSES.filter((r) => r[col]).map((r) => r.skill))].sort();
     assert.deepEqual(pick("cycleRecord"), ["hydra-dev", "hydra-grill", "hydra-qa", "hydra-target-build", "hydra-target-qa"]);
-    assert.deepEqual(pick("worktreeGc"), ["hydra-dev", "hydra-qa", "hydra-target-build", "hydra-target-qa"]);
+    assert.deepEqual(pick("worktreeGc"), ["hydra-dev", "hydra-qa", "hydra-target-build", "hydra-target-experiment", "hydra-target-qa"]);
     assert.deepEqual(pick("reflectionDeposit"), ["hydra-dev", "hydra-target-build"]);
   });
 
@@ -1242,7 +1244,7 @@ describe("taxonomy.py: the one loader (#5472)", () => {
   // The hand-kept tuples this ticket deleted (decide.py SCOPE_*_EXCLUDE), pinned
   // here as the expected answer the `scope` column must keep producing.
   const ORCH_ONLY_EXCLUDED = [
-    "dev_target", "research_target", "qa_target", "sweep_target", "discover_target",
+    "dev_target", "research_target", "experiment_target", "qa_target", "sweep_target", "discover_target",
     "cleanup_target", "wire_or_retire_target", "design_qa_target",
   ];
   const TARGET_ONLY_EXCLUDED = [
@@ -1412,7 +1414,7 @@ skills = sorted({r["skill"] for r in rows}) + ["hydra-nonexistent"]
 print(json.dumps({s: list(taxonomy.skill_obligations(s, rows)) for s in skills}))
 `);
     const CR = new Set(["hydra-dev", "hydra-target-build", "hydra-grill", "hydra-qa", "hydra-target-qa"]);
-    const GC = new Set(["hydra-dev", "hydra-target-build", "hydra-qa", "hydra-target-qa"]);
+    const GC = new Set(["hydra-dev", "hydra-target-build", "hydra-qa", "hydra-target-qa", "hydra-target-experiment"]);
     const RD = new Set(["hydra-dev", "hydra-target-build"]);
     assert.ok(Object.keys(got).length > 10);
     for (const [skill, flags] of Object.entries(got)) {

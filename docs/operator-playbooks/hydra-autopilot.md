@@ -164,10 +164,11 @@ any playbook prose:
   (issue refs and protocol pointers); the model reasoning is in the dispatch
   reference's Model routing rationale.
 
-The one structural fact the table cannot carry — which classes are pipeline
+The one structural fact the table cannot carry — which are pipeline
 slots vs signal classes — is the section title above and the slot semantics
 below. Pipeline slots: `dev_orch` (implement), `qa_orch` (review),
 `research_orch`, `dev_target`, `qa_target`, `research_target`,
+`experiment_target`,
 `design_concept_orch` (spec); everything else is a signal class.
 
 > **One-lineage stage bindings (ADR-0030 Decision 2; ADR-0035 supersedes the spec-stage base).** The three code-writing pipeline stages compose against the *same* vendored upstream Pocock skills the operator runs interactively (lineage home `docs/operator-playbooks/_vendor/`, ADR-0030 Decision 4 / Option C): the **implement** stage (`dev_orch` → `hydra-dev`) rides `_vendor/implement.md`, the **review** stage (`qa_orch` → `hydra-qa`) rides `_vendor/code-review.md`, and the **spec** stage (`design_concept_orch` → `hydra-grill`) composes on NO upstream base. The `decide.py` `make_dispatch` string literals (`hydra-dev` / `hydra-qa` / `hydra-grill`) **stay live and unchanged** — they are the class rows that *select* these composed stages, not a second inline copy of the pattern. The grill-before-build sequencing (the #628 gate; post-#3711 `dev_orch` yields **per-anchor** rather than board-wide — see the Signal wiring table) is a documentation/lineage rebind here, **not** a change to that `decide.py` gate.

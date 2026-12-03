@@ -507,7 +507,7 @@ describe("decide.py — the #628 grill gate is PER-ANCHOR, not global (issue #37
     assert.ok(bodies.has("_select_for_signal"), "could not locate _select_for_signal");
     const slotHandlers = [...bodies.keys()].filter((k) => k.startsWith("_select_slot_"));
     const signalHandlers = [...bodies.keys()].filter((k) => k.startsWith("_select_signal_"));
-    assert.equal(slotHandlers.length, 7, `expected 7 slot handlers, found ${slotHandlers.join(", ")}`);
+    assert.equal(slotHandlers.length, 8, `expected 8 slot handlers, found ${slotHandlers.join(", ")}`);
     assert.equal(signalHandlers.length, 15, `expected 15 signal handlers, found ${signalHandlers.join(", ")}`);
     assert.match(bodies.get("_select_slot_dev_orch") ?? "", /orch_dev_ready_anchor/,
       "sanity: the dev_orch handler must be the selector that reads the grill-sequencing signal");

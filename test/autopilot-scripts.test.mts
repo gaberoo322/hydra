@@ -96,6 +96,7 @@ const EXPECTED_CARRY_CLASSES: readonly string[] = [
     .map(([name]) => name)
     .filter((name) => !ALWAYS_ON_REARMED.includes(name)),
   "research_target",
+  "experiment_target",
 ];
 
 function makeTempState(): { dir: string; state: string; heartbeat: string; log: string } {
@@ -477,10 +478,10 @@ describe("scripts/autopilot/bootstrap.sh", () => {
       // longer occupy slots; they live under `signal_last_fired` instead.
       const expectedSlots = [
         "dev_orch", "qa_orch", "research_orch",
-        "dev_target", "qa_target", "research_target",
+        "dev_target", "qa_target", "research_target", "experiment_target",
         "design_concept_orch",
       ];
-      assert.equal(Object.keys(s.slots).length, expectedSlots.length, "slots schema has 7 entries");
+      assert.equal(Object.keys(s.slots).length, expectedSlots.length, "slots schema has 8 entries");
       for (const cls of expectedSlots) {
         assert.equal(s.slots[cls], null, `slot ${cls} should be null`);
       }
@@ -934,7 +935,7 @@ describe("scripts/autopilot/bootstrap.sh", () => {
   // tickets_orch (alphabet-only today; carried so the rule stays uniform) —
   // and made the set DERIVED from classes.json (EXPECTED_CARRY_CLASSES),
   // bumping the counts to 16 signal keys / 23 total.
-  test("emits exactly 7 pipeline slot names + 16 signal_last_fired names (23 keys total)", () => {
+  test("emits exactly 8 pipeline slot names + 17 signal_last_fired names (25 keys total)", () => {
     const tmp = makeTempState();
     try {
       const r = runBootstrap({}, tmp);
@@ -943,19 +944,19 @@ describe("scripts/autopilot/bootstrap.sh", () => {
 
       const pipelineSlots = [
         "dev_orch", "qa_orch", "research_orch",
-        "dev_target", "qa_target", "research_target",
+        "dev_target", "qa_target", "research_target", "experiment_target",
         "design_concept_orch",
       ];
       const signalKeys = [...ALWAYS_ON_REARMED, ...EXPECTED_CARRY_CLASSES];
 
       assert.deepEqual(Object.keys(s.slots).sort(), [...pipelineSlots].sort(),
-        "slots dict must contain exactly the 7 named pipeline keys");
+        "slots dict must contain exactly the 8 named pipeline keys");
       assert.deepEqual(Object.keys(s.signal_last_fired).sort(), [...signalKeys].sort(),
-        "signal_last_fired dict must contain exactly the 16 named signal keys (always-on ∪ derived carry set)");
+        "signal_last_fired dict must contain exactly the 17 named signal keys (always-on ∪ derived carry set)");
       assert.equal(
         Object.keys(s.slots).length + Object.keys(s.signal_last_fired).length,
-        23,
-        "schema must declare 23 named keys (7 pipeline + 16 last-fired) — see issues #431, #466, #2575, #2722, #2739, #2949, #3920, #4611, #4909"
+        25,
+        "schema must declare 25 named keys (8 pipeline + 17 last-fired) — see issues #431, #466, #2575, #2722, #2739, #2949, #3920, #4611, #4909, #5829"
       );
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
@@ -1332,8 +1333,8 @@ describe("scripts/autopilot/bootstrap.sh", () => {
         "stale fields must be dropped on overwrite");
       assert.equal((s as Record<string, unknown>).pipeline, undefined,
         "legacy `pipeline` key must not survive the overwrite — canonical key is `slots`");
-      assert.equal(Object.keys(s.slots).length, 7, "slots must be re-initialized with 7 named keys (post-#466)");
-      assert.equal(Object.keys(s.signal_last_fired).length, 16, "signal_last_fired must be re-initialized with 16 named keys (post-#2575, #2722, #2739, #2949, #3920, #4611, #4909)");
+      assert.equal(Object.keys(s.slots).length, 8, "slots must be re-initialized with 8 named keys (post-#466, #5829)");
+      assert.equal(Object.keys(s.signal_last_fired).length, 17, "signal_last_fired must be re-initialized with 17 named keys (post-#2575, #2722, #2739, #2949, #3920, #4611, #4909, #5829)");
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }

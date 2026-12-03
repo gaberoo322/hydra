@@ -196,6 +196,7 @@ export const PACING_SHEDDABLE_CLASSES: readonly string[] = Object.freeze([
 export const FIVE_HOUR_THROTTLE_T1_CLASSES: readonly string[] = Object.freeze([
   "research_orch",
   "research_target",
+  "experiment_target",
   "architecture_orch",
   "retro_orch",
   "cleanup_orch",

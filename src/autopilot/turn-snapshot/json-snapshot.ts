@@ -42,6 +42,7 @@ import type { OrchBoardSnapshot } from "./orch-board.ts";
 import type { TargetBoardSnapshot } from "./target-board.ts";
 import type { TargetScanSnapshot } from "./target-scan-boards.ts";
 import type { TargetRiskSurfaceSnapshot } from "./target-risk-surface.ts";
+import { targetExperimentFallbackSnapshot, type TargetExperimentSnapshot } from "./target-experiment.ts";
 import { BOARD_SIGNALS_SUPPRESSED, type ArchBoardsValue, type HitlGrillValue, type ScoutValue } from "./board-saturation.ts";
 import type { RetroValue, WayfinderValue } from "./afk-frontier.ts";
 import {
@@ -68,6 +69,8 @@ export interface TurnSnapshotValues {
   readonly hitlGrill: Classified<HitlGrillValue>;
   readonly targetScan: TargetScanSnapshot;
   readonly targetRiskSurface: TargetRiskSurfaceSnapshot;
+  /** #5829: the experiment_target signals; absent reads as the all-closed fallback. */
+  readonly targetExperiment?: TargetExperimentSnapshot;
   readonly retro: RetroValue;
   readonly wayfinder: WayfinderValue;
   readonly tickets: Classified<string | null>;
@@ -257,6 +260,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     const tie = Number.isInteger(x * 2 ** 5) && Math.abs(x * 2 ** 5) % 2 === 1;
     share = Number(tie && /[13579]$/.test(fixed) ? `${fixed.slice(0, -1)}${Number(fixed.slice(-1)) - 1}` : fixed);
   }
+  const experiment = v.targetExperiment ?? targetExperimentFallbackSnapshot();
   const lastWalk = v.scout.lastWalkIso.ok ? (v.scout.lastWalkIso.value ?? "").replaceAll('"', "") : "";
 
   const signals: TurnSnapshotSignals = {
@@ -299,6 +303,8 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     wire_or_retire_target_available: (scan?.wireOrRetireTriage ?? 0) > 0,
     design_qa_target_due: scan ? !scan.designQaSaturated && v.targetScan.adrPresent : false,
     design_qa_target_saturated: scan?.designQaSaturated ?? true,
+    experiment_target_due: experiment.due,
+    experiment_target_escalation_drift: experiment.escalationDrift,
     retro_run_available: v.retro.runs.ok && v.retro.runs.value.available,
     retro_run_drillable: v.retro.drillable === true,
     review_retro_due: v.retro.reviewDue === true,
