@@ -2187,6 +2187,37 @@ describe("scripts/autopilot/classes.json — every dispatched skill resolves to 
       "hydra-epic-sprint must keep the flag — only an operator slash-launch may start a sprint",
     );
   });
+
+  test("hydra-review and hydra-hitl-grill keep disable-model-invocation and are NOT classes.json-dispatched skills (operator-only)", () => {
+    const raw = readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8");
+    const parsed = JSON.parse(raw) as {
+      classes: Array<{ skill?: string; skill_by_ticket_type?: Record<string, string> }>;
+    };
+    const dispatched = new Set(
+      parsed.classes.flatMap(row => [row.skill, ...Object.values(row.skill_by_ticket_type ?? {})]),
+    );
+    const r = liveSync();
+    assert.equal(r.status, 0, `live sync failed: ${r.stderr}`);
+
+    for (const skill of ["hydra-review", "hydra-hitl-grill"]) {
+      assert.equal(dispatched.has(skill), false, `${skill} is operator-only and must never be a dispatched skill`);
+      const generated = readFileSync(join(r.claudeDir, skill, "SKILL.md"), "utf-8");
+      const fm = generated.slice(0, generated.indexOf("\n---", 4));
+      assert.match(fm, /^disable-model-invocation: true$/m, `${skill} must keep the flag — operator slash-launch only`);
+    }
+  });
+
+  test("hydra-wayfinder does NOT carry disable-model-invocation (another skill's session routes into it)", () => {
+    const r = liveSync();
+    assert.equal(r.status, 0, `live sync failed: ${r.stderr}`);
+    const generated = readFileSync(join(r.claudeDir, "hydra-wayfinder", "SKILL.md"), "utf-8");
+    const fm = generated.slice(0, generated.indexOf("\n---", 4));
+    assert.doesNotMatch(
+      fm,
+      /disable-model-invocation/,
+      "thermo-nuclear-code-quality-review routes foggy proposals into hydra-wayfinder from inside its own session — the flag would hard-error that Skill-tool call",
+    );
+  });
 });
 
 describe("live hydra-autopilot — every sidecar pointer resolves to an emitted file and a real section (issue #4827)", () => {

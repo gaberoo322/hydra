@@ -1,0 +1,1 @@
+- chore: hide the operator-only hydra-review and hydra-hitl-grill skills from model invocation and shorten the hydra-wayfinder description (#5925)
