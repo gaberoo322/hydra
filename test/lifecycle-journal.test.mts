@@ -6,6 +6,8 @@ import { test, describe, before, beforeEach, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { logger } from "../src/logger.ts";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
@@ -296,5 +298,37 @@ describe("source is not a caller parameter (#5313 INV-2)", () => {
     const cli = raw.split("\n").filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join("\n");
     assert.equal(/operatorAdvance|operatorReopen/.test(cli), false);
     assert.equal(/--operator|--source/.test(cli), false);
+  });
+});
+
+describe("lifecycle CLI file verb (#5899)", () => {
+  const CLI = fileURLToPath(new URL("../scripts/lifecycle.ts", import.meta.url));
+  const run = (args: string[]) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", CLI, ...args], {
+      input: "body from stdin",
+      encoding: "utf8",
+      env: { ...process.env, HYDRA_GH_BIN: "/nonexistent/gh" },
+      timeout: 30_000,
+    });
+  const base = ["file", "--title", "t", "--body-file", "-", "--actor", "tester"];
+
+  test("exit 1 with one JSON result line when a state label is passed as --label", () => {
+    const out = run([...base, "--label", "cleanup-scan", "--label", "needs-qa"]);
+    assert.equal(out.status, 1, out.stderr);
+    assert.deepEqual(JSON.parse(out.stdout.trim()), { ok: false, stage: "create", code: "state-label-at-create" });
+  });
+
+  test("exit 1 at stage create when gh cannot run", () => {
+    const out = run(base);
+    assert.equal(out.status, 1, out.stderr);
+    assert.deepEqual(JSON.parse(out.stdout.trim()), { ok: false, stage: "create", code: "gh-not-installed" });
+  });
+
+  test("exit 2 on usage errors, printing no result line", () => {
+    for (const args of [["file", "--title", "t"], [...base, "--reason", "scoped"], ["file", "--title", "t", "--body-file", "/nonexistent", "--actor", "a"]]) {
+      const out = run(args);
+      assert.equal(out.status, 2, out.stderr);
+      assert.equal(out.stdout, "");
+    }
   });
 });

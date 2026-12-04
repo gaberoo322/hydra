@@ -18,6 +18,7 @@ import {
   DEFAULT_DARK_ALARM_MS,
   type DarkAlarmDeps,
 } from "../src/scheduler/chores/wiring-liveness-dark-alarm.ts";
+import { fileWorkItem, type AdvanceResult } from "../src/lifecycle/index.ts";
 import type { OutcomeVerdict } from "../src/scheduler/chores/wiring-liveness-outcomes.ts";
 
 const NOW_MS = Date.parse("2026-07-04T12:00:00.000Z");
@@ -39,7 +40,7 @@ function darkVerdict(name: string): Extract<OutcomeVerdict, { status: "dark" }> 
  * dedup marker set. `fileCalls` records every gh create.
  */
 function fakes(
-  opts: { fileFails?: boolean; advanceResult?: { ok: true } | { ok: false; code: string }; issueUrl?: string } = {},
+  opts: { fileFails?: boolean; refusal?: string; advanceThrows?: boolean; issueUrl?: string } = {},
 ) {
   const darkSince = new Map<string, number>();
   const filed = new Set<string>();
@@ -48,10 +49,6 @@ function fakes(
   const advanced: Array<[number, string]> = [];
   const deps: DarkAlarmDeps = {
     now: () => NOW_MS,
-    advanceState: async (issue, to) => {
-      advanced.push([issue, to]);
-      return opts.advanceResult ?? { ok: true };
-    },
     clearStreak: async (n) => {
       cleared.push(n);
       darkSince.delete(n);
@@ -66,11 +63,21 @@ function fakes(
     writeFiled: async (n) => {
       filed.add(n);
     },
-    fileIssue: async (args) => {
-      fileCalls.push(args);
-      if (opts.fileFails) return { ok: false, code: "gh-timeout", stderr: "boom" };
-      return { ok: true, data: { stdout: opts.issueUrl ?? "https://github.com/gaberoo322/hydra/issues/9001\n", stderr: "" } };
-    },
+    fileWorkItem: (input) =>
+      fileWorkItem(input, {
+        repo: "gaberoo322/hydra",
+        gh: async (args) => {
+          fileCalls.push(args);
+          if (opts.fileFails) return { ok: false, code: "gh-timeout", stderr: "boom" };
+          return { ok: true, data: { stdout: opts.issueUrl ?? "https://github.com/gaberoo322/hydra/issues/9001\n" } };
+        },
+        advance: async ({ issue, to }): Promise<AdvanceResult> => {
+          advanced.push([issue!, to]);
+          if (opts.advanceThrows) throw new TypeError("seam down");
+          if (opts.refusal) return { ok: false, issue: issue!, code: opts.refusal, written: false };
+          return { ok: true, issue: issue!, from: null, to: "needs-triage", observed: { state: "OPEN", labels: [] } };
+        },
+      }),
   };
   return { deps, darkSince, filed, cleared, fileCalls, advanced };
 }
@@ -109,69 +116,39 @@ describe("runDarkOutcomeAlarm (#2805)", () => {
     assert.equal((o as any).issueNumber, 9001, "parses the issue number from gh stdout");
   });
 
-  test("a refused first-state advance (racing reconcile) still reports filed with the issue number", async () => {
-    const { deps, darkSince, filed, advanced } = fakes({
-      advanceResult: { ok: false, code: "illegal-transition" },
-    });
-    darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
-    const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
-    assert.equal(advanced.length, 1, "the advance was attempted once and never retried as a label write");
-    assert.ok(filed.has("brier"), "the dedup marker is still set");
-    assert.equal(res.outcomes[0]!.action, "filed");
-    assert.equal((res.outcomes[0] as any).issueNumber, 9001);
-  });
-
-  test("an illegal-transition refusal is logged at warn with { issueNumber, code } (INV-4)", async () => {
-    const warnSpy = mock.method(logger, "warn", () => {});
+  test("a refused first-state write is final: filed once, marker kept, logged with the issue number (#5899)", async () => {
+    const errorSpy = mock.method(logger, "error", () => {});
     try {
-      const { deps, darkSince } = fakes({ advanceResult: { ok: false, code: "illegal-transition" } });
+      const { deps, darkSince, filed, advanced } = fakes({ refusal: "illegal-transition" });
       darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
-      await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
-      const hit = warnSpy.mock.calls.find((c) => (c.arguments[0] as any)?.code === "illegal-transition");
-      assert.ok(hit, "warn logged with code");
-      assert.equal((hit!.arguments[0] as any).issueNumber, 9001);
+      const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
+      assert.equal(advanced.length, 1, "no retry and no special reading of illegal-transition");
+      assert.ok(filed.has("brier"), "marker stays set: a re-file would duplicate the created issue");
+      assert.equal(res.outcomes[0]!.action, "filed");
+      assert.equal((res.outcomes[0] as any).issueNumber, 9001);
+      const hit = errorSpy.mock.calls.find((c) => (c.arguments[0] as any)?.stage === "first-state" && (c.arguments[0] as any)?.name === "brier");
+      assert.equal((hit?.arguments[0] as any)?.issueNumber, 9001);
     } finally {
-      warnSpy.mock.restore();
+      errorSpy.mock.restore();
     }
   });
 
-  test("a non-illegal-transition refusal is retried once, then the pass still reports filed (#5673)", async () => {
-    const { deps, darkSince, filed, advanced } = fakes({ advanceResult: { ok: false, code: "gh-timeout" } });
-    darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
-    const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
-    assert.equal(advanced.length, 2, "one retry, no more");
-    assert.ok(filed.has("brier"), "marker stays set: a re-file would duplicate the created issue");
-    assert.equal(res.outcomes[0]!.action, "filed");
-  });
-
-  test("a transient advance failure that succeeds on retry stops after the second attempt (#5673)", async () => {
-    const { deps, darkSince, advanced } = fakes();
-    let n = 0;
-    deps.advanceState = async (issue, to) => {
-      advanced.push([issue, to]);
-      return ++n === 1 ? { ok: false, code: "gh-timeout" } : { ok: true };
-    };
-    darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
-    await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
-    assert.equal(advanced.length, 2);
-  });
-
-  test("a thrown first-state advance is logged, never aborts the pass", async () => {
-    const { deps, darkSince } = fakes();
-    deps.advanceState = async () => {
-      throw new Error("seam down");
-    };
+  test("a thrown first-state write is logged, never aborts the pass", async () => {
+    const { deps, darkSince, filed } = fakes({ advanceThrows: true });
     darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
     const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
     assert.equal(res.outcomes[0]!.action, "filed");
+    assert.ok(filed.has("brier"));
   });
 
-  test("an unparseable issue number (0) skips the first-state advance", async () => {
-    const { deps, darkSince, advanced } = fakes({ issueUrl: "no url here\n" });
+  test("an unparseable gh URL keeps the marker and reports no issue number", async () => {
+    const { deps, darkSince, advanced, filed } = fakes({ issueUrl: "no url here\n" });
     darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
     const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
     assert.equal(advanced.length, 0);
+    assert.ok(filed.has("brier"));
     assert.equal(res.outcomes[0]!.action, "filed");
+    assert.equal((res.outcomes[0] as any).issueNumber, undefined, "never 0 as a stand-in");
   });
 
   test("idempotent across ticks — an already-filed streak does not re-file (Invariant 4)", async () => {

@@ -5,26 +5,38 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-import { runRecordEmit, parseIssueNumber, main, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
+import { runRecordEmit, main, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
 import type { RetroSeenEntry } from "../src/redis/retro-seen.ts";
-import type { AdvanceResult } from "../src/lifecycle/index.ts";
+import { fileWorkItem, type AdvanceResult, type FileWorkItemDeps } from "../src/lifecycle/index.ts";
 
 const OK_ADVANCE = { ok: true, issue: 77, from: null, to: "needs-triage", observed: { state: "needs-triage", labels: [] } } as unknown as AdvanceResult;
 const REFUSED = (code: string): AdvanceResult => ({ ok: false, issue: 77, code, written: false });
 
-function fakePorts(over: Partial<RecordEmitPorts> = {}, files: Record<string, string> = {}) {
+function fakePorts(
+  over: Partial<RecordEmitPorts> & Partial<Pick<FileWorkItemDeps, "gh" | "advance">> = {},
+  files: Record<string, string> = {},
+) {
   const calls: string[] = [];
   const recorded: RetroSeenEntry[] = [];
   const bumped: string[] = [];
+  const { gh, advance, ...portOver } = over;
+  const filing: FileWorkItemDeps = {
+    repo: "o/r",
+    gh:
+      gh ??
+      (async () => {
+        calls.push("gh");
+        return { ok: true, data: { stdout: "https://github.com/o/r/issues/77\n" } };
+      }),
+    advance:
+      advance ??
+      (async () => {
+        calls.push("advance");
+        return OK_ADVANCE;
+      }),
+  };
   const ports: RecordEmitPorts = {
-    async gh() {
-      calls.push("gh");
-      return { ok: true, stdout: "https://github.com/o/r/issues/77\n" };
-    },
-    async advance() {
-      calls.push("advance");
-      return OK_ADVANCE;
-    },
+    fileWorkItem: (input) => fileWorkItem(input, filing),
     async recordSeen(e) {
       calls.push("record");
       recorded.push(e);
@@ -41,7 +53,7 @@ function fakePorts(over: Partial<RecordEmitPorts> = {}, files: Record<string, st
     },
     now: () => "2026-11-25T00:00:00.000Z",
     readFile: (p) => files[p] ?? "body",
-    ...over,
+    ...portOver,
   };
   return { ports, calls, recorded, bumped };
 }
@@ -86,22 +98,12 @@ describe("retro record-emit", () => {
     assert.deepEqual(calls, ["gh", "advance", "record"]);
   });
 
-  test("illegal-transition that the identical retry resolves (backstop race) still records", async () => {
-    let n = 0;
-    const { ports, recorded } = fakePorts({ advance: async () => (n++ === 0 ? REFUSED("illegal-transition") : OK_ADVANCE) });
+  test("a noop first-state answer (reconcile backstop won the race) records the cue", async () => {
+    const noop = { ...(OK_ADVANCE as object), noop: true } as unknown as AdvanceResult;
+    const { ports, recorded } = fakePorts({ advance: async () => noop });
     const out = await runRecordEmit(ISSUE_ARGV, ports);
     assert.equal(out.code, 0);
     assert.equal(recorded.length, 1);
-  });
-
-  test("illegal-transition whose retry succeeds but observes a non-needs-triage state is a refusal", async () => {
-    let n = 0;
-    const moved = { ...OK_ADVANCE, observed: { state: "in-progress", labels: [] } } as unknown as AdvanceResult;
-    const { ports, recorded } = fakePorts({ advance: async () => (n++ === 0 ? REFUSED("illegal-transition") : moved) });
-    const out = await runRecordEmit(ISSUE_ARGV, ports);
-    assert.equal(out.code, 1);
-    assert.equal(out.result.code, "illegal-transition");
-    assert.equal(recorded.length, 0);
   });
 
   test("main reports crashed with exit 1 when port construction throws", async () => {
@@ -123,10 +125,13 @@ describe("retro record-emit", () => {
     assert.equal(JSON.parse(writes.join("")).code, "crashed");
   });
 
-  test("illegal-transition that persists is a refusal", async () => {
-    const { ports, recorded } = fakePorts({ advance: async () => REFUSED("illegal-transition") });
+  test("illegal-transition is a final refusal: one attempt, cue unrecorded", async () => {
+    let n = 0;
+    const { ports, recorded } = fakePorts({ advance: async () => (n++, REFUSED("illegal-transition")) });
     const out = await runRecordEmit(ISSUE_ARGV, ports);
     assert.equal(out.code, 1);
+    assert.equal(out.result.code, "illegal-transition");
+    assert.equal(n, 1);
     assert.equal(recorded.length, 0);
   });
 
@@ -142,14 +147,14 @@ describe("retro record-emit", () => {
   });
 
   test("an unparseable gh issue create stdout exits 1 before any advance", async () => {
-    const { ports, calls } = fakePorts({ gh: async () => ({ ok: true, stdout: "no url" }) });
+    const { ports, calls } = fakePorts({ gh: async () => ({ ok: true, data: { stdout: "no url" } }) });
     const out = await runRecordEmit(ISSUE_ARGV, ports);
     assert.equal(out.code, 1);
     assert.ok(!calls.includes("advance"));
   });
 
   test("a failed gh create runs no later step", async () => {
-    const { ports, calls } = fakePorts({ gh: async () => ({ ok: false, code: "gh-auth" }) });
+    const { ports, calls } = fakePorts({ gh: async () => ({ ok: false, code: "gh-auth-failed", stderr: "" }) });
     const out = await runRecordEmit(ISSUE_ARGV, ports);
     assert.equal(out.code, 1);
     assert.ok(!calls.includes("advance") && !calls.includes("record"));
@@ -184,10 +189,5 @@ describe("retro record-emit", () => {
     const { ports } = fakePorts();
     assert.equal((await runRecordEmit(["issue"], ports)).code, 2);
     assert.equal((await runRecordEmit(["nope"], ports)).code, 2);
-  });
-
-  test("parseIssueNumber reads the trailing issue number", () => {
-    assert.equal(parseIssueNumber("https://github.com/o/r/issues/12\n"), 12);
-    assert.equal(parseIssueNumber("nope"), null);
   });
 });

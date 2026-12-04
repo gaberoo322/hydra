@@ -88,8 +88,8 @@ const HERMETIC_DARK_ALARM = {
   readFiled: async () => false,
   writeFiled: async () => {},
   clearStreak: async () => {},
-  fileIssue: async () =>
-    ({ ok: true as const, data: { stdout: "", stderr: "" } }),
+  fileWorkItem: async () =>
+    ({ ok: false as const, stage: "create" as const, code: "unused" }),
 };
 
 describe("wiring-liveness: YAML-subset parser", () => {

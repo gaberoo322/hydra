@@ -55,7 +55,7 @@
 import { ghExec, ghJson } from "../github/gh.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { resolveGithubRepo } from "../github/repo-handle.ts";
-import { advance, defaultSeamDeps } from "../lifecycle/index.ts";
+import { advance, defaultSeamDeps, fileWorkItem } from "../lifecycle/index.ts";
 import { logger } from "../logger.ts";
 // Issue #3850 / #4073 — the rate-vs-baseline gate for steady-rate cues is
 // composed of a pure parser/decision pair in the zero-IO cue-policy leaf
@@ -315,27 +315,29 @@ async function ensureLabel(): Promise<void> {
   }
 }
 
-async function createIssue(input: EscalationInput): Promise<number> {
+/**
+ * File a new escalation issue with its first state (needs-triage) through the
+ * lifecycle seam. A refused first state still reports `created`: the issue
+ * exists, and the refusal is logged with its number.
+ */
+async function createIssue(input: EscalationInput): Promise<EscalationResult> {
   await ensureLabel();
-  const title = buildTitle(input);
-  const body = buildBody(input);
-  const args = [
-    "issue",
-    "create",
-    "--repo",
-    resolveGithubRepo(),
-    "--title",
-    title,
-    "--body",
-    body,
-    "--label",
-    META_FRICTION_LABEL,
-  ];
-  const result = await ghExec(args);
-  if (isGhFailure(result)) throw new GhInvocationError(result.code, result.stderr);
-  // gh prints the issue URL on success. Parse the trailing number.
-  const m = result.data.stdout.match(/\/issues\/(\d+)/);
-  return m ? parseInt(m[1], 10) : 0;
+  const filed = await fileWorkItem({
+    title: buildTitle(input),
+    body: buildBody(input),
+    flagLabels: [META_FRICTION_LABEL],
+    actor: "escalation",
+  });
+  if (filed.ok === true) return { status: "created", issueNumber: filed.issue };
+  if (filed.stage === "first-state" || filed.stage === "lane") {
+    logger.error(
+      { cue: input.cue, issueNumber: filed.issue, stage: filed.stage, code: filed.code },
+      "escalation: issue created but its first state was refused",
+    );
+    return { status: "created", issueNumber: filed.issue };
+  }
+  logger.error({ cue: input.cue, stage: filed.stage, code: filed.code }, "escalation: filing failed");
+  return { status: "error", error: filed.code };
 }
 
 async function commentOnIssue(issueNumber: number, input: EscalationInput): Promise<void> {
@@ -486,8 +488,7 @@ export async function escalatePatternToIssue(
       await commentOnIssue(existing.number, input);
       return { status: "reopened", issueNumber: existing.number };
     }
-    const num = await createIssue(input);
-    return { status: "created", issueNumber: num };
+    return await createIssue(input);
   } catch (err: any) {
     const msg = err?.stderr ? String(err.stderr).slice(0, 500) : err?.message || String(err);
     logger.error({ err, cue: input.cue }, "escalatePatternToIssue failed");

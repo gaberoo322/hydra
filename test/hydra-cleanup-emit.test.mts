@@ -694,31 +694,22 @@ const STATE_LABELS = ["ready-for-agent", "hitl-grill", "needs-triage", "in-progr
 
 type Call = { file: string; args: string[] };
 
-/** Fake exec: records calls, `gh issue create` returns a URL, `advance` calls obey `advanceFail`. */
-function fakeExec(opts: { advanceFail?: (to: string) => string | null; viewLabels?: string[] } = {}): {
-  exec: ExecFn;
-  calls: Call[];
-} {
-  const calls: Call[] = [];
-  const exec: ExecFn = (file, args) => {
-    calls.push({ file, args });
-    if (file === "gh" && args[1] === "create") return "https://github.com/gaberoo322/hydra/issues/777\n";
-    if (file === "gh" && args[1] === "view") {
-      return JSON.stringify({ labels: (opts.viewLabels ?? []).map((name) => ({ name })) });
-    }
-    if (file === "npx") {
-      const code = opts.advanceFail?.(args[4]);
-      if (code) {
-        const err = new Error("exit 1") as Error & { stdout: string };
-        err.stdout = JSON.stringify({ ok: false, issue: 777, code }) + "\n";
-        throw err;
-      }
-      return JSON.stringify({ ok: true }) + "\n";
-    }
-    return "";
+/** Fake exec: records calls; the lifecycle `file` verb answers `result` (exit 1 unless ok). */
+function fakeExec(result: Record<string, unknown> = { ok: true, issue: 777 }): { exec: ExecFn; calls: Array<Call & { input?: string }> } {
+  const calls: Array<Call & { input?: string }> = [];
+  const exec: ExecFn = (file, args, opts) => {
+    calls.push({ file, args, input: opts?.input });
+    const line = JSON.stringify(result) + "\n";
+    if (result.ok === true) return line;
+    const err = new Error("exit 1") as Error & { stdout: string };
+    err.stdout = line;
+    throw err;
   };
   return { exec, calls };
 }
+
+/** The values following each occurrence of `flag`. */
+const flagValues = (args: string[], flag: string): string[] => args.filter((_, i) => args[i - 1] === flag);
 
 function quietly<T>(fn: () => T): T {
   const orig = console.error;
@@ -731,39 +722,36 @@ function quietly<T>(fn: () => T): T {
 }
 
 describe("hydra-cleanup-emit filing lane (#5616)", () => {
-  test("create argv carries flag labels only, never a lifecycle state label", () => {
+  test("filing argv carries flag labels only, never a lifecycle state label", () => {
     const { exec, calls } = fakeExec();
     fileCleanupIssue("t", "b", "hitl-grill", exec);
-    const create = calls.find((c) => c.file === "gh" && c.args[1] === "create");
-    assert.ok(create);
-    const labels = create.args.filter((_, i) => create.args[i - 1] === "--label");
-    assert.deepEqual(labels, ["cleanup-scan", "design-concept-exempt"]);
-    for (const s of STATE_LABELS) assert.ok(!create.args.includes(s), `${s} must not be in the create argv`);
+    assert.equal(calls.length, 1, "one lifecycle call, no gh call of its own");
+    assert.deepEqual(calls[0].args.slice(0, 3), ["tsx", "scripts/lifecycle.ts", "file"]);
+    assert.deepEqual(flagValues(calls[0].args, "--label"), ["cleanup-scan", "design-concept-exempt"]);
+    for (const s of STATE_LABELS) assert.ok(!flagValues(calls[0].args, "--label").includes(s), `${s} is not a flag label`);
+    assert.deepEqual(flagValues(calls[0].args, "--body-file"), ["-"]);
+    assert.equal(calls[0].input, "b");
   });
 
-  test("default lane parks: advance needs-triage then hitl-grill with scope-negotiation", () => {
+  test("default lane parks: hitl-grill with scope-negotiation", () => {
     const parsed = parseLaneArg(["/tmp/k.json", "--apply"]);
     assert.ok(parsed.ok && parsed.lane === "hitl-grill" && parsed.explicit === false);
     const { exec, calls } = fakeExec();
-    const out = fileCleanupIssue("t", "b", "hitl-grill", exec);
-    assert.equal(out, "filed as #777 in hitl-grill");
-    const adv = calls.filter((c) => c.file === "npx").map((c) => c.args);
-    assert.equal(adv.length, 2);
-    assert.deepEqual(adv[0], ["tsx", "scripts/lifecycle.ts", "advance", "777", "needs-triage", "--actor", "hydra-cleanup"]);
-    assert.deepEqual(adv[1].slice(0, 6), ["tsx", "scripts/lifecycle.ts", "advance", "777", "hitl-grill", "--reason"]);
-    assert.equal(adv[1][6], "scope-negotiation");
-    assert.ok(adv[1].includes("--rationale"));
-    assert.equal(adv[1].slice(-2).join(" "), "--actor hydra-cleanup");
+    assert.equal(fileCleanupIssue("t", "b", "hitl-grill", exec), "filed as #777 in hitl-grill");
+    const args = calls[0].args;
+    assert.deepEqual(flagValues(args, "--lane"), ["hitl-grill"]);
+    assert.deepEqual(flagValues(args, "--reason"), ["scope-negotiation"]);
+    assert.equal(flagValues(args, "--rationale").length, 1);
+    assert.deepEqual(flagValues(args, "--actor"), ["hydra-cleanup"]);
   });
 
-  test("--lane=ready-for-agent advances with reason scoped", () => {
+  test("--lane=ready-for-agent files with reason scoped", () => {
     const parsed = parseLaneArg(["--lane=ready-for-agent"]);
     assert.ok(parsed.ok && parsed.lane === "ready-for-agent" && parsed.explicit);
     const { exec, calls } = fakeExec();
     fileCleanupIssue("t", "b", "ready-for-agent", exec);
-    const adv = calls.filter((c) => c.file === "npx").map((c) => c.args);
-    assert.equal(adv[1][4], "ready-for-agent");
-    assert.equal(adv[1][6], "scoped");
+    assert.deepEqual(flagValues(calls[0].args, "--lane"), ["ready-for-agent"]);
+    assert.deepEqual(flagValues(calls[0].args, "--reason"), ["scoped"]);
   });
 
   test("space-separated --lane and bad values are rejected before anything is read or filed", () => {
@@ -777,41 +765,26 @@ describe("hydra-cleanup-emit filing lane (#5616)", () => {
     assert.equal(calls.length, 0);
   });
 
-  test("a refused advance is reported and never falls back to a direct label write", () => {
-    const { exec, calls } = fakeExec({ advanceFail: (to) => (to === "hitl-grill" ? "gate-refused" : null) });
-    const out = quietly(() => fileCleanupIssue("t", "b", "hitl-grill", exec));
-    assert.equal(out, "filed as #777 (state write refused: gate-refused)");
-    assert.equal(calls.filter((c) => c.file === "gh" && c.args[1] === "edit").length, 0);
-    assert.equal(calls.filter((c) => c.file === "npx").length, 2, "no retry with other arguments");
+  test("a refused state write is reported with the issue number and never retried or re-read", () => {
+    for (const result of [
+      { ok: false, stage: "lane", code: "gate-refused", issue: 777 },
+      { ok: false, stage: "first-state", code: "illegal-transition", issue: 777 },
+    ]) {
+      const { exec, calls } = fakeExec(result);
+      const out = quietly(() => fileCleanupIssue("t", "b", "hitl-grill", exec));
+      assert.equal(out, `filed as #777 (state write refused: ${result.code})`);
+      assert.equal(calls.length, 1, "no retry, no label re-read, no direct label write");
+    }
   });
 
-  test("illegal-transition whose observed state is already the target counts as success", () => {
-    const { exec } = fakeExec({
-      advanceFail: (to) => (to === "hitl-grill" ? "illegal-transition" : null),
-      viewLabels: ["hitl-grill", "cleanup-scan"],
-    });
-    assert.equal(quietly(() => fileCleanupIssue("t", "b", "hitl-grill", exec)), "filed as #777 in hitl-grill");
-  });
-
-  test("first advance: illegal-transition with issue already in needs-triage continues to the lane advance", () => {
-    const { exec, calls } = fakeExec({
-      advanceFail: (to) => (to === "needs-triage" ? "illegal-transition" : null),
-      viewLabels: ["needs-triage", "cleanup-scan"],
-    });
-    assert.equal(quietly(() => fileCleanupIssue("t", "b", "hitl-grill", exec)), "filed as #777 in hitl-grill");
-    assert.equal(calls.filter((c) => c.file === "npx").length, 2, "lane advance still attempted");
-  });
-
-  test("first advance: illegal-transition with issue NOT in needs-triage stays refused", () => {
-    const { exec, calls } = fakeExec({
-      advanceFail: (to) => (to === "needs-triage" ? "illegal-transition" : null),
-      viewLabels: ["cleanup-scan"],
-    });
-    assert.equal(
-      quietly(() => fileCleanupIssue("t", "b", "hitl-grill", exec)),
-      "filed as #777 (state write refused: illegal-transition)",
-    );
-    assert.equal(calls.filter((c) => c.file === "npx").length, 1);
+  test("no numbered issue (create failed or URL unparseable) throws so the shell reports the batch failed", () => {
+    for (const result of [
+      { ok: false, stage: "create", code: "gh-failed" },
+      { ok: false, stage: "parse", code: "gh-url-unparseable", stdout: "?" },
+    ]) {
+      const { exec } = fakeExec(result);
+      quietly(() => assert.throws(() => fileCleanupIssue("t", "b", "hitl-grill", exec), /exit 1/));
+    }
   });
 
   test("inbox cap truncates in plan order and states the arithmetic", () => {

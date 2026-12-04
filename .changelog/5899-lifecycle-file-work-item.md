@@ -1,0 +1,1 @@
+- refactor: file new work items through one lifecycle operation (`lifecycle.ts file`), so auto-escalated friction issues get their first state at filing (#5899)
