@@ -41,7 +41,7 @@ export interface ReversibilityInput {
 }
 
 /** Reversibility bookkeeping returned beside the live fan-out mode (ADR-0046 D5, #5263). */
-export interface ReversibilityRecord {
+interface ReversibilityRecord {
   door: Door | null;
   legacyMode: ReviewerFanoutMode;
   selectedMode: ReviewerFanoutMode;
