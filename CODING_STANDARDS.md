@@ -1,6 +1,6 @@
 # Coding Standards
 
-The Standards reviewer's rule catalog (ADR-0046). Each rule has a stable ID and one `enforced-by:` line: a repo-relative check path, or `reviewer`. A path marked `(advisory)` blocks nothing. Findings cite the rule ID. Severity defaults to low unless a rule says otherwise. `test/coding-standards-integrity.test.mts` enforces integrity (grammar, word ceiling, dangling references).
+The Standards reviewer's rule catalog (ADR-0046). Each rule has a stable ID and one `enforced-by:` line: a repo-relative check path, or `reviewer`. A path marked `(advisory)` blocks nothing. Findings cite the rule ID. Severity defaults to low unless a rule says otherwise. `test/coding-standards-integrity.test.mts` enforces integrity.
 
 ## Code
 
@@ -150,7 +150,7 @@ enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
 ### STD-PLAYBOOK-ONE-HOME
 
-A rule two playbooks share lives in one fragment; a rule one playbook states twice lives once in it.
+A rule or command recipe two playbooks share lives in one fragment; a rule one playbook states twice, even reworded, lives once in it.
 
 enforced-by: reviewer, scripts/ci/playbook-duplicate-ratchet.ts
 
