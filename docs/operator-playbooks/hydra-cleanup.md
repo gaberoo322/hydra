@@ -22,7 +22,6 @@ A deep-module reorganisation is never auto-routed to `ready-for-agent`. Every fi
 ## What this skill is NOT
 
 - Not a code-writer: it never edits `src/` or opens a PR. A later `hydra-dev` pickup does the deletion.
-- Not interactive: zero `AskUserQuestion`.
 - Not a judgment pass: findings are what `knip` reports, never what the model thinks looks dead.
 - Not the autopilot wiring: the `cleanup_orch` class and the `cleanup_board_saturated` signal are documented in `docs/operator-playbooks/hydra-autopilot.md`.
 
@@ -76,8 +75,8 @@ The emit runner `scripts/ci/hydra-cleanup-emit.ts` owns parse, validate, filter,
 - It is a test file, a `.d.ts`, or flagged only because its sole consumers are tests: deleting it is a coverage regression.
 - It is a public entrypoint by configuration (`src/index.ts`, a barrel that is imported elsewhere). When in doubt, drop it.
 - It is an export of a module consumed through `import * as ns` (the DI-facade false positive). The drop is per module, audited, and file-kind findings are unaffected.
-- A PR open now, or merged in the last 24h (`MERGED_PR_DEDUP_WINDOW_MS`), changed its path. A failed PR fetch aborts the emit.
-- Its `path::symbol` identity is already open as a `cleanup-scan` issue (legacy title or batch manifest), or repeats within the run.
+- A PR open now, or merged in the last 24h (`MERGED_PR_DEDUP_WINDOW_MS`), changed its path. A failed PR or dismissed-issue read aborts the emit.
+- Its `path::symbol` identity (legacy title or batch manifest) is in an open `cleanup-scan` issue, repeats within the run, or is in one closed as not-planned (delete the manifest line to release it; re-close a title-only issue as completed).
 
 Every drop appears in the report with its reason, never silently. The per-run cap is `EMIT_CAP = 8` batch issues; the next idle turn picks up the remainder.
 
@@ -139,8 +138,6 @@ A dry-run header reads `(dry-run; no GitHub issues created)` and shows rendered 
 ## Rules
 
 - Zero `AskUserQuestion`; dry-run by default; one pass.
-- Deterministic detection only: never file a finding `knip` did not report.
-- Scan current `origin/master`; abort on a failed fetch or a non-fast-forwardable worktree.
 - Never steer at the Verifier Core; never delete tests or test-only exports.
 - Acceptance is always "remove X AND `npm test` / `tsc` still pass".
 - `knip` is a devDependency; the service never imports it (ADR-0005 governs runtime deps only).
