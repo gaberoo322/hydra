@@ -265,15 +265,24 @@ type IssueHistory = {
  * existing ghJson seam; never throws.
  */
 async function fetchIssueHistory(issueNumber: number): Promise<IssueHistory | null> {
-  const result = await ghJson<any>([
-    "issue",
-    "view",
-    String(issueNumber),
-    "--repo",
-    resolveGithubRepo(),
-    "--json",
-    "createdAt,body,comments",
-  ]);
+  let result: Awaited<ReturnType<typeof ghJson<any>>>;
+  try {
+    result = await ghJson<any>([
+      "issue",
+      "view",
+      String(issueNumber),
+      "--repo",
+      resolveGithubRepo(),
+      "--json",
+      "createdAt,body,comments",
+    ]);
+  } catch (err) {
+    logger.warn(
+      { issueNumber, err },
+      "rate-gate: issue-history fetch threw — failing open to unconditional bump",
+    );
+    return null;
+  }
   if (isGhFailure(result)) {
     logger.warn(
       { issueNumber, code: result.code, stderr: result.stderr.slice(0, 200) },

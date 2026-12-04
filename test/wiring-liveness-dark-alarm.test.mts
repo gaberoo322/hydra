@@ -40,7 +40,7 @@ function darkVerdict(name: string): Extract<OutcomeVerdict, { status: "dark" }> 
  * dedup marker set. `fileCalls` records every gh create.
  */
 function fakes(
-  opts: { fileFails?: boolean; refusal?: string; advanceThrows?: boolean; issueUrl?: string } = {},
+  opts: { fileFails?: boolean; fileThrows?: boolean; refusal?: string; advanceThrows?: boolean; issueUrl?: string } = {},
 ) {
   const darkSince = new Map<string, number>();
   const filed = new Set<string>();
@@ -68,6 +68,7 @@ function fakes(
         repo: "gaberoo322/hydra",
         gh: async (args) => {
           fileCalls.push(args);
+          if (opts.fileThrows) throw new TypeError("spawn gh ENOENT");
           if (opts.fileFails) return { ok: false, code: "gh-timeout", stderr: "boom" };
           return { ok: true, data: { stdout: opts.issueUrl ?? "https://github.com/gaberoo322/hydra/issues/9001\n" } };
         },
@@ -172,6 +173,17 @@ describe("runDarkOutcomeAlarm (#2805)", () => {
     const o = res.outcomes[0];
     assert.equal(o.action, "file-failed");
     assert.equal((o as any).reason, "gh-timeout");
+  });
+
+  test("a throwing gh create records file-failed without the dedup marker (never throws)", async () => {
+    const { deps, darkSince, filed } = fakes({ fileThrows: true });
+    darkSince.set("brier", NOW_MS - (DEFAULT_DARK_ALARM_MS + 1000));
+    const res = await runDarkOutcomeAlarm([darkVerdict("brier")], [], deps);
+    assert.equal(res.filed.length, 0);
+    assert.ok(!filed.has("brier"), "a thrown file must not set the dedup marker");
+    const o = res.outcomes[0];
+    assert.equal(o.action, "file-failed");
+    assert.equal((o as any).reason, "crashed");
   });
 
   test("recovery clears the streak/marker for each recovered name (stateless recovery)", async () => {

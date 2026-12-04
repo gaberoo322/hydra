@@ -338,7 +338,14 @@ export async function runStandardsCli(
   const i = argv.indexOf("--repo-root");
   const repoRoot = i >= 0 ? argv[i + 1] : undefined;
   if (!repoRoot) return { exitCode: 2, output: { error: "usage: standards-loader.ts --repo-root <dir>" } };
-  const r = await loadCodingStandards(repoRoot, deps);
+  let r: Awaited<ReturnType<typeof loadCodingStandards>>;
+  try {
+    r = await loadCodingStandards(repoRoot, deps);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.error({ err, repoRoot }, "[standards-loader] catalog load threw");
+    return { exitCode: 1, output: { error: `standards-load-threw: ${message}` } };
+  }
   if (r.ok === false) return { exitCode: 1, output: { error: `${r.code}: ${r.message}` } };
   if (r.found === false) return { exitCode: 0, output: { found: false, path: r.path, ruleIds: [] } };
   const ruleIds = r.parsed.rules.map((x) => x.id).filter(isStandardsRuleId);
