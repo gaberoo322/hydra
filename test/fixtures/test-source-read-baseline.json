@@ -67,7 +67,7 @@
   "pins\ttest/subagent-dispatch-registration.test.mts\tcode": 4,
   "pins\ttest/suite-count-check.test.mts\tcode": 14,
   "pins\ttest/sync-skills.test.mts\tcode": 4,
-  "pins\ttest/sync-skills.test.mts\tprompt": 20,
+  "pins\ttest/sync-skills.test.mts\tprompt": 22,
   "pins\ttest/systemd-notify-failure-unit.test.mts\tcode": 1,
   "pins\ttest/target-design-concept.test.mts\tprompt": 3,
   "pins\ttest/target-playbook-capability-branches.test.mts\tcode": 2,
