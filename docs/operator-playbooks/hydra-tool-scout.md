@@ -14,7 +14,7 @@ It runs in two modes: by hand (`/hydra-tool-scout <category>`) and from the auto
 
 ## When NOT to run this
 
-- Without a category argument. The scout is a depth-first walker, not a breadth-first one — it expects to be pointed at one taxonomy entry per invocation.
+- Without a category argument (calendar mode excepted): the scout walks one taxonomy entry per invocation.
 - When the orchestrator board is already saturated with proposal-grade issues (>20 open `enhancement` issues). The operator should drain the queue before adding more.
 
 ## Inputs
@@ -96,7 +96,7 @@ A candidate that clears Gates 1–3 is worth filing, but the issue MUST land alr
 
 ### 4. File an issue per survivor
 
-For each candidate that clears every gate, file an issue with the schema below; on `ok: true` record `decision: "filed"`, `issueNum` (its `issue`), `filedAt`.
+For each candidate that clears every gate, file an issue with the schema below; unless nothing was created (`stage: create`), record `decision: "filed"`, `issueNum` (its `issue`; for `parse`, find by title), `filedAt`.
 
 ```markdown
 # tool-scout: <Tool Name> — <category>

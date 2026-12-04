@@ -489,6 +489,10 @@ describe("scripts/sync-skills.sh — @include fragment mechanism (issue #2552)",
       assert.ok(body.includes("scripts/lifecycle.ts file"), `${skill} SKILL.md must file through the lifecycle file verb`);
       assert.ok(body.includes(`--actor ${skill}`), `${skill} SKILL.md must name its own actor`);
       assert.ok(!body.includes("advance <N> needs-triage"), `${skill} SKILL.md must not compose the first state by hand`);
+      // architecture-scan keeps an `advance <child> needs-triage` re-route of hydra-prd children.
+      if (skill === "hydra-dev") {
+        assert.ok(!body.includes("advance <child> needs-triage"), `${skill} SKILL.md must not compose a child's first state by hand`);
+      }
       assert.doesNotMatch(body, /^[ \t]*@include\b/m);
       assert.doesNotMatch(body, /\{\{SKILL_NAME\}\}/);
     }

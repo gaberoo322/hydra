@@ -1,5 +1,5 @@
 {
-  "docs/operator-playbooks/_fragments/blocked-slice-labelling.md": 138,
+  "docs/operator-playbooks/_fragments/blocked-slice-labelling.md": 136,
   "docs/operator-playbooks/_fragments/checks-fetch.md": 338,
   "docs/operator-playbooks/_fragments/grounding-tests-deposit.md": 131,
   "docs/operator-playbooks/_fragments/hydra-autopilot-class-wiring.md": 1029,
@@ -55,7 +55,7 @@
   "docs/operator-playbooks/hydra-target-retro.md": 1266,
   "docs/operator-playbooks/hydra-target-sweep.md": 2295,
   "docs/operator-playbooks/hydra-tickets.md": 1088,
-  "docs/operator-playbooks/hydra-tool-scout.md": 2689,
+  "docs/operator-playbooks/hydra-tool-scout.md": 2686,
   "docs/operator-playbooks/hydra-wayfinder.md": 3052,
   "docs/operator-playbooks/hydra-wire-or-retire.md": 2388,
   "docs/operator-playbooks/thermo-nuclear-code-quality-review.md": 2572,
