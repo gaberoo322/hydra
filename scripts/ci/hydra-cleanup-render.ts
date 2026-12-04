@@ -616,9 +616,11 @@ export function identitiesFromIssueBody(body: string): string[] {
  *     — batch issues carry N identities in the HTML-comment manifest.
  *
  * Either way dedup is keyed on the stable `path::symbol` identity — NOT on
- * title equality (#1167 cause 2). A closed batch issue releases ALL its
- * identities at once; the next scan re-files only the findings knip still
- * reports (partial-completion handling, #1653).
+ * title equality (#1167 cause 2). A batch issue closed as completed or
+ * duplicate releases ALL its identities at once; the next scan re-files only the
+ * findings knip still reports (partial-completion handling, #1653). One closed
+ * as not-planned keeps them dismissed: the separate dismissed filter in
+ * `planCleanupEmit` (hydra-cleanup-emit.ts) owns that.
  *
  * `coveringPrs` (issue #1766, OPTIONAL — an absent/empty list degrades to the
  * pre-#1766 two-argument behavior, never a crash) extends the dedup surface
@@ -902,7 +904,7 @@ export function renderBatchBody(
   lines.push("## Why this is safe (deterministic check)");
   lines.push("");
   lines.push(
-    "This is a mechanically-verifiable cleanup: each removal is correct **iff** the test suite and the type-checker still pass afterward. If either fails, that export/file was not actually dead — skip it (note the false positive in the PR body) rather than forcing it. Partial completion is fine: closing this issue releases every identity below, and the next scan re-files only the findings knip still reports.",
+    "This is a mechanically-verifiable cleanup: each removal is correct **iff** the test suite and the type-checker still pass afterward. If either fails, that export/file was not actually dead — skip it (note the false positive in the PR body) rather than forcing it. Partial completion is fine: closing this issue as completed releases every identity below, and the next scan re-files only the findings knip still reports. Closing it as not-planned dismisses every identity below for good; delete a manifest line to release that one.",
   );
   lines.push("");
   lines.push("<!-- cleanup-identities:");

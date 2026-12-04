@@ -687,6 +687,8 @@ import {
   applyLanePolicy,
   fileCleanupIssue,
   runCleanupEmit,
+  readDismissedIssues,
+  buildCleanupShellSpec,
   type ExecFn,
 } from "../scripts/ci/hydra-cleanup-emit.ts";
 
@@ -811,5 +813,73 @@ describe("hydra-cleanup-emit filing lane (#5616)", () => {
     };
     quietly(() => assert.equal(runCleanupEmit(["node", "x", "/tmp/k.json", "--apply"], exec), 1));
     assert.ok(calls.length > 0 && calls.every((c) => c.args[1] === "list"), "only the inbox read was attempted");
+  });
+});
+
+describe("hydra-cleanup-emit dismissed identities (#5903)", () => {
+  const REPORT: KnipReport = {
+    files: [],
+    issues: [
+      { file: "src/skills/cli.ts", files: [{ name: "src/skills/cli.ts" }] },
+      { file: "src/skills/parse.ts", exports: [{ name: "freshDeadExport" }], types: [] },
+    ],
+  } as KnipReport;
+  const manifestRef = {
+    number: 5619,
+    title: "cleanup: remove 2 dead exports/files in src/skills",
+    body: "<!-- cleanup-identities:\nsrc/skills/cli.ts::<file>\nsrc/skills/types.ts::FrontmatterValue\n-->",
+  };
+  const plan = (dismissed?: Array<{ number: number; title: string; body?: string }>) =>
+    planCleanupEmit(REPORT, [], () => "", ISO, EMIT_CAP, SYMBOLS_PER_BATCH, new Set(), [], dismissed);
+  const planned = (p: ReturnType<typeof plan>) => p.issues.flatMap((i) => i.findings.map(findingIdentity)).sort();
+
+  test("a manifest-dismissed finding is dropped with the issue number; a new sibling in the same dir still emits", () => {
+    const p = plan([manifestRef]);
+    assert.deepEqual(planned(p), ["src/skills/parse.ts::freshDeadExport"]);
+    assert.deepEqual(
+      p.dropped.map((d) => [findingIdentity(d.finding), d.reason]),
+      [["src/skills/cli.ts::<file>", "dismissed as not-planned in closed cleanup-scan issue #5619"]],
+    );
+  });
+
+  test("a legacy-title dismissal suppresses only its one identity", () => {
+    const p = plan([{ number: 4350, title: "cleanup: remove unused export `freshDeadExport` (src/skills/parse.ts)" }]);
+    assert.deepEqual(planned(p), ["src/skills/cli.ts::<file>"]);
+    assert.match(p.dropped[0].reason, /#4350$/);
+  });
+
+  test("an absent or empty dismissed list leaves the plan unchanged", () => {
+    assert.deepEqual(plan([]), plan(undefined));
+    assert.equal(planned(plan()).length, 2);
+    assert.equal(plan().dropped.length, 0);
+  });
+
+  test("the reader asks for closed not-planned cleanup-scan issues and keeps their numbers", () => {
+    const calls: Call[] = [];
+    const refs = readDismissedIssues((file, args) => {
+      calls.push({ file, args });
+      return JSON.stringify([manifestRef]);
+    });
+    assert.deepEqual(refs, [manifestRef]);
+    assert.deepEqual(flagValues(calls[0].args, "--state"), ["closed"]);
+    assert.deepEqual(flagValues(calls[0].args, "--label"), ["cleanup-scan"]);
+    assert.deepEqual(flagValues(calls[0].args, "--search"), ['reason:"not planned"']);
+  });
+
+  test("a failed or unparseable dismissed read throws a typed error instead of returning an empty list", () => {
+    assert.throws(() => readDismissedIssues(() => { throw new Error("gh down"); }), { code: "gh-failed" });
+    for (const out of ["not json", "{}", '[{"title":"no number"}]']) {
+      assert.throws(() => readDismissedIssues(() => out), { code: "gh-malformed-json" });
+    }
+  });
+
+  test("the plan build propagates a failed dismissed read, so nothing can be filed", () => {
+    const calls: Call[] = [];
+    const spec = buildCleanupShellSpec("ready-for-agent", true, null, (file, args) => {
+      calls.push({ file, args });
+      throw new Error("gh down");
+    });
+    assert.throws(() => spec.buildPlan(REPORT, [], ISO), { code: "gh-failed" });
+    assert.equal(calls.length, 1, "only the dismissed read ran");
   });
 });

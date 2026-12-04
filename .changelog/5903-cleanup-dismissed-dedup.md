@@ -1,0 +1,1 @@
+- fix: cleanup scans no longer re-file findings dismissed in a not-planned cleanup-scan issue (#5903)

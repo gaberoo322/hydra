@@ -19,12 +19,12 @@
  * produced from the SAME CleanupFinding inside one iteration. The title comes
  * ONLY from renderTitle(); the model can no longer build it by hand, so it can
  * no longer drift from the body. The runner reads the knip report + the open
- * board, plans the emit, and (with --apply) shells out to `gh issue create`.
+ * board, plans the emit, and (with --apply) files through the lifecycle seam.
  *
  * The PURE core is {@link planCleanupEmit} (no fs / network / process), so the
  * full parse→classify→dedup→render plan unit-tests directly. Only the thin CLI
  * wrapper at the bottom touches fs (read the knip report + source files) and
- * `gh` (read the board, create issues). Mirrors the pure-core + thin-shell
+ * `gh` (read the board and the dismissed issues, create issues). Mirrors the pure-core + thin-shell
  * shape of scripts/ci/hydra-retro-emit.ts.
  *
  * Usage (the playbook invokes this, NOT a hand-rolled bash loop):
@@ -49,12 +49,15 @@ import {
   renderBatchBody,
   moduleDirKey,
   dedupAgainstOpen,
+  findingIdentity,
+  identityFromOpenIssueTitle,
+  identitiesFromIssueBody,
   type CleanupFinding,
   type KnipReport,
   type OpenIssueRef,
   type PullRequestRef,
 } from "./hydra-cleanup-render.ts";
-import { InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
+import { HydraError, InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { runEmitShell, type EmitShellSpec, type EmitShellIo } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
@@ -144,6 +147,34 @@ export interface PlannedCleanupIssue {
   findings: CleanupFinding[];
   title: string;
   body: string;
+}
+
+/**
+ * A `cleanup-scan` issue closed as not-planned: the operator (or a dev)
+ * dismissed it, so every identity it records stays dismissed.
+ */
+export interface DismissedIssueRef extends OpenIssueRef {
+  /** Issue number, cited in the drop reason. */
+  number: number;
+}
+
+/** Leading text of every dismissed-identity drop reason. */
+const DISMISSED_DROP_PREFIX = "dismissed as not-planned in closed cleanup-scan issue";
+
+/**
+ * Map each identity a dismissed issue records (legacy title or batch manifest)
+ * to the first issue that dismissed it.
+ */
+function dismissedIdentities(dismissed: ReadonlyArray<DismissedIssueRef>): Map<string, number> {
+  const byIdentity = new Map<string, number>();
+  for (const issue of dismissed) {
+    const fromTitle = identityFromOpenIssueTitle(issue.title);
+    const ids = [...(fromTitle ? [fromTitle] : []), ...identitiesFromIssueBody(issue.body ?? "")];
+    for (const id of ids) {
+      if (!byIdentity.has(id)) byIdentity.set(id, issue.number);
+    }
+  }
+  return byIdentity;
 }
 
 /** A finding dropped before emit, with the reason (for the audit report). */
@@ -269,6 +300,11 @@ function filterReason(
  * any provided PR is dropped in step 3 with a reason citing the covering PR
  * number(s) — an in-flight or just-merged sibling fix means the finding is
  * (or is about to be) resolved, and re-filing it is the #1747–#1755 dup wave.
+ *
+ * `dismissedIssues` (OPTIONAL, default empty) is the closed not-planned
+ * `cleanup-scan` surface ({@link readDismissedIssues}). A step-3 survivor whose
+ * identity one of them records is dropped with a reason citing that issue.
+ * Matching is per identity, never per path or module dir.
  */
 export function planCleanupEmit(
   report: KnipReport,
@@ -279,6 +315,7 @@ export function planCleanupEmit(
   symbolsPerBatch: number = SYMBOLS_PER_BATCH,
   namespaceConsumedModules: ReadonlySet<string> = new Set(),
   coveringPrs: ReadonlyArray<PullRequestRef> = [],
+  dismissedIssues: ReadonlyArray<DismissedIssueRef> = [],
 ): CleanupEmitPlan {
   const raw = parseKnipReport(report);
   const dropped: DroppedCleanupFinding[] = [];
@@ -327,13 +364,25 @@ export function planCleanupEmit(
     });
   }
 
+  // 3b. Suppress identities dismissed by a not-planned closure.
+  const dismissedBy = dismissedIdentities(dismissedIssues);
+  const admitted: CleanupFinding[] = [];
+  for (const finding of deduped) {
+    const issue = dismissedBy.get(findingIdentity(finding));
+    if (issue === undefined) {
+      admitted.push(finding);
+      continue;
+    }
+    dropped.push({ finding, reason: `${DISMISSED_DROP_PREFIX} #${issue}` });
+  }
+
   // 4. BATCH (issue #1653): group per-symbol findings by module dir — the
   //    granularity flip happens HERE, at the render boundary, so every guard
   //    above (validate/filter/classify/dedup) stayed per-symbol. Within each
   //    group, whole-file deletions lead the checklist (they reclaim the most
   //    surface); groups over symbolsPerBatch split into reviewable chunks.
   const groups = new Map<string, CleanupFinding[]>();
-  for (const finding of deduped) {
+  for (const finding of admitted) {
     const key = moduleDirKey(finding.path);
     groups.set(key, [...(groups.get(key) ?? []), finding]);
   }
@@ -535,6 +584,53 @@ function readBoardIssues(): OpenIssueRef[] {
   }
 }
 
+/** A failed or unparseable `gh` read of the dismissed surface. */
+class DismissedReadError extends HydraError {
+  constructor(code: "gh-failed" | "gh-malformed-json", message: string) {
+    super(code, message);
+  }
+}
+
+/**
+ * Read the closed not-planned `cleanup-scan` issues. THROWS on a failed or
+ * unparseable read: an empty fallback would re-file dismissed findings.
+ * Completed and duplicate closures are excluded by the search, so they release
+ * their identities.
+ */
+export function readDismissedIssues(exec: ExecFn = defaultExec): DismissedIssueRef[] {
+  let out: string;
+  try {
+    out = exec("gh", [
+      "issue", "list", "--repo", resolveGithubRepo(), "--state", "closed", "--label", "cleanup-scan",
+      "--search", 'reason:"not planned"', "--json", "number,title,body", "--limit", "1000",
+    ]);
+  } catch (err) {
+    throw new DismissedReadError(
+      "gh-failed",
+      `gh issue list --state closed --label cleanup-scan failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(out);
+  } catch (err) {
+    throw new DismissedReadError(
+      "gh-malformed-json",
+      `closed cleanup-scan issue list is not JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!Array.isArray(parsed)) {
+    throw new DismissedReadError("gh-malformed-json", "closed cleanup-scan issue list is not an array");
+  }
+  return parsed.map((entry) => {
+    const { number, title, body } = (entry ?? {}) as { number?: unknown; title?: unknown; body?: unknown };
+    if (typeof number !== "number" || typeof title !== "string") {
+      throw new DismissedReadError("gh-malformed-json", "closed cleanup-scan issue entry lacks a number or title");
+    }
+    return { number, title, body: typeof body === "string" ? body : undefined };
+  });
+}
+
 /** The two lanes a filed batch can first land in (ADR-0047 state labels). */
 export type CleanupLane = "hitl-grill" | "ready-for-agent";
 
@@ -548,7 +644,13 @@ export const HITL_GRILL_INBOX_CAP = 10;
 export type ExecFn = (file: string, args: string[], opts?: { input?: string }) => string;
 
 const defaultExec: ExecFn = (file, args, opts) =>
-  execFileSync(file, args, { input: opts?.input, encoding: "utf-8", stdio: ["pipe", "pipe", "inherit"] });
+  execFileSync(file, args, {
+    input: opts?.input,
+    encoding: "utf-8",
+    stdio: ["pipe", "pipe", "inherit"],
+    // The dismissed-issue read carries full bodies, which can pass the 1 MiB default.
+    maxBuffer: 16 * 1024 * 1024,
+  });
 
 const LANE_USAGE = "usage: hydra-cleanup-emit [knip-report.json] [--apply] [--lane=hitl-grill|ready-for-agent]";
 
@@ -702,8 +804,8 @@ const SATURATION_CAP = 10;
  * The CLI shell spec (issue #4393): every domain-specific piece of the former
  * main() — the argv/guard/saturation/print/apply loop itself lives in the
  * shared emit shell. Note the deliberate ordering captured inside buildPlan:
- * readCoveringPrs() + collectNamespaceConsumedModules() run there (not in the
- * readers above), so a saturated board still skips both, exactly as before.
+ * readDismissedIssues() + readCoveringPrs() + collectNamespaceConsumedModules()
+ * run there (not in the readers above), so a saturated board skips all three.
  */
 export function buildCleanupShellSpec(
   lane: CleanupLane,
@@ -730,6 +832,7 @@ export function buildCleanupShellSpec(
       }
     };
 
+    const dismissedIssues = readDismissedIssues(exec);
     const coveringPrs = readCoveringPrs(Date.now());
 
     const plan = planCleanupEmit(
@@ -741,9 +844,11 @@ export function buildCleanupShellSpec(
       SYMBOLS_PER_BATCH,
       collectNamespaceConsumedModules(),
       coveringPrs,
+      dismissedIssues,
     );
     const plannedFindings = plan.issues.reduce((n, i) => n + i.findings.length, 0);
     const prCoveredDrops = plan.dropped.filter((d) => /covered by .*PR #/.test(d.reason));
+    const dismissedDrops = plan.dropped.filter((d) => d.reason.startsWith(DISMISSED_DROP_PREFIX));
 
     const { items, laneLines } = applyLanePolicy(plan.issues, lane, explicit, inboxOpen);
 
@@ -753,9 +858,11 @@ export function buildCleanupShellSpec(
         ...laneLines,
         `knip raw findings:   ${plan.rawCount}`,
         `PR dedup surface:    ${coveringPrs.length} PR(s) (open + merged within ${MERGED_PR_DEDUP_WINDOW_MS / 3_600_000}h, #1766)`,
+        `Dismissed surface:   ${dismissedIssues.length} closed not-planned issue(s)`,
         `After filter+dedup:  ${plan.issues.length} batch issue(s) covering ${plannedFindings} finding(s) (cap ${EMIT_CAP} issues, ≤${SYMBOLS_PER_BATCH} findings each)`,
         `Dropped:             ${plan.dropped.length}${prCoveredDrops.length ? ` (${prCoveredDrops.length} covered by in-flight/just-merged PRs)` : ""}`,
         ...prCoveredDrops.map((d) => `  ↳ ${d.reason}`),
+        ...dismissedDrops.map((d) => `  ↳ ${findingIdentity(d.finding)} ${d.reason}`),
       ],
       // No grouped drop tally here on purpose: orch drop reasons are
       // per-finding unique (covered by PR #N — <path> …), so grouping would
@@ -803,7 +910,16 @@ export function runCleanupEmit(argv: string[], exec: ExecFn = defaultExec, io?: 
       return 1;
     }
   }
-  return runEmitShell(buildCleanupShellSpec(parsed.lane, parsed.explicit, inboxOpen, exec), argv, io);
+  try {
+    return runEmitShell(buildCleanupShellSpec(parsed.lane, parsed.explicit, inboxOpen, exec), argv, io);
+  } catch (err) {
+    // The plan's own reads run before the create loop, so nothing was filed.
+    console.error(
+      "hydra-cleanup-emit: failed to build the plan — aborting, nothing filed:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return 1;
+  }
 }
 
 // Only run when executed directly (not when imported by the test).
