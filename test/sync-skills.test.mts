@@ -475,14 +475,20 @@ describe("scripts/sync-skills.sh — @include fragment mechanism (issue #2552)",
   test("issue-first-state includers render their own actor name", () => {
     const r = liveSync();
     assert.equal(r.status, 0, `live sync failed: ${r.stderr}`);
-    // hydra-retro no longer includes the fragment: its emit sequence lives in
+    // hydra-retro does not include the fragment: its emit sequence lives in
     // scripts/retro/record-emit.ts (#5739), which carries the actor itself.
-    for (const skill of ["hydra-dev"]) {
+    for (const skill of [
+      "hydra-architecture-scan",
+      "hydra-dev",
+      "hydra-discover",
+      "hydra-research",
+      "hydra-skill-prune",
+      "hydra-tool-scout",
+    ]) {
       const body = readFileSync(join(r.dir, "claude", skill, "SKILL.md"), "utf-8");
-      assert.ok(
-        body.includes(`advance <N> needs-triage --actor ${skill}`),
-        `${skill} SKILL.md must carry the first-state rule with its own actor`,
-      );
+      assert.ok(body.includes("scripts/lifecycle.ts file"), `${skill} SKILL.md must file through the lifecycle file verb`);
+      assert.ok(body.includes(`--actor ${skill}`), `${skill} SKILL.md must name its own actor`);
+      assert.ok(!body.includes("advance <N> needs-triage"), `${skill} SKILL.md must not compose the first state by hand`);
       assert.doesNotMatch(body, /^[ \t]*@include\b/m);
       assert.doesNotMatch(body, /\{\{SKILL_NAME\}\}/);
     }

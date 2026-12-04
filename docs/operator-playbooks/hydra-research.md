@@ -196,7 +196,7 @@ A finding is **epic-shaped** — route through `hydra-prd` — if ALL of:
 - The slices share a **common rationale** (one problem statement covers all of them)
 - The slices have **inter-dependencies** (at least one `dependsOn` / "blocked by" relationship between siblings)
 
-A finding is **flat-shaped** — skip `hydra-prd`, file directly with `gh issue create` — if:
+A finding is **flat-shaped** — skip `hydra-prd`, file directly with the `file` verb — if:
 
 - It is **1–2 slices** total, OR
 - The slices are **mutually independent** with no shared rationale (parallel small wins)
@@ -269,17 +269,17 @@ Write the input to `/tmp/hydra-research-prd-<finding-id>.json` and invoke the sk
 
 If `hydra-prd` exits non-zero on `--apply` (e.g. `gh issue create` 422 mid-batch, `/api/tier` down), fall back to the flat path for the remaining slices and post cross-link comments on every child that was created.
 
-### 4c. Flat-shaped path — gh issue create per slice
+### 4c. Flat-shaped path — one `file` call per slice
 
 For findings the classifier routes flat, file each slice as its own GitHub issue with the canonical agent-ready body:
 
-The `Source: …` provenance footer comes from the shared helper
-(`scripts/hydra/footer.sh`) — composed OUTSIDE the single-quoted
+The `Source: …` provenance footer comes from
+`scripts/hydra/footer.sh` — composed OUTSIDE the single-quoted
 heredoc so the `<<'EOF'` injection-safety quoting is preserved:
 
 ```bash
 . ~/hydra/scripts/hydra/footer.sh
-gh issue create --repo gaberoo322/hydra --title "..." --body "$(cat <<'EOF'
+{ cat <<'EOF'
 ## Summary
 <1-2 sentences>
 
@@ -301,8 +301,8 @@ gh issue create --repo gaberoo322/hydra --title "..." --body "$(cat <<'EOF'
 
 ---
 EOF
-)
-$(hydra_issue_footer hydra-research)"
+hydra_issue_footer hydra-research
+} | npx tsx scripts/lifecycle.ts file --title "..." --body-file - --actor hydra-research
 ```
 
 @include _fragments/issue-first-state.md
@@ -334,7 +334,7 @@ These slices were originally part of one finding but were filed flat because `hy
 
 ### Routing summary
 - Epic-shaped (routed through /hydra-prd): <count> findings → <count> parent epics + <count> children
-- Flat-shaped (direct gh issue create): <count> issues
+- Flat-shaped (direct `file`): <count> issues
 - hydra-prd fallbacks (flat with cross-links): <count> (if any)
 
 ### Issues created
