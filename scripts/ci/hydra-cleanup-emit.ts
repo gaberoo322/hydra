@@ -50,8 +50,7 @@ import {
   moduleDirKey,
   dedupAgainstOpen,
   findingIdentity,
-  identityFromOpenIssueTitle,
-  identitiesFromIssueBody,
+  identitiesFromIssue,
   type CleanupFinding,
   type KnipReport,
   type OpenIssueRef,
@@ -168,9 +167,7 @@ const DISMISSED_DROP_PREFIX = "dismissed as not-planned in closed cleanup-scan i
 function dismissedIdentities(dismissed: ReadonlyArray<DismissedIssueRef>): Map<string, number> {
   const byIdentity = new Map<string, number>();
   for (const issue of dismissed) {
-    const fromTitle = identityFromOpenIssueTitle(issue.title);
-    const ids = [...(fromTitle ? [fromTitle] : []), ...identitiesFromIssueBody(issue.body ?? "")];
-    for (const id of ids) {
+    for (const id of identitiesFromIssue(issue)) {
       if (!byIdentity.has(id)) byIdentity.set(id, issue.number);
     }
   }

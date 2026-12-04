@@ -76,7 +76,7 @@ The emit runner `scripts/ci/hydra-cleanup-emit.ts` owns parse, validate, filter,
 - It is a public entrypoint by configuration (`src/index.ts`, a barrel that is imported elsewhere). When in doubt, drop it.
 - It is an export of a module consumed through `import * as ns` (the DI-facade false positive). The drop is per module, audited, and file-kind findings are unaffected.
 - A PR open now, or merged in the last 24h (`MERGED_PR_DEDUP_WINDOW_MS`), changed its path. A failed PR or dismissed-issue read aborts the emit.
-- Its `path::symbol` identity (legacy title or batch manifest) is in an open `cleanup-scan` issue, repeats within the run, or is in one closed as not-planned (delete the manifest line to release it).
+- Its `path::symbol` identity (legacy title or batch manifest) is in an open `cleanup-scan` issue, repeats within the run, or is in one closed as not-planned (delete the manifest line to release it; re-close a title-only issue as completed).
 
 Every drop appears in the report with its reason, never silently. The per-run cap is `EMIT_CAP = 8` batch issues; the next idle turn picks up the remainder.
 

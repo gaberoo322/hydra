@@ -37,6 +37,8 @@ import {
   renderBatchTitle,
   findingIdentity,
   identitiesFromIssueBody,
+  identitiesFromIssue,
+  dedupAgainstOpen,
   type CleanupFinding,
   type KnipReport,
 } from "../scripts/ci/hydra-cleanup-render.ts";
@@ -846,6 +848,23 @@ describe("hydra-cleanup-emit dismissed identities (#5903)", () => {
     const p = plan([{ number: 4350, title: "cleanup: remove unused export `freshDeadExport` (src/skills/parse.ts)" }]);
     assert.deepEqual(planned(p), ["src/skills/cli.ts::<file>"]);
     assert.match(p.dropped[0].reason, /#4350$/);
+  });
+
+  test("identitiesFromIssue records both the legacy title and the batch manifest identities", () => {
+    const title = "cleanup: remove unused export `freshDeadExport` (src/skills/parse.ts)";
+    assert.deepEqual(identitiesFromIssue({ title, body: manifestRef.body }), [
+      "src/skills/parse.ts::freshDeadExport",
+      "src/skills/cli.ts::<file>",
+      "src/skills/types.ts::FrontmatterValue",
+    ]);
+    assert.deepEqual(identitiesFromIssue({ title: manifestRef.title }), []);
+  });
+
+  test("the open-board dedup still accepts a bare title string and a body-less batch ref records nothing", () => {
+    const finding: CleanupFinding = { kind: "export", path: "src/skills/parse.ts", name: "freshDeadExport" };
+    const title = "cleanup: remove unused export `freshDeadExport` (src/skills/parse.ts)";
+    assert.deepEqual(dedupAgainstOpen([finding], [title]).dropped, [finding]);
+    assert.deepEqual(dedupAgainstOpen([finding], [{ title: manifestRef.title }]).kept, [finding]);
   });
 
   test("an absent or empty dismissed list leaves the plan unchanged", () => {

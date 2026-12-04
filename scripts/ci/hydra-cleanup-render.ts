@@ -604,11 +604,21 @@ export function identitiesFromIssueBody(body: string): string[] {
 }
 
 /**
+ * Every finding identity one cleanup-scan issue records: the legacy
+ * single-finding title plus the body's batch manifest. The one home of that
+ * rule, shared by the open-board dedup and the dismissed-issue filter.
+ */
+export function identitiesFromIssue(ref: OpenIssueRef): string[] {
+  const fromTitle = identityFromOpenIssueTitle(ref.title);
+  return [...(fromTitle ? [fromTitle] : []), ...identitiesFromIssueBody(ref.body ?? "")];
+}
+
+/**
  * Drop findings whose identity already has an open cleanup-scan issue.
  *
  * `openIssues` is the open cleanup-scan board read in Step 0 — either bare
  * title strings (legacy callers) or `{ title, body }` refs. Identities are
- * recovered from BOTH surfaces (issue #1653):
+ * recovered by identitiesFromIssue() from BOTH surfaces (issue #1653):
  *
  *   - the title, via identityFromOpenIssueTitle() — legacy single-finding
  *     issues carry their one identity in the canonical title;
@@ -647,13 +657,8 @@ export function dedupAgainstOpen(
 } {
   const openIdentities = new Set<string>();
   for (const ref of openIssues) {
-    const title = typeof ref === "string" ? ref : ref.title;
-    const id = identityFromOpenIssueTitle(title);
-    if (id) openIdentities.add(id);
-    if (typeof ref !== "string" && ref.body) {
-      for (const bodyId of identitiesFromIssueBody(ref.body)) {
-        openIdentities.add(bodyId);
-      }
+    for (const id of identitiesFromIssue(typeof ref === "string" ? { title: ref } : ref)) {
+      openIdentities.add(id);
     }
   }
 
