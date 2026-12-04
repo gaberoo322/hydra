@@ -81,7 +81,7 @@ export interface QaVerdictFetchers {
 
 type QaChecksSource = "branch-protection" | "rollup-only-all-optional";
 
-export interface QaChecksResult {
+interface QaChecksResult {
   checks: CheckState[] | null;
   red: string[];
   requiredPending: number | null;
@@ -159,7 +159,7 @@ async function priorBodiesOrNull(
 }
 
 /** The `trailer` phase result: the rendered trailer line plus the round it carries (null = unreadable history). */
-export interface QaTrailerResult {
+interface QaTrailerResult {
   trailer: string;
   round: number | null;
 }

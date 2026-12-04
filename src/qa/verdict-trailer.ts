@@ -316,7 +316,7 @@ export function buildQaVerdictTrailer(input: {
 // ---------------------------------------------------------------------------
 
 /** The literal prefix of the commit trailer. */
-export const QA_FIX_TRAILER_PREFIX = "QA-Fix:";
+const QA_FIX_TRAILER_PREFIX = "QA-Fix:";
 
 /** Reviewer commit class: A = non-executable, B = tests. */
 export type QaFixClass = "A" | "B";
