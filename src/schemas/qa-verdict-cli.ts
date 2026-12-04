@@ -10,7 +10,7 @@
  */
 
 import { z } from "zod";
-import { CHECK_CONCLUSIONS, CHECK_STATUSES } from "../qa/admission.ts";
+import { CHECK_CONCLUSIONS, CHECK_STATUSES, emptyConclusionToNull } from "../qa/admission.ts";
 import { REVIEWER_COMMITS_VALUES } from "../qa/rollout-switches.ts";
 
 const pr = z.number().int().positive();
@@ -20,7 +20,8 @@ const checks = z.array(
   z.object({
     name: z.string(),
     status: z.enum(CHECK_STATUSES),
-    conclusion: z.enum(CHECK_CONCLUSIONS).nullable(),
+    // Preflight files may carry gh's "" for an undecided check (issue #5890).
+    conclusion: z.preprocess(emptyConclusionToNull, z.enum(CHECK_CONCLUSIONS).nullable()),
     required: z.boolean(),
   }),
 );

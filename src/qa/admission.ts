@@ -100,10 +100,21 @@ function normaliseStatus(status: CheckState["status"]): CheckStatus {
   return (typeof status === "string" ? status.toLowerCase() : status) as CheckStatus;
 }
 
+/**
+ * The ONE home of the empty-conclusion rule (issue #5890): `gh` reports a
+ * QUEUED / IN_PROGRESS CheckRun with `conclusion: ""`, which means "not yet
+ * decided" and is `null` in the domain vocabulary. Every other value passes
+ * through untouched. Shared by the rollup fold and the CLI `checks` schema.
+ */
+export function emptyConclusionToNull(conclusion: unknown): unknown {
+  return conclusion === "" ? null : conclusion;
+}
+
 function normaliseConclusion(
-  conclusion: CheckState["conclusion"],
+  raw: CheckState["conclusion"],
 ): CheckConclusion | undefined {
-  if (conclusion === null || conclusion === undefined) return conclusion ?? undefined;
+  const conclusion = emptyConclusionToNull(raw) as CheckState["conclusion"];
+  if (conclusion === null || conclusion === undefined) return undefined;
   return (
     typeof conclusion === "string" ? conclusion.toLowerCase() : conclusion
   ) as CheckConclusion;
