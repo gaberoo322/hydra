@@ -13,22 +13,13 @@ supersedes:
 # Hydra Architecture Scan (headless deepening wrapper)
 
 > **Zero `AskUserQuestion`. Ever.** `architecture_orch` dispatches this
-> unattended — there is no operator to answer. Both of the base's interactive
-> endings (its report step's closing question, its whole grilling loop) are
-> **excised at compose time** by the `supersedes:` entries above, so
-> they are absent from the generated skill rather than contradicted by prose
-> further down: a prose "this wrapper does neither" sits *after* the base's own
-> instruction in a top-down read, and loses.
+> unattended — there is no operator to answer.
 
 <!-- compose-seam-supersede -->
 
 `hydra-architecture-scan` is the **non-interactive** twin of the upstream `improve-codebase-architecture` skill. It **composes on** that skill's Explore phase — inherited above from the vendored base, not re-described — scopes it to the **Orchestrator** (`~/hydra`), and emits the surfaced deepening candidates as GitHub issues on `gaberoo322/hydra` instead of dropping into the interactive grilling loop. The installed interactive skill is left **completely untouched**: it cannot be dispatched unattended (its grilling loop and its inline `CONTEXT.md`/ADR side-effects both require an operator), so this wrapper exists to give the autopilot a headless entry point that produces tracked work rather than asking questions.
 
-Composition keeps the overlay from drifting off its base: `sync-skills.sh` fails loud when a `supersedes:` heading stops resolving, and `npm run vendor:drift` reports a capture that has fallen behind upstream.
-
 It is the skill the `architecture_orch` class dispatches: an issue-producing idle fallback that turns idle autopilot capacity into self-improvement, in line with the 25% self-improvement floor (ADR-0003) and the operator's stated preference for maintainability over throughput.
-
-The design deliberately **mirrors `hydra-tool-scout`** (the `scout_orch` precedent): a depth-first pass over one surface, a filter to keep the issue count sane, structured GitHub issues labelled `needs-triage`, and **no auto-route to `ready-for-agent`**. The operator (or `/hydra-sweep` triage) is the accept point. Because the fallback only produces issues, no merge happens at fallback time, and the existing tier classifier + Verifier Core (ADR-0015) apply unchanged when the produced issues are later picked up — no new **Modification Tier** carve-out is required.
 
 ## The confidence gate (shared with `hydra-cleanup`)
 
@@ -45,10 +36,8 @@ This skill is the **judgment** half of that gate: every deepening candidate it s
 
 ## What this skill is NOT
 
-- **NOT a modification of `improve-codebase-architecture`.** It **composes** on a vendored capture (`_vendor/improve-codebase-architecture.md`), inheriting the Explore phase and excising the interactive ones. Edit neither the installed skill nor the capture — Hydra behaviour belongs in this overlay; the capture is refreshed only by re-vendoring (`_vendor/README.md`).
-- **NOT a code-writer.** It never opens a PR, never edits `src/`, never runs the deepening refactor. It surfaces candidates and files issues. Implementation is a later `hydra-dev` dispatch against a triaged issue.
-- **NOT an interactive skill.** **Zero `AskUserQuestion` calls** — see the hoisted rule at the top. Both of the base's interactive endings are excised at compose time, not merely declined here.
-- **NOT the autopilot wiring.** The `architecture_orch` signal class, the `orch_backfill_idle` / `arch_board_saturated` signals, `decide.py`, and the class taxonomy (`scripts/autopilot/classes.json`) are owned by the autopilot. This playbook is the wrapper skill only.
+- **NOT a code-writer.** It never opens a PR, never edits `src/`, never runs the deepening refactor. It surfaces candidates and files issues; implementation is a later `hydra-dev` dispatch against a triaged issue.
+- **Never edit the installed `improve-codebase-architecture` skill or its vendored capture** (`_vendor/improve-codebase-architecture.md`). Hydra behaviour belongs in this overlay; the capture is refreshed only by re-vendoring (`_vendor/README.md`).
 
 ## When NOT to run this
 
@@ -376,51 +365,3 @@ hitl-grill inbox:   ok (2 open, under the 10 cap)
 When the hitl-grill cap binds, the last line reads `hitl-grill inbox: SATURATED (10 open) — parked nothing this run (the cap gates parking only; Strong candidates still emitted above)`.
 
 In dry-run mode the header reads `(dry-run; no GitHub issues created)` and the emitted line shows the rendered bodies instead of issue numbers. This is one pass: the skill does not poll, retry, or watch.
-
-## Rules
-
-- **Zero `AskUserQuestion`** and **never edit the upstream skill or its vendored capture** — both stated in full above.
-- **Deepening candidates land in `needs-triage`, never `ready-for-agent`.** The operator/triage is the accept point. No self-dispatch of self-invented refactors. Two exceptions, both deterministic in *disposal*: a **dead-code deletion candidate** (a deletion-test failure that is *genuinely unreferenced*, not a pass-through) re-routes to the `hydra-cleanup` convention (`cleanup-scan` + `ready-for-agent`) per step 4b, because its acceptance check is deterministic; and the **park tier** (step 4c) — `Worth exploring` and Verifier-Core-primary candidates park as `hitl-grill`, which no agent ever actions.
-- **Deletion-test failure is a fork, not a discard.** A *pass-through* (live callers, complexity would move not concentrate) is dropped; a *genuinely-unreferenced* finding (no live callers at all, test-only consumers excluded) is re-routed to a deletion candidate, never thrown away. When unsure, drop.
-- **Speculative is still dropped — even Verifier-Core-primary.** The strength routing (step 4) evaluates the Speculative drop BEFORE the park rule fires; a park never rescues an idea the model itself rated not-worth-pursuing.
-- **Parked issues carry exactly `hitl-grill` + `architecture-scan`** — lane plus provenance, never a lifecycle label. They dedup against the shared `$BASELINE_TITLES` baseline and their titles join it within the run, exactly like emitted ones.
-- **The hitl-grill cap gates parking only.** At ≥10 open `hitl-grill` issues the run parks nothing and says so in the report; `Strong` → `needs-triage` emission is unaffected. Independent of the board-saturation back-stop.
-- **The fog-gate still wins over the park tier.** A foggy + big candidate is charted as a wayfinder map regardless of its Recommendation strength — never parked.
-- **Orchestrator-scoped.** Always `~/hydra`. Not parameterised to the Target.
-- **Explore phase only.** Never propose concrete interfaces or write code; Solution descriptions stay plain-English.
-- **Don't steer at the Verifier Core.** A candidate whose primary change is a Verifier Core path (ADR-0005 operator-escalation list) is parked as `hitl-grill` (step 4c) — never filed as agent-steering work, and never silently dropped.
-- **Board-saturation back-stop.** Emit nothing when the board is already saturated with `architecture-scan` issues — belt-and-braces behind the autopilot's `arch_board_saturated` signal.
-- **Dry-run default.** Only `--apply` creates issues. A dry-run on `gaberoo322/hydra` is always safe.
-- **One pass.** Explore → present → filter → emit → report, then exit.
-
-## Manual smoke test
-
-Manual acceptance flow:
-
-```bash
-/hydra-architecture-scan            # dry-run: prints candidates + rendered bodies
-/hydra-architecture-scan --apply    # files needs-triage issues on gaberoo322/hydra
-```
-
-Expected:
-
-- 3–6 deepening candidates in `CONTEXT.md` + `codebase-design` vocabulary, each carrying a `Recommendation strength`; the step-3 filter drops duplicate and pass-through ones and re-routes Verifier-Core-primary ones to the park tier.
-- A **genuinely-unreferenced** deletion-test failure is re-routed as a dead-code candidate (`cleanup-scan` + `ready-for-agent`), not dropped.
-- `--apply` files `Strong` deepening issues labelled `enhancement`, `needs-triage`, `architecture-scan` — **never** `ready-for-agent`.
-- `--apply` parks `Worth exploring` and Verifier-Core-primary candidates as `hitl-grill` + `architecture-scan` (exactly those two labels, one issue each, deduped against the shared baseline); `Speculative` ones are dropped.
-- With ≥10 open `hitl-grill` issues, `--apply` parks nothing and the report states the cap as the reason (Strong emission continues).
-- Re-running `--apply` against a saturated board emits nothing (parks included) and prints the skip.
-- Both the installed skill and the vendored capture are unchanged (`git status` is clean under each).
-
-## Files
-
-- `docs/operator-playbooks/hydra-architecture-scan.md` — this playbook (source of truth; the skill is generated by `scripts/sync-skills.sh`).
-- `docs/operator-playbooks/_vendor/improve-codebase-architecture.md` — the vendored upstream base this overlay composes on (capture convention + refresh recipe: `_vendor/README.md`). **Never edited here.**
-- `~/.claude/skills/improve-codebase-architecture/` — the installed interactive skill the capture came from. **Read-only — never edited by this skill.**
-- `docs/operator-playbooks/hydra-prd.md` — the `≥3`-candidate emission path (parent epic + children).
-- `~/.claude/skills/to-tickets/` (upstream) — the `1–2`-candidate emission path.
-- `docs/operator-playbooks/hydra-cleanup.md` — the dead-code deletion convention (`cleanup-scan` + `ready-for-agent`, deterministic "remove X AND test/tsc green" acceptance) that step 4b re-uses for genuinely-unreferenced findings.
-
-## Tier
-
-A change to this playbook classifies as Tier 3 (`docs/operator-playbooks/`; no Verifier Core). The issues this skill later *emits* each carry their own `Expected tier: N` from `/api/tier`, classified at pickup, so the existing gate applies unchanged.
