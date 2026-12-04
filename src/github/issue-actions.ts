@@ -108,39 +108,12 @@ function writeFailure(res: {
 // ---------------------------------------------------------------------------
 
 /**
- * Remove ONE label from ONE issue — `gh issue edit <n> --remove-label <label>`
- * (the `--remove-label` twin of `addIssueLabel`'s `--add-label`, on the same
- * proven command). Same skip-guard as `addIssueLabel`: an empty resolved repo
- * short-circuits to `{ ok: true }`.
- */
-export async function removeIssueLabel(
-  issueNumber: number,
-  label: string,
-  opts: IssueActionOptions = {},
-): Promise<IssueActionWriteResult> {
-  const repo = resolveGithubRepo(opts.repo);
-  if (!repo) return { ok: true };
-  const transport: IssueActionTransport = opts.transport ?? ghExec;
-  const res = await transport(
-    [
-      "issue",
-      "edit",
-      String(issueNumber),
-      "--repo",
-      repo,
-      "--remove-label",
-      label,
-    ],
-    execOpts(opts),
-  );
-  if (res.ok === false) return writeFailure(res);
-  return { ok: true };
-}
-
-/**
  * Apply EVERY remove and add in ONE `gh issue edit` call — the multi-flag
  * primitive the GLM finish phase's claim release / needs-qa advance ride
- * (issue #4685). One process, not a composed pair of single-label calls:
+ * (issue #4685). Same skip-guard as `addIssueLabel`: an empty resolved repo
+ * short-circuits to `{ ok: true }`.
+ *
+ * One process, not a composed pair of single-label calls:
  * bash released in one `gh issue edit --remove-label in-progress
  * --add-label ready-for-agent`, and splitting that into two calls opens a
  * window where the first succeeds and the second fails, leaving the issue
@@ -173,8 +146,7 @@ export async function editIssueLabels(
  * close-reason vocabulary (`--reason completed | "not planned"`, issue #4028:
  * the /work hitl-grill lane's Dismiss verdict closes `not planned`). The
  * accepted literals are constrained at the route's request schema
- * (`BOARD_CLOSE_REASONS`); this primitive stays a thin pass-through so it
- * mirrors `removeIssueLabel`'s `(number, label, opts)` argument order. No
+ * (`BOARD_CLOSE_REASONS`); this primitive stays a thin pass-through. No
  * comment is posted (the action's result is verified by the post-write
  * re-read, not by prose).
  */

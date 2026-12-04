@@ -2,6 +2,8 @@
  * scripts/lifecycle.ts — CLI adapter for the lifecycle writer seam
  * (ADR-0047 Decision 3, issue #5310).
  *
+ *   npx tsx scripts/lifecycle.ts file --title T --body-file F|- [--label L]...
+ *       [--lane S --reason R --rationale T] --actor A   create a Work Item with its first state
  *   npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v]...
  *       [--reason R] [--rationale T] [--close-reason completed|"not planned"] [--actor A]
  *       [--from <state>]   compare-and-set: refuse `from-mismatch` unless the issue is in <state>
@@ -16,6 +18,7 @@
  * human-hold exits, claim-held), 2 usage error. There is no
  * `--operator` flag: human-hold exits are refused for every caller.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import {
@@ -23,6 +26,7 @@ import {
   advance,
   defaultSeamDeps,
   dispatch,
+  fileWorkItem,
   openClaim,
   releaseClaim,
   releaseClaimByDispatch,
@@ -32,7 +36,7 @@ import {
 import { CLAIM_PURPOSES } from "../src/lifecycle/index.ts";
 
 const USAGE =
-  "[lifecycle] usage: advance <issue> <to> | claim <issue> --dispatch <id> ... | " +
+  "[lifecycle] usage: file --title <t> --body-file <f> --actor <a> | advance <issue> <to> | claim <issue> --dispatch <id> ... | " +
   "release [<issue>] --dispatch <id> [--outcome <o>] | claim-show <issue> | " +
   "dispatch <issue> --dispatch <id> --class <c> --run <r> [--pr N] [--purpose p] | reconcile";
 import { closeRedisConnections } from "../src/redis/connection.ts";
@@ -47,12 +51,15 @@ export interface ParsedArgs {
   positional: string[];
   flags: Record<string, string>;
   evidence: Record<string, string>;
+  /** Every `--label` value, in order (repeatable, like `--evidence`). */
+  labels: string[];
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string } {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
   const evidence: Record<string, string> = {};
+  const labels: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) {
@@ -71,11 +78,13 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
       const eq = value.indexOf("=");
       if (eq <= 0) return { error: `--evidence expects k=v, got '${value}'` };
       evidence[value.slice(0, eq)] = value.slice(eq + 1);
+    } else if (name === "label") {
+      labels.push(value);
     } else {
       flags[name] = value;
     }
   }
-  return { positional, flags, evidence };
+  return { positional, flags, evidence, labels };
 }
 
 function emit(obj: Record<string, unknown>): void {
@@ -112,6 +121,35 @@ async function runReconcileVerb(flags: Record<string, string>): Promise<number> 
   return report.errors.length === 0 ? 0 : 1;
 }
 
+/** `file` (#5899): `fileWorkItem` over the production deps. `--body-file -` reads stdin. */
+async function runFileVerb(parsed: ParsedArgs): Promise<number> {
+  const { title, "body-file": bodyFile, lane, reason, rationale, actor } = parsed.flags;
+  if (!title || !bodyFile || !actor) {
+    console.error("[lifecycle] file requires --title, --body-file and --actor");
+    return 2;
+  }
+  if (lane === undefined && (reason !== undefined || rationale !== undefined)) {
+    console.error("[lifecycle] --reason / --rationale require --lane");
+    return 2;
+  }
+  let body: string;
+  try {
+    body = readFileSync(bodyFile === "-" ? 0 : bodyFile, "utf8");
+  } catch (err) {
+    console.error(`[lifecycle] cannot read --body-file '${bodyFile}':`, err);
+    return 2;
+  }
+  const res = await fileWorkItem({
+    title,
+    body,
+    flagLabels: parsed.labels,
+    lane: lane === undefined ? undefined : { to: lane, reason, rationale },
+    actor,
+  });
+  emit(res);
+  return res.ok ? 0 : 1;
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs(argv);
   if ("error" in parsed) {
@@ -120,6 +158,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const [verb, issueRaw, to] = parsed.positional;
   if (verb === "reconcile") return runReconcileVerb(parsed.flags);
+  if (verb === "file") return runFileVerb(parsed);
   const verbs = ["advance", "claim", "release", "claim-show", "dispatch"];
   if (verb === undefined || !verbs.includes(verb)) {
     console.error(USAGE);

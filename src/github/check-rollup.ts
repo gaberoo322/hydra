@@ -23,9 +23,9 @@ export type RollupStatus = "green" | "pending" | "red" | "cancelled";
  *    startedAt, else -Infinity.
  *  - `started-only`: plausible startedAt, else -Infinity.
  */
-export type RollupOrder = "completed-then-started" | "started-only";
+type RollupOrder = "completed-then-started" | "started-only";
 
-export interface RollupContext {
+interface RollupContext {
   status: RollupStatus;
   /** The winning entry; `undefined` for a required context absent from the rollup. */
   entry: RollupEntry | undefined;
@@ -94,7 +94,7 @@ export function classifyRollupEntry(entry: RollupEntry | undefined): RollupStatu
 }
 
 /** Latest entry per context; ties and untimestamped entries go to the later list index. */
-export function collapseRollup(
+function collapseRollup(
   rollup: readonly RollupEntry[],
   order: RollupOrder = "completed-then-started",
 ): Map<string, RollupEntry> {

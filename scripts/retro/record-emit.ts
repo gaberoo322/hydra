@@ -7,11 +7,10 @@
  *   npx tsx scripts/retro/record-emit.ts recheck --entries-file F.json
  *   npx tsx scripts/retro/record-emit.ts ledger --cues-file F.json
  *
- * `issue` is three effects in order: `gh issue create` (no state label), the
- * lifecycle-seam first-state advance, then `recordRetroSeen`. The record runs
- * only after the advance succeeded (or the zero-state backstop already put the
- * issue in needs-triage), so a refused advance leaves the cue UNRECORDED and
- * the next run retries it. The created issue is reported, never deleted.
+ * `issue` is two effects in order: `fileWorkItem` (the lifecycle seam's create
+ * plus first state), then `recordRetroSeen`. The record runs only when filing
+ * answered ok, so a refused filing leaves the cue UNRECORDED and the next run
+ * retries it. A created issue is reported, never deleted.
  *
  * Every subcommand prints ONE JSON line. Exit 0 = ok, 1 = refused or a failed
  * effect, 2 = usage. Nothing throws past `main` (STD-VERIFY-NEVER-THROW).
@@ -20,9 +19,7 @@
 
 import { readFileSync } from "node:fs";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
-import { advance, defaultSeamDeps, type AdvanceResult } from "../../src/lifecycle/index.ts";
-import { ghExec } from "../../src/github/gh.ts";
-import { resolveGithubRepo } from "../../src/github/issues.ts";
+import { fileWorkItem, type FileWorkItemInput, type FileWorkItemResult } from "../../src/lifecycle/index.ts";
 import { closeRedisConnections } from "../../src/redis/connection.ts";
 import {
   bumpRetroRecurrence,
@@ -35,9 +32,8 @@ import {
 export const RETRO_ACTOR = "hydra-retro";
 
 export interface RecordEmitPorts {
-  /** Run a `gh` argv; resolves to stdout on success or the failure code. */
-  gh(args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; code: string }>;
-  advance(input: { issue: number; to: string; actor: string }): Promise<AdvanceResult>;
+  /** File one Work Item with its first state (the lifecycle seam). */
+  fileWorkItem(input: FileWorkItemInput): Promise<FileWorkItemResult>;
   recordSeen(entry: RetroSeenEntry): Promise<void>;
   bumpRecurrence(cue: string): Promise<number>;
   getSeen(): Promise<Record<string, RetroSeenEntry>>;
@@ -71,36 +67,18 @@ function parseFlags(argv: readonly string[]): Record<string, string> | null {
   return flags;
 }
 
-export function parseIssueNumber(stdout: string): number | null {
-  const m = /\/issues\/(\d+)\s*$/.exec(stdout.trim().split("\n").pop() ?? "");
-  return m ? Number(m[1]) : null;
-}
-
 async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
   const { title, "body-file": bodyFile, cue, "run-id": runId } = flags;
   if (!title || !bodyFile || !cue || !runId) return usage("issue requires --title, --body-file, --cue and --run-id");
   const body = ports.readFile(bodyFile);
-  const created = await ports.gh(["issue", "create", "--repo", resolveGithubRepo(), "--title", title, "--body", body]);
-  if (created.ok === false) return failed(created.code);
-  const issue = parseIssueNumber(created.stdout);
-  if (issue === null) return failed("gh-url-unparseable", { stdout: created.stdout.slice(0, 200) });
-
-  let adv: AdvanceResult;
-  try {
-    adv = await ports.advance({ issue, to: "needs-triage", actor: RETRO_ACTOR });
-  } catch (err) {
-    console.error(`[retro-emit] lifecycle advance threw for #${issue}; cue ${cue} left unrecorded:`, err);
-    return failed("crashed", { issue });
+  const filed = await ports.fileWorkItem({ title, body, actor: RETRO_ACTOR });
+  if (filed.ok === false) {
+    console.error(`[retro-emit] filing failed at ${filed.stage} (${filed.code}); cue ${cue} left unrecorded`);
+    if (filed.stage === "create") return failed(filed.code);
+    if (filed.stage === "parse") return failed(filed.code, { stdout: filed.stdout });
+    return failed(filed.code, { issue: filed.issue });
   }
-  if (adv.ok === false) {
-    // The reconcile zero-state backstop can win the race and leave the issue in needs-triage:
-    // the same move then answers ok+noop, so one identical retry tells that case from a real refusal.
-    const retry = adv.code === "illegal-transition" ? await safeAdvance(ports, issue) : null;
-    if (!retry || retry.ok === false || retry.observed.state !== "needs-triage") {
-      console.error(`[retro-emit] first-state refused for #${issue} (${adv.code}); cue ${cue} left unrecorded`);
-      return failed(adv.code, { issue });
-    }
-  }
+  const { issue } = filed;
 
   try {
     await ports.recordSeen({ cue, decision: "issue", runId, ref: String(issue), at: ports.now() });
@@ -109,15 +87,6 @@ async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): 
     return failed("record-failed", { issue });
   }
   return { code: 0, result: { ok: true, issue, cue } };
-}
-
-async function safeAdvance(ports: RecordEmitPorts, issue: number): Promise<AdvanceResult | null> {
-  try {
-    return await ports.advance({ issue, to: "needs-triage", actor: RETRO_ACTOR });
-  } catch (err) {
-    console.error(`[retro-emit] lifecycle advance re-read threw for #${issue}:`, err);
-    return null;
-  }
 }
 
 async function runPr(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
@@ -192,13 +161,8 @@ export async function runRecordEmit(argv: readonly string[], ports: RecordEmitPo
 }
 
 function productionPorts(): RecordEmitPorts {
-  const deps = defaultSeamDeps();
   return {
-    async gh(args) {
-      const res = await ghExec(args);
-      return res.ok === false ? { ok: false, code: res.code } : { ok: true, stdout: res.data.stdout };
-    },
-    advance: (input) => advance(input, deps),
+    fileWorkItem: (input) => fileWorkItem(input),
     recordSeen: recordRetroSeen,
     bumpRecurrence: (cue) => bumpRetroRecurrence(cue),
     getSeen: getRetroSeen,

@@ -94,6 +94,19 @@ if [ "$CMD" = "issue" ] && [ "$SUBCMD" = "reopen" ]; then
   exit 0
 fi
 
+# Issue 1234 is the freshly created one: stateless until an edit adds a label.
+if [ "$CMD" = "issue" ] && [ "$SUBCMD" = "view" ] && [ "\${3:-}" = "1234" ]; then
+  LABELS='{"name":"meta-friction"}'
+  if [ -f "$LOGFILE.labelled" ]; then LABELS="$LABELS,{\\"name\\":\\"needs-triage\\"}"; fi
+  printf '{"number":1234,"state":"OPEN","title":"t","labels":[%s]}\\n' "$LABELS"
+  exit 0
+fi
+
+if [ "$CMD" = "issue" ] && [ "$SUBCMD" = "edit" ] && [ "\${3:-}" = "1234" ]; then
+  : > "$LOGFILE.labelled"
+  exit 0
+fi
+
 if [ "$CMD" = "label" ]; then
   # The label-create call. Treat "already exists" as success.
   exit 0
@@ -238,6 +251,11 @@ describe("escalation to GitHub (issue #512)", () => {
     assert.ok(invocations.some(l => l.startsWith("issue list ")), "expected `gh issue list` invocation");
     assert.ok(invocations.some(l => l.startsWith("issue create ")), "expected `gh issue create` invocation");
     assert.ok(invocations.some(l => l.includes("meta-friction")), "expected meta-friction label in args");
+    // #5899: the filing writes the first state itself instead of waiting for the backstop.
+    assert.ok(
+      invocations.some(l => l.startsWith("issue edit 1234 ") && l.includes("--add-label needs-triage")),
+      `expected the needs-triage first-state write, got:\n${invocations.join("\n")}`,
+    );
   });
 
   test("comment-bumps when an OPEN issue with the cue already exists", async () => {

@@ -458,12 +458,18 @@ describe("scripts/autopilot/hooks/on-subagent-permission-wait.sh", () => {
 
 describe("decide.py — slot_events consumption (issue #509)", () => {
   test("subagent_stop event in state.slot_events frees the slot via synthesised completion", () => {
+    // Cases with a stamped event pin the run's `started_epoch` to the same
+    // `now`: the harness otherwise re-stamps it after these arguments are
+    // evaluated, and a second boundary in between makes decide drop the event
+    // as predating the run.
+    const now = Math.floor(Date.now() / 1000);
     const state = ledgerState({
+      started_epoch: now,
       slots: {
         dev_orch: {
           skill: "hydra-dev",
           started: "now",
-          started_epoch: Math.floor(Date.now() / 1000),
+          started_epoch: now,
           partial_tokens: 50_000,
           task_id: "task-509",
         },
@@ -478,7 +484,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
             task_id: "task-509",
             subagent_type: "hydra-dev",
             summary: "PR opened",
-            ts_epoch: String(Math.floor(Date.now() / 1000)),
+            ts_epoch: String(now),
           },
         },
       ],
@@ -496,11 +502,13 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // we check the reap action is present and the synth path was taken;
     // the failure_log mutation is verified by the next decide call
     // observing it. Here we focus on the reap-fires assertion.
+    const now = Math.floor(Date.now() / 1000);
     const state = ledgerState({
+      started_epoch: now,
       slots: {
         dev_orch: {
           skill: "hydra-dev",
-          started_epoch: Math.floor(Date.now() / 1000),
+          started_epoch: now,
           partial_tokens: 0,
           task_id: "task-fail",
         },
@@ -513,7 +521,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
             status: "failure",
             task_id: "task-fail",
             summary: "verification failed",
-            ts_epoch: String(Math.floor(Date.now() / 1000)),
+            ts_epoch: String(now),
           },
         },
       ],
@@ -550,6 +558,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
   test("silent-wedge fallback: does NOT fire when matching subagent_stop is in slot_events", () => {
     const now = Math.floor(Date.now() / 1000);
     const state = ledgerState({
+      started_epoch: now,
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -606,6 +615,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // reap action is emitted for the slot.
     const now = Math.floor(Date.now() / 1000);
     const state = ledgerState({
+      started_epoch: now,
       slots: {
         dev_orch: {
           skill: "hydra-dev",
@@ -635,6 +645,7 @@ describe("decide.py — slot_events consumption (issue #509)", () => {
     // tolerate both shapes (raw array OR {events, last_id} object).
     const now = Math.floor(Date.now() / 1000);
     const state = ledgerState({
+      started_epoch: now,
       slots: {
         dev_orch: { skill: "hydra-dev", started_epoch: now, partial_tokens: 0, task_id: "task-env" },
       },

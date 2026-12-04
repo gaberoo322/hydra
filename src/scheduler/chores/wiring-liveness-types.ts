@@ -92,8 +92,8 @@ export type DarkAlarmOutcome =
   | { name: string; action: "below-threshold"; darkForMs: number }
   /** Dark past threshold, but an issue was already filed this streak — deduped. */
   | { name: string; action: "already-filed"; darkForMs: number }
-  /** Dark past threshold and freshly filed — carries the new issue number (0 on parse miss). */
-  | { name: string; action: "filed"; darkForMs: number; issueNumber: number }
+  /** Dark past threshold and freshly filed — `issueNumber` is absent when gh's URL was unparseable. */
+  | { name: string; action: "filed"; darkForMs: number; issueNumber?: number }
   /** The gh file attempt failed — logged, never thrown (Invariant 3). */
   | { name: string; action: "file-failed"; darkForMs: number; reason: string };
 

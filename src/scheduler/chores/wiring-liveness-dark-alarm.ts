@@ -28,9 +28,7 @@
  * is the thin coordinator that runs detection, then hands the dark verdicts here.
  */
 
-import { ghExec } from "../../github/gh.ts";
-import { resolveGithubRepo } from "../../github/repo-handle.ts";
-import { advance, defaultSeamDeps } from "../../lifecycle/index.ts";
+import { fileWorkItem, type FileWorkItemInput, type FileWorkItemResult } from "../../lifecycle/index.ts";
 import type {
   OutcomeVerdict,
   DarkAlarmOutcome,
@@ -69,44 +67,14 @@ type DarkVerdict = Extract<OutcomeVerdict, { status: "dark" }>;
 // `wiring-liveness-types.ts` (issue #3241) and imported above; this family sibling
 // no longer declares them locally.
 
-/** The success arm of a gh filer result. */
-type FilerOk = { ok: true; data: { stdout: string; stderr: string } };
-/** The failure arm of a gh filer result. */
-type FilerFail = { ok: false; code: string; stderr: string };
-
-/** Injectable gh filer (defaults to the real `ghExec`) so tests avoid a real gh spawn. */
-type IssueFiler = (args: string[]) => Promise<FilerOk | FilerFail>;
-
-/** Injectable lifecycle first-state writer (defaults to the seam's `advance`). */
-type AdvanceState = (issue: number, to: string) => Promise<{ ok: true } | { ok: false; code: string }>;
-
-/**
- * Type guard narrowing a gh filer result to its failure arm. The orchestrator's
- * `strict: false` tsconfig cannot discriminate this union on the boolean `ok`
- * field via a plain `if (!result.ok)` (same limitation the host-probe
- * `isProbeFailure` guard works around), so callers narrow through this guard.
- */
-function isFilerFailure(r: FilerOk | FilerFail): r is FilerFail {
-  return r.ok === false;
-}
-
-/** Type guard narrowing a file-issue result to its failure arm (same #strict:false reason). */
-function isFileResultFailure(
-  r: { ok: true; issueNumber: number } | { ok: false; reason: string },
-): r is { ok: false; reason: string } {
-  return r.ok === false;
-}
-
 /** External touchpoints of the dark-outcome alarm (all injectable for tests). */
 export interface DarkAlarmDeps {
   /** Sustained-dark threshold (ms); defaults to {@link DEFAULT_DARK_ALARM_MS}. */
   darkAlarmMs?: number;
   /** Injectable clock (ms); defaults to `Date.now`. */
   now?: () => number;
-  /** Injectable gh filer; defaults to the real {@link ghExec}. */
-  fileIssue?: IssueFiler;
-  /** Injectable first-state writer; defaults to the lifecycle seam's `advance`. */
-  advanceState?: AdvanceState;
+  /** Injectable filer; defaults to the lifecycle seam's {@link fileWorkItem}. */
+  fileWorkItem?: (input: FileWorkItemInput) => Promise<FileWorkItemResult>;
   /** Injectable first-seen-dark reader; defaults to {@link getDarkSince}. */
   readDarkSince?: (name: string) => Promise<number | null>;
   /** Injectable first-seen-dark writer (SET NX); defaults to {@link markDarkSince}. */
@@ -142,94 +110,6 @@ function buildBody(verdict: DarkVerdict, darkForMs: number): string {
 }
 
 /**
- * File a single needs-triage issue for a dark outcome. Never throws — a gh
- * failure returns `{ ok:false, reason }` so the caller records `file-failed`
- * (Invariant 3). Returns the new issue number on success (0 if gh's stdout URL
- * could not be parsed — still a success, just an unknown number).
- */
-async function fileNeedsTriage(
-  fileIssue: IssueFiler,
-  advanceState: AdvanceState,
-  verdict: DarkVerdict,
-  darkForMs: number,
-): Promise<{ ok: true; issueNumber: number } | { ok: false; reason: string }> {
-  let result: FilerOk | FilerFail;
-  try {
-    result = await fileIssue([
-      "issue",
-      "create",
-      "--repo",
-      resolveGithubRepo(),
-      "--title",
-      buildTitle(verdict.name),
-      "--body",
-      buildBody(verdict, darkForMs),
-    ]);
-  } catch (err) {
-    logger.error({ name: verdict.name, err }, "wiring-liveness dark-alarm: gh issue create threw");
-    return { ok: false, reason: "file-threw" };
-  }
-  if (isFilerFailure(result)) {
-    logger.error(
-      { name: verdict.name, code: result.code },
-      "wiring-liveness dark-alarm: gh issue create failed",
-    );
-    return { ok: false, reason: result.code };
-  }
-  const m = result.data.stdout.match(/\/issues\/(\d+)/);
-  const issueNumber = m ? parseInt(m[1], 10) : 0;
-  // First state through the lifecycle seam (ADR-0047 D3/D4): the create carries no state label.
-  if (issueNumber === 0) {
-    logger.warn(
-      { name: verdict.name },
-      "wiring-liveness dark-alarm: issue number not parseable, skipping first-state advance",
-    );
-  } else {
-    // `illegal-transition` means the reconcile zero-state backstop already stamped the issue (it has
-    // a state): done. Any other refusal or throw is retried once, then logged loud with the issue
-    // number so a stateless issue is discoverable (the filed marker stays set: a re-file would
-    // duplicate the already-created issue).
-    let landed = false;
-    let lastFailure = "";
-    for (let attempt = 1; attempt <= 2 && !landed; attempt++) {
-      try {
-        const adv = await advanceState(issueNumber, "needs-triage");
-        if (adv.ok === true) landed = true;
-        else if (adv.code === "illegal-transition") {
-          landed = true;
-          logger.warn(
-            { issueNumber, code: adv.code },
-            "wiring-liveness dark-alarm: first-state advance refused (issue already has a state)",
-          );
-        } else lastFailure = adv.code;
-      } catch (err: any) {
-        lastFailure = `threw: ${err?.message || err}`;
-        logger.warn({ issueNumber, attempt, err }, "wiring-liveness dark-alarm: first-state advance threw");
-      }
-    }
-    if (!landed) {
-      logger.error(
-        { issueNumber, failure: lastFailure },
-        "wiring-liveness dark-alarm: first-state advance to needs-triage failed after retry; issue is stateless",
-      );
-    }
-  }
-  return { ok: true, issueNumber };
-}
-
-/** Default first-state writer: the lifecycle seam's `advance` over `defaultSeamDeps`. */
-async function defaultAdvanceState(
-  issue: number,
-  to: string,
-): Promise<{ ok: true } | { ok: false; code: string }> {
-  const res = await advance(
-    { issue, to, actor: "wiring-liveness-dark-alarm" },
-    defaultSeamDeps(),
-  );
-  return res.ok === false ? { ok: false, code: res.code } : { ok: true };
-}
-
-/**
  * Evaluate the dark verdicts from a detection pass and, for each outcome that has
  * been continuously dark past the threshold and not yet filed this streak, file a
  * `needs-triage` issue. `darkVerdicts` is the dark-arm subset of
@@ -248,8 +128,7 @@ export async function runDarkOutcomeAlarm(
 ): Promise<DarkAlarmResult> {
   const darkAlarmMs = deps.darkAlarmMs ?? DEFAULT_DARK_ALARM_MS;
   const nowMs = (deps.now ?? Date.now)();
-  const fileIssue = deps.fileIssue ?? ghExec;
-  const advanceState = deps.advanceState ?? defaultAdvanceState;
+  const file = deps.fileWorkItem ?? ((input: FileWorkItemInput) => fileWorkItem(input));
   const readDarkSince = deps.readDarkSince ?? getDarkSince;
   const writeDarkSince = deps.writeDarkSince ?? markDarkSince;
   const readFiled = deps.readFiled ?? isDarkOutcomeFiled;
@@ -291,30 +170,37 @@ export async function runDarkOutcomeAlarm(
         continue;
       }
 
-      const fileResult = await fileNeedsTriage(fileIssue, advanceState, verdict, darkForMs);
-      if (isFileResultFailure(fileResult)) {
-        // Do NOT set the filed marker on failure — a transient gh outage retries
-        // next tick rather than silently never filing.
-        outcomes.push({
-          name: verdict.name,
-          action: "file-failed",
-          darkForMs,
-          reason: fileResult.reason,
-        });
+      const result = await file({
+        title: buildTitle(verdict.name),
+        body: buildBody(verdict, darkForMs),
+        actor: "wiring-liveness-dark-alarm",
+      });
+      if (result.ok === false && result.stage === "create") {
+        // Nothing was created: do NOT set the filed marker, so a transient gh
+        // outage retries next tick rather than silently never filing.
+        logger.error(
+          { name: verdict.name, code: result.code },
+          "wiring-liveness dark-alarm: gh issue create failed",
+        );
+        outcomes.push({ name: verdict.name, action: "file-failed", darkForMs, reason: result.code });
         continue;
       }
 
+      // Every other stage means an issue was created: keep the marker (a re-file
+      // would duplicate it). The number is absent only when gh's URL was unparseable.
+      const issueNumber = "issue" in result ? result.issue : undefined;
+      if (result.ok === false) {
+        logger.error(
+          { name: verdict.name, issueNumber, stage: result.stage, code: result.code },
+          "wiring-liveness dark-alarm: issue created but filing did not complete",
+        );
+      }
       await writeFiled(verdict.name);
       filed.push(verdict.name);
-      outcomes.push({
-        name: verdict.name,
-        action: "filed",
-        darkForMs,
-        issueNumber: fileResult.issueNumber,
-      });
+      outcomes.push({ name: verdict.name, action: "filed", darkForMs, issueNumber });
       logger.warn(
         {
-          issueNumber: fileResult.issueNumber,
+          issueNumber,
           name: verdict.name,
           darkForDays: Math.floor(darkForMs / (24 * 60 * 60 * 1000)),
         },
