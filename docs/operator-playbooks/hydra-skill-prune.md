@@ -116,9 +116,8 @@ EVAL_RC=$?
   `after` came out identical, or `before` carried zero load-bearing contract
   tokens — see `evals/scorers/contract-token-parity.ts`): the run
   **DOWNGRADES**. Do NOT open a PR. Under `--apply`, file a single
-  `needs-triage` GitHub issue on `gaberoo322/hydra` — created with the flag
-  label `--label skill-prune` only, its state written by the lifecycle seam
-  as below (create the label once if absent: `gh label create skill-prune --repo gaberoo322/hydra --force`,
+  `needs-triage` GitHub issue on `gaberoo322/hydra` — filed with the flag
+  `--label skill-prune` only, as below (create the label once if absent: `gh label create skill-prune --repo gaberoo322/hydra --force`,
   the cleanup-scan precedent) — listing the candidate deletions (bucketed
   by Pocock taxonomy) so a human/triage pass can decide. The `skill-prune`
   label is the COUNT SEAM for the autopilot's `skill_prune_board_saturated`

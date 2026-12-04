@@ -262,7 +262,7 @@ node --experimental-strip-types scripts/ci/issue-dedup.ts \
 
 `isDuplicateIssue` (`scripts/ci/issue-dedup.ts`) keys on normalised word-set
 Jaccard overlap >50%. `duplicate: true` → SKIP or
-COMMENT on the matched existing issue. After you decide to FILE a candidate,
+COMMENT on the matched existing issue. After `file` answers `ok: true`,
 append its title to `$BASELINE_TITLES` before checking the next so two findings
 within THIS run also dedup against each other. The
 **`hydra-discover` ↔ `hydra-architecture-scan` co-fire on `orch_backfill_idle`
@@ -272,9 +272,8 @@ is the primary collision** this baseline closes.
 
 All three formats stamp the `Source: …` provenance footer from the shared
 helper (`scripts/hydra/footer.sh`). It is composed OUTSIDE the
-single-quoted heredoc so the `<<'EOF'` injection-safety quoting is preserved
-(the helper expands the live timestamp; the heredoc body stays literal). Source
-the lib once at the top of the dispatch, then call `hydra_issue_footer
+single-quoted heredoc so the `<<'EOF'` injection-safety quoting is preserved. Source
+the lib once, then call `hydra_issue_footer
 hydra-discover 'tier N'` after each closing `EOF` (replace `tier N` with the
 real tier).
 
@@ -284,20 +283,20 @@ real tier).
 
 **Bug / health:**
 ```bash
-gh issue create --title "..." --body "$(cat <<'EOF'
+{ cat <<'EOF'
 ## Problem
 ## Evidence
 ## Impact
 ## Suggested fix
 ---
 EOF
-)
-$(hydra_issue_footer hydra-discover 'tier N')"
+hydra_issue_footer hydra-discover 'tier N'
+} | npx tsx scripts/lifecycle.ts file --title "..." --body-file - --actor hydra-discover
 ```
 
 **Improvement:**
 ```bash
-gh issue create --title "..." --body "$(cat <<'EOF'
+{ cat <<'EOF'
 ## Problem Statement
 ## Evidence
 ## Proposed Solution
@@ -310,8 +309,8 @@ gh issue create --title "..." --body "$(cat <<'EOF'
 ## Research References
 ---
 EOF
-)
-$(hydra_issue_footer hydra-discover 'tier N')"
+hydra_issue_footer hydra-discover 'tier N'
+} | npx tsx scripts/lifecycle.ts file --title "..." --body-file - --actor hydra-discover
 ```
 
 @include _fragments/issue-first-state.md
