@@ -434,11 +434,25 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
 
   test("the observability section carries the collector values no decide.py rule reads", () => {
     const doc = JSON.parse(readFileSync(join(PARITY_DIR, "golden-healthy.json"), "utf-8"));
-    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "capacity", "direction_drift", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
+    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "capacity", "direction_drift", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
     assert.equal(doc.observability.scheduler.stall, "ok");
     assert.equal(typeof doc.observability.active_dev_orch, "number");
     assert.deepEqual(Object.keys(doc.observability.retro).sort(), ["candidate", "drillable", "drillableReason"]);
     assert.equal("retro" in doc.blobs, false, "retro provenance never rides under blobs");
+  });
+
+  test("an operator pause shows as the signal plus the verbatim record in observability only (#5936)", () => {
+    const record = { paused: true as const, reason: "waiting on a data repair", since: 1_796_000_000_000 };
+    const build = (operatorPause: typeof record | { paused: false }) =>
+      buildTurnSnapshot({ ...healthyValues(), targetExperiment: { due: false, escalationDrift: false, operatorPause } }, { nowMs: NOW_MS }).doc;
+    const paused = build(record);
+    assert.equal(paused.signals.experiment_target_operator_paused, true);
+    assert.deepEqual(paused.observability?.experiment_target_pause, record);
+    assert.equal(JSON.stringify([paused.signals, paused.blobs]).includes(record.reason), false);
+    assert.ok(TurnSnapshotSchema.safeParse(JSON.parse(serializeTurnSnapshot({ doc: paused, rawBlobs: {} }).text)).success);
+    const running = build({ paused: false });
+    assert.equal(running.signals.experiment_target_operator_paused, false);
+    assert.deepEqual(running.observability?.experiment_target_pause, { paused: false });
   });
 
   test("observability.retro carries the exact candidate / drillable / drillableReason values (#5406)", () => {

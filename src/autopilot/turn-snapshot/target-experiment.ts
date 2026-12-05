@@ -14,6 +14,10 @@
  * `nextSteps` is non-empty, and the set of `escalations[].key`. The Target owns
  * every budget rule; no number lives here.
  *
+ * An operator pause (issue #5936, `GET /api/autopilot/class-pause/:class`) is
+ * read FIRST: while set, both signals are false and no Target or GitHub read is
+ * made that turn.
+ *
  * Fail CLOSED: a transport error, a timeout, a non-2xx, an unparseable body, a
  * body the schema rejects or a version other than 1 yields due=false and
  * drift=false plus a degraded marker; never a fallback eligibility.
@@ -36,9 +40,11 @@ import {
   type ExperimentStatus,
 } from "../../schemas/target-experiment-status.ts";
 import { InvalidArgumentError } from "../../errors.ts";
+import { ClassPauseStateSchema, type ClassPauseState, type PausableClass } from "../control-schemas.ts";
 import { parseRequiredStatusContexts } from "../../github/prs.ts";
 import { DEGRADE, degradeDetail, type Classified, type CollectorOutcome, type DegradedMarker, type DegradeReason } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
+import type { HydraRead } from "./hydra-http.ts";
 import { checkVerdictFor } from "./pr-gate-classify.ts";
 
 export const TARGET_EXPERIMENT_COLLECTOR = "target-experiment";
@@ -51,6 +57,11 @@ export const EXPERIMENT_ESCALATION_FLAG_LABEL = TARGET_BOARD_LABELS.experiment_l
 
 /** The state label that routes an escalation issue to /hydra-review. */
 export const EXPERIMENT_ESCALATION_STATE_LABEL = TARGET_BOARD_LABELS.ready_for_human;
+
+const PAUSE_CLASS: PausableClass = "experiment_target";
+
+/** The data-plane path (under `/api`) the operator pause is read from. */
+export const EXPERIMENT_PAUSE_PATH = `/autopilot/class-pause/${PAUSE_CLASS}`;
 
 /** The status read's budget (ms). */
 export const EXPERIMENT_STATUS_TIMEOUT_MS = 3_000;
@@ -127,6 +138,8 @@ export async function fetchExperimentStatus(baseUrl: string): Promise<StatusResp
 
 export interface TargetExperimentDeps {
   readonly github: Pick<TurnSnapshotGithub, "listOpenPrs" | "requiredStatusContexts" | "listOpenIssuesByLabelRest">;
+  /** The operator pause read ({@link EXPERIMENT_PAUSE_PATH}). Absent = the host is not wired. */
+  readonly readPause?: () => Promise<HydraRead>;
   /** The status route read; may reject (transport error / timeout). Absent = the host is not wired. */
   readonly fetchStatus?: () => Promise<StatusResponse>;
   readonly ghListLimit: number;
@@ -135,11 +148,27 @@ export interface TargetExperimentDeps {
 export interface TargetExperimentSnapshot {
   readonly due: boolean;
   readonly escalationDrift: boolean;
+  /** The operator pause record; `{paused:false}` when unpaused or not confirmed. */
+  readonly operatorPause: ClassPauseState;
 }
 
-/** The all-closed value: never due, no drift. */
+/** The all-closed value: never due, no drift, no confirmed pause. */
 export function targetExperimentFallbackSnapshot(): TargetExperimentSnapshot {
-  return { due: false, escalationDrift: false };
+  return { due: false, escalationDrift: false, operatorPause: { paused: false } };
+}
+
+/** Classify the operator pause read into the record or the reason it cannot be trusted. */
+function parsePauseRead(read: HydraRead): Classified<ClassPauseState> {
+  if (read.kind === "failed") return { ok: false, reason: read.reason };
+  let data: unknown;
+  try {
+    data = JSON.parse(read.body);
+  } catch {
+    /* intentional: an unparseable body IS the `unparseable` degradation; the caller marks it */
+    return { ok: false, reason: DEGRADE.UNPARSEABLE };
+  }
+  const parsed = ClassPauseStateSchema.safeParse(data);
+  return parsed.success ? { ok: true, value: parsed.data } : { ok: false, reason: DEGRADE.MALFORMED_PAYLOAD };
 }
 
 /** Classify a raw status fetch into the parsed document or the reason it cannot be trusted. */
@@ -178,13 +207,28 @@ function ownPrVerdict(prs: unknown, required: ReadonlySet<string>): OwnPrVerdict
   return { open, red };
 }
 
-/** Compute both signals. Never throws. */
+/** Compute both signals and the operator pause. Never throws. */
 export async function collectTargetExperiment(deps: TargetExperimentDeps): Promise<CollectorOutcome<TargetExperimentSnapshot>> {
   const degraded: DegradedMarker[] = [];
   const closed = (field: string, reason: DegradeReason): CollectorOutcome<TargetExperimentSnapshot> => {
     degraded.push({ field, reason });
     return { collector: TARGET_EXPERIMENT_COLLECTOR, value: targetExperimentFallbackSnapshot(), degraded, notes: [] };
   };
+
+  // Operator pause first (#5936). A read that cannot be trusted closes the class
+  // without ever reaching the Target.
+  if (deps.readPause === undefined) return closed("operatorPause", DEGRADE.HOST_UNAVAILABLE);
+  let pause: Classified<ClassPauseState>;
+  try {
+    pause = parsePauseRead(await deps.readPause());
+  } catch (err) {
+    /* intentional: fail closed — a thrown pause read renders as the degraded marker */
+    return closed("operatorPause", degradeDetail(err instanceof Error ? err.message : String(err)));
+  }
+  if (pause.ok === false) return closed("operatorPause", pause.reason);
+  if (pause.value.paused) {
+    return { collector: TARGET_EXPERIMENT_COLLECTOR, value: { ...targetExperimentFallbackSnapshot(), operatorPause: pause.value }, degraded, notes: [] };
+  }
 
   if (deps.fetchStatus === undefined) return closed("status", DEGRADE.HOST_UNAVAILABLE);
   let res: StatusResponse;
@@ -222,7 +266,7 @@ export async function collectTargetExperiment(deps: TargetExperimentDeps): Promi
     else if (own.open > 0) due = own.red;
     else due = status.value.nextSteps.length > 0;
 
-    return { collector: TARGET_EXPERIMENT_COLLECTOR, value: { due, escalationDrift }, degraded, notes: [] };
+    return { collector: TARGET_EXPERIMENT_COLLECTOR, value: { due, escalationDrift, operatorPause: pause.value }, degraded, notes: [] };
   } catch (err) {
     /* intentional: fail closed — a thrown read renders as the degraded marker, never a fallback eligibility */
     return closed("reads", degradeDetail(err instanceof Error ? err.message : String(err)));

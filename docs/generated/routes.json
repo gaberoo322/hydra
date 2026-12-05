@@ -410,6 +410,42 @@
     },
     {
       "method": "GET",
+      "path": "/api/autopilot/class-pause/:class",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/autopilot/class-pause/:class",
+      "areas": [
+        "src/autopilot/",
+        "src/event-bus-seams.ts",
+        "src/event-bus-stream-keys.ts",
+        "src/logger.ts",
+        "src/redis/"
+      ],
+      "source": {
+        "path": "src/api/autopilot-control.ts"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/autopilot/class-pause/:class",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/autopilot/class-pause/:class",
+      "areas": [
+        "src/autopilot/",
+        "src/event-bus-seams.ts",
+        "src/event-bus-stream-keys.ts",
+        "src/logger.ts",
+        "src/redis/"
+      ],
+      "source": {
+        "path": "src/api/autopilot-control.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/autopilot/idle-diagnostics",
       "stability": "stable",
       "stabilityNote": null,

@@ -60,3 +60,55 @@ export const AutopilotPauseBodySchema = z
   .strictObject({
     paused: z.boolean({ message: "paused must be a boolean" }),
   });
+
+// ---------------------------------------------------------------------------
+// Class pause — GET/POST /api/autopilot/class-pause/:class (issue #5936)
+// ---------------------------------------------------------------------------
+
+/**
+ * The closed set of dispatch classes an operator can pause. A class enters this
+ * list only together with its own enforcement in decide.py, so the route can
+ * never accept a pause that nothing enforces.
+ */
+export const PAUSABLE_CLASSES = ["experiment_target"] as const;
+
+export type PausableClass = (typeof PAUSABLE_CLASSES)[number];
+
+/** True when `cls` is a class the operator pause route accepts. */
+export function isPausableClass(cls: string): cls is PausableClass {
+  return (PAUSABLE_CLASSES as readonly string[]).includes(cls);
+}
+
+const CLASS_PAUSE_REASON_MAX = 500;
+
+/**
+ * Operator-only class-pause toggle body (strict). A pause needs a reason; a
+ * resume takes no other field.
+ */
+export const ClassPauseBodySchema = z.discriminatedUnion(
+  "paused",
+  [
+    z.strictObject({
+      paused: z.literal(true),
+      reason: z.string().trim().min(1, "reason is required to pause").max(CLASS_PAUSE_REASON_MAX),
+    }),
+    z.strictObject({ paused: z.literal(false) }),
+  ],
+  { message: "paused must be a boolean" },
+);
+
+/** A paused class's record: why, and since when (epoch ms; 0 when the stored record is unreadable). */
+export const ClassPauseRecordSchema = z.strictObject({
+  paused: z.literal(true),
+  reason: z.string().min(1),
+  since: z.number().int().nonnegative(),
+});
+
+/** What GET answers — also what the Turn Snapshot collector parses the read with. */
+export const ClassPauseStateSchema = z.discriminatedUnion("paused", [
+  ClassPauseRecordSchema,
+  z.strictObject({ paused: z.literal(false) }),
+]);
+
+export type ClassPauseRecord = z.infer<typeof ClassPauseRecordSchema>;
+export type ClassPauseState = z.infer<typeof ClassPauseStateSchema>;
