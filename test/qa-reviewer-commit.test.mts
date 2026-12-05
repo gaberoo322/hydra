@@ -11,10 +11,11 @@ import {
   openReviewerCommit,
   type ReviewerCommitPorts,
 } from "../scripts/qa/reviewer-commit.ts";
+import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
 import type { CmdResult } from "../scripts/qa/_lib.ts";
 
 /** An orchestrator plan opens only against the Orchestrator repo. */
-const ORCH_REPO = "gaberoo322/hydra";
+const ORCH_REPO = DEFAULT_GITHUB_REPO;
 const REVIEWED = "a".repeat(40);
 const FIXED = "b".repeat(40);
 const OK = (stdout = ""): CmdResult => ({ ok: true, stdout });

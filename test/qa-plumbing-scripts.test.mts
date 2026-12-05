@@ -30,7 +30,9 @@ import { SKIP_REVIEW_REPORT, renderParkSummary, runRoute, type RouteDeps, type R
 import type { CapCount } from "../src/lifecycle/caps.ts";
 import { parseChecks, runPoll } from "../scripts/qa/poll.ts";
 import { PreflightResultSchema, type PreflightResult } from "../src/schemas/qa-plumbing-cli.ts";
-import { createReviewerCommitPorts, finishReviewerCommit, openReviewerCommit, planTargetReviewerCommit, type ReviewerCommitPorts } from "../scripts/qa/reviewer-commit.ts";
+import { createReviewerCommitPorts, finishReviewerCommit, finishTargetCommit, openReviewerCommit, openTargetCommit, planTargetReviewerCommit, type ReviewerCommitPorts } from "../scripts/qa/reviewer-commit.ts";
+import { QA_ROLLOUT_CONFIG_PATH } from "../src/qa/rollout-switches.ts";
+import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
 import type { TargetFacts } from "../scripts/target/print-target-facts.ts";
 import { classifyTargetQaVerdict } from "../scripts/target/target-qa-verdict.ts";
 
@@ -2294,7 +2296,7 @@ describe("Target reviewer commit (issue #5835)", () => {
       const env = targetEnv({ rollout });
       const out = await targetPlan(env, [rowAt("docs/guide.md:3")]);
       assert.deepEqual([out.action, out.reason], ["none", "stage-off"], String(rollout));
-      assert.deepEqual(env.calls, ["git show origin/master:config/orchestrator/qa-rollout.json @/orch"]);
+      assert.deepEqual(env.calls, [`git show origin/master:${QA_ROLLOUT_CONFIG_PATH} @/orch`]);
     }
     assert.equal((await targetPlan(targetEnv({ rollout: "A+B" }), [rowAt("docs/guide.md:3")])).action, "commit-target");
   });
@@ -2312,7 +2314,7 @@ describe("Target reviewer commit (issue #5835)", () => {
     const orch = { action: "commit-a", reviewedHead: HEAD, headRef: "feature/t", fixedSha: BASE_SHA, blockingPaths: ["docs/guide.md"] };
     assert.deepEqual(await openReviewerCommit({ plan: orch, pr: 77, repo: TARGET_REPO }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
     const plan = await targetPlan(env, [rowAt("docs/guide.md:3")]);
-    assert.deepEqual(await openReviewerCommit({ plan, pr: 77, repo: "gaberoo322/hydra" }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
+    assert.deepEqual(await openReviewerCommit({ plan, pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
     assert.ok(!env.calls.some((c) => /^(gh |git (worktree|fetch|push))/.test(c)), env.calls.join("\n"));
   });
 
@@ -2355,5 +2357,85 @@ describe("Target reviewer commit (issue #5835)", () => {
       assert.deepEqual([out.ok, out.reason, out.pushed], [false, reason, false], reason);
       assert.equal(env.pushed(), reason === "push-rejected", reason);
     }
+  });
+});
+
+describe("Target reviewer commit composite phases (issue #5835)", () => {
+  const DIR = "/rc";
+  /** A targetEnv whose fs keeps files and the session worktree, so state crosses the two phases. */
+  function sessionEnv(over: Partial<TargetCfg> = {}) {
+    const env = targetEnv(over);
+    const files = new Map<string, string>();
+    let session = false;
+    const git = env.ports.git;
+    env.ports.git = async (args, cwd) => {
+      const r = await git(args, cwd);
+      if (args[0] === "worktree" && args.includes(`${DIR}/session`)) session = args[1] === "add" && r.ok;
+      return r;
+    };
+    env.ports.fs = {
+      ...env.ports.fs,
+      read: (p) => files.get(p) ?? null,
+      write: (p, text) => void files.set(p, text),
+      rm: (p) => void files.delete(p),
+      exists: (p) => p === `${DIR}/session` && session,
+    };
+    const outcome = () => JSON.parse(files.get(`${DIR}/outcome.json`) ?? "null");
+    const open = (verdict = "PASS") =>
+      openTargetCommit(
+        { verdict, findings: [rowAt("docs/guide.md:3")], reviewedHead: HEAD, headRef: "feature/t", pr: 77, repo: TARGET_REPO, dir: DIR },
+        env.ports,
+      );
+    return { ...env, open, outcome, hasSession: () => session };
+  }
+
+  test("target-finish persists the pushed head and qa-fixes, and the trailer built from them names that head", async () => {
+    const env = sessionEnv();
+    const opened = await env.open();
+    assert.deepEqual([opened.ok, opened.paths], [true, ["docs/guide.md"]], JSON.stringify(opened));
+    assert.ok(env.calls.includes(`git rev-parse --git-dir @${DIR}/session`), "open runs inside the Target session");
+    assert.equal((await finishTargetCommit(DIR, env.ports)).ok, true);
+    const outcome = env.outcome();
+    assert.deepEqual([outcome.headSha, outcome.qaFixes], [T_FIXED, [T_FIXED.slice(0, 12)]]);
+    assert.match(outcome.note, /"fixedPaths":\["docs\/guide\.md"\]/);
+    assert.ok(env.calls.includes(`git worktree remove -f ${DIR}/session @/ws`), env.calls.join("\n"));
+    const trailer = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "scripts", "ci", "qa-verdict.ts"), "trailer"], {
+      input: JSON.stringify({ pr: 77, verdict: "PASS", headSha: outcome.headSha, qaFixes: outcome.qaFixes, priorBodies: [], blockers: 0, maxSeverity: "none" }),
+      encoding: "utf8",
+    });
+    const line: string = JSON.parse(trailer.stdout).trailer;
+    assert.ok(line.includes(`sha=${T_FIXED.slice(0, 12)}`) && line.includes(`qa-fixes=${T_FIXED.slice(0, 12)}`), line);
+    // A repeated finish has nothing open and leaves the pushed head on record.
+    assert.equal((await finishTargetCommit(DIR, env.ports)).reason, "nothing-open");
+    assert.equal(env.outcome().headSha, T_FIXED);
+  });
+
+  test("an open refusal or a failed session setup reaches the verdict-comment note and keeps the reviewed head", async () => {
+    for (const [broken, reason] of [["fetch", "session-setup-failed"], ["pr", "pr-unreadable"]] as const) {
+      const env = sessionEnv();
+      const { git, gh } = env.ports;
+      if (broken === "fetch") env.ports.git = async (args, cwd) => (args[0] === "fetch" ? fail("offline") : git(args, cwd));
+      else env.ports.gh = async (args) => (args.includes("headRefOid,isCrossRepository") ? fail("api") : gh(args));
+      const opened = await env.open();
+      assert.deepEqual([opened.ok, opened.reason, opened.prWorktree], [false, reason, null]);
+      const outcome = env.outcome();
+      assert.ok(outcome.note.includes(`Open: {"ok":false,"reason":"${reason}"}`), outcome.note);
+      assert.deepEqual([outcome.headSha, outcome.qaFixes], [HEAD, []]);
+      assert.equal(env.hasSession(), false, "no session worktree is leaked");
+    }
+  });
+
+  test("a plan with nothing to commit builds no session, and a refused finish keeps the reviewed head", async () => {
+    const failed = sessionEnv();
+    const none = await failed.open("FAIL");
+    assert.deepEqual([none.ok, none.reason, none.prWorktree], [true, "verdict-not-pass", null]);
+    assert.ok(!failed.calls.some((c) => c.startsWith("git worktree")), failed.calls.join("\n"));
+    assert.match(failed.outcome().note, /"reason":"verdict-not-pass"/);
+    const env = sessionEnv({ pushOk: false });
+    await env.open();
+    assert.equal((await finishTargetCommit(DIR, env.ports)).reason, "push-rejected");
+    assert.deepEqual([env.outcome().headSha, env.outcome().qaFixes], [HEAD, []]);
+    assert.match(env.outcome().note, /"reason":"push-rejected"/);
+    assert.equal(env.hasSession(), false);
   });
 });

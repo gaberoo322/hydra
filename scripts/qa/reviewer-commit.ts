@@ -4,9 +4,10 @@
  * 184-line fenced shell block in `_fragments/hydra-qa-reference.md` section 9.4
  * into a tested script, the sibling of `route.ts` / `packet.ts` / `preflight.ts`.
  *
- * Decision half stays in `route.ts` (the `reviewer-commit` phase). This script only
- * performs the effect for the plan route paused on; it never re-reads findings,
- * never re-derives a verdict and never re-decides class membership (INV-3). Every
+ * Orchestrator lane: the decision half stays in `route.ts` (the `reviewer-commit`
+ * phase). This script only performs the effect for the plan route paused on; it
+ * never re-reads findings, never re-derives a verdict and never re-decides class
+ * membership (INV-3). The Target lane's decision lives here (`target-plan`). Every
  * predicate (location parsing, hunk adjacency, body scope, case counting) is the
  * imported `src/qa/reviewer-commit.ts` function (INV-4).
  *
@@ -22,6 +23,15 @@
  *
  * Only low rows in Markdown files off the Target's Risk-Critical Surface are
  * committable; the commit never changes the verdict.
+ *
+ * `hydra-target-qa` drives that lane through two composite phases, which own the
+ * Target session worktree and persist what later steps read in `<dir>`:
+ *
+ *   reviewer-commit.ts target-open   <target-plan flags> --pr N --repo o/r --dir <dir>
+ *   ... the reviewer edits files in `prWorktree` ...
+ *   reviewer-commit.ts target-finish --dir <dir>
+ *
+ * `<dir>/outcome.json` holds `{headSha, qaFixes, note}` after either phase.
  *
  * Each phase prints ONE JSON result on stdout. Exit 0 = ok, 1 = refused (a
  * machine-readable `reason` code), 2 = usage. Result objects, never throws.
@@ -110,6 +120,8 @@ export interface FinishResult {
   pushed: boolean;
   newHead: string | null;
   qaFixes: string[];
+  /** Target lane: the paths the pushed commit changed. */
+  fixedPaths?: string[];
   bodyRestoreFailed?: boolean;
   warnings?: string[];
 }
@@ -149,6 +161,7 @@ interface TargetSurface {
   surface: RiskSurface;
   appSubdir: string;
   githubRepo: string;
+  workspace: string;
 }
 
 /** The surface through the target facts seam, or null when it cannot be resolved (fail closed). */
@@ -159,7 +172,8 @@ function readTargetSurface(ports: ReviewerCommitPorts): TargetSurface | null {
       console.error("[qa-reviewer-commit] ERROR: target risk surface unresolved");
       return null;
     }
-    return { surface: facts.manifest.surface, appSubdir: facts.manifest.appSubdir, githubRepo: facts.githubRepo };
+    const { surface, appSubdir } = facts.manifest;
+    return { surface, appSubdir, githubRepo: facts.githubRepo, workspace: facts.workspace };
   } catch (err) {
     console.error("[qa-reviewer-commit] ERROR: target facts seam failed:", err);
     return null;
@@ -474,7 +488,7 @@ async function finishTarget(st: ReviewerCommitState, ports: ReviewerCommitPorts,
   const refusal = refusals.includes("risk-surface-file") ? "risk-surface-file" : refusals[0];
   if (refusal !== undefined) throw new Refusal(refusal);
   if (changed.some((p) => !planned.includes(p))) throw new Refusal("unapproved-staged-path");
-  return pushCommits(st, ports, commits);
+  return { ...(await pushCommits(st, ports, commits)), fixedPaths: changed };
 }
 
 async function runFinish(
@@ -605,6 +619,135 @@ export async function abortReviewerCommit(
   return warnings.length > 0 ? { ok: true, warnings } : { ok: true };
 }
 
+// ---------------------------------------------------------------------------
+// Target lane composite phases: the playbook's shell variables do not survive
+// between Bash calls, so everything a later step reads is persisted in `<dir>`.
+// ---------------------------------------------------------------------------
+
+/** `<dir>/outcome.json`: the head that will merge, its `qa-fixes` list and the verdict-comment note. */
+export interface TargetOutcome {
+  headSha: string;
+  qaFixes: string[];
+  note: string;
+}
+
+interface TargetRecord extends TargetOutcome {
+  /** The plan half of the note; `target-finish` appends its own result to it. */
+  planNote: string;
+  /** The Target base checkout that owns `<dir>/session`; "" when no session was built. */
+  workspace: string;
+}
+
+export type TargetOpenResult = TargetOutcome & { ok: boolean; reason: string; prWorktree: string | null; paths: string[] };
+export type TargetFinishResult = TargetOutcome & { ok: boolean; reason?: string; warnings?: string[] };
+
+const targetFiles = (dir: string) => ({
+  session: join(dir, "session"),
+  state: join(dir, "state.json"),
+  outcome: join(dir, "outcome.json"),
+});
+
+async function removeTargetSession(dir: string, workspace: string, ports: ReviewerCommitPorts): Promise<string[]> {
+  const { session } = targetFiles(dir);
+  if (!ports.fs.exists(session)) return [];
+  const r = await ports.git(["worktree", "remove", "-f", session], workspace);
+  if (r.ok) return [];
+  console.error(`[qa-reviewer-commit] ERROR: could not remove session worktree ${session}: ${r.stderr}`);
+  return [`worktree-remove-failed:${session}`];
+}
+
+/** Plan, then (for a committable plan) build the Target session worktree and open the commit in it. */
+export async function openTargetCommit(
+  input: TargetPlanInput & { pr: number; repo: string; dir: string },
+  ports: ReviewerCommitPorts,
+): Promise<TargetOpenResult> {
+  const files = targetFiles(input.dir);
+  let planNote = "Reviewer commit: not planned";
+  let workspace = "";
+  const record = (note: string): TargetOutcome => {
+    const outcome: TargetOutcome = { headSha: input.reviewedHead, qaFixes: [], note };
+    ports.fs.write(files.outcome, JSON.stringify({ ...outcome, planNote, workspace }));
+    return outcome;
+  };
+  const openNote = (reason: string): string => `${planNote}. Open: ${JSON.stringify({ ok: false, reason })}`;
+  const stop = (ok: boolean, reason: string, note: string): TargetOpenResult => ({
+    ...record(note),
+    ok,
+    reason,
+    prWorktree: null,
+    paths: [],
+  });
+  const refuseOpen = async (reason: string): Promise<TargetOpenResult> => {
+    if (workspace !== "") await removeTargetSession(input.dir, workspace, ports);
+    return stop(false, reason, openNote(reason));
+  };
+  try {
+    ports.fs.rm(files.state); // a rerun must never finish an earlier run's session
+    const plan = await planTargetReviewerCommit(input, ports);
+    planNote = `Reviewer commit plan: ${JSON.stringify({ reason: plan.reason, planned: plan.followUpPaths, refused: plan.refused })}`;
+    if (plan.action === "none") return stop(plan.ok, plan.reason, planNote);
+    const target = readTargetSurface(ports);
+    if (target === null) return await refuseOpen("risk-surface-unresolved");
+    workspace = target.workspace;
+    await removeTargetSession(input.dir, workspace, ports); // a leftover would fail `worktree add`
+    const fetched = await ports.git(["fetch", "origin"], workspace);
+    const added = fetched.ok ? await ports.git(["worktree", "add", "--detach", files.session, "origin/main"], workspace) : fetched;
+    if (!added.ok) {
+      console.error(`[qa-reviewer-commit] ERROR: Target session setup failed: ${added.stderr}`);
+      return await refuseOpen("session-setup-failed");
+    }
+    // `open` reads its session tree from the default cwd: bind that default to the Target session.
+    const inSession: ReviewerCommitPorts = { ...ports, git: (args, cwd) => ports.git(args, cwd ?? files.session) };
+    const opened = await openReviewerCommit({ plan, pr: input.pr, repo: input.repo, stateFile: files.state }, inSession);
+    if ("reason" in opened) return await refuseOpen(opened.reason);
+    const outcome = record(`${planNote}. Result: ${JSON.stringify({ ok: false, reason: "not-finished" })}`);
+    return { ...outcome, ok: true, reason: plan.reason, prWorktree: opened.prWorktree, paths: plan.followUpPaths };
+  } catch (err) {
+    console.error("[qa-reviewer-commit] target-open crashed:", err);
+    return { headSha: input.reviewedHead, qaFixes: [], note: openNote("crashed"), ok: false, reason: "crashed", prWorktree: null, paths: [] };
+  }
+}
+
+function loadTargetRecord(path: string, ports: ReviewerCommitPorts): TargetRecord | null {
+  const text = ports.fs.read(path);
+  const raw = text === null ? undefined : tryParse(text);
+  if (!isRecord(raw)) return null;
+  const { headSha, note, planNote, workspace, qaFixes } = raw;
+  if (typeof headSha !== "string" || typeof note !== "string" || typeof planNote !== "string" || typeof workspace !== "string") return null;
+  return { headSha, note, planNote, workspace, qaFixes: Array.isArray(qaFixes) ? qaFixes.map(String) : [] };
+}
+
+/** Finish the open Target commit, remove the session worktree and rewrite `<dir>/outcome.json`. */
+export async function finishTargetCommit(dir: string, ports: ReviewerCommitPorts): Promise<TargetFinishResult> {
+  const files = targetFiles(dir);
+  try {
+    const prior = loadTargetRecord(files.outcome, ports);
+    if (prior === null) return { ok: false, reason: "outcome-unreadable", headSha: "", qaFixes: [], note: "" };
+    const { headSha, qaFixes, note } = prior;
+    if (ports.fs.read(files.state) === null) return { ok: false, reason: "nothing-open", headSha, qaFixes, note };
+    const done = await finishReviewerCommit(files.state, ports);
+    const result = { ok: done.ok, reason: done.reason, qaFixes: done.qaFixes, fixedPaths: done.fixedPaths ?? [] };
+    const outcome: TargetOutcome = {
+      headSha: done.ok && done.newHead !== null ? done.newHead : headSha,
+      qaFixes: done.qaFixes,
+      note: `${prior.planNote}. Result: ${JSON.stringify(result)}`,
+    };
+    // Persist the pushed head BEFORE the cleanup: a push is final.
+    ports.fs.write(files.outcome, JSON.stringify({ ...outcome, planNote: prior.planNote, workspace: prior.workspace }));
+    ports.fs.rm(files.state);
+    const warnings = [...(done.warnings ?? []), ...(await removeTargetSession(dir, prior.workspace, ports))];
+    return {
+      ...outcome,
+      ok: done.ok,
+      ...(done.reason !== undefined ? { reason: done.reason } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
+  } catch (err) {
+    console.error("[qa-reviewer-commit] target-finish crashed:", err);
+    return { ok: false, reason: "crashed", headSha: "", qaFixes: [], note: "Reviewer commit: finish crashed" };
+  }
+}
+
 /** Production ports: GitHub CLI Adapter + git seam + node fs. */
 export async function createReviewerCommitPorts(): Promise<ReviewerCommitPorts> {
   const { ghExec } = await import("../../src/github/gh.ts");
@@ -668,24 +811,36 @@ async function main(): Promise<void> {
         { plan: text === null ? undefined : tryParse(text), pr, repo: flagValue(argv, "--repo") ?? resolveGithubRepo() },
         ports,
       );
-    } else if (sub === "target-plan") {
+    } else if (sub === "target-plan" || sub === "target-open") {
       const findings = flagValue(argv, "--findings");
       const head = flagValue(argv, "--head");
       const headRef = flagValue(argv, "--head-ref");
       if (findings === undefined || head === undefined || headRef === undefined) {
-        throw new UsageError("usage: reviewer-commit.ts target-plan --verdict PASS|FAIL --findings <file> --head <sha> --head-ref <branch>");
+        throw new UsageError(`usage: reviewer-commit.ts ${sub} --verdict PASS|FAIL --findings <file> --head <sha> --head-ref <branch>`);
       }
       const text = ports.fs.read(findings);
-      result = await planTargetReviewerCommit(
-        { verdict: flagValue(argv, "--verdict"), findings: text === null ? undefined : tryParse(text), reviewedHead: head, headRef },
-        ports,
-      );
+      const input = { verdict: flagValue(argv, "--verdict"), findings: text === null ? undefined : tryParse(text), reviewedHead: head, headRef };
+      if (sub === "target-plan") {
+        result = await planTargetReviewerCommit(input, ports);
+      } else {
+        const pr = Number(flagValue(argv, "--pr"));
+        const repo = flagValue(argv, "--repo");
+        const dir = flagValue(argv, "--dir");
+        if (!Number.isInteger(pr) || pr < 1 || repo === undefined || dir === undefined) {
+          throw new UsageError("usage: reviewer-commit.ts target-open <target-plan flags> --pr N --repo owner/name --dir <dir>");
+        }
+        result = await openTargetCommit({ ...input, pr, repo, dir: resolve(dir) }, ports);
+      }
+    } else if (sub === "target-finish") {
+      const dir = flagValue(argv, "--dir");
+      if (dir === undefined) throw new UsageError("usage: reviewer-commit.ts target-finish --dir <dir>");
+      result = await finishTargetCommit(resolve(dir), ports);
     } else if (sub === "finish" || sub === "abort") {
       const state = flagValue(argv, "--state");
       if (state === undefined) throw new UsageError(`usage: reviewer-commit.ts ${sub} --state <stateFile>`);
       result = sub === "finish" ? await finishReviewerCommit(state, ports) : await abortReviewerCommit(state, ports);
     } else {
-      throw new UsageError("usage: reviewer-commit.ts target-plan|open|finish|abort ...");
+      throw new UsageError("usage: reviewer-commit.ts target-plan|target-open|target-finish|open|finish|abort ...");
     }
     process.stdout.write(`${JSON.stringify(result)}\n`);
     code = result.ok ? 0 : 1;
