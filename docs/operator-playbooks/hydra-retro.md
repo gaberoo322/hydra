@@ -273,15 +273,14 @@ Without `--apply` print the plan and write the artifact only.
    `{due, candidates, arms, hotSpots, warnings}`. Arms and hot-spots come ONLY
    from `extractReviewFindingArms`; never restate its thresholds.
 2. **Plan** with `planReviewEmit(arms, seen, closedAt, { rows, now })` from
-   `src/qa/review-retro.ts`. `rows` is each `.row` from `readReviewFindingRows()`
-   (`src/redis/review-findings.ts`). `closedAt` maps each seen-entry `ref`,
-   verbatim, to the `closedAt` that `gh issue view` / `gh pr view --json closedAt`
-   reports; omit open ones. The ladder is check, standard, fence; the rung is in
-   the cue (`review:<rung>:<slug>`, the `REVIEW_CUE` grammar). A held slug is
-   skipped as `prior-emit-open` or `no-post-close-evidence`; re-record each
-   `plan.recheck` entry with `record-emit.ts recheck --entries-file "$ENTRIES_FILE"`
-   (the entries as JSON) so the due signal does not re-fire daily (next check in
-   7 days). Caps are independent of the run pass: at most **2** check issues
+   `src/qa/review-retro.ts`. `rows`: each `.row` from
+   `readReviewFindingRows` in `src/redis/review-findings.ts`. `closedAt` maps each seen-entry `ref`,
+   verbatim, to its `gh --json closedAt` value; omit open ones. The ladder is
+   check, standard, fence; the rung is in the cue (`review:<rung>:<slug>`, the
+   `REVIEW_CUE` grammar). Held slugs skip as `prior-emit-open` or
+   `no-post-close-evidence`; re-record each `plan.recheck` entry with
+   `record-emit.ts recheck --entries-file "$ENTRIES_FILE"` (the entries as JSON)
+   so the due signal does not re-fire daily (next check in 7 days). Caps are independent of the run pass: at most **2** check issues
    (filed through § 8's create + first-state step; body names the arm, PRs, rounds and the proposed
    deterministic check) and **1** PR (a standard or fence rung).
 3. **The PR.** A `standard` rung edits only `CODING_STANDARDS.md` (one new or
