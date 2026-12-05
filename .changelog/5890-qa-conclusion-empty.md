@@ -1,0 +1,1 @@
+- fix: QA verdict preflight accepts the empty conclusion GitHub reports for in-progress checks, so a pass pending CI posts without hand-editing (#5890)

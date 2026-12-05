@@ -480,6 +480,54 @@ describe("qa-verdict CLI (spawned)", () => {
     assert.equal(JSON.parse(r.stdout).checks, null);
   });
 
+  const emptyConclusionRow = { name: "test", status: "in_progress", conclusion: "", required: true };
+  const phaseInputs: Array<["admission" | "fold", Record<string, unknown>]> = [
+    ["admission", { pr: 1, tier: 3, mergeStateStatus: "CLEAN", changedPaths: ["src/a.ts"] }],
+    ["fold", { tier: 3, findings: [], standardsSummary: "s", specSummary: "s" }],
+  ];
+
+  test("admission and fold accept a preflight row with an empty-string conclusion and parse it to null", async () => {
+    const { parseQaVerdictInput } = await import("../src/schemas/qa-verdict-cli.ts");
+    const { phaseRunner } = await import("../scripts/qa/_lib.ts");
+    for (const [phase, base] of phaseInputs) {
+      const input = { ...base, checks: [emptyConclusionRow] };
+      const parsed = parseQaVerdictInput(phase, input);
+      assert.equal(parsed.ok, true, `${phase} parses`);
+      assert.equal((parsed as any).data.checks[0].conclusion, null);
+      const cli = run([phase], JSON.stringify(input));
+      assert.equal(cli.status, 0, `${phase} :: ${cli.stderr}`);
+      await phaseRunner(fixtureFetchers())(phase, input);
+    }
+  });
+
+  test("only the empty string is tolerated: an unknown or missing conclusion is still schema-validation-failed", () => {
+    for (const conclusion of ["bogus", " ", "SUCCESS", undefined]) {
+      for (const [phase, base] of phaseInputs) {
+        const r = run([phase], JSON.stringify({ ...base, checks: [{ ...emptyConclusionRow, conclusion }] }));
+        assert.equal(r.status, 2, `${phase} ${JSON.stringify(conclusion)} :: ${r.stderr}`);
+        assert.equal(JSON.parse(r.stderr.trim().split("\n").pop() as string).code, "schema-validation-failed");
+      }
+    }
+  });
+
+  test("checks output for an IN_PROGRESS required check feeds admission unedited", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-verdict-cli-inprog-"));
+    try {
+      const fixture = join(dir, "rollup.json");
+      const rollup = [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: "" }];
+      writeFileSync(fixture, JSON.stringify({ statusCheckRollup: rollup }));
+      const checks = run(["checks"], '{"pr":9}', { GH_FIXTURE: fixture });
+      assert.equal(checks.status, 0, checks.stderr);
+      const list = JSON.parse(checks.stdout).checks;
+      assert.equal(list.find((c: any) => c.name === "test").conclusion, null);
+      const admission = run(["admission"], JSON.stringify({ pr: 9, tier: 3, checks: list }), { GH_FIXTURE: fixture });
+      assert.equal(admission.status, 0, admission.stderr);
+      assert.doesNotMatch(admission.stderr, /admission-failed|schema-validation-failed/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("usage and input errors exit 2 with schema-validation-failed on stderr and nothing on stdout", () => {
     for (const [args, input] of [
       [[], "{}"],

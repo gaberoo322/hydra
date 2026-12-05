@@ -565,6 +565,26 @@ describe("buildCheckStates — required-ness joined from branch protection, not 
     assert.deepEqual(states[1], { name: "minimal", status: "completed", conclusion: "success", required: false });
   });
 
+  test("an in-progress CheckRun with an empty-string conclusion folds to conclusion null", () => {
+    // gh returns conclusion "" (not null) for QUEUED / IN_PROGRESS CheckRuns.
+    for (const status of ["IN_PROGRESS", "QUEUED"]) {
+      assert.deepEqual(
+        buildCheckStates([{ __typename: "CheckRun", name: "test", status, conclusion: "" }], ["test"]),
+        [{ name: "test", status: status.toLowerCase(), conclusion: null, required: true }],
+      );
+    }
+  });
+
+  test("an empty-string conclusion classifies like null: pending required check is PASS-pending-CI, never red or green", () => {
+    const row: CheckState = { name: "test", status: "in_progress", conclusion: "" as never, required: true };
+    const r = classifyVerdict("PASS", [row]);
+    assert.equal(r.verdict, "PASS-pending-CI");
+    assert.equal(r.checks[0].conclusion, "—");
+    const done: CheckState = { ...row, status: "completed" };
+    assert.deepEqual(redRequiredChecks([done]), []);
+    assert.equal(classifyVerdict("PASS", [done]).summary.passed, 0);
+  });
+
   test("end-to-end against the classifier: fixture + live contexts chain to a clean PASS", () => {
     const states = buildCheckStates(FIXTURE, CONTEXTS);
     assert.deepEqual(redRequiredChecks(states), []);
