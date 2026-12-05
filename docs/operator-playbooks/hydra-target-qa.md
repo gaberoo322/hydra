@@ -310,7 +310,7 @@ reviewer for its findings as JSON rows `{severity, location, finding, fix}`
 `reviewer` (`standards`, `spec`, `adversarial-A` or `adversarial-B`) and `axis`
 (`standards` for the Standards reviewer, `spec` for the other three), then write
 all rows as one JSON array to a temp file, `$FINDINGS_FILE`. Rows never feed
-the verdict fold, the path or the routing; step 4.5 reads them to pick files.
+the verdict fold, the path or the routing; the reviewer commit below reads them to pick files.
 
 ### 4. Fold the verdict
 
@@ -328,7 +328,7 @@ Runs after the fold and never changes its verdict. `scripts/qa/reviewer-commit.t
 (under the ADR-0046 Decision 2 fences) decides and performs the commit and owns
 its session worktree; never edit or push the PR branch by hand. Shell variables
 do not survive between Bash calls, so it persists the result in a directory named
-from `$PR_NUM` and the reviewed `$HEAD_SHA` of step 1.
+from `$PR_NUM` and the reviewed `$HEAD_SHA`.
 
 ```bash
 FOLDED_VERDICT="<verdict from the step-4 fold: PASS or FAIL>"
@@ -341,9 +341,9 @@ node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-c
   || echo "reviewer commit: refused (the reason is in the note)"
 ```
 
-When the printed `prWorktree` is not null, fix only the `low` rows on the printed
-`paths`, editing inside that worktree (leave medium and high rows untouched). Then
-finish, with `PR_NUM` and the reviewed `HEAD_SHA` set again:
+When the printed worktree path is not null, fix only the `low` rows on the printed
+paths, editing inside that worktree (leave medium and high rows untouched). Then
+finish, with `$PR_NUM` and the reviewed `$HEAD_SHA` set again:
 
 ```bash
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-finish \
@@ -377,7 +377,7 @@ FOLDED_BLOCKERS="<blockers from classifyTargetQaVerdict>"
 # PR_NUM was assigned and validated in step 1; re-assert it here.
 : "${PR_NUM:?PR_NUM unset - resolve it in step 1}"
 case "$FOLDED_VERDICT" in PASS|FAIL) ;; *) echo "ABORT: FOLDED_VERDICT must be exactly PASS or FAIL, got '$FOLDED_VERDICT'" >&2; exit 1;; esac
-# Step 4.5's outcome names the head that will merge; without one it is the reviewed head.
+# The reviewer commit's outcome names the head that will merge; without one it is the reviewed head.
 RC_OUTCOME="/tmp/hydra-target-qa-commit-$PR_NUM-${HEAD_SHA:-}/outcome.json"
 TRAILER_HEAD="${HEAD_SHA:-}"; QA_FIXES='[]'
 if [ -s "$RC_OUTCOME" ]; then

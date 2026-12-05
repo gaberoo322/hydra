@@ -31,8 +31,6 @@ import type { CapCount } from "../src/lifecycle/caps.ts";
 import { parseChecks, runPoll } from "../scripts/qa/poll.ts";
 import { PreflightResultSchema, type PreflightResult } from "../src/schemas/qa-plumbing-cli.ts";
 import { createReviewerCommitPorts, finishReviewerCommit, finishTargetCommit, openReviewerCommit, openTargetCommit, planTargetReviewerCommit, type ReviewerCommitPorts } from "../scripts/qa/reviewer-commit.ts";
-import { QA_ROLLOUT_CONFIG_PATH } from "../src/qa/rollout-switches.ts";
-import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
 import type { TargetFacts } from "../scripts/target/print-target-facts.ts";
 import { classifyTargetQaVerdict } from "../scripts/target/target-qa-verdict.ts";
 
@@ -2296,7 +2294,7 @@ describe("Target reviewer commit (issue #5835)", () => {
       const env = targetEnv({ rollout });
       const out = await targetPlan(env, [rowAt("docs/guide.md:3")]);
       assert.deepEqual([out.action, out.reason], ["none", "stage-off"], String(rollout));
-      assert.deepEqual(env.calls, [`git show origin/master:${QA_ROLLOUT_CONFIG_PATH} @/orch`]);
+      assert.deepEqual(env.calls, ["git show origin/master:config/orchestrator/qa-rollout.json @/orch"]);
     }
     assert.equal((await targetPlan(targetEnv({ rollout: "A+B" }), [rowAt("docs/guide.md:3")])).action, "commit-target");
   });
@@ -2314,7 +2312,7 @@ describe("Target reviewer commit (issue #5835)", () => {
     const orch = { action: "commit-a", reviewedHead: HEAD, headRef: "feature/t", fixedSha: BASE_SHA, blockingPaths: ["docs/guide.md"] };
     assert.deepEqual(await openReviewerCommit({ plan: orch, pr: 77, repo: TARGET_REPO }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
     const plan = await targetPlan(env, [rowAt("docs/guide.md:3")]);
-    assert.deepEqual(await openReviewerCommit({ plan, pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
+    assert.deepEqual(await openReviewerCommit({ plan, pr: 77, repo: "gaberoo322/hydra" }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
     assert.ok(!env.calls.some((c) => /^(gh |git (worktree|fetch|push))/.test(c)), env.calls.join("\n"));
   });
 
