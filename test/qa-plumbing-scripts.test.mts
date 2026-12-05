@@ -30,6 +30,9 @@ import { SKIP_REVIEW_REPORT, renderParkSummary, runRoute, type RouteDeps, type R
 import type { CapCount } from "../src/lifecycle/caps.ts";
 import { parseChecks, runPoll } from "../scripts/qa/poll.ts";
 import { PreflightResultSchema, type PreflightResult } from "../src/schemas/qa-plumbing-cli.ts";
+import { createReviewerCommitPorts, finishReviewerCommit, openReviewerCommit, planTargetReviewerCommit, type ReviewerCommitPorts } from "../scripts/qa/reviewer-commit.ts";
+import type { TargetFacts } from "../scripts/target/print-target-facts.ts";
+import { classifyTargetQaVerdict } from "../scripts/target/target-qa-verdict.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "pr-4754-status-check-rollup.json");
@@ -2091,5 +2094,266 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     const r = await runRoute(ROUTE_OPTS, readyPre(), h.ports, realDeps());
     assert.equal(r.verdict, "FAIL");
     assert.ok(r.degraded.includes("reviewer-commit"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Target reviewer commits (issue #5835)
+// ---------------------------------------------------------------------------
+
+const TARGET_REPO = "acme/target";
+const T_FIXED = "e".repeat(40);
+const T_SURFACE_NOTE = "app/src/risk/NOTES.md";
+
+type ResolvedManifest = Extract<TargetFacts["manifest"], { ok: true }>;
+
+const resolvedManifest = (surface: string[]): ResolvedManifest => ({
+  ok: true,
+  appSubdir: "app",
+  surface,
+  surfaceRepoRelative: surface.map((s) => `app/${s}`),
+  verify: { install: "i", test: "t", typecheck: "c", build: "b", lint: "" },
+});
+const targetFacts = (manifest: TargetFacts["manifest"] = resolvedManifest(["src/risk/"])): TargetFacts => ({
+  name: "target",
+  githubRepo: TARGET_REPO,
+  workspace: "/ws",
+  serviceName: "target-web.service",
+  webUrl: "http://localhost:1",
+  manifestRoot: "/ws",
+  manifest,
+});
+const unresolvedFacts = (): TargetFacts => targetFacts({ ok: false, errors: ["manifest missing"] });
+
+interface TargetCfg {
+  rollout: string | null;
+  facts: () => TargetFacts;
+  /** The `diff --no-renames` answer over the reviewed head; null = what was committed. */
+  delta: string[] | null;
+  strayStaged: string[];
+  unedited: boolean;
+  parent: string;
+  pushOk: boolean;
+}
+
+function targetEnv(over: Partial<TargetCfg> = {}) {
+  const cfg: TargetCfg = {
+    rollout: "A",
+    facts: () => targetFacts(),
+    delta: null,
+    strayStaged: [],
+    unedited: false,
+    parent: HEAD,
+    pushOk: true,
+    ...over,
+  };
+  const calls: string[] = [];
+  const messages: string[] = [];
+  const files = new Map<string, string>();
+  const staged = new Set<string>();
+  let committed: string[] = [];
+  const ports: ReviewerCommitPorts = {
+    targetFacts: () => cfg.facts(),
+    orchestratorRoot: "/orch",
+    async git(args, cwd) {
+      calls.push(`git ${args.join(" ")}${cwd === undefined ? "" : ` @${cwd}`}`);
+      const [a, b] = args;
+      if (a === "show") return cfg.rollout === null ? fail("no ref") : ok(JSON.stringify({ "reviewer-commits": cfg.rollout }));
+      if (a === "rev-parse" && b === "--git-dir") return ok("/ws/.git/worktrees/qa");
+      if (a === "rev-parse" && b === "--show-toplevel") return ok("/session");
+      if (a === "rev-parse" && b === "HEAD^") return ok(cfg.parent);
+      if (a === "rev-parse") return ok(messages.length > 0 && cwd !== undefined && cwd !== "/session" ? T_FIXED : HEAD);
+      if (a === "status") return ok("");
+      if (a === "add" && !cfg.unedited) {
+        for (const p of [...args.slice(2), ...cfg.strayStaged]) staged.add(p);
+      }
+      if (a === "diff" && b === "--cached") return ok([...staged].join("\n"));
+      if (a === "diff" && b === "--no-renames") return ok((cfg.delta ?? committed).join("\n"));
+      if (a === "commit") {
+        committed = [...staged];
+        staged.clear();
+        messages.push(args.filter((_, i) => args[i - 1] === "-m").join("\n"));
+      }
+      if (a === "push") return cfg.pushOk ? ok("") : fail("rejected");
+      return ok("");
+    },
+    async gh(args) {
+      calls.push(`gh ${args.join(" ")}`);
+      if (args.includes("headRefOid,isCrossRepository")) return ok(JSON.stringify({ headRefOid: HEAD, isCrossRepository: false }));
+      return ok("body");
+    },
+    async runTrusted() {
+      calls.push("proof");
+      return ok("");
+    },
+    fs: {
+      mkdtemp: (p) => `/tmp/${p}t`,
+      read: (p) => files.get(p) ?? null,
+      write: (p, text) => void files.set(p, text),
+      exists: () => false,
+      rm: () => undefined,
+      symlink: () => undefined,
+    },
+  };
+  return { cfg, calls, messages, ports, pushed: () => calls.some((c) => c.startsWith("git push")) };
+}
+
+const rowAt = (location: string, severity = "low") => ({ severity, location, finding: "f", fix: "x" });
+const targetPlan = (env: ReturnType<typeof targetEnv>, findings: unknown, verdict = "PASS") =>
+  planTargetReviewerCommit({ verdict, findings, reviewedHead: HEAD, headRef: "feature/t" }, env.ports);
+
+async function openTarget(env: ReturnType<typeof targetEnv>): Promise<string> {
+  const plan = await targetPlan(env, [rowAt("docs/guide.md:3")]);
+  const opened = await openReviewerCommit({ plan, pr: 77, repo: TARGET_REPO }, env.ports);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  return (opened as { stateFile: string }).stateFile;
+}
+
+describe("Target reviewer commit (issue #5835)", () => {
+  test("a low on a Risk-Critical Surface file is refused risk-surface-file at plan time", async () => {
+    const r = await targetPlan(targetEnv(), [rowAt(`${T_SURFACE_NOTE}:1`), rowAt("src/risk/engine.ts"), rowAt("docs/guide.md:3")]);
+    assert.equal(r.action, "commit-target");
+    assert.deepEqual(r.followUpPaths, ["docs/guide.md"]);
+    assert.deepEqual(r.refused.map((x) => x.reason), ["risk-surface-file", "risk-surface-file"]);
+  });
+
+  test("a Risk-Critical Surface path in the pushed diff refuses the whole commit at finish and nothing is pushed", async () => {
+    const env = targetEnv({ delta: ["docs/guide.md", T_SURFACE_NOTE] });
+    const r = await finishReviewerCommit(await openTarget(env), env.ports);
+    assert.deepEqual([r.ok, r.reason, r.pushed, r.qaFixes], [false, "risk-surface-file", false, []]);
+    assert.ok(!env.pushed());
+  });
+
+  test("the surface is re-read at finish: a path that joined it after the plan is refused", async () => {
+    const env = targetEnv();
+    const state = await openTarget(env);
+    env.cfg.facts = () => targetFacts({ ...resolvedManifest(["docs/"]), appSubdir: "" });
+    assert.equal((await finishReviewerCommit(state, env.ports)).reason, "risk-surface-file");
+    assert.ok(!env.pushed());
+  });
+
+  test("a FAIL verdict and medium, high or unlabelled rows commit nothing", async () => {
+    const failed = await targetPlan(targetEnv(), [rowAt("docs/guide.md:3")], "FAIL");
+    assert.deepEqual([failed.action, failed.reason], ["none", "verdict-not-pass"]);
+    const rows = [rowAt("docs/a.md", "medium"), rowAt("docs/b.md", "high"), { location: "docs/c.md" }, rowAt("docs/d.md", "weird")];
+    const r = await targetPlan(targetEnv(), rows);
+    assert.deepEqual([r.action, r.reason, r.followUpPaths], ["none", "no-committable-low", []]);
+    assert.equal((await targetPlan(targetEnv(), "not an array")).action, "none");
+  });
+
+  test("outside the surface only Markdown paths are committable and denied paths are refused", async () => {
+    const r = await targetPlan(targetEnv(), [
+      rowAt("app/src/ui/page.tsx:4"),
+      rowAt("CODING_STANDARDS.md:2"),
+      rowAt(".hydra/notes.md"),
+      rowAt(".github/PULL.md"),
+      rowAt("docs/../app/src/risk/NOTES.md"),
+      rowAt("PR body"),
+    ]);
+    assert.equal(r.action, "none");
+    assert.deepEqual(r.refused.map((x) => x.reason), ["not-doc-path", "denied-path", "denied-path", "denied-path", "denied-path", "location-unparseable"]);
+  });
+
+  test("an unresolved manifest refuses risk-surface-unresolved at plan and at finish and nothing is pushed", async () => {
+    const planned = await targetPlan(targetEnv({ facts: unresolvedFacts }), [rowAt("docs/guide.md:3")]);
+    assert.deepEqual([planned.ok, planned.action, planned.reason], [false, "none", "risk-surface-unresolved"]);
+    const env = targetEnv();
+    const state = await openTarget(env);
+    env.cfg.facts = unresolvedFacts;
+    assert.equal((await finishReviewerCommit(state, env.ports)).reason, "risk-surface-unresolved");
+    assert.ok(!env.pushed());
+  });
+
+  test("the production seam port reads the manifest from the Target workspace, never TARGET_MANIFEST_ROOT", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-target-facts-"));
+    const keys = ["HYDRA_PROJECT_WORKSPACE", "TARGET_MANIFEST_ROOT"] as const;
+    const saved = keys.map((k) => process.env[k]);
+    try {
+      for (const name of ["ws", "head"]) {
+        mkdirSync(join(dir, name, ".hydra"), { recursive: true });
+        writeFileSync(
+          join(dir, name, ".hydra", "manifest.json"),
+          JSON.stringify({ version: 1, verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" }, riskCritical: { surface: [`from/${name}/`], mutationKillFloor: 60 } }),
+        );
+      }
+      process.env.HYDRA_PROJECT_WORKSPACE = join(dir, "ws");
+      process.env.TARGET_MANIFEST_ROOT = join(dir, "head");
+      const facts = (await createReviewerCommitPorts()).targetFacts?.();
+      assert.deepEqual(facts?.manifest.ok === true ? facts.manifest.surface : facts, ["from/ws/"]);
+    } finally {
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i];
+      });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("with the switch off or unreadable the Target lane never commits", async () => {
+    for (const rollout of ["off", null, "bogus"]) {
+      const env = targetEnv({ rollout });
+      const r = await targetPlan(env, [rowAt("docs/guide.md:3")]);
+      assert.deepEqual([r.action, r.reason], ["none", "stage-off"], String(rollout));
+      assert.deepEqual(env.calls, ["git show origin/master:config/orchestrator/qa-rollout.json @/orch"]);
+    }
+    assert.equal((await targetPlan(targetEnv({ rollout: "A+B" }), [rowAt("docs/guide.md:3")])).action, "commit-target");
+  });
+
+  test("with the stage on a surface-touching change still takes the full risk-critical fold and a missing adversarial verdict FAILs", async () => {
+    const changed = ["app/src/risk/engine.ts", "docs/guide.md"];
+    const folded = classifyTargetQaVerdict(changed, { standards: "PASS", spec: "PASS", adversarialA: "PASS" }, ["src/risk/"], "app");
+    assert.deepEqual([folded.path, folded.verdict], ["money-critical", "FAIL"]);
+    const r = await targetPlan(targetEnv(), [rowAt("docs/guide.md:3")], folded.verdict);
+    assert.deepEqual([r.action, r.reason], ["none", "verdict-not-pass"]);
+  });
+
+  test("an orchestrator plan never opens against another repo and a Target plan never opens outside the seam repo", async () => {
+    const env = targetEnv();
+    const orch = { action: "commit-a", reviewedHead: HEAD, headRef: "feature/t", fixedSha: BASE_SHA, blockingPaths: ["docs/guide.md"] };
+    assert.deepEqual(await openReviewerCommit({ plan: orch, pr: 77, repo: TARGET_REPO }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
+    const plan = await targetPlan(env, [rowAt("docs/guide.md:3")]);
+    assert.deepEqual(await openReviewerCommit({ plan, pr: 77, repo: "gaberoo322/hydra" }, env.ports), { ok: false, reason: "repo-lane-mismatch" });
+    assert.ok(!env.calls.some((c) => /^(gh |git (worktree|fetch|push))/.test(c)), env.calls.join("\n"));
+  });
+
+  test("route never invokes the reviewer-commit phase for a non-orchestrator repo", async () => {
+    const order: string[] = [];
+    const inner = cannedPhase({ verdict: "FAIL", reviewVerdict: "FAIL", blockers: 1, maxSeverity: "medium", worst: "w" });
+    const h = harness({ ghHandler: withState("OPEN"), phase: async (p, input) => { order.push(p); return inner(p, input); } });
+    const r = await runRoute({ ...ROUTE_OPTS, repo: TARGET_REPO }, readyPre(), h.ports, realDeps());
+    assert.deepEqual(order, ["fold", "trailer", "round-action"]);
+    assert.deepEqual(r.reviewerCommit, { action: "none", reason: "non-orchestrator-repo" });
+    assert.equal(r.verdict, "FAIL");
+    assert.deepEqual(h.git.filter((a) => a[0] === "show"), []);
+  });
+
+  test("a Target finish makes one QA-Fix: A commit of the planned path, runs no orchestrator proof, edits no PR body and never force-pushes", async () => {
+    const env = targetEnv();
+    const r = await finishReviewerCommit(await openTarget(env), env.ports);
+    assert.deepEqual([r.ok, r.pushed, r.newHead, r.qaFixes], [true, true, T_FIXED, [T_FIXED.slice(0, 12)]], JSON.stringify(r));
+    assert.equal(env.messages.length, 1);
+    assert.match(env.messages[0] ?? "", /QA-Fix: A$/);
+    assert.ok(env.calls.some((c) => c.startsWith("git add -- docs/guide.md ")));
+    assert.ok(!env.calls.some((c) => c === "proof" || c.startsWith("gh pr edit") || c.includes("--allow-empty")));
+    assert.equal(env.calls.filter((c) => c.startsWith("git worktree add")).length, 1, "no trusted-master worktree");
+    const push = env.calls.find((c) => c.startsWith("git push")) ?? "";
+    assert.ok(push.startsWith("git push origin HEAD:refs/heads/feature/t @"), push);
+  });
+
+  test("a stray staged path, an unchanged tree, a moved parent and a rejected push refuse and push nothing", async () => {
+    const cases: Array<[Partial<TargetCfg>, string]> = [
+      [{ strayStaged: ["docs/other.md"] }, "unapproved-staged-path"],
+      [{ unedited: true }, "nothing-changed"],
+      [{ parent: "c".repeat(40) }, "parent-mismatch"],
+      [{ delta: ["docs/guide.md", "docs/other.md"] }, "unapproved-staged-path"],
+      [{ delta: ["docs/guide.md", "app/src/ui/page.tsx"] }, "not-doc-path"],
+      [{ pushOk: false }, "push-rejected"],
+    ];
+    for (const [over, reason] of cases) {
+      const env = targetEnv(over);
+      const r = await finishReviewerCommit(await openTarget(env), env.ports);
+      assert.deepEqual([r.ok, r.reason, r.pushed], [false, reason, false], reason);
+      assert.equal(env.pushed(), reason === "push-rejected", reason);
+    }
   });
 });

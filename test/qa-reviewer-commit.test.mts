@@ -12,6 +12,7 @@ import {
   type ReviewerCommitPorts,
 } from "../scripts/qa/reviewer-commit.ts";
 import type { CmdResult } from "../scripts/qa/_lib.ts";
+import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
 
 const REVIEWED = "a".repeat(40);
 const FIXED = "b".repeat(40);
@@ -164,7 +165,7 @@ const plan = (over: Record<string, unknown> = {}) => ({
 const HUNK_NEAR_3 = "--- a/docs/x.md\n+++ b/docs/x.md\n@@ -3,1 +3,1 @@\n-old\n+new\n";
 
 async function open(env: Env, p: Record<string, unknown>) {
-  const res = await openReviewerCommit({ plan: p, pr: 77, repo: "o/r" }, env.ports);
+  const res = await openReviewerCommit({ plan: p, pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports);
   assert.equal(res.ok, true, JSON.stringify(res));
   if (!res.ok) throw new Error("unreachable");
   return res;
@@ -174,7 +175,7 @@ describe("open: gate before effect (INV-2)", () => {
   test("a cross-repository PR refuses before any fetch, worktree or push", async () => {
     const env = makeEnv();
     env.cfg.live = { headRefOid: REVIEWED, isCrossRepository: true };
-    const res = await openReviewerCommit({ plan: plan(), pr: 77, repo: "o/r" }, env.ports);
+    const res = await openReviewerCommit({ plan: plan(), pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports);
     assert.deepEqual(res, { ok: false, reason: "cross-repository-pr" });
     assert.ok(!env.calls.some((c) => /^git (fetch|worktree|push)/.test(c)), env.calls.join("\n"));
   });
@@ -182,19 +183,19 @@ describe("open: gate before effect (INV-2)", () => {
   test("a moved head refuses with head-moved and builds nothing", async () => {
     const env = makeEnv();
     env.cfg.live = { headRefOid: "c".repeat(40), isCrossRepository: false };
-    assert.deepEqual(await openReviewerCommit({ plan: plan(), pr: 77, repo: "o/r" }, env.ports), { ok: false, reason: "head-moved" });
+    assert.deepEqual(await openReviewerCommit({ plan: plan(), pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports), { ok: false, reason: "head-moved" });
     assert.ok(!env.calls.some((c) => c.startsWith("git worktree")));
   });
 
   test("an action:none plan and an unreadable PR both refuse without a read-write effect", async () => {
     const env = makeEnv();
-    assert.deepEqual(await openReviewerCommit({ plan: { action: "none", reason: "stage-off" }, pr: 77, repo: "o/r" }, env.ports), {
+    assert.deepEqual(await openReviewerCommit({ plan: { action: "none", reason: "stage-off" }, pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports), {
       ok: false,
       reason: "no-plan",
     });
     assert.equal(env.calls.length, 0);
     env.cfg.live = "not an object";
-    assert.deepEqual(await openReviewerCommit({ plan: plan(), pr: 77, repo: "o/r" }, env.ports), { ok: false, reason: "pr-unreadable" });
+    assert.deepEqual(await openReviewerCommit({ plan: plan(), pr: 77, repo: DEFAULT_GITHUB_REPO }, env.ports), { ok: false, reason: "pr-unreadable" });
   });
 
   test("open builds the master worktree at fixedSha, then the detached PR worktree at the reviewed head, and seeds the body files", async () => {
