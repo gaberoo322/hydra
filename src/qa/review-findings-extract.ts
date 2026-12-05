@@ -15,8 +15,10 @@
  */
 
 import { createHash } from "node:crypto";
+import { reviewFindingOrigin } from "../redis/review-findings.ts";
 import type {
   FindingRow,
+  ReviewFindingOrigin,
   ReviewFindingRow,
   ReviewFindingSeverity,
   ReviewFindingSource,
@@ -55,6 +57,7 @@ function hash12(text: string): string {
 /**
  * The deterministic row id (the Redis hash field):
  * kind + pr + round + canonical location + rule + sha256(finding text)[0..12].
+ * A Target row's id carries a `target:` prefix: PR numbers collide across repos.
  */
 export function reviewFindingRowId(row: ReviewFindingRow): string {
   let location: string | null = null;
@@ -70,7 +73,8 @@ export function reviewFindingRowId(row: ReviewFindingRow): string {
     text = `${row.gapClass}:${row.key ?? ""}:${row.note ?? ""}`;
   }
   const digest = hash12(oneLine(text).toLowerCase());
-  return `${row.kind}:${row.pr}:${row.round}:${location ?? "none"}:${rule ?? "none"}:${digest}`;
+  const id = `${row.kind}:${row.pr}:${row.round}:${location ?? "none"}:${rule ?? "none"}:${digest}`;
+  return reviewFindingOrigin(row) === "target" ? `target:${id}` : id;
 }
 
 /** Build a `finding` row; derives `file` and `rule` so no feeder can disagree. */
@@ -85,6 +89,8 @@ export function makeFindingRow(input: {
   location: string;
   finding: string;
   reviewers: readonly string[];
+  /** Which repo was reviewed; default orchestrator. */
+  origin?: ReviewFindingOrigin;
   /** The reviewed repo's catalogue rule IDs; a cited token outside it is stored as `rule: null`. */
   knownRules?: ReadonlySet<string>;
 }): FindingRow {
@@ -99,6 +105,7 @@ export function makeFindingRow(input: {
     sha: input.sha,
     at: input.at,
     source: input.source,
+    origin: input.origin ?? "orchestrator",
     severity: input.severity,
     axis: input.axis,
     location,
@@ -128,6 +135,7 @@ function storedRowsForFinding(input: FindingRowInput): StoredReviewFindingRow[] 
       sha: row.sha,
       at: row.at,
       source: row.source,
+      origin: input.origin ?? "orchestrator",
       gapClass: `unknown-rule-id:${token}`,
       key: row.location,
       note: `${token} cited by ${row.reviewers.join(",")} in ${row.severity} ${row.axis} finding`,
@@ -144,7 +152,7 @@ function storedRowsForFinding(input: FindingRowInput): StoredReviewFindingRow[] 
 export function rowsFromFold(
   fold: { blocking: readonly FoldedFinding[]; followUps: readonly FoldedFinding[] },
   trailer: { pr: number; round: number; sha: string },
-  opts: { at: string; source?: ReviewFindingSource; knownRules?: ReadonlySet<string> },
+  opts: { at: string; source?: ReviewFindingSource; origin?: ReviewFindingOrigin; knownRules?: ReadonlySet<string> },
 ): StoredReviewFindingRow[] {
   const source = opts.source ?? "route";
   return [...fold.blocking, ...fold.followUps].flatMap((f) =>
@@ -159,6 +167,7 @@ export function rowsFromFold(
       location: f.location,
       finding: f.finding,
       reviewers: f.reviewers,
+      origin: opts.origin,
       knownRules: opts.knownRules,
     }),
   );
@@ -180,7 +189,7 @@ function splitTableCells(line: string): string[] {
  */
 export function parseReviewFindingsComment(
   body: string | null | undefined,
-  opts: { at: string; source?: ReviewFindingSource; knownRules?: ReadonlySet<string> },
+  opts: { at: string; source?: ReviewFindingSource; origin?: ReviewFindingOrigin; knownRules?: ReadonlySet<string> },
 ): StoredReviewFindingRow[] {
   if (typeof body !== "string") return [];
   const trailer = parseQaVerdictTrailers(body)[0];
@@ -211,6 +220,7 @@ export function parseReviewFindingsComment(
       location,
       finding,
       reviewers: reviewers.split(",").map((r) => r.trim()).filter((r) => r !== ""),
+      origin: opts.origin,
       knownRules: opts.knownRules,
     }));
   }
@@ -226,7 +236,7 @@ export interface ReconcileResult {
   upserts: StoredReviewFindingRow[];
   /** Harvested rows already stored (route rows always win; same id = same row). */
   unchanged: number;
-  /** Stored ids older than the retention window, or (opt-in `pruneUnknownRule`) citing an unknown rule (HDEL these). */
+  /** Stored ids older than the retention window (any origin), or (opt-in `pruneUnknownRule`, `origin` rows only) citing an unknown rule (HDEL these). */
   pruned: string[];
   /** How many of `pruned` are stored `finding` rows whose `rule` is outside the catalogue. */
   unknownRule: number;
@@ -235,8 +245,16 @@ export interface ReconcileResult {
 export function reconcileReviewFindings(
   existing: readonly StoredReviewFindingRow[],
   harvested: readonly StoredReviewFindingRow[],
-  opts: { now: number; retentionDays?: number; knownRules?: ReadonlySet<string>; pruneUnknownRule?: boolean },
+  opts: {
+    now: number;
+    retentionDays?: number;
+    knownRules?: ReadonlySet<string>;
+    pruneUnknownRule?: boolean;
+    /** Whose catalogue `knownRules` is; default orchestrator. */
+    origin?: ReviewFindingOrigin;
+  },
 ): ReconcileResult {
+  const origin = opts.origin ?? "orchestrator";
   const cutoff = opts.now - (opts.retentionDays ?? RETENTION_DAYS) * DAY_MS;
   const have = new Set(existing.map((e) => e.id));
   const seen = new Set<string>();
@@ -254,6 +272,7 @@ export function reconcileReviewFindings(
     opts.pruneUnknownRule === true &&
     opts.knownRules !== undefined &&
     e.row?.kind === "finding" &&
+    reviewFindingOrigin(e.row) === origin &&
     typeof e.row.rule === "string" &&
     !opts.knownRules.has(e.row.rule);
   const pruned: string[] = [];
@@ -296,6 +315,7 @@ export interface ExtractReviewFindingArmsResult {
 function isValidRow(r: unknown): r is ReviewFindingRow {
   if (typeof r !== "object" || r === null) return false;
   const o = r as Record<string, unknown>;
+  if (reviewFindingOrigin(o) === null) return false;
   if (!Number.isInteger(o.pr) || !Number.isInteger(o.round)) return false;
   if (typeof o.at !== "string" || !Number.isFinite(Date.parse(o.at))) return false;
   const sev = o.severity === "high" || o.severity === "medium" || o.severity === "low";
@@ -332,13 +352,15 @@ function addRound(m: RoundsByPr, key: string, pr: number, round: number): void {
  * Fold rows into the retro arms. Cross-PR arms count DISTINCT PRs (30-day
  * window by `at`), the same-PR arms count DISTINCT rounds, the pair-miss arm
  * fires on any medium/high pair-miss row, the detector-gap arm on 2+ gaps
- * sharing a `gapClass` across distinct PRs. Malformed rows are skipped and
- * named in `warnings`.
+ * sharing a `gapClass` across distinct PRs. Only rows of `opts.origin`
+ * (default orchestrator) are counted; the other origin's rows are skipped
+ * silently. Malformed rows are skipped and named in `warnings`.
  */
 export function extractReviewFindingArms(
   rows: readonly unknown[],
-  opts: { now: number; windowDays?: number },
+  opts: { now: number; windowDays?: number; origin?: ReviewFindingOrigin },
 ): ExtractReviewFindingArmsResult {
+  const origin = opts.origin ?? "orchestrator";
   const cutoff = opts.now - (opts.windowDays ?? DEFAULT_WINDOW_DAYS) * DAY_MS;
   const warnings: string[] = [];
   const ruleToPrs = new Map<string, Set<number>>();
@@ -355,6 +377,7 @@ export function extractReviewFindingArms(
       warnings.push(`row ${i}: malformed, skipped`);
       return;
     }
+    if (reviewFindingOrigin(raw) !== origin) return;
     if (Date.parse(raw.at) < cutoff) return;
     if (raw.kind === "finding") {
       if (raw.rule) {

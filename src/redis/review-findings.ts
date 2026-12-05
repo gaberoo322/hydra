@@ -29,6 +29,19 @@ export type ReviewFindingSource = "route" | "reconcile";
 
 export type ReviewFindingSeverity = "high" | "medium" | "low";
 
+/** Which repo's review produced the row (issue #5834). */
+export type ReviewFindingOrigin = "orchestrator" | "target";
+
+/**
+ * The ONE reader of a row's `origin`. Absent means orchestrator (every row
+ * stored before #5834); any other unrecognised value is null (malformed).
+ */
+export function reviewFindingOrigin(row: unknown): ReviewFindingOrigin | null {
+  const origin = (row as { origin?: unknown } | null | undefined)?.origin;
+  if (origin === undefined) return "orchestrator";
+  return origin === "orchestrator" || origin === "target" ? origin : null;
+}
+
 interface ReviewFindingRowBase {
   /** PR the verdict is about (the trailer's `pr=`, never the comment's host). */
   pr: number;
@@ -39,6 +52,8 @@ interface ReviewFindingRowBase {
   /** ISO-8601 UTC timestamp the finding was recorded / the comment was posted. */
   at: string;
   source: ReviewFindingSource;
+  /** Absent means orchestrator; read only through `reviewFindingOrigin`. */
+  origin?: ReviewFindingOrigin;
 }
 
 /** One per-finding row (a `### Findings` / follow-up table row). */

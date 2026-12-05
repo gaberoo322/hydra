@@ -1,0 +1,1 @@
+- feat: record Target QA findings with their own origin and propose Target check, standard and fence rungs from them (#5834)

@@ -777,7 +777,7 @@ if (isEntrypoint(import.meta.url)) {
           }
         },
         appendRows: async (rows) => {
-          // Dynamic: keeps ioredis out of this file's static import graph (STD-REDIS-SEAM accessor).
+          // Dynamic: the write accessor is loaded only when rows are appended (STD-REDIS-SEAM).
           const { appendReviewFindingRows } = await import("../../src/redis/review-findings.ts");
           return Promise.race([
             appendReviewFindingRows(rows),

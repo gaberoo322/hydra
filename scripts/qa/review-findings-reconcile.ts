@@ -5,7 +5,7 @@
  * comments writes nothing new. The weekly trigger is R2's (#5271); this CLI is
  * the unit of work.
  *
- *   npx tsx scripts/qa/review-findings-reconcile.ts [--since <iso>] [--repo o/r] [--repo-root <path>] [--prune-unknown-rules] [--dry-run]
+ *   npx tsx scripts/qa/review-findings-reconcile.ts [--since <iso>] [--repo o/r] [--repo-root <path>] [--origin orchestrator|target] [--prune-unknown-rules] [--dry-run]
  *
  * Default --since is 7 days ago. It reads issue comments (verdict comments are
  * issue comments) in one paginated GitHub CLI Adapter call, parses each with
@@ -14,12 +14,17 @@
  * 90 days. Never changes a verdict. Rows citing a rule outside the catalogue are
  * kept by default (they may belong to another repo or a since-removed rule);
  * `--prune-unknown-rules` opts in and requires an explicit `--repo-root`.
+ *
+ * `--origin` (default orchestrator) stamps the harvested rows and scopes the
+ * unknown-rule prune. `--origin target` requires an explicit `--repo` and
+ * `--repo-root` (exit 2 otherwise), so a Target run never reads the
+ * orchestrator board or validates against its catalogue by default.
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { parseReviewFindingsComment, reconcileReviewFindings } from "../../src/qa/review-findings-extract.ts";
-import type { StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
+import type { ReviewFindingOrigin, StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
 import { loadCodingStandards } from "../../src/qa/standards-loader.ts";
 import { withRetry } from "../../src/github/gh.ts";
 
@@ -36,10 +41,31 @@ export async function loadKnownRules(repoRoot: string): Promise<ReadonlySet<stri
   return undefined;
 }
 
+type OriginArg = { ok: true; origin: ReviewFindingOrigin } | { ok: false; reason: string };
+
+/** Validate `--origin` against the other repo flags. Never throws. */
+export function parseOriginArg(argv: readonly string[]): OriginArg {
+  const value = (flag: string): string => {
+    const i = argv.indexOf(flag);
+    const next = i === -1 ? undefined : argv[i + 1];
+    return next === undefined || next.startsWith("--") ? "" : next;
+  };
+  if (!argv.includes("--origin")) return { ok: true, origin: "orchestrator" };
+  const origin = value("--origin");
+  if (origin !== "orchestrator" && origin !== "target") {
+    return { ok: false, reason: "--origin must be `orchestrator` or `target`" };
+  }
+  if (origin === "target" && (value("--repo") === "" || value("--repo-root") === "")) {
+    return { ok: false, reason: "--origin target requires an explicit --repo and --repo-root" };
+  }
+  return { ok: true, origin };
+}
+
 export async function harvestReviewFindingRows(
   repo: string,
   since: string,
   knownRules?: ReadonlySet<string>,
+  origin?: ReviewFindingOrigin,
 ): Promise<StoredReviewFindingRow[]> {
   const { ghJson } = await import("../../src/github/gh.ts");
   const path = `repos/${repo}/issues/comments?since=${encodeURIComponent(since)}&per_page=100`;
@@ -55,7 +81,7 @@ export async function harvestReviewFindingRows(
   return res.data
     .flat()
     .filter((c) => typeof c.body === "string" && c.body.includes("QA-Verdict:"))
-    .flatMap((c) => parseReviewFindingsComment(c.body, { at: c.created_at, source: "reconcile", knownRules }));
+    .flatMap((c) => parseReviewFindingsComment(c.body, { at: c.created_at, source: "reconcile", origin, knownRules }));
 }
 
 
@@ -68,6 +94,12 @@ if (isEntrypoint(import.meta.url)) {
   const since = arg("--since") ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const dryRun = process.argv.includes("--dry-run");
   const pruneUnknownRule = process.argv.includes("--prune-unknown-rules");
+  const originArg = parseOriginArg(process.argv);
+  if (originArg.ok === false) {
+    console.error(`[review-findings-reconcile] usage: ${originArg.reason}`);
+    process.exit(2);
+  }
+  const { origin } = originArg;
   let code = 0;
   try {
     if (pruneUnknownRule && arg("--repo-root") === null) {
@@ -75,11 +107,11 @@ if (isEntrypoint(import.meta.url)) {
     }
     const seam = await import("../../src/redis/review-findings.ts");
     const knownRules = await loadKnownRules(arg("--repo-root") ?? process.cwd());
-    const harvested = await harvestReviewFindingRows(repo, since, knownRules);
+    const harvested = await harvestReviewFindingRows(repo, since, knownRules, origin);
     const existing = await seam.readReviewFindingRows();
-    const plan = reconcileReviewFindings(existing, harvested, { now: Date.now(), knownRules, pruneUnknownRule });
+    const plan = reconcileReviewFindings(existing, harvested, { now: Date.now(), knownRules, pruneUnknownRule, origin });
     console.error(
-      `[review-findings-reconcile] harvested=${harvested.length} upserts=${plan.upserts.length} unchanged=${plan.unchanged} pruned=${plan.pruned.length} unknown-rule=${plan.unknownRule}${dryRun ? " (dry-run)" : ""}`,
+      `[review-findings-reconcile] origin=${origin} harvested=${harvested.length} upserts=${plan.upserts.length} unchanged=${plan.unchanged} pruned=${plan.pruned.length} unknown-rule=${plan.unknownRule}${dryRun ? " (dry-run)" : ""}`,
     );
     if (!dryRun) {
       await seam.appendReviewFindingRows(plan.upserts);

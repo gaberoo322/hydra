@@ -24,7 +24,12 @@ import {
   type StoredReviewFindingRow,
 } from "../src/redis/review-findings.ts";
 import { closeRedisConnections } from "../src/redis/connection.ts";
-import { renderReviewReport, foldReviewFindings } from "../src/qa/fold.ts";
+import { QA_FINDINGS_HEADING, renderFindingsTable, renderReviewReport, foldReviewFindings } from "../src/qa/fold.ts";
+import { planReviewEmit, deriveReviewRetroDue, pruneCandidates, reviewCue } from "../src/qa/review-retro.ts";
+import { computeReviewRetro, createReviewRetroRouter } from "../src/api/review-retro.ts";
+import { parseOriginArg } from "../scripts/qa/review-findings-reconcile.ts";
+import { REVIEW_CUE } from "../src/retro-inputs.ts";
+import express from "express";
 import { renderQaVerdictTrailer } from "../src/qa/verdict-trailer.ts";
 
 const NOW = Date.parse("2026-10-30T00:00:00Z");
@@ -314,5 +319,142 @@ describe("review-findings rule validation against the catalogue", () => {
     const noCat = reconcileReviewFindings([bad, good], [], { now: NOW });
     assert.deepEqual(noCat.pruned, []);
     assert.equal(noCat.unknownRule, 0);
+  });
+});
+
+describe("review-findings Target origin: extraction and retro (issue #5834)", () => {
+  const RULE = "STD-DESIGN-NO-REIMPLEMENT";
+  const SLUG = "rule-cross-pr-std-design-no-reimplement";
+  const stored = (row: ReviewFindingRow): StoredReviewFindingRow => ({ id: reviewFindingRowId(row), row });
+
+  /** A Target verdict comment as hydra-target-qa posts it: heading, table, trailer last. */
+  const targetComment = (pr: number): string => {
+    const table = renderFindingsTable([
+      {
+        severity: "low",
+        axis: "spec",
+        location: "web/src/lib/stake.ts:7",
+        finding: `${RULE}: copied predicate`,
+        fix: "import it",
+        reviewers: ["adversarial-A"],
+        reviewerGroups: [],
+      },
+    ]);
+    const trailer = renderQaVerdictTrailer({ verdict: "PASS", pr, round: 1, sha: "abcdef123456", blockers: 0, maxSeverity: "none" });
+    return `QA verdict: **PASS** (money-critical). ok\n\n${QA_FINDINGS_HEADING}\n\n${table}\n\n${trailer}`;
+  };
+  const targetRows = (): ReviewFindingRow[] =>
+    [100, 101, 102].flatMap((pr) =>
+      parseReviewFindingsComment(targetComment(pr), { at: iso(1), origin: "target" }).map((e) => e.row),
+    );
+
+  test("a Target comment parses to origin-target rows whose ids never collide with orchestrator ids", () => {
+    const body = targetComment(100);
+    const asTarget = parseReviewFindingsComment(body, { at: iso(1), origin: "target" });
+    const asOrch = parseReviewFindingsComment(body, { at: iso(1) });
+    assert.equal(asTarget.length, 1);
+    assert.equal(asTarget[0]?.row.origin, "target");
+    assert.equal(asOrch[0]?.row.origin, "orchestrator");
+    assert.equal(asTarget[0]?.id, `target:${asOrch[0]?.id}`);
+    const { origin: _dropped, ...legacy } = asOrch[0]!.row;
+    assert.equal(reviewFindingRowId(legacy as ReviewFindingRow), asOrch[0]?.id);
+  });
+
+  test("the unknown-rule sibling row and the route feeder carry the Target origin", () => {
+    const fold = foldReviewFindings({
+      tier: 3,
+      findings: [{ severity: "low", axis: "standards", reviewer: "reviewer-A-standards", location: "a.ts:1", finding: "STD-NOPE-THING: x", fix: "y" }],
+    });
+    const rows = rowsFromFold(fold, { pr: 9, round: 1, sha: "abc1234" }, { at: iso(1), origin: "target", knownRules: new Set([RULE]) });
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((r) => r.row.origin === "target" && r.id.startsWith("target:")));
+  });
+
+  test("a mixed fixture never mixes: each origin sees only its own arms", () => {
+    const orch = [100, 101].map((pr) => finding({ pr }));
+    const target = targetRows();
+    const mixed = [...orch, ...target];
+    const dflt = extractReviewFindingArms(mixed, { now: NOW });
+    assert.deepEqual(dflt, { arms: [], hotSpots: [], warnings: [] });
+    const t = extractReviewFindingArms(mixed, { now: NOW, origin: "target" });
+    assert.deepEqual(t.arms.find((a) => a.arm === "rule-cross-pr"), { arm: "rule-cross-pr", key: RULE, prs: [100, 101, 102] });
+    assert.deepEqual(t.hotSpots.map((h) => h.file), ["web/src/lib/stake.ts"]);
+    assert.deepEqual(t.warnings, []);
+    const orchOnly = extractReviewFindingArms([...mixed, finding({ pr: 103 })], { now: NOW });
+    assert.deepEqual(orchOnly.arms.find((a) => a.arm === "rule-cross-pr"), { arm: "rule-cross-pr", key: RULE, prs: [100, 101, 103] });
+  });
+
+  test("an unrecognised origin is a warning in both partitions", () => {
+    const bad = { ...finding(), origin: "elsewhere" };
+    for (const origin of ["orchestrator", "target"] as const) {
+      const res = extractReviewFindingArms([bad], { now: NOW, origin });
+      assert.equal(res.warnings.length, 1);
+      assert.deepEqual(res.arms, []);
+    }
+  });
+
+  test("Target cues use their own seen-list namespace in both directions", () => {
+    const rows = targetRows();
+    const { arms } = extractReviewFindingArms(rows, { now: NOW, origin: "target" });
+    const rule = arms.filter((a) => a.arm === "rule-cross-pr");
+    const seenAt = (cue: string) => ({ [cue]: { cue, decision: "issue" as const, runId: "r", ref: "u", at: iso(30) } });
+    const orchSeen = seenAt(reviewCue("check", SLUG));
+    const plan = planReviewEmit(rule, orchSeen, {}, { rows, now: NOW }, "target");
+    assert.deepEqual(plan.issues.map((i) => i.cue), [`review:check:target-${SLUG}`]);
+    assert.ok(REVIEW_CUE.test(plan.issues[0]!.cue));
+    assert.deepEqual(plan.recheck, []);
+    const targetSeen = seenAt(`review:check:target-${SLUG}`);
+    assert.deepEqual(planReviewEmit(rule, targetSeen, {}, { rows, now: NOW }).issues.map((i) => i.cue), [`review:check:${SLUG}`]);
+    const closed = planReviewEmit(rule, targetSeen, { u: iso(20) }, { rows, now: NOW }, "target");
+    assert.equal(closed.pr?.cue, `review:standard:target-${SLUG}`);
+    assert.equal(deriveReviewRetroDue(rule, targetSeen, NOW, rows, "target").candidates[0]?.nextRung, "standard");
+    assert.equal(deriveReviewRetroDue(rule, orchSeen, NOW, rows, "target").candidates[0]?.nextRung, "check");
+  });
+
+  test("the unknown-rule prune and prune candidates are origin-scoped; retention is not", () => {
+    const targetRow = stored(finding({ origin: "target", finding: "STD-TARGET-ONLY: x" }));
+    const orchRow = stored(finding({ finding: "STD-NOPE-THING: x" }));
+    const old = stored(finding({ origin: "target", at: iso(91), location: "src/old.ts:1" }));
+    const known = new Set([RULE]);
+    const orch = reconcileReviewFindings([targetRow, orchRow, old], [], { now: NOW, knownRules: known, pruneUnknownRule: true });
+    assert.deepEqual(orch.pruned, [orchRow.id, old.id]);
+    const tgt = reconcileReviewFindings([targetRow, orchRow], [], { now: NOW, knownRules: known, pruneUnknownRule: true, origin: "target" });
+    assert.deepEqual(tgt.pruned, [targetRow.id]);
+    const cited = [targetRow.row];
+    assert.deepEqual(pruneCandidates(["STD-TARGET-ONLY"], cited, NOW), ["STD-TARGET-ONLY"]);
+    assert.deepEqual(pruneCandidates(["STD-TARGET-ONLY"], cited, NOW, "target"), []);
+  });
+
+  test("--origin target demands an explicit repo and repo root", () => {
+    assert.deepEqual(parseOriginArg([]), { ok: true, origin: "orchestrator" });
+    assert.deepEqual(parseOriginArg(["--origin", "target", "--repo", "o/r", "--repo-root", "/t"]), { ok: true, origin: "target" });
+    for (const argv of [
+      ["--origin"],
+      ["--origin", "elsewhere"],
+      ["--origin", "target"],
+      ["--origin", "target", "--repo", "o/r"],
+      ["--origin", "target", "--repo", "", "--repo-root", "/t"],
+    ]) {
+      assert.equal(parseOriginArg(argv).ok, false, argv.join(" "));
+    }
+  });
+
+  test("GET /qa/review-retro defaults to orchestrator, serves target, rejects others", async () => {
+    const rows = targetRows();
+    const deps = { readRows: async () => rows, readSeen: async () => ({}), now: () => NOW };
+    assert.equal((await computeReviewRetro(deps)).due, false);
+    const server = express().use(createReviewRetroRouter(deps)).listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const get = (q: string) => fetch(`http://127.0.0.1:${port}/qa/review-retro${q}`);
+      assert.equal(((await (await get("")).json()) as { due: boolean }).due, false);
+      const t = (await (await get("?origin=target")).json()) as { candidates: Array<{ slug: string }> };
+      assert.ok(t.candidates.some((c) => c.slug === `target-${SLUG}`));
+      const bad = await get("?origin=elsewhere");
+      assert.equal(bad.status, 400);
+      assert.equal(((await bad.json()) as { code: string }).code, "schema-validation-failed");
+    } finally {
+      server.close();
+    }
   });
 });

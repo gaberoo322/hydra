@@ -97,3 +97,15 @@ export const RetroArtifactSchema = z
     drilledStuckSignals: z.array(z.string()).optional(),
   })
   .strict();
+
+// ---------------------------------------------------------------------------
+// Review-findings retro signal (issue #5834)
+// ---------------------------------------------------------------------------
+
+/**
+ * Query accepted by `GET /api/qa/review-retro`: whose findings ladder to read.
+ * Absent means orchestrator, which is what the Turn Snapshot reads.
+ */
+export const ReviewRetroQuerySchema = z.object({
+  origin: z.enum(["orchestrator", "target"]).default("orchestrator"),
+});
