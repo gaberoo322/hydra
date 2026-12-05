@@ -60,7 +60,7 @@ export interface TransitionRow {
   add?: readonly string[];
 }
 
-const toClosed = [L.needsTriage, L.blocked, L.reframe, L.inProgress, L.readyForAgent].map(
+const toClosed = [L.needsTriage, L.blocked, L.reframe, L.inProgress, L.readyForAgent, L.readyForHuman].map(
   (from): TransitionRow => ({ from, to: CLOSED_STATE }),
 );
 
@@ -78,6 +78,8 @@ export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
   { from: L.needsTriage, to: L.readyForHuman },
   { from: L.blocked, to: L.readyForAgent },
   { from: L.reframe, to: L.readyForAgent },
+  // /hydra-review operator exit from a bare ready-for-human row (#5909).
+  { from: L.readyForHuman, to: L.readyForAgent },
   // /hydra-review fix-forward (#4739): an open PR closes the issue, so dev_target resumes it.
   { from: L.reframe, to: L.needsDevResume },
   { from: L.inProgress, to: L.needsQa },
