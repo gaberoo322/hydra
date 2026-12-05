@@ -1,0 +1,1 @@
+- fix: run the autopilot end-of-run digest inline so the dispatch-prompt guard no longer denies it (#5897)

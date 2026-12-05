@@ -4,9 +4,9 @@
 #
 # Print the final summary line to stdout. Operators see this in
 # `journalctl --user -u hydra-autopilot.service`. The actual drain
-# (waiting for in-flight class slots) and final hydra-digest dispatch
+# (waiting for in-flight class slots) and final inline hydra-digest run
 # stay in the playbook prose because they require the Claude harness:
-# bash can't wait on Agent() background tasks.
+# bash can neither wait on Agent() background tasks nor invoke a skill.
 #
 # This script handles the deterministic tail:
 #   1. Read state.json for cumulative tokens / dispatch count / budget
