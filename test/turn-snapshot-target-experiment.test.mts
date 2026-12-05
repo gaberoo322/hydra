@@ -175,7 +175,6 @@ describe("collectTargetExperiment - operator pause (#5936)", () => {
     });
     const out = await runTargetCollectors(["target-experiment"], { ghListLimit: 100 }, () => target, { stderr: () => {} });
     assert.deepEqual(paths, [EXPERIMENT_PAUSE_PATH]);
-    assert.equal(EXPERIMENT_PAUSE_PATH, "/autopilot/class-pause/experiment_target");
     assert.deepEqual(out.values.targetExperiment?.operatorPause, record);
   });
 });

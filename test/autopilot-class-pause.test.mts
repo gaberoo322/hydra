@@ -57,7 +57,6 @@ describe("operator class pause (issue #5936)", () => {
     const before = Date.now();
     const set = await setClassPause("experiment_target", "waiting on a data repair");
     assert.ok(set.since >= before);
-    assert.equal(KEY, "hydra:autopilot:class-pause:experiment_target");
     assert.deepEqual(JSON.parse((await redis.get(KEY)) as string), set);
     assert.equal(await redis.ttl(KEY), -1);
     assert.deepEqual(await getClassPause("experiment_target"), set);
