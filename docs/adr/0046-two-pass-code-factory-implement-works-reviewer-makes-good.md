@@ -109,7 +109,9 @@ detector gaps. Mechanical emit: the `architecture_orch` hot-spot feed (3+ low de
 file in 30 days) (no cohort-trip emit). Review mode emits at most 2 `needs-triage` check
 issues and 1 PR limited to `CODING_STANDARDS.md` (incl. 90-day prune) or production-code fences; it
 never edits QA prompts, the fold, `qa-verdict.ts` or rollout config. Cues are namespaced `review:` in
-`retro-seen`; re-trip only after the emit closes, climbing one rung of the ladder.
+`retro-seen`; re-trip only after the emit closes, climbing one rung of the ladder. A re-trip also
+requires the arm to fire again on findings recorded after that close, and only rule arms climb past
+`check`.
 
 ## Alternatives considered
 

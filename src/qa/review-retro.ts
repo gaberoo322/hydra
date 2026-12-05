@@ -8,18 +8,22 @@
  * (review-findings-extract.ts); thresholds are never re-implemented here.
  * Everything here is pure and never throws.
  *
- * The ladder is check -> standard -> fence. The rung is encoded in the cue
+ * A re-trip needs fresh evidence: the same-slug arm must fire again when the
+ * extractor sees only the rows recorded after the prior emit.
+ *
+ * The ladder is check -> standard -> fence; only rule arms climb past `check`
+ * (`standard` and `fence` edit a named rule). The rung is encoded in the cue
  * (`review:<rung>:<slug>`), so `RetroSeenEntry` and src/redis/retro-seen.ts
  * are untouched and the seen-list dedups per rung.
  */
 
 import type { ReviewFindingArm } from "./review-findings-extract.ts";
-import { RETENTION_DAYS } from "./review-findings-extract.ts";
+import { extractReviewFindingArms, RETENTION_DAYS } from "./review-findings-extract.ts";
 import type { RetroSeenEntry } from "../redis/retro-seen.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A slug whose newest emit is below `fence` re-trips only after this many days. */
+/** A slug whose newest emit is below its ladder top re-trips only after this many days. */
 export const REVIEW_RETRIP_MIN_DAYS = 7;
 /** At most this many check-rung issues per review pass. */
 const REVIEW_ISSUE_CAP = 2;
@@ -77,6 +81,45 @@ function highestSeen(
   return null;
 }
 
+/** The highest rung this arm kind can reach: only a rule arm names a rule to edit. */
+function ladderTop(arm: ReviewFindingArm): ReviewRung {
+  switch (arm.arm) {
+    case "rule-cross-pr":
+    case "rule-same-pr-rounds":
+      return "fence";
+    case "file-cross-pr":
+    case "file-same-pr-rounds":
+    case "pair-miss":
+    case "detector-gap":
+      return "check";
+  }
+}
+
+/** The rung above `from` for this arm, or null when the arm is already at its top. */
+function rungAbove(arm: ReviewFindingArm, from: ReviewRung): ReviewRung | null {
+  const idx = REVIEW_LADDER.indexOf(from);
+  if (idx >= REVIEW_LADDER.indexOf(ladderTop(arm))) return null;
+  return REVIEW_LADDER[idx + 1] as ReviewRung;
+}
+
+/**
+ * The `slug` arm as the extractor sees it over only the rows recorded strictly
+ * after `cutMs`, or null when it no longer fires. A row with no parseable `at`
+ * is never evidence.
+ */
+function armSince(
+  slug: string,
+  rows: readonly unknown[],
+  cutMs: number,
+  now: number,
+): ReviewFindingArm | null {
+  const later = rows.filter((raw) => {
+    const at = (raw as { at?: unknown } | null | undefined)?.at;
+    return typeof at === "string" && Date.parse(at) > cutMs;
+  });
+  return extractReviewFindingArms(later, { now }).arms.find((a) => armSlug(a) === slug) ?? null;
+}
+
 export interface ReviewRetroCandidate {
   slug: string;
   /** The rung the next emit for this slug would land on. */
@@ -85,15 +128,17 @@ export interface ReviewRetroCandidate {
 }
 
 /**
- * Redis-only dispatch decision (INV-1, INV-4). A slug is due iff it has no
- * seen entry at any rung, OR its highest-rung entry is below `fence` and at
- * least REVIEW_RETRIP_MIN_DAYS old. Closure of the prior emit is NOT visible
- * here (it needs gh); `planReviewEmit` re-checks it.
+ * Redis-only dispatch decision. A slug is due iff it has no seen entry at any
+ * rung, OR its highest-rung entry is below the arm's ladder top, at least
+ * REVIEW_RETRIP_MIN_DAYS old, and the arm still fires over rows newer than that
+ * entry. The prior emit's close time is NOT visible here (it needs gh), so the
+ * entry's `at` stands in for it; `planReviewEmit` re-checks with the real one.
  */
 export function deriveReviewRetroDue(
   arms: readonly ReviewFindingArm[],
   seen: Readonly<Record<string, RetroSeenEntry>>,
   now: number,
+  rows: readonly unknown[],
 ): { due: boolean; candidates: ReviewRetroCandidate[] } {
   const candidates: ReviewRetroCandidate[] = [];
   const done = new Set<string>();
@@ -106,13 +151,11 @@ export function deriveReviewRetroDue(
       candidates.push({ slug, nextRung: "check", arm });
       continue;
     }
-    const idx = REVIEW_LADDER.indexOf(top.rung);
-    if (idx >= REVIEW_LADDER.length - 1) continue;
+    const nextRung = rungAbove(arm, top.rung);
+    if (nextRung === null) continue;
     const at = Date.parse(top.entry.at);
-    if (!Number.isFinite(at)) continue;
-    if (now - at >= REVIEW_RETRIP_MIN_DAYS * DAY_MS) {
-      candidates.push({ slug, nextRung: REVIEW_LADDER[idx + 1] as ReviewRung, arm });
-    }
+    if (!Number.isFinite(at) || now - at < REVIEW_RETRIP_MIN_DAYS * DAY_MS) continue;
+    if (armSince(slug, rows, at, now) !== null) candidates.push({ slug, nextRung, arm });
   }
   return { due: candidates.length > 0, candidates };
 }
@@ -127,6 +170,7 @@ interface PlannedReviewEmit {
 type ReviewSkipReason =
   | "ladder-exhausted"
   | "prior-emit-open"
+  | "no-post-close-evidence"
   | "review-issue-cap-reached"
   | "review-pr-cap-reached";
 
@@ -137,23 +181,27 @@ export interface ReviewEmitPlan {
   pr: PlannedReviewEmit | null;
   skipped: Array<{ slug: string; reason: ReviewSkipReason }>;
   /**
-   * Seen entries whose prior emit is still open: the skill re-records each
-   * with `at` = now so `deriveReviewRetroDue` stops re-firing daily and the
-   * slug is next checked REVIEW_RETRIP_MIN_DAYS later (INV-4 weekly bound).
+   * "No emit this pass, re-check in REVIEW_RETRIP_MIN_DAYS": seen entries whose
+   * prior emit is still open, or has no findings since it closed. The skill
+   * re-records each with `at` = now so `deriveReviewRetroDue` stops re-firing
+   * daily.
    */
   recheck: Array<{ slug: string; entry: RetroSeenEntry }>;
 }
 
 /**
- * Decide what a review pass emits (INV-4, INV-5). `closedRefs` is the set of
- * seen-entry `ref`s the skill found CLOSED via gh (issue closed / PR
- * merged-or-closed). A re-trip lands exactly one rung up, only when the arm
- * still fires and the prior emit is closed. Arm order is the extractor's.
+ * Decide what a review pass emits. `closedAt` maps each seen-entry `ref`,
+ * verbatim, to the ISO close time gh reported (issue closed / PR
+ * merged-or-closed); a missing or unparseable value means still open. A re-trip
+ * lands exactly one rung up, only when the arm fires again over `evidence.rows`
+ * recorded after that close, and the planned item carries that post-close arm.
+ * Arm order is the extractor's.
  */
 export function planReviewEmit(
   arms: readonly ReviewFindingArm[],
   seen: Readonly<Record<string, RetroSeenEntry>>,
-  closedRefs: ReadonlySet<string>,
+  closedAt: Readonly<Record<string, string>>,
+  evidence: { rows: readonly unknown[]; now: number },
 ): ReviewEmitPlan {
   const plan: ReviewEmitPlan = { issues: [], pr: null, skipped: [], recheck: [] };
   const done = new Set<string>();
@@ -162,24 +210,28 @@ export function planReviewEmit(
     if (done.has(slug)) continue;
     done.add(slug);
     const top = highestSeen(slug, seen);
-    let rung: ReviewRung;
-    if (top === null) {
-      rung = "check";
-    } else {
-      const idx = REVIEW_LADDER.indexOf(top.rung);
-      if (idx >= REVIEW_LADDER.length - 1) {
+    let rung: ReviewRung = "check";
+    let cited = arm;
+    if (top !== null) {
+      const above = rungAbove(arm, top.rung);
+      if (above === null) {
         plan.skipped.push({ slug, reason: "ladder-exhausted" });
         continue;
       }
       const ref = top.entry.ref;
-      if (ref === null || !closedRefs.has(ref)) {
-        plan.skipped.push({ slug, reason: "prior-emit-open" });
+      const closedRaw: unknown = ref === null ? undefined : closedAt[ref];
+      const closedMs = typeof closedRaw === "string" ? Date.parse(closedRaw) : NaN;
+      const isClosed = Number.isFinite(closedMs);
+      const since = isClosed ? armSince(slug, evidence.rows, closedMs, evidence.now) : null;
+      if (since === null) {
+        plan.skipped.push({ slug, reason: isClosed ? "no-post-close-evidence" : "prior-emit-open" });
         plan.recheck.push({ slug, entry: top.entry });
         continue;
       }
-      rung = REVIEW_LADDER[idx + 1] as ReviewRung;
+      rung = above;
+      cited = since;
     }
-    const item: PlannedReviewEmit = { cue: reviewCue(rung, slug), slug, rung, arm };
+    const item: PlannedReviewEmit = { cue: reviewCue(rung, slug), slug, rung, arm: cited };
     if (rung === "check") {
       if (plan.issues.length < REVIEW_ISSUE_CAP) plan.issues.push(item);
       else plan.skipped.push({ slug, reason: "review-issue-cap-reached" });

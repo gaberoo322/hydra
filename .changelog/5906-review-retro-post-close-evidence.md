@@ -1,0 +1,1 @@
+- fix: review retro climbs a ladder rung only on findings recorded after the prior emit closed, and only for rule arms (#5906)
