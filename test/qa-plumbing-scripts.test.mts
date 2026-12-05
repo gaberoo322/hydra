@@ -2330,7 +2330,7 @@ describe("Target reviewer commit (issue #5835)", () => {
   test("a Target finish makes one QA-Fix: A commit of the planned path, runs no orchestrator proof, edits no PR body and never force-pushes", async () => {
     const env = targetEnv();
     const out = await finishReviewerCommit(await openTarget(env), env.ports);
-    assert.deepEqual([out.ok, out.pushed, out.newHead, out.qaFixes], [true, true, T_FIXED, [T_FIXED.slice(0, 12)]], JSON.stringify(r));
+    assert.deepEqual([out.ok, out.pushed, out.newHead, out.qaFixes], [true, true, T_FIXED, [T_FIXED.slice(0, 12)]], JSON.stringify(out));
     assert.equal(env.messages.length, 1);
     assert.match(env.messages[0] ?? "", /QA-Fix: A$/);
     assert.ok(env.calls.some((c) => c.startsWith("git add -- docs/guide.md ")));

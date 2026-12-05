@@ -333,26 +333,27 @@ gated by the `reviewer-commits` switch. A refused row or commit changes no
 finding: the PASS stands at the reviewed head.
 
 ```bash
-FOLDED_VERDICT="<verdict from classifyTargetQaVerdict: PASS or FAIL>"
+FOLDED_VERDICT="<verdict from the step-4 fold: PASS or FAIL>"
 QA_FIXES='[]'
 RC="$HOME/hydra/scripts/qa/reviewer-commit.ts"
-RC_DIR=$(mktemp -d)
+RC_DIR="/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA"; mkdir -p "$RC_DIR"
 HEAD_REF=$(gh api "repos/$TARGET_GH_REPO/pulls/$PR_NUM" --jq .head.ref)
 git -C "$HOME/hydra" fetch origin master --quiet || echo "WARN: orchestrator fetch failed; the switch is read from the last fetched origin/master"
 node --no-warnings --experimental-strip-types "$RC" target-plan --verdict "$FOLDED_VERDICT" \
   --findings "$FINDINGS_FILE" --head "$HEAD_SHA" --head-ref "$HEAD_REF" > "$RC_DIR/plan.json" \
   || echo "reviewer commit: target-plan refused (see $RC_DIR/plan.json)"
-REVIEWER_COMMIT_NOTE=$(jq -r '"Reviewer commit: \(.reason). Refused low rows: \([.refused[] | "\(.location) (\(.reason))"] | join(", ") | if . == "" then "none" else . end)"' "$RC_DIR/plan.json") \
-  || REVIEWER_COMMIT_NOTE="Reviewer commit: no plan produced"
+REVIEWER_COMMIT_NOTE="Reviewer commit plan: $(jq -c '{reason, planned: .followUpPaths, refused}' "$RC_DIR/plan.json")"
 if [ "$(jq -r .action "$RC_DIR/plan.json")" = "commit-target" ]; then
-  git -C "$TARGET_WS" fetch origin --quiet && git -C "$TARGET_WS" worktree add --detach "$RC_DIR/session" origin/main \
+  git -C "${TARGET_WS:?target seam unresolved}" fetch origin --quiet \
+    && git -C "${TARGET_WS:?target seam unresolved}" worktree add --detach "$RC_DIR/session" origin/main \
     && (cd "$RC_DIR/session" && node --no-warnings --experimental-strip-types "$RC" open --plan "$RC_DIR/plan.json" --pr "$PR_NUM" --repo "$TARGET_GH_REPO") > "$RC_DIR/open.json" \
     || echo "reviewer commit: open refused (see $RC_DIR/open.json)"
 fi
 ```
 
-When the plan's action is `commit-target` and `open.json` is `ok: true`, fix only
-the plan's `followUpPaths`, editing under `prWorktree`, then finish:
+When the plan action is `commit-target` and `open.json` is `ok: true`, fix only
+the planned paths, editing inside the PR worktree that `open.json` names, then
+finish:
 
 ```bash
 STATE=$(jq -r .stateFile "$RC_DIR/open.json")
@@ -362,13 +363,12 @@ if [ "$(jq -r .ok "$RC_DIR/finish.json")" = "true" ]; then
   HEAD_SHA=$(jq -r .newHead "$RC_DIR/finish.json")   # the head that will merge
   QA_FIXES=$(jq -c .qaFixes "$RC_DIR/finish.json")
 fi
-REVIEWER_COMMIT_NOTE="$REVIEWER_COMMIT_NOTE. Planned low paths: $(jq -r '.followUpPaths | join(", ")' "$RC_DIR/plan.json"). Commit result: $(jq -c '{ok, reason, qaFixes}' "$RC_DIR/finish.json")"
+REVIEWER_COMMIT_NOTE="$REVIEWER_COMMIT_NOTE. Result: $(jq -c '{ok, reason, qaFixes}' "$RC_DIR/finish.json")"
 ```
 
-Whenever the session worktree exists, remove it with
-`git -C "$TARGET_WS" worktree remove -f "$RC_DIR/session"`. Add to
-`REVIEWER_COMMIT_NOTE` which low rows the commit fixed; finding rows are never
-deleted, filtered or re-graded.
+Whenever the session worktree exists, remove it with `git worktree remove -f`.
+Add to the note which low rows the commit fixed; finding rows are never deleted,
+filtered or re-graded.
 
 ### 5. Execute the routing
 
@@ -432,7 +432,7 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
   ```bash
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
-    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "${REVIEWER_COMMIT_NOTE:-}" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
+    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$REVIEWER_COMMIT_NOTE" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
