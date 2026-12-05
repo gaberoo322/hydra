@@ -37,7 +37,7 @@ export async function computeReviewRetro(deps: ReviewRetroRouterDeps = {}): Prom
   const rows = await readRows();
   const seen = await (deps.readSeen ?? getRetroSeen)();
   const extracted = extractReviewFindingArms(rows, { now });
-  const { due, candidates } = deriveReviewRetroDue(extracted.arms, seen, now);
+  const { due, candidates } = deriveReviewRetroDue(extracted.arms, seen, now, rows);
   return { due, candidates, ...extracted };
 }
 
