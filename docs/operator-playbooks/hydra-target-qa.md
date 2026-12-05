@@ -310,7 +310,7 @@ reviewer for its findings as JSON rows `{severity, location, finding, fix}`
 `reviewer` (`standards`, `spec`, `adversarial-A` or `adversarial-B`) and `axis`
 (`standards` for the Standards reviewer, `spec` for the other three), then write
 all rows as one JSON array to a temp file, `$FINDINGS_FILE`. Rows never feed
-`classifyTargetQaVerdict()`, the path or the routing.
+the verdict fold, the path or the routing.
 
 ### 4. Fold the verdict
 
