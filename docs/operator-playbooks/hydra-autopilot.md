@@ -541,7 +541,7 @@ Detail: `hydra-autopilot-dispatch-reference.md` § qa_target.
 
 > **CONTEXT POINTER:** full Phase 6 implementation contracts (cycle-record write, register handoff on auto-merge, token-surrogate write) live in `hydra-autopilot-phase6-ops.md` (sibling of this SKILL.md).
 
-- **Phase 7** — `drain.sh` (always) + `hydra-digest` inline via the Skill tool, never Agent (no plan slot to render; the prompt guard denies it, #5143), for cause in `{budget, quota, wall_clock, idle, failure_backstop}` (`quota`: #3867 spend cap). SKIPPED when cause is `context_compaction` (#3787, periodic restart not a run boundary): a digest every ~8-turn restart multiplies cost and fragments the summary. The restart only sheds context if the SESSION ends: an unattended session never re-bootstraps in place (#4825).
+- **Phase 7** — `drain.sh` (always) + `hydra-digest` inline via the Skill tool, never Agent (no plan slot to render; the prompt guard denies it, #5143), for cause in `{budget, quota, wall_clock, idle, failure_backstop}` (`quota`: the spend cap). SKIPPED when cause is `context_compaction` (#3787, periodic restart not a run boundary): a digest every ~8-turn restart multiplies cost and fragments the summary. The restart only sheds context if the SESSION ends: an unattended session never re-bootstraps in place (#4825).
 
 ## Phase 0 schema-version handshake (issue #434)
 

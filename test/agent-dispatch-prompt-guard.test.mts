@@ -224,6 +224,19 @@ const ISSUE_TEXT_NOTES = [
   "",
 ].join("\n");
 
+describe("agent-dispatch-prompt-guard — the end-of-run digest is not an Agent dispatch", () => {
+  test("in scope, a free-form digest Agent prompt is DENIED (the guard has no digest exemption)", () => {
+    assertDenied(runHook(agent("Run the hydra-digest skill for the last 24h")), /no '## Task' heading/);
+  });
+
+  test("the playbook's Phase 7 bullet runs hydra-digest inline via the Skill tool", () => {
+    const bullet = readFileSync(PLAYBOOK, "utf-8").split("\n").find((l) => l.startsWith("- **Phase 7**"));
+    assert.ok(bullet, "hydra-autopilot.md has a Phase 7 bullet");
+    assert.match(bullet!, /`hydra-digest`[^.]*inline[^.]*Skill tool/);
+    assert.doesNotMatch(bullet!, /`hydra-digest` dispatch/);
+  });
+});
+
 describe("agent-dispatch-prompt-guard — in scope, rendered prompts pass", () => {
   test("every class in classes.json, both isolations, is ALLOWED", () => {
     assert.ok(CLASSES.length > 10, "classes.json parsed");
@@ -337,19 +350,6 @@ describe("agent-dispatch-prompt-guard — in scope, unrendered prompts are denie
     // PYTHONVERBOSE floods python's stderr with import traces.
     const r = runHook(agent("PLACEHOLDER"), { ...IN_SCOPE, PYTHONVERBOSE: "1" });
     assertDenied(r, /PLACEHOLDER token/);
-  });
-});
-
-describe("agent-dispatch-prompt-guard — the end-of-run digest is not an Agent dispatch", () => {
-  test("in scope, a free-form digest Agent prompt is DENIED (the guard has no digest exemption)", () => {
-    assertDenied(runHook(agent("Run the hydra-digest skill for the last 24h")), /no '## Task' heading/);
-  });
-
-  test("the playbook's Phase 7 bullet runs hydra-digest inline via the Skill tool", () => {
-    const bullet = readFileSync(PLAYBOOK, "utf-8").split("\n").find((l) => l.startsWith("- **Phase 7**"));
-    assert.ok(bullet, "hydra-autopilot.md has a Phase 7 bullet");
-    assert.match(bullet!, /`hydra-digest`[^.]*inline[^.]*Skill tool/);
-    assert.doesNotMatch(bullet!, /`hydra-digest` dispatch/);
   });
 });
 
