@@ -64,7 +64,7 @@ describe("operator class pause (issue #5936)", () => {
     assert.equal((await getAutopilotPaused()).paused, false, "the global Autopilot pause is untouched");
 
     await clearClassPause("experiment_target");
-    assert.equal(await redis.exists(KEY), 0);
+    assert.equal(await redis.get(KEY), null);
     await clearClassPause("experiment_target");
   });
 
@@ -103,7 +103,7 @@ describe("operator class pause (issue #5936)", () => {
       const out = await call("post", "experiment_target", body);
       assert.equal(out.status, 400);
       assert.equal(out.body.code, "schema-validation-failed");
-      assert.equal(await redis.exists(KEY), 0);
+      assert.equal(await redis.get(KEY), null);
     });
   }
 
@@ -114,7 +114,7 @@ describe("operator class pause (issue #5936)", () => {
         assert.equal(out.status, 400, `${method} ${cls}`);
         assert.equal(out.body.code, "class-not-pausable");
       }
-      assert.equal(await redis.exists(`hydra:autopilot:class-pause:${cls}`), 0);
+      assert.equal(await redis.get(`hydra:autopilot:class-pause:${cls}`), null);
     }
   });
 });
