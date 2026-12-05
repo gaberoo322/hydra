@@ -2128,7 +2128,8 @@
       "home": "/api/qa/review-retro",
       "areas": [
         "src/qa/",
-        "src/redis/"
+        "src/redis/",
+        "src/schemas/"
       ],
       "source": {
         "path": "src/api/review-retro.ts"

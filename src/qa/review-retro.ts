@@ -15,10 +15,15 @@
  * (`standard` and `fence` edit a named rule). The rung is encoded in the cue
  * (`review:<rung>:<slug>`), so `RetroSeenEntry` and src/redis/retro-seen.ts
  * are untouched and the seen-list dedups per rung.
+ *
+ * Orchestrator and Target findings climb separate ladders: each function takes
+ * an `origin` (default orchestrator) and Target slugs carry a `target-` prefix,
+ * so the two never share a seen entry.
  */
 
 import type { ReviewFindingArm } from "./review-findings-extract.ts";
 import { extractReviewFindingArms, RETENTION_DAYS } from "./review-findings-extract.ts";
+import { reviewFindingOrigin, type ReviewFindingOrigin } from "../redis/review-findings.ts";
 import type { RetroSeenEntry } from "../redis/retro-seen.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +48,11 @@ export function slugify(raw: string): string {
 }
 
 /** The pure, deterministic slug for an extractor arm (INV-3). */
-export function armSlug(arm: ReviewFindingArm): string {
+export function armSlug(arm: ReviewFindingArm, origin: ReviewFindingOrigin = "orchestrator"): string {
+  return origin === "target" ? `target-${baseArmSlug(arm)}` : baseArmSlug(arm);
+}
+
+function baseArmSlug(arm: ReviewFindingArm): string {
   switch (arm.arm) {
     case "rule-cross-pr":
       return `rule-cross-pr-${slugify(arm.key)}`;
@@ -112,12 +121,13 @@ function armSince(
   rows: readonly unknown[],
   cutMs: number,
   now: number,
+  origin: ReviewFindingOrigin,
 ): ReviewFindingArm | null {
   const later = rows.filter((raw) => {
     const at = (raw as { at?: unknown } | null | undefined)?.at;
     return typeof at === "string" && Date.parse(at) > cutMs;
   });
-  return extractReviewFindingArms(later, { now }).arms.find((a) => armSlug(a) === slug) ?? null;
+  return extractReviewFindingArms(later, { now, origin }).arms.find((a) => armSlug(a, origin) === slug) ?? null;
 }
 
 export interface ReviewRetroCandidate {
@@ -139,11 +149,12 @@ export function deriveReviewRetroDue(
   seen: Readonly<Record<string, RetroSeenEntry>>,
   now: number,
   rows: readonly unknown[],
+  origin: ReviewFindingOrigin = "orchestrator",
 ): { due: boolean; candidates: ReviewRetroCandidate[] } {
   const candidates: ReviewRetroCandidate[] = [];
   const done = new Set<string>();
   for (const arm of arms) {
-    const slug = armSlug(arm);
+    const slug = armSlug(arm, origin);
     if (done.has(slug)) continue;
     done.add(slug);
     const top = highestSeen(slug, seen);
@@ -155,7 +166,7 @@ export function deriveReviewRetroDue(
     if (nextRung === null) continue;
     const at = Date.parse(top.entry.at);
     if (!Number.isFinite(at) || now - at < REVIEW_RETRIP_MIN_DAYS * DAY_MS) continue;
-    if (armSince(slug, rows, at, now) !== null) candidates.push({ slug, nextRung, arm });
+    if (armSince(slug, rows, at, now, origin) !== null) candidates.push({ slug, nextRung, arm });
   }
   return { due: candidates.length > 0, candidates };
 }
@@ -202,11 +213,12 @@ export function planReviewEmit(
   seen: Readonly<Record<string, RetroSeenEntry>>,
   closedAt: Readonly<Record<string, string>>,
   evidence: { rows: readonly unknown[]; now: number },
+  origin: ReviewFindingOrigin = "orchestrator",
 ): ReviewEmitPlan {
   const plan: ReviewEmitPlan = { issues: [], pr: null, skipped: [], recheck: [] };
   const done = new Set<string>();
   for (const arm of arms) {
-    const slug = armSlug(arm);
+    const slug = armSlug(arm, origin);
     if (done.has(slug)) continue;
     done.add(slug);
     const top = highestSeen(slug, seen);
@@ -222,7 +234,7 @@ export function planReviewEmit(
       const closedRaw: unknown = ref === null ? undefined : closedAt[ref];
       const closedMs = typeof closedRaw === "string" ? Date.parse(closedRaw) : NaN;
       const isClosed = Number.isFinite(closedMs);
-      const since = isClosed ? armSince(slug, evidence.rows, closedMs, evidence.now) : null;
+      const since = isClosed ? armSince(slug, evidence.rows, closedMs, evidence.now, origin) : null;
       if (since === null) {
         plan.skipped.push({ slug, reason: isClosed ? "no-post-close-evidence" : "prior-emit-open" });
         plan.recheck.push({ slug, entry: top.entry });
@@ -258,12 +270,13 @@ export function isReviewPrDiffAllowed(paths: readonly string[]): boolean {
  * INV-9: `enforced-by: reviewer` rule IDs that no stored `finding` row cites
  * within the retention window. The caller supplies only reviewer-enforced IDs
  * (check-path rules are never prune candidates) and drops candidates younger
- * than 90 days via git history.
+ * than 90 days via git history. Only rows of `origin` count as citations.
  */
 export function pruneCandidates(
   ruleIds: readonly string[],
   rows: readonly unknown[],
   now: number,
+  origin: ReviewFindingOrigin = "orchestrator",
 ): string[] {
   const cutoff = now - RETENTION_DAYS * DAY_MS;
   const cited = new Set<string>();
@@ -271,6 +284,7 @@ export function pruneCandidates(
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     if (r.kind !== "finding" || typeof r.rule !== "string") continue;
+    if (reviewFindingOrigin(r) !== origin) continue;
     const at = typeof r.at === "string" ? Date.parse(r.at) : NaN;
     if (!Number.isFinite(at) || at < cutoff) continue;
     cited.add(r.rule);

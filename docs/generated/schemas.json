@@ -889,6 +889,19 @@
       }
     },
     {
+      "name": "ReviewRetroQuerySchema",
+      "file": "src/schemas/retro.ts",
+      "importedBy": [
+        "src/api/review-retro.ts"
+      ],
+      "routes": [
+        "GET /api/qa/review-retro"
+      ],
+      "source": {
+        "path": "src/schemas/retro.ts"
+      }
+    },
+    {
       "name": "RouteResultSchema",
       "file": "src/schemas/qa-plumbing-cli.ts",
       "importedBy": [],

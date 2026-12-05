@@ -304,6 +304,14 @@ and only IDs in `.ruleIds` may be cited; a smell cites the exact Fowler smell na
   Each returns `PASS` / `FAIL`. A reviewer surfaces a `FAIL` only on a **real
   hard blocker**, not a nit.
 
+**Collect findings rows (a record only).** On either path, also ask each
+reviewer for its findings as JSON rows `{severity, location, finding, fix}`
+(`severity` is `high`, `medium` or `low`; `location` is `file:line`). Add
+`reviewer` (`standards`, `spec`, `adversarial-A` or `adversarial-B`) and `axis`
+(`standards` for the Standards reviewer, `spec` for the other three), then write
+all rows as one JSON array to a temp file, `$FINDINGS_FILE`. Rows never feed
+the verdict fold, the path or the routing.
+
 ### 4. Fold the verdict
 
 Pass the changed paths and the collected reviewer verdicts to
@@ -357,12 +365,25 @@ rm -f "$PRIOR_FILE"
 [ -n "$QA_VERDICT_TRAILER" ] || { echo "ABORT: no trailer - a verdict is never posted without one" >&2; exit 1; }
 ```
 
+**Render the findings table** for both posts below with the fold's own renderer,
+never by hand. The orchestrator's retro harvests it from the comment; this skill
+writes nothing to Redis. A render failure costs retro rows, never the verdict:
+
+```bash
+FINDINGS_BLOCK=$(cd "$HOME/hydra" && FINDINGS_FILE="$FINDINGS_FILE" node --no-warnings --experimental-strip-types -e '
+Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
+  const rows = JSON.parse(fs.readFileSync(process.env.FINDINGS_FILE, "utf8")).map((r) => ({ ...r, reviewers: [r.reviewer] }));
+  console.log(f.QA_FINDINGS_HEADING + "\n\n" + (rows.length > 0 ? f.renderFindingsTable(rows) : "_No findings._"));
+}).catch((err) => { console.error("[hydra-target-qa] findings table render failed:", err); process.exit(1); });
+') || { echo "WARN: findings table not rendered; posting the verdict without it" >&2; FINDINGS_BLOCK=""; }
+```
+
 - `action: "merge"` — post the PASS verdict as an issue comment, strip `needs-qa`,
   and let the Target merge-on-green path proceed:
   ```bash
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
-    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
+    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
@@ -371,7 +392,7 @@ rm -f "$PRIOR_FILE"
   ```bash
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
-    --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$QA_VERDICT_TRAILER")"
+    --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe
   ```
   (The move stamps the `reframe` + `ready-for-human` pair itself.) A refused move is final: the verdict already posted, so report the JSON line; never write the label by hand.

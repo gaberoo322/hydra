@@ -299,6 +299,29 @@ Without `--apply` print the plan and write the artifact only.
 5. **Hot-spots** emit nothing on GitHub; `hydra-architecture-scan` reads them.
 6. Record each emit with the rung cue, as in step 8.
 
+### Target sub-pass
+
+After the pass above, run the ladder again over the Target's findings. The two
+never share arms, seen cues (`review:<rung>:target-<slug>`) or caps. Resolve
+`$TARGET_GH_REPO` and `$TARGET_WS` with `scripts/target/print-target-facts.ts
+--sh`, as `_fragments/target-seam-preamble.md` does; if that fails, note
+`target-review: seam unresolved` in the artifact and skip this sub-pass only.
+
+- **Reconcile** (`--dry-run` without `--apply`):
+  `npx tsx scripts/qa/review-findings-reconcile.ts --repo "$TARGET_GH_REPO" --repo-root "$TARGET_WS" --origin target`.
+- **Read** `curl -s 'http://localhost:4000/api/qa/review-retro?origin=target'`,
+  then **plan** as above, passing `"target"` as the planner's last argument; read `closedAt` from `$TARGET_GH_REPO`.
+- **Emit issues only**, on `$TARGET_GH_REPO`: one per `plan.issues` entry, plus
+  one for a non-null `plan.pr` (a standard or fence rung) that quotes the exact
+  rule text proposed for the Target root `CODING_STANDARDS.md`. Open no PR, run
+  no prune, and edit neither orchestrator rule file from a Target arm.
+
+      gh issue create --repo "$TARGET_GH_REPO" --label needs-triage --title "$TITLE" --body-file "$BODY_FILE"
+
+- **Record** each created issue, and each `plan.recheck` entry, with
+  `record-emit.ts recheck --entries-file "$ENTRIES_FILE"`; a new entry is
+  `{cue, decision: "issue", runId, ref: <issue URL>, at}`.
+
 ## Summary output
 
 ```
