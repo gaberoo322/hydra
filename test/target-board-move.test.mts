@@ -106,7 +106,10 @@ describe("moveTargetBoardIssue", () => {
       "needs-qa>reframe", "in-progress>reframe", "ready-for-agent>reframe", "needs-triage>ready-for-agent",
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
       "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
-      ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent"].map((f) => `${f}>closed`),
+      "ready-for-human>ready-for-agent",
+      ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent", "ready-for-human"].map(
+        (f) => `${f}>closed`,
+      ),
     ].sort();
     assert.deepEqual(pairs, expected);
   });
@@ -160,6 +163,31 @@ describe("moveTargetBoardIssue", () => {
       assert.deepEqual(r, { ok: false, issue: 9, code: "illegal-transition", written: false });
       assert.deepEqual(calls.map((c) => c.method), ["GET"]);
     }
+  });
+
+  test("a bare ready-for-human issue closes with either reason; flag labels survive", () => {
+    for (const [closeReason, expected] of [["not_planned", "not_planned"], [undefined, "completed"]] as const) {
+      const { adapter, calls } = fake({ labels: ["ready-for-human", "money-critical"] });
+      const r = moveTargetBoardIssue({ issue: 401, to: "closed", closeReason }, adapter);
+      assert.deepEqual(r, { ok: true, issue: 401, from: "ready-for-human", to: "closed", labels: ["money-critical"] });
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT", "PATCH"]);
+      assert.deepEqual(calls[1].body, { labels: ["money-critical"] });
+      assert.deepEqual(calls[2].body, { state: "closed", state_reason: expected });
+    }
+  });
+
+  test("a bare ready-for-human issue is promoted to ready-for-agent in one PUT", () => {
+    const { adapter, calls } = fake({ labels: ["ready-for-human", "money-critical"] });
+    const r = moveTargetBoardIssue({ issue: 401, to: "ready-for-agent" }, adapter);
+    assert.deepEqual(r, {
+      ok: true,
+      issue: 401,
+      from: "ready-for-human",
+      to: "ready-for-agent",
+      labels: ["money-critical", "ready-for-agent"],
+    });
+    assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+    assert.deepEqual(calls[1].body, { labels: ["money-critical", "ready-for-agent"] });
   });
 
   test("none clears the state label and adds nothing", () => {
