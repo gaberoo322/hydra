@@ -50,6 +50,7 @@ const RENDERER = join(AUTOPILOT_DIR, RENDERER_NAME);
 const HOOK_REL = "scripts/claude-hooks/agent-dispatch-prompt-guard.sh";
 const SETTINGS = join(REPO_ROOT, ".claude", "settings.json");
 const CHILD_FIXTURE = join(REPO_ROOT, "test", "fixtures", "agent-dispatch-prompt-guard", "subagent-pretooluse-payload.json");
+const PLAYBOOK = join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md");
 const CLASSES: string[] = JSON.parse(
   readFileSync(join(AUTOPILOT_DIR, "classes.json"), "utf-8"),
 ).classes.map((c: { name: string }) => c.name);
@@ -222,6 +223,19 @@ const ISSUE_TEXT_NOTES = [
   "The config template still has a placeholder value for `TARGET_WT_BASE`; replace the PLACEHOLDER with origin/master.",
   "",
 ].join("\n");
+
+describe("agent-dispatch-prompt-guard — the end-of-run digest is not an Agent dispatch", () => {
+  test("in scope, a free-form digest Agent prompt is DENIED (the guard has no digest exemption)", () => {
+    assertDenied(runHook(agent("Run the hydra-digest skill for the last 24h")), /no '## Task' heading/);
+  });
+
+  test("the playbook's Phase 7 bullet runs hydra-digest inline via the Skill tool", () => {
+    const bullet = readFileSync(PLAYBOOK, "utf-8").split("\n").find((l) => l.startsWith("- **Phase 7**"));
+    assert.ok(bullet, "hydra-autopilot.md has a Phase 7 bullet");
+    assert.match(bullet!, /`hydra-digest`[^.]*inline[^.]*Skill tool/);
+    assert.doesNotMatch(bullet!, /`hydra-digest` dispatch/);
+  });
+});
 
 describe("agent-dispatch-prompt-guard — in scope, rendered prompts pass", () => {
   test("every class in classes.json, both isolations, is ALLOWED", () => {

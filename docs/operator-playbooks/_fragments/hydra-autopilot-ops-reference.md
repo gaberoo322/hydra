@@ -79,7 +79,7 @@ unchanged). It fires when any of these trip:
    `decide.py decide` invocation), not raw API calls. It reuses the same
    terminate and pace-gate relaunch path as the other causes: clean `exit 0`,
    next launch at the next `hydra-pace-gate.timer` tick, slot re-seeding via
-   `/api/autopilot/inflight-slots`. Phase 7's `hydra-digest` dispatch is skipped
+   `/api/autopilot/inflight-slots`. Phase 7's `hydra-digest` run is skipped
    for this cause; `drain.sh` still runs.
 
    **The session must actually end.** `bootstrap.sh` refuses a second run from
