@@ -304,13 +304,13 @@ and only IDs in `.ruleIds` may be cited; a smell cites the exact Fowler smell na
   Each returns `PASS` / `FAIL`. A reviewer surfaces a `FAIL` only on a **real
   hard blocker**, not a nit.
 
-**Collect findings rows (a record only).** On either path, also ask each
+**Collect findings rows.** On either path, also ask each
 reviewer for its findings as JSON rows `{severity, location, finding, fix}`
 (`severity` is `high`, `medium` or `low`; `location` is `file:line`). Add
 `reviewer` (`standards`, `spec`, `adversarial-A` or `adversarial-B`) and `axis`
 (`standards` for the Standards reviewer, `spec` for the other three), then write
 all rows as one JSON array to a temp file, `$FINDINGS_FILE`. Rows never feed
-the verdict fold, the path or the routing.
+the verdict fold, the path or the routing; the reviewer commit below reads them to pick files.
 
 ### 4. Fold the verdict
 
@@ -321,6 +321,38 @@ unchanged legacy label for the risk-critical result; ADR-0026). The fold is
 pure and total — a missing risk-critical-only verdict is treated as a FAIL
 (defensive: an absent reviewer must never let the heavier gate pass by
 omission).
+
+### 4.5. Fix low findings with a reviewer commit
+
+Runs after the fold and never changes its verdict. `scripts/qa/reviewer-commit.ts`
+(under the ADR-0046 Decision 2 fences) decides and performs the commit and owns
+its session worktree; never edit or push the PR branch by hand. Shell variables
+do not survive between Bash calls, so it persists the result in a directory named
+from `$PR_NUM` and the reviewed `$HEAD_SHA`.
+
+```bash
+FOLDED_VERDICT="<verdict from the step-4 fold: PASS or FAIL>"
+RC_DIR="/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}"; mkdir -p "$RC_DIR"
+HEAD_REF=$(gh api "repos/$TARGET_GH_REPO/pulls/$PR_NUM" --jq .head.ref)
+git -C "$HOME/hydra" fetch origin master --quiet || echo "WARN: orchestrator fetch failed; the switch is read from the last fetched origin/master"
+node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-open \
+  --verdict "$FOLDED_VERDICT" --findings "$FINDINGS_FILE" --head "$HEAD_SHA" --head-ref "$HEAD_REF" \
+  --pr "$PR_NUM" --repo "$TARGET_GH_REPO" --dir "$RC_DIR" \
+  || echo "reviewer commit: refused (the reason is in the note)"
+```
+
+When the printed worktree path is not null, fix only the `low` rows on the printed
+paths, editing inside that worktree (leave medium and high rows untouched). Then
+finish, with `$PR_NUM` and the reviewed `$HEAD_SHA` set again:
+
+```bash
+node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-finish \
+  --dir "/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}" \
+  || echo "reviewer commit: finish refused (the reason is in the note)"
+```
+
+A refused row or commit changes no finding: the PASS stands at the reviewed head,
+and finding rows are never deleted, filtered or re-graded.
 
 ### 5. Execute the routing
 
@@ -345,6 +377,12 @@ FOLDED_BLOCKERS="<blockers from classifyTargetQaVerdict>"
 # PR_NUM was assigned and validated in step 1; re-assert it here.
 : "${PR_NUM:?PR_NUM unset - resolve it in step 1}"
 case "$FOLDED_VERDICT" in PASS|FAIL) ;; *) echo "ABORT: FOLDED_VERDICT must be exactly PASS or FAIL, got '$FOLDED_VERDICT'" >&2; exit 1;; esac
+# The reviewer commit's outcome names the head that will merge; without one it is the reviewed head.
+RC_OUTCOME="/tmp/hydra-target-qa-commit-$PR_NUM-${HEAD_SHA:-}/outcome.json"
+TRAILER_HEAD="${HEAD_SHA:-}"; QA_FIXES='[]'
+if [ -s "$RC_OUTCOME" ]; then
+  TRAILER_HEAD=$(jq -r .headSha "$RC_OUTCOME"); QA_FIXES=$(jq -c .qaFixes "$RC_OUTCOME")
+fi
 PRIOR_FILE=$(mktemp)
 # --paginate emits one JSON array per page; jq -s flattens them so round= counts the whole thread.
 # pipefail so a gh failure is not masked by jq; on failure log a WARN and fall back to an empty history.
@@ -352,12 +390,13 @@ if ! ( set -o pipefail; gh api --paginate "repos/$TARGET_GH_REPO/issues/$ANCHOR_
   echo "WARN: could not read prior verdict comments for issue $ANCHOR_NUM — round= will default to 1 (issue #4796)" >&2
   echo '[]' > "$PRIOR_FILE"
 fi
-QA_VERDICT_TRAILER=$(jq -n --argjson pr "$PR_NUM" --arg verdict "$FOLDED_VERDICT" --arg headSha "${HEAD_SHA:-}" \
+QA_VERDICT_TRAILER=$(jq -n --argjson pr "$PR_NUM" --arg verdict "$FOLDED_VERDICT" --arg headSha "$TRAILER_HEAD" \
     --argjson blockers "${FOLDED_BLOCKERS:-0}" --slurpfile prior "$PRIOR_FILE" \
     '{pr: $pr, headSha: $headSha, priorBodies: $prior[0],
       verdict: (if $verdict == "PASS" then "PASS" else "FAIL" end),
       blockers: (if $verdict == "PASS" then 0 else ([1, $blockers] | max) end),
       maxSeverity: (if $verdict == "PASS" then "none" else "high" end)}' \
+  | jq --argjson qaFixes "$QA_FIXES" 'if ($qaFixes | length) > 0 then . + {qaFixes: $qaFixes} else . end' \
   | (cd "$HOME/hydra" && node --no-warnings --experimental-strip-types scripts/ci/qa-verdict.ts trailer) \
   | jq -r '.trailer') \
   || QA_VERDICT_TRAILER=""
@@ -382,8 +421,10 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
   and let the Target merge-on-green path proceed:
   ```bash
   REPO="$TARGET_GH_REPO"
+  REVIEWER_COMMIT_NOTE=$(jq -r .note "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA/outcome.json") \
+    || REVIEWER_COMMIT_NOTE="Reviewer commit: no outcome recorded"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
-    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
+    --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$REVIEWER_COMMIT_NOTE" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
   npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
   ```
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then

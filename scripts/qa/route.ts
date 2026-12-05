@@ -43,7 +43,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
+import { DEFAULT_GITHUB_REPO, resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   DEFAULT_API_BASE,
   UsageError,
@@ -491,6 +491,9 @@ async function runRouteImpl(
       throw new PreVerdictError("reviewer-commit-aborted-head-moved", `PR head moved (${live || "unreadable"}) since the review`);
     }
     reviewerCommit = { action: "none", reason: "reviewer-commit-aborted" };
+  } else if (currentReviewed && reviewVerdict === "FAIL" && repo !== DEFAULT_GITHUB_REPO) {
+    // The phase classifies orchestrator-only path classes: it never decides for another repo (#5835).
+    reviewerCommit = { action: "none", reason: "non-orchestrator-repo" };
   } else if (currentReviewed && reviewVerdict === "FAIL" && foldResult !== null) {
     const { blocking, followUps } = foldResult.fold;
     const stage = await readReviewerCommitsStage();
