@@ -13,10 +13,12 @@ import {
   openEscalationIssues,
   parseEscalationMarker,
   parseStatusResponse,
+  EXPERIMENT_PAUSE_PATH,
   type StatusResponse,
   type TargetExperimentDeps,
 } from "../src/autopilot/turn-snapshot/target-experiment.ts";
 import { applyPlan, planReconcile, type EscalationGh } from "../scripts/target/experiment-escalations.ts";
+import { runTargetCollectors } from "../src/autopilot/turn-snapshot/target-cli.ts";
 import { productionTargetDeps } from "../scripts/autopilot/turn-snapshot.ts";
 import { ExperimentStatusSchema } from "../src/schemas/target-experiment-status.ts";
 import { ALL_DEGRADED_SIGNALS } from "../src/schemas/turn-snapshot.ts";
@@ -34,6 +36,10 @@ const status = (over: Record<string, unknown> = {}): StatusResponse => ({
   }),
 });
 
+const unpaused = async () => ({ kind: "ok" as const, body: '{"paused":false}' });
+/** The all-closed value with no confirmed pause. */
+const closedValue = { due: false, escalationDrift: false, operatorPause: { paused: false } };
+
 const ok = (data: unknown) => ({ kind: "ok" as const, data });
 const green = [{ name: "test", conclusion: "SUCCESS", startedAt: "2026-12-01T00:00:00Z", completedAt: "2026-12-01T00:01:00Z" }];
 const red = [{ name: "test", conclusion: "FAILURE", startedAt: "2026-12-01T00:00:00Z", completedAt: "2026-12-01T00:01:00Z" }];
@@ -48,6 +54,7 @@ function deps(opts: {
 }): TargetExperimentDeps {
   return {
     ghListLimit: 100,
+    readPause: unpaused,
     fetchStatus: async () => {
       const r = opts.res ?? status();
       if (r instanceof Error) throw r;
@@ -80,7 +87,7 @@ describe("collectTargetExperiment - fail closed (INV-2)", () => {
   ] as const) {
     test(`${name} is never due, never drifted, and marks the collector degraded`, async () => {
       const out = await run({ res, issues: [escalationIssue(7, "stale")] });
-      assert.deepEqual(out.value, { due: false, escalationDrift: false });
+      assert.deepEqual(out.value, closedValue);
       assert.equal(out.degraded.length, 1);
       assert.equal(out.degraded[0]?.field, "status");
     });
@@ -88,14 +95,14 @@ describe("collectTargetExperiment - fail closed (INV-2)", () => {
 
   test("an unwired status read is degraded host-unavailable", async () => {
     const out = await collectTargetExperiment({ ...deps({}), fetchStatus: undefined });
-    assert.deepEqual(out.value, { due: false, escalationDrift: false });
+    assert.deepEqual(out.value, closedValue);
     assert.equal(out.degraded[0]?.reason, DEGRADE.HOST_UNAVAILABLE);
   });
 
   test("an unreadable PR list, required-context list or escalation list fails closed", async () => {
     for (const o of [{ prRead: { kind: "empty" as const } }, { required: null }]) {
       const out = await run(o);
-      assert.deepEqual(out.value, { due: false, escalationDrift: false }, JSON.stringify(o));
+      assert.deepEqual(out.value, closedValue, JSON.stringify(o));
       assert.equal(out.degraded.length, 1);
     }
   });
@@ -103,6 +110,72 @@ describe("collectTargetExperiment - fail closed (INV-2)", () => {
   test("parseStatusResponse names the version skew", () => {
     const r = parseStatusResponse(status({ version: 2 }));
     assert.equal(r.ok, false);
+  });
+});
+
+describe("collectTargetExperiment - operator pause (#5936)", () => {
+  const record = { paused: true, reason: "waiting on a data repair", since: 1_796_000_000_000 };
+
+  /** A collector run whose every Target and GitHub read is recorded. */
+  const observed = async (readPause: TargetExperimentDeps["readPause"]) => {
+    const reads: string[] = [];
+    const base = deps({});
+    const note = <T,>(name: string, read: () => Promise<T>) => async () => {
+      reads.push(name);
+      return read();
+    };
+    const out = await collectTargetExperiment({
+      ghListLimit: 100,
+      readPause,
+      fetchStatus: note("status", async () => status()),
+      github: {
+        listOpenPrs: note("prs", async () => ok([])),
+        requiredStatusContexts: note("required", async () => ok(["test"])),
+        listOpenIssuesByLabelRest: note("issues", async () => ok([])),
+      },
+    });
+    return { out, reads };
+  };
+
+  test("a paused class is closed, publishes the record verbatim and reads neither the Target nor GitHub", async () => {
+    const { out, reads } = await observed(async () => ({ kind: "ok", body: JSON.stringify(record) }));
+    assert.deepEqual(out.value, { due: false, escalationDrift: false, operatorPause: record });
+    assert.deepEqual(out.degraded, []);
+    assert.deepEqual(reads, []);
+  });
+
+  for (const [name, readPause] of [
+    ["a failed read (transport error or non-2xx)", async () => ({ kind: "failed" as const, reason: DEGRADE.HOST_UNAVAILABLE })],
+    ["a thrown read", async () => Promise.reject(new Error("boom"))],
+    ["an unparseable body", async () => ({ kind: "ok" as const, body: "not json" })],
+    ["a body the schema rejects", async () => ({ kind: "ok" as const, body: '{"paused":true}' })],
+    ["an unwired reader", undefined],
+  ] as const) {
+    test(`${name} fails closed on operatorPause without falling through to the Target`, async () => {
+      const { out, reads } = await observed(readPause);
+      assert.deepEqual(out.value, closedValue);
+      assert.deepEqual(out.degraded.map((d) => d.field), ["operatorPause"]);
+      assert.deepEqual(reads, []);
+    });
+  }
+
+  test("the production wiring reads the pause through the hydra client", async () => {
+    const paths: string[] = [];
+    const target = productionTargetDeps({
+      transport: async () => ({ ok: false, stdout: "", stderr: "unused" }),
+      hydra: {
+        get: async (path) => {
+          paths.push(path);
+          return { kind: "ok", body: JSON.stringify(record) };
+        },
+        orchBoardState: async () => ({ kind: "ok", body: "{}" }),
+        targetBoardState: async () => ({ kind: "ok", body: "{}" }),
+        designConceptBody: async () => "",
+      },
+    });
+    const out = await runTargetCollectors(["target-experiment"], { ghListLimit: 100 }, () => target, { stderr: () => {} });
+    assert.deepEqual(paths, [EXPERIMENT_PAUSE_PATH]);
+    assert.deepEqual(out.values.targetExperiment?.operatorPause, record);
   });
 });
 
@@ -165,7 +238,7 @@ describe("collectTargetExperiment - escalation drift (INV-7)", () => {
 
   test("drift is independent of due and of pause", async () => {
     const out = await run({ res: status({ paused: true, escalations: [esc("a")] }), issues: [] });
-    assert.deepEqual(out.value, { due: false, escalationDrift: true });
+    assert.deepEqual(out.value, { due: false, escalationDrift: true, operatorPause: { paused: false } });
   });
 
   test("an issue missing either label, or a PR, is not an escalation issue", () => {
@@ -181,9 +254,10 @@ describe("collectTargetExperiment - escalation drift (INV-7)", () => {
 });
 
 describe("the snapshot carries both signals", () => {
-  test("ALL_DEGRADED_SIGNALS defaults both false", () => {
+  test("ALL_DEGRADED_SIGNALS defaults all three false", () => {
     assert.equal(ALL_DEGRADED_SIGNALS.experiment_target_due, false);
     assert.equal(ALL_DEGRADED_SIGNALS.experiment_target_escalation_drift, false);
+    assert.equal(ALL_DEGRADED_SIGNALS.experiment_target_operator_paused, false);
   });
 });
 
@@ -206,7 +280,7 @@ describe("required contexts come from the Target's own default branch", () => {
       },
     });
     assert.deepEqual(await target.github.requiredStatusContexts(), { kind: "ok", data: ["typecheck-and-test"] });
-    const out = await collectTargetExperiment({ github: target.github, fetchStatus: async () => status({ nextSteps: [] }), ghListLimit: 100 });
+    const out = await collectTargetExperiment({ github: target.github, readPause: unpaused, fetchStatus: async () => status({ nextSteps: [] }), ghListLimit: 100 });
     assert.deepEqual(out.degraded, []);
     assert.equal(out.value.due, true, "the red required check on main makes the own PR due");
     assert.ok(!calls.some((c) => c.includes("/branches/master/")), "master is never read for the Target");

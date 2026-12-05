@@ -11,6 +11,9 @@ signals (src/autopilot/turn-snapshot/target-experiment.ts): `experiment_target_d
 paused, when it lists no next step, when a status read failed, and while the
 class's own PR is pending) and `experiment_target_escalation_drift` (the Target's
 reported escalations and the open escalation issues disagree).
+
+A third signal, `experiment_target_operator_paused` (issue #5936), is the
+operator's pause for this class: while set, the slot dispatches nothing.
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ def _select_slot_experiment_target(
     now: int,
 ) -> dict | None:
     """`experiment_target` pipeline-slot selector (provenance: #5829)."""
+    # The operator pause (#5936) beats every other signal, in both modes.
+    if _signal_present(state, events, "experiment_target_operator_paused"):
+        return None
     # A loop step outranks an escalation reconcile; the step skill reconciles first.
     if _signal_present(state, events, "experiment_target_due"):
         return make_dispatch(

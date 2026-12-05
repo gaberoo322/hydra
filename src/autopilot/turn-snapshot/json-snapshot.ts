@@ -69,7 +69,7 @@ export interface TurnSnapshotValues {
   readonly hitlGrill: Classified<HitlGrillValue>;
   readonly targetScan: TargetScanSnapshot;
   readonly targetRiskSurface: TargetRiskSurfaceSnapshot;
-  /** #5829: the experiment_target signals; absent reads as the all-closed fallback. */
+  /** #5829 / #5936: the experiment_target signals and operator pause; absent reads as the all-closed fallback. */
   readonly targetExperiment?: TargetExperimentSnapshot;
   readonly retro: RetroValue;
   readonly wayfinder: WayfinderValue;
@@ -305,6 +305,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     design_qa_target_saturated: scan?.designQaSaturated ?? true,
     experiment_target_due: experiment.due,
     experiment_target_escalation_drift: experiment.escalationDrift,
+    experiment_target_operator_paused: experiment.operatorPause.paused,
     retro_run_available: v.retro.runs.ok && v.retro.runs.value.available,
     retro_run_drillable: v.retro.drillable === true,
     review_retro_due: v.retro.reviewDue === true,
@@ -381,13 +382,13 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     blobs,
     degraded,
     validation: { ok: true },
-    observability: observability(v),
+    observability: observability(v, experiment),
   };
   return { doc, rawBlobs };
 }
 
 /** The collector values no decide.py rule reads — the operator's per-turn record. */
-function observability(v: TurnSnapshotValues): Record<string, unknown> {
+function observability(v: TurnSnapshotValues, experiment: TargetExperimentSnapshot): Record<string, unknown> {
   const sched = v.scheduler.scheduler;
   return {
     health: v.health,
@@ -402,6 +403,8 @@ function observability(v: TurnSnapshotValues): Record<string, unknown> {
     // #412's live-PR count — the kv wire printed it for the session to read;
     // no decide.py rule gates on it (dev_orch gates on its slot + pick).
     active_dev_orch: v.picks.activeDevOrch,
+    // #5936: the operator's class pause, verbatim. Never under `signals` or `blobs`.
+    experiment_target_pause: experiment.operatorPause,
     // #5423: ready-for-agent issues held out of orch_work_available by an open PR.
     orch_ready_inflight_excluded: [...v.picks.readyInflightExcluded],
     // #5406: provenance for retro_run_drillable — which candidate and which

@@ -1,19 +1,21 @@
 /**
- * Autopilot operator-control-flag routes — emergency-brake + pause.
+ * Autopilot operator-control-flag routes — emergency-brake, pause, class pause.
  *
  *   GET/POST /autopilot/emergency-brake — operator-only merge brake (#744)
  *   GET/POST /autopilot/paused          — operator-only durable pause (#988)
+ *   GET/POST /autopilot/class-pause/:class — operator-only pause of one class (#5936)
  *
- * Split out of the combined `autopilot.ts` router (#2034). These two flags are
+ * Split out of the combined `autopilot.ts` router (#2034). These flags are
  * the stable, operator-only control surface; they touch their own Redis
- * accessors (`src/redis/emergency-brake.ts`, `src/redis/autopilot-pause.ts`)
+ * accessors (`src/redis/emergency-brake.ts`, `src/redis/autopilot-pause.ts`,
+ * `src/redis/autopilot-class-pause.ts`)
  * directly — distinct from the lifecycle domain Module — and POST /paused emits
  * a best-effort notification on the event bus.
  *
- * This router IS the sole write path for both flags. The autopilot
+ * This router IS the sole write path for every flag here. The autopilot
  * (decide.py / the Turn Snapshot / pace-gate.sh) only READS them; there is no
  * engage/disengage *action type*, so the autopilot has no structural way to set
- * or clear either flag.
+ * or clear any of them.
  */
 
 import { Router } from "express";
@@ -21,6 +23,9 @@ import { STREAMS } from "../event-bus-stream-keys.ts";
 import {
   EmergencyBrakeBodySchema,
   AutopilotPauseBodySchema,
+  ClassPauseBodySchema,
+  isPausableClass,
+  PAUSABLE_CLASSES,
 } from "../autopilot/control-schemas.ts";
 import {
   getEmergencyBrake,
@@ -32,6 +37,11 @@ import {
   setAutopilotPaused,
   clearAutopilotPaused,
 } from "../redis/autopilot-pause.ts";
+import {
+  getClassPause,
+  setClassPause,
+  clearClassPause,
+} from "../redis/autopilot-class-pause.ts";
 import type { PublishableBus } from "../event-bus-seams.ts";
 import { logger } from "../logger.ts";
 import { isolateAggregator } from "./route-helpers.ts";
@@ -117,6 +127,35 @@ export function createAutopilotControlRouter(eventBus?: PublishableBus) {
       }
       await clearAutopilotPaused();
       await publishPauseEvent("autopilot-resumed", { paused: false });
+      return { paused: false };
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Class pause (issue #5936) — stops NEW dispatches of one class; in-flight
+  // subagents and their open PRs are left as they are.
+  // -------------------------------------------------------------------------
+
+  const notPausable = { code: "class-not-pausable", pausable: PAUSABLE_CLASSES };
+
+  // GET /autopilot/class-pause/:class — read one class's pause state.
+  router.get("/autopilot/class-pause/:class", async (req, res) => {
+    const cls = String(req.params.class);
+    if (!isPausableClass(cls)) return res.status(400).json(notPausable);
+    return isolateAggregator(res, "autopilot/class-pause", () => getClassPause(cls));
+  });
+
+  // POST /autopilot/class-pause/:class — pause/resume one class. Operator-only.
+  router.post("/autopilot/class-pause/:class", async (req, res) => {
+    const cls = String(req.params.class);
+    if (!isPausableClass(cls)) return res.status(400).json(notPausable);
+    const parsed = ClassPauseBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ code: "schema-validation-failed", issues: parsed.error.issues });
+    }
+    return isolateAggregator(res, "autopilot/class-pause", async () => {
+      if (parsed.data.paused) return setClassPause(cls, parsed.data.reason);
+      await clearClassPause(cls);
       return { paused: false };
     });
   });

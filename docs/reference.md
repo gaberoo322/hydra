@@ -43,6 +43,23 @@ Generated: see `docs/generated/routes.json`. Routes are split into domain sub-ro
 
 **Dependency chain:** Foundational for ADR-0004 work-order — #244 (Tier-2 outcome holdback) imports `loadOutcomes` and `getOutcomeValue`.
 
+## Class pause (issue #5936)
+
+An operator-only, durable pause for one dispatch class. The pausable set is closed (`PAUSABLE_CLASSES` in `src/autopilot/control-schemas.ts`); its only member is `experiment_target`, and any other class answers 400 `class-not-pausable`. The record is one Redis JSON blob at `hydra:autopilot:class-pause:<class>` (`{paused, reason, since}`, no TTL; absent means not paused). It is independent of the Autopilot pause and the emergency brake, and nothing but the route below writes it.
+
+```bash
+# pause (a reason is required, at most 500 characters)
+curl -s -X POST http://localhost:4000/api/autopilot/class-pause/experiment_target \
+  -H 'content-type: application/json' -d '{"paused":true,"reason":"<why>"}'
+# read
+curl -s http://localhost:4000/api/autopilot/class-pause/experiment_target
+# unpause
+curl -s -X POST http://localhost:4000/api/autopilot/class-pause/experiment_target \
+  -H 'content-type: application/json' -d '{"paused":false}'
+```
+
+While paused, the class gets no new dispatch in either mode; a running subagent finishes and its open Target PR is left as it is. The Turn Snapshot shows the signal `experiment_target_operator_paused` and `observability.experiment_target_pause`. A failed pause read closes the class for that turn (degraded field `operatorPause`), and a corrupt stored record reads as paused.
+
 ## ADR-0002 target swap (issue #258 / #259)
 
 The orchestrator builds one Target Project per instance. The operator switches targets by editing the env vars below and restarting the service. All path/name lookups route through `src/target-config.ts` rather than reading the env directly.

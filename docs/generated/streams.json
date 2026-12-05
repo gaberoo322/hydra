@@ -39,19 +39,21 @@
         "telegram"
       ],
       "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
         "GET /api/events/:stream",
         "GET /api/usage",
         "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
+        "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
         "POST /api/events/publish",
         "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
-      "home": "/api/autopilot/emergency-brake",
+      "home": "/api/autopilot/class-pause/:class",
       "source": {
         "path": "src/event-bus-stream-keys.ts"
       }

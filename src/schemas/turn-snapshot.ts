@@ -133,9 +133,10 @@ const SignalsSchema = z
     wire_or_retire_target_available: z.boolean(),
     design_qa_target_due: z.boolean(),
     design_qa_target_saturated: z.boolean(),
-    // experiment_target (#5829): the Target loop-status fold; both default false (fail closed)
+    // experiment_target (#5829): the Target loop-status fold and the operator pause (#5936); all default false
     experiment_target_due: z.boolean(),
     experiment_target_escalation_drift: z.boolean(),
+    experiment_target_operator_paused: z.boolean(),
     retro_run_available: z.boolean(),
     retro_run_drillable: z.boolean(),
     review_retro_due: z.boolean(),
@@ -229,6 +230,7 @@ export const ALL_DEGRADED_SIGNALS: TurnSnapshotSignals = Object.freeze({
   design_qa_target_saturated: true,
   experiment_target_due: false,
   experiment_target_escalation_drift: false,
+  experiment_target_operator_paused: false,
   retro_run_available: false,
   retro_run_drillable: false,
   review_retro_due: false,

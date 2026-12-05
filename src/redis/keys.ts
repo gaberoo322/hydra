@@ -235,6 +235,12 @@ export const redisKeys = {
   // not paused (default-off, fail-safe to running).
   autopilotPaused: () => "hydra:autopilot:paused",
 
+  // Issue #5936: operator-only pause for ONE dispatch class. A JSON blob
+  // `{paused:true, reason, since}` with no TTL; absent => not paused. Independent
+  // of the Autopilot pause and the emergency brake. The only reader/writer is
+  // src/redis/autopilot-class-pause.ts.
+  autopilotClassPause: (cls: string) => `hydra:autopilot:class-pause:${cls}`,
+
   // Issue #1089: session-limit hard-block reset instant. Recorded (by the
   // reap-on-exit path via the API) when the autopilot exits with
   // `You've hit your session limit · resets <t>`; the value is the epoch-ms the
