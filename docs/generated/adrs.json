@@ -1288,7 +1288,8 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "docs/operator-playbooks/hydra-qa.md",
-        "docs/operator-playbooks/hydra-retro.md"
+        "docs/operator-playbooks/hydra-retro.md",
+        "docs/operator-playbooks/hydra-target-qa.md"
       ],
       "source": {
         "path": "docs/adr/0046-two-pass-code-factory-implement-works-reviewer-makes-good.md"

@@ -32,6 +32,14 @@ authority for PR-body drift, baseline regen and missing pins.
   assertion) and `qa-merge-guard` requires it green. Edit the PR body before pushing; never
   force-push. #5036 (forward-fix without a guard test) is independent.
 
+**Amendment 2026-12-05 — Target reviewer commits (#5835).** The Target lane commits low findings only,
+in Markdown files only, never on the Target Manifest's Risk-Critical Surface (re-checked on the diff
+before the push), and never the Target's root `CODING_STANDARDS.md`, `.hydra/` or `.github/`. It is
+decided after the full verdict fold, only on a PASS, and is verdict-neutral: it never narrows depth or
+turns a FAIL into a PASS. The commit carries `QA-Fix: A` and the PASS trailer carries `qa-fixes=`; the
+Target has no `qa-fix-proof` workflow, so the proof is the finish-time path re-classification. The one
+`reviewer-commits` switch gates both lanes: flipping it to `A` or `A+B` also enables Target commits.
+
 ### Decision 3 — One reviewer-only standards file (#5185, #5186, #5189, #5222)
 
 - Root `CODING_STANDARDS.md`, sectioned by area, stable rule IDs, is the full catalog. CLAUDE.md
