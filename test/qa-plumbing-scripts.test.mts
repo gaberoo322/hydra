@@ -2211,16 +2211,16 @@ async function openTarget(env: ReturnType<typeof targetEnv>): Promise<string> {
 
 describe("Target reviewer commit (issue #5835)", () => {
   test("a low on a Risk-Critical Surface file is refused risk-surface-file at plan time", async () => {
-    const r = await targetPlan(targetEnv(), [rowAt(`${T_SURFACE_NOTE}:1`), rowAt("src/risk/engine.ts"), rowAt("docs/guide.md:3")]);
-    assert.equal(r.action, "commit-target");
-    assert.deepEqual(r.followUpPaths, ["docs/guide.md"]);
-    assert.deepEqual(r.refused.map((x) => x.reason), ["risk-surface-file", "risk-surface-file"]);
+    const out = await targetPlan(targetEnv(), [rowAt(`${T_SURFACE_NOTE}:1`), rowAt("src/risk/engine.ts"), rowAt("docs/guide.md:3")]);
+    assert.equal(out.action, "commit-target");
+    assert.deepEqual(out.followUpPaths, ["docs/guide.md"]);
+    assert.deepEqual(out.refused.map((x) => x.reason), ["risk-surface-file", "risk-surface-file"]);
   });
 
   test("a Risk-Critical Surface path in the pushed diff refuses the whole commit at finish and nothing is pushed", async () => {
     const env = targetEnv({ delta: ["docs/guide.md", T_SURFACE_NOTE] });
-    const r = await finishReviewerCommit(await openTarget(env), env.ports);
-    assert.deepEqual([r.ok, r.reason, r.pushed, r.qaFixes], [false, "risk-surface-file", false, []]);
+    const out = await finishReviewerCommit(await openTarget(env), env.ports);
+    assert.deepEqual([out.ok, out.reason, out.pushed, out.qaFixes], [false, "risk-surface-file", false, []]);
     assert.ok(!env.pushed());
   });
 
@@ -2236,13 +2236,13 @@ describe("Target reviewer commit (issue #5835)", () => {
     const failed = await targetPlan(targetEnv(), [rowAt("docs/guide.md:3")], "FAIL");
     assert.deepEqual([failed.action, failed.reason], ["none", "verdict-not-pass"]);
     const rows = [rowAt("docs/a.md", "medium"), rowAt("docs/b.md", "high"), { location: "docs/c.md" }, rowAt("docs/d.md", "weird")];
-    const r = await targetPlan(targetEnv(), rows);
-    assert.deepEqual([r.action, r.reason, r.followUpPaths], ["none", "no-committable-low", []]);
+    const out = await targetPlan(targetEnv(), rows);
+    assert.deepEqual([out.action, out.reason, out.followUpPaths], ["none", "no-committable-low", []]);
     assert.equal((await targetPlan(targetEnv(), "not an array")).action, "none");
   });
 
   test("outside the surface only Markdown paths are committable and denied paths are refused", async () => {
-    const r = await targetPlan(targetEnv(), [
+    const out = await targetPlan(targetEnv(), [
       rowAt("app/src/ui/page.tsx:4"),
       rowAt("CODING_STANDARDS.md:2"),
       rowAt(".hydra/notes.md"),
@@ -2250,8 +2250,8 @@ describe("Target reviewer commit (issue #5835)", () => {
       rowAt("docs/../app/src/risk/NOTES.md"),
       rowAt("PR body"),
     ]);
-    assert.equal(r.action, "none");
-    assert.deepEqual(r.refused.map((x) => x.reason), ["not-doc-path", "denied-path", "denied-path", "denied-path", "denied-path", "location-unparseable"]);
+    assert.equal(out.action, "none");
+    assert.deepEqual(out.refused.map((x) => x.reason), ["not-doc-path", "denied-path", "denied-path", "denied-path", "denied-path", "location-unparseable"]);
   });
 
   test("an unresolved manifest refuses risk-surface-unresolved at plan and at finish and nothing is pushed", async () => {
@@ -2292,19 +2292,19 @@ describe("Target reviewer commit (issue #5835)", () => {
   test("with the switch off or unreadable the Target lane never commits", async () => {
     for (const rollout of ["off", null, "bogus"]) {
       const env = targetEnv({ rollout });
-      const r = await targetPlan(env, [rowAt("docs/guide.md:3")]);
-      assert.deepEqual([r.action, r.reason], ["none", "stage-off"], String(rollout));
+      const out = await targetPlan(env, [rowAt("docs/guide.md:3")]);
+      assert.deepEqual([out.action, out.reason], ["none", "stage-off"], String(rollout));
       assert.deepEqual(env.calls, ["git show origin/master:config/orchestrator/qa-rollout.json @/orch"]);
     }
     assert.equal((await targetPlan(targetEnv({ rollout: "A+B" }), [rowAt("docs/guide.md:3")])).action, "commit-target");
   });
 
   test("with the stage on a surface-touching change still takes the full risk-critical fold and a missing adversarial verdict FAILs", async () => {
-    const changed = ["app/src/risk/engine.ts", "docs/guide.md"];
-    const folded = classifyTargetQaVerdict(changed, { standards: "PASS", spec: "PASS", adversarialA: "PASS" }, ["src/risk/"], "app");
+    const touched = ["app/src/risk/engine.ts", "docs/guide.md"];
+    const folded = classifyTargetQaVerdict(touched, { standards: "PASS", spec: "PASS", adversarialA: "PASS" }, ["src/risk/"], "app");
     assert.deepEqual([folded.path, folded.verdict], ["money-critical", "FAIL"]);
-    const r = await targetPlan(targetEnv(), [rowAt("docs/guide.md:3")], folded.verdict);
-    assert.deepEqual([r.action, r.reason], ["none", "verdict-not-pass"]);
+    const out = await targetPlan(targetEnv(), [rowAt("docs/guide.md:3")], folded.verdict);
+    assert.deepEqual([out.action, out.reason], ["none", "verdict-not-pass"]);
   });
 
   test("an orchestrator plan never opens against another repo and a Target plan never opens outside the seam repo", async () => {
@@ -2320,17 +2320,17 @@ describe("Target reviewer commit (issue #5835)", () => {
     const order: string[] = [];
     const inner = cannedPhase({ verdict: "FAIL", reviewVerdict: "FAIL", blockers: 1, maxSeverity: "medium", worst: "w" });
     const h = harness({ ghHandler: withState("OPEN"), phase: async (p, input) => { order.push(p); return inner(p, input); } });
-    const r = await runRoute({ ...ROUTE_OPTS, repo: TARGET_REPO }, readyPre(), h.ports, realDeps());
+    const out = await runRoute({ ...ROUTE_OPTS, repo: TARGET_REPO }, readyPre(), h.ports, realDeps());
     assert.deepEqual(order, ["fold", "trailer", "round-action"]);
-    assert.deepEqual(r.reviewerCommit, { action: "none", reason: "non-orchestrator-repo" });
-    assert.equal(r.verdict, "FAIL");
+    assert.deepEqual(out.reviewerCommit, { action: "none", reason: "non-orchestrator-repo" });
+    assert.equal(out.verdict, "FAIL");
     assert.deepEqual(h.git.filter((a) => a[0] === "show"), []);
   });
 
   test("a Target finish makes one QA-Fix: A commit of the planned path, runs no orchestrator proof, edits no PR body and never force-pushes", async () => {
     const env = targetEnv();
-    const r = await finishReviewerCommit(await openTarget(env), env.ports);
-    assert.deepEqual([r.ok, r.pushed, r.newHead, r.qaFixes], [true, true, T_FIXED, [T_FIXED.slice(0, 12)]], JSON.stringify(r));
+    const out = await finishReviewerCommit(await openTarget(env), env.ports);
+    assert.deepEqual([out.ok, out.pushed, out.newHead, out.qaFixes], [true, true, T_FIXED, [T_FIXED.slice(0, 12)]], JSON.stringify(r));
     assert.equal(env.messages.length, 1);
     assert.match(env.messages[0] ?? "", /QA-Fix: A$/);
     assert.ok(env.calls.some((c) => c.startsWith("git add -- docs/guide.md ")));
@@ -2351,8 +2351,8 @@ describe("Target reviewer commit (issue #5835)", () => {
     ];
     for (const [over, reason] of cases) {
       const env = targetEnv(over);
-      const r = await finishReviewerCommit(await openTarget(env), env.ports);
-      assert.deepEqual([r.ok, r.reason, r.pushed], [false, reason, false], reason);
+      const out = await finishReviewerCommit(await openTarget(env), env.ports);
+      assert.deepEqual([out.ok, out.reason, out.pushed], [false, reason, false], reason);
       assert.equal(env.pushed(), reason === "push-rejected", reason);
     }
   });
