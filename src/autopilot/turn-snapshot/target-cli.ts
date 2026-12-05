@@ -24,6 +24,7 @@ import type { TurnSnapshotHydra } from "./hydra-http.ts";
 import type { PrRefsAvailability } from "./pr-gate-inputs.ts";
 import {
   collectTargetExperiment,
+  EXPERIMENT_PAUSE_PATH,
   targetExperimentFallbackSnapshot,
   TARGET_EXPERIMENT_COLLECTOR,
   type StatusResponse,
@@ -48,7 +49,7 @@ export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TAR
 export interface TargetCliDeps {
   /** The `TurnSnapshotGithub` port built against the TARGET repo. */
   readonly github: TurnSnapshotGithub;
-  readonly hydra: Pick<TurnSnapshotHydra, "targetBoardState">;
+  readonly hydra: Pick<TurnSnapshotHydra, "get" | "targetBoardState">;
   /** The Target workspace (`HYDRA_TARGET_REPO`, else the seam's workspace). */
   readonly workspace: () => string;
   /** The Target facts (print-target-facts.ts's `collectTargetFacts`). */
@@ -179,7 +180,8 @@ export async function runTargetCollectors(
         io,
         () => {
           const d = getDeps();
-          return collectTargetExperiment({ github: d.github, fetchStatus: d.experimentStatus, ghListLimit: args.ghListLimit });
+          const readPause = () => d.hydra.get(EXPERIMENT_PAUSE_PATH);
+          return collectTargetExperiment({ github: d.github, readPause, fetchStatus: d.experimentStatus, ghListLimit: args.ghListLimit });
         },
         () => targetExperimentFallbackSnapshot(),
         degraded,

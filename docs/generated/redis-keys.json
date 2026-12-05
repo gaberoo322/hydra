@@ -126,6 +126,30 @@
       }
     },
     {
+      "builder": "autopilotClassPause",
+      "pattern": "hydra:autopilot:class-pause:{cls}",
+      "params": [
+        "cls"
+      ],
+      "callSites": 3,
+      "accessors": [
+        "src/redis/autopilot-class-pause.ts"
+      ],
+      "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
+        "GET /api/autopilot/emergency-brake",
+        "GET /api/autopilot/paused",
+        "POST /api/autopilot/class-pause/:class",
+        "POST /api/autopilot/emergency-brake",
+        "POST /api/autopilot/paused"
+      ],
+      "home": "/api/autopilot/class-pause/:class",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
       "builder": "autopilotModelExhaustedUntil",
       "pattern": "hydra:autopilot:model-exhausted-until",
       "params": [],
@@ -155,6 +179,7 @@
         "src/redis/autopilot-pause.ts"
       ],
       "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
         "GET /api/health",
@@ -162,12 +187,13 @@
         "GET /api/usage",
         "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
+        "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
         "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
-      "home": "/api/autopilot/emergency-brake",
+      "home": "/api/autopilot/class-pause/:class",
       "retired": false,
       "source": {
         "path": "src/redis/keys.ts"
@@ -587,14 +613,16 @@
         "src/redis/emergency-brake.ts"
       ],
       "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
         "GET /api/health",
         "GET /api/health/deep",
+        "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused"
       ],
-      "home": "/api/autopilot/emergency-brake",
+      "home": "/api/autopilot/class-pause/:class",
       "retired": false,
       "source": {
         "path": "src/redis/keys.ts"

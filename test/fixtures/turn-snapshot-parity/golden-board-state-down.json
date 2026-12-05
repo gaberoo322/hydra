@@ -52,6 +52,7 @@
     "design_qa_target_saturated": false,
     "experiment_target_due": false,
     "experiment_target_escalation_drift": false,
+    "experiment_target_operator_paused": false,
     "retro_run_available": true,
     "retro_run_drillable": true,
     "review_retro_due": false,
@@ -218,6 +219,9 @@
       }
     },
     "active_dev_orch": 1,
+    "experiment_target_pause": {
+      "paused": false
+    },
     "orch_ready_inflight_excluded": [],
     "retro": {
       "candidate": "9ede5aef",

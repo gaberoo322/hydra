@@ -2193,6 +2193,19 @@ describe("experiment_target pipeline slot", () => {
     assert.deepEqual(a.intent, { kind: "TargetExperimentDue", mode: "step" });
   });
 
+  test("the operator pause dispatches nothing, even with a step due and drift in state and events (#5936)", () => {
+    const signals = { experiment_target_operator_paused: true, experiment_target_due: true, experiment_target_escalation_drift: true };
+    assert.equal(dispatched(signals), undefined);
+    const events = Object.keys(signals).map((name) => ({ type: "signal", name }));
+    assert.equal(findAction(runDecide(classState({ signals }), null, events), experimentTarget), undefined);
+    assert.equal(dispatched({ ...signals, experiment_target_due: false }), undefined, "mode=escalate is blocked too");
+  });
+
+  test("an unpaused snapshot dispatches step and escalate unchanged (#5936)", () => {
+    assert.equal(dispatched({ experiment_target_operator_paused: false, experiment_target_due: true })?.intent.mode, "step");
+    assert.equal(dispatched({ experiment_target_operator_paused: false, experiment_target_escalation_drift: true })?.intent.mode, "escalate");
+  });
+
   test("escalation drift alone dispatches escalate mode (the paused-loop path)", () => {
     const a = dispatched({ experiment_target_due: false, experiment_target_escalation_drift: true });
     assert.ok(a);
