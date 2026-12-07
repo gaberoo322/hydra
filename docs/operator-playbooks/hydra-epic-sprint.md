@@ -62,7 +62,7 @@ Every lifecycle state write in this sprint is one of the calls below, run by the
 
 | Moment | Call |
 |--------|------|
-| Birth of a sprint-created issue | `npx tsx scripts/lifecycle.ts file --title <t> --body-file <path or -> [--label <flag>]... --actor epic-sprint` (lands `needs-triage`; the JSON `issue` field is the number) |
+| Birth of a sprint-created issue | `npx tsx scripts/lifecycle.ts file --title <t> --body-file <f> --actor epic-sprint` (lands `needs-triage`) |
 | Sub-slice to be built in this sprint | `npx tsx scripts/lifecycle.ts advance <N> ready-for-agent --reason scoped --rationale "<epic> slice <i>" --actor epic-sprint` (needs a `## Files in scope` section in the body) |
 | Slice still `blocked`, built stacked on an unmerged sibling | `curl -s -X POST localhost:4000/api/autopilot/board/relabel -H 'content-type: application/json' -d '{"issue":<N>,"label":"ready-for-agent"}'` (the Step 1 plan approval is the authorisation), then dispatch |
 | Before launching the build agent | `npx tsx scripts/lifecycle.ts dispatch <N> --dispatch epic-sprint-<EPIC>-<N>-<unix ts> --class dev_orch --run epic-sprint-<EPIC> --purpose fresh` (`--purpose resume` from `needs-dev-resume`). Keep the dispatch id |

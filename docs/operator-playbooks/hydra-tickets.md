@@ -59,20 +59,18 @@ deterministic and unit-tested (`test/hydra-prd-template.test.mts`).
    `renderChildBody()`, resolving `dependsOn` indices to the real issue numbers;
    then re-render the parent with the real numbers and update it. The two passes
    are what keep cross-references resolvable without a back-edit per child.
-4. **Labels and first state** — each filing is ONE seam call, `npx tsx
-   scripts/lifecycle.ts file --title <t> --body-file <path or -> [--label
-   <flag>]... --actor hydra-tickets`, whose JSON `issue` field is the number.
-   `--label` carries FLAG labels only: `parentLabels()` for the epic,
-   `childLabels(slice)` for each child. The first lifecycle state is data
-   (`parentInitialState()` / `childInitialState(slice)`): the parent takes no
-   `--lane` (it lands `needs-triage`), and every child adds `--lane
-   <childInitialState(slice, scope)> --reason scoped --rationale "<epic title>
-   slice <i>"` (`ready-for-agent` for orch scope; see the child labelling rule
-   above). `ok: false` is final; never a direct state-label write (ADR-0047
-   D3/D4).
+4. **Labels and first state** — each filing is one call of the **Filing** rule
+   below. `--label` takes `parentLabels()` for the epic and `childLabels(slice)`
+   for each child. The first state is data (`parentInitialState()` /
+   `childInitialState(slice)`): the parent takes no `--lane`, and every child
+   adds `--lane <childInitialState(slice, scope)> --reason scoped --rationale
+   "<epic title> slice <i>"` (`ready-for-agent` for orch scope; see the child
+   labelling rule above).
 5. **Stamp the tier** — `Expected tier: N` per child from `GET /api/tier`, the
    single tier authority. Never self-classify by path.
 6. **Retire the source issue** — only when the epic was filed from a `needs-tickets` source issue #S: `npx tsx scripts/lifecycle.ts advance <S> closed --close-reason "not planned" --evidence superseded-by=#<epic> --actor hydra-tickets` (`--reason` is not close evidence). A refusal is final: report the code and stop, with no retry, no `gh issue close`, no label write. Any other source state is report-only. If the source is only possibly covered by an existing issue, use `advance <S> parked --reason duplicate-candidate --rationale "<candidate #M, what is unverified>"` instead of guessing a close.
+
+@include _fragments/issue-first-state.md
 
 The parent body must stay parseable by `hydra-epic-close`, which sweeps an epic
 closed once every referenced child is CLOSED — keep the `## Sub-issues` checklist
@@ -104,7 +102,7 @@ on the **Target board** (issue #5168), and four things change:
    `enhancement` only and no state. On the Target board `needs-triage` is
    `hydra-target-sweep`'s promote lane, so a triage label would queue the epic
    itself for a build.
-4. **Lane labels (Target-only exception to INV-3).** On the Orchestrator board an issue is filed through `scripts/lifecycle.ts file`, which owns the lane write; the Target board is outside the seam (ADR-0047), so here — and only here — the lane label is a creation-time `--label`, which the deny hook permits solely because of `--repo "$TARGET_GH_REPO"`. Create each child with `childLabels(slice, scope)` (flags)
+4. **Lane labels (Target-only exception to INV-3).** On the Orchestrator board the `file` verb owns the lane write; the Target board is outside the seam (ADR-0047), so here — and only here — the lane label is a creation-time `--label`, which the deny hook permits solely because of `--repo "$TARGET_GH_REPO"`. Create each child with `childLabels(slice, scope)` (flags)
    plus the lane `childInitialState(slice, scope)` as a `--label`: in Target
    scope a slice with a `dependsOn` edge gets **`blocked`** instead
    of `ready-for-agent` (never bare). Its rendered
