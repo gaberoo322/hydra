@@ -291,10 +291,10 @@ export function findingIdentity(finding: CleanupFinding): string {
  *
  * Detecting references in the symbol's own file is the deterministic, low-false-
  * positive half of the taxonomy — it never needs to grep the whole repo (knip
- * already proved there are no external importers). Cross-file re-export (case c)
- * and coupled-Redis-key (case d) disambiguation stay in the issue-body probe,
+ * already proved there are no external importers). Cross-file re-export (Fix at the relay)
+ * and coupled-set (Delete the coupled set) disambiguation stay in the issue-body probe,
  * which the picking hydra-dev agent runs; this classifier resolves the most
- * common false positive (case b, internally referenced) up front so the emitted
+ * common false positive (Demote: internally referenced) up front so the emitted
  * issue says "demote" instead of inviting a build-breaking delete.
  *
  * Returns:
@@ -368,15 +368,57 @@ export function renderTitle(finding: CleanupFinding): string {
 }
 
 /**
+ * The outcomes both body renderers list, in the order of the Step 2.5 table in
+ * docs/operator-playbooks/hydra-cleanup.md. Each `name` is a first-column cell
+ * of that table; test/hydra-cleanup-render.test.mts fails when they disagree.
+ */
+const OUTCOMES: ReadonlyArray<{ name: string; directive: string }> = [
+  {
+    name: "Delete",
+    directive:
+      "probe 1 empty, not a re-export, no coupled keys → **delete** the symbol/file and any imports/re-exports that only existed to reference it.",
+  },
+  {
+    name: "Demote",
+    directive:
+      "probe 1 shows in-file callers, probe 2 shows it's the definition → **drop only the `export` keyword**, keep the definition module-private. Do NOT delete (the build breaks).",
+  },
+  {
+    name: "Fix at the relay",
+    directive:
+      "probe 2 shows a `from` clause, probe 1 finds live uses of the definition → **remove only the re-export line**, leave the definition and its consumers.",
+  },
+  {
+    name: "Delete the coupled set",
+    directive:
+      "probe 3 shows sibling generators coupled to assertions in `test/redis-keys.test.mts` → **remove the full coupled set atomically** (generator(s) + their test assertions) under a `scope-justification:` block naming the test file.",
+  },
+];
+
+/** Append the outcome lead sentence, the {@link OUTCOMES} bullets and the revert note. */
+function pushOutcomes(lines: string[]): void {
+  lines.push(
+    "Then apply the matching fix — **delete is the exception, not the default** (the outcomes below are the ones in Step 2.5 of the hydra-cleanup playbook, `docs/operator-playbooks/hydra-cleanup.md`; when ambiguous, take the narrowest edit):",
+  );
+  lines.push("");
+  for (const { name, directive } of OUTCOMES) {
+    lines.push(`- **${name}** — ${directive}`);
+  }
+  lines.push("");
+  lines.push(
+    "If `npm test` / `tsc` go red after a delete, that is knip's false positive surfacing — revert to the demote / drop-re-export fix; never force the deletion.",
+  );
+}
+
+/**
  * Render the GitHub issue body for a finding. Mirrors the schema in the
  * hydra-cleanup playbook (Step 3). The body H1 and the `## Files in scope`
  * path are derived from the SAME finding the title is — no parallel arrays,
  * no index-aligned zip (the #1005 drift guard).
  *
  * The `## What to do` section embeds the knip false-positive classification
- * taxonomy (issue #1299): the classification probe plus the four sub-cases
- * (a delete / b demote-export / c drop-re-export / d coupled Redis-key-set),
- * pointing at Step 2.5 of the playbook for the outcomes. The picking
+ * taxonomy (issue #1299): the classification probe plus the {@link OUTCOMES}
+ * list, pointing at Step 2.5 of the playbook for the outcomes. The picking
  * hydra-dev agent reads THIS rendered body, not the playbook prose, so the
  * taxonomy MUST live here for the doc and the emitted issue to agree — a body
  * that only said "remove the unused export" left the recurrence (naive delete
@@ -436,7 +478,7 @@ export function renderBody(finding: CleanupFinding, isoDate: string): string {
     lines.push("## Recommended fix: **delete** (no in-file references found)");
     lines.push("");
     lines.push(
-      `The emit scan found no reference to \`${finding.name}\` within \`${finding.path}\` beyond its declaration site, so a delete is safe. **Still run the probe below before deleting** — a cross-file re-export (case c) or a coupled Redis key generator (case d) can make even an in-file-dead symbol a false positive. If \`npm test\` / \`tsc\` go red after the delete, revert to the demote / drop-re-export fix.`,
+      `The emit scan found no reference to \`${finding.name}\` within \`${finding.path}\` beyond its declaration site, so a delete is safe. **Still run the probe below before deleting** — a cross-file re-export (Fix at the relay) or a coupled Redis key generator (Delete the coupled set) can make even an in-file-dead symbol a false positive. If \`npm test\` / \`tsc\` go red after the delete, revert to the demote / drop-re-export fix.`,
     );
     lines.push("");
   }
@@ -464,26 +506,7 @@ export function renderBody(finding: CleanupFinding, isoDate: string): string {
   lines.push(`grep -rn "${probeName}" src/redis test/redis-keys.test.mts`);
   lines.push("```");
   lines.push("");
-  lines.push(
-    "Then apply the matching fix — **delete is the exception, not the default** (the outcomes below are the ones in Step 2.5 of the hydra-cleanup playbook, `docs/operator-playbooks/hydra-cleanup.md`; (a) Delete, (b) Demote, (c) Fix at the relay, (d) the atomic-set variant of Delete; when ambiguous, take the narrowest edit):",
-  );
-  lines.push("");
-  lines.push(
-    "- **(a) Truly dead** — probe 1 empty, not a re-export, no coupled keys → **delete** the symbol/file and any imports/re-exports that only existed to reference it.",
-  );
-  lines.push(
-    "- **(b) Internally referenced** — probe 1 shows in-file callers, probe 2 shows it's the definition → **drop only the `export` keyword**, keep the definition module-private. Do NOT delete (the build breaks).",
-  );
-  lines.push(
-    "- **(c) Re-export, definition live elsewhere** — probe 2 shows a `from` clause, probe 1 finds live uses of the definition → **remove only the re-export line**, leave the definition and its consumers.",
-  );
-  lines.push(
-    "- **(d) Coupled Redis key generator** — probe 3 shows sibling generators coupled to assertions in `test/redis-keys.test.mts` → **remove the full coupled set atomically** (generator(s) + their test assertions) under a `scope-justification:` block naming the test file.",
-  );
-  lines.push("");
-  lines.push(
-    "If `npm test` / `tsc` go red after a delete, that is knip's false positive surfacing — revert to the demote / drop-re-export fix; never force the deletion.",
-  );
+  pushOutcomes(lines);
   lines.push("");
   lines.push("## Files in scope");
   lines.push("");
@@ -870,26 +893,7 @@ export function renderBatchBody(
   lines.push('grep -rn "<name>" src/redis test/redis-keys.test.mts');
   lines.push("```");
   lines.push("");
-  lines.push(
-    "Then apply the matching fix — **delete is the exception, not the default** (the outcomes below are the ones in Step 2.5 of the hydra-cleanup playbook, `docs/operator-playbooks/hydra-cleanup.md`; (a) Delete, (b) Demote, (c) Fix at the relay, (d) the atomic-set variant of Delete; when ambiguous, take the narrowest edit):",
-  );
-  lines.push("");
-  lines.push(
-    "- **(a) Truly dead** — probe 1 empty, not a re-export, no coupled keys → **delete** the symbol/file and any imports/re-exports that only existed to reference it.",
-  );
-  lines.push(
-    "- **(b) Internally referenced** — probe 1 shows in-file callers, probe 2 shows it's the definition → **drop only the `export` keyword**, keep the definition module-private. Do NOT delete (the build breaks).",
-  );
-  lines.push(
-    "- **(c) Re-export, definition live elsewhere** — probe 2 shows a `from` clause, probe 1 finds live uses of the definition → **remove only the re-export line**, leave the definition and its consumers.",
-  );
-  lines.push(
-    "- **(d) Coupled Redis key generator** — probe 3 shows sibling generators coupled to assertions in `test/redis-keys.test.mts` → **remove the full coupled set atomically** (generator(s) + their test assertions) under a `scope-justification:` block naming the test file.",
-  );
-  lines.push("");
-  lines.push(
-    "If `npm test` / `tsc` go red after a delete, that is knip's false positive surfacing — revert to the demote / drop-re-export fix; never force the deletion.",
-  );
+  pushOutcomes(lines);
   lines.push("");
   lines.push("## Files in scope");
   lines.push("");

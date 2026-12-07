@@ -80,7 +80,7 @@ The emit runner `scripts/ci/hydra-cleanup-emit.ts` owns parse, validate, filter,
 
 Every drop appears in the report with its reason, never silently. The per-run cap is `EMIT_CAP = 8` batch issues; the next idle turn picks up the remainder.
 
-### 2.5 "Remove unused export" is three outcomes
+### 2.5 "Remove unused export" outcomes
 
 `knip` says only that no other module imports the symbol. Each issue states a pre-computed verdict so the picking agent does not re-derive it:
 
@@ -89,8 +89,9 @@ Every drop appears in the report with its reason, never silently. The per-run ca
 | Delete | Truly dead; the flagged line is the definition. | Delete it and any imports that only referenced it. |
 | Demote | Still referenced inside its own file. | Drop only `export`. Never delete. |
 | Fix at the relay | The flagged line is a re-export (`from` clause); the definition is live elsewhere. | Remove only the re-export line. |
+| Delete the coupled set | A Redis key generator whose sibling generators are pinned by the same `test/redis-keys.test.mts` assertions. | Remove the generator(s) and their test assertions as one atomic set under a `scope-justification:` block naming the test file. |
 
-`classifyExportFix()` decides delete vs demote from the symbol's own file; an undecidable case is labelled `unknown`, never silently "delete". A coupled Redis key generator (generator plus its `test/redis-keys.test.mts` assertions) is removed as one atomic set under a `scope-justification:` block (the rendered issue labels this case (d), the atomic-set variant of Delete). Any live reference means demote or drop the re-export, never delete; when ambiguous, take the narrowest edit.
+`classifyExportFix()` decides delete vs demote from the symbol's own file; an undecidable case is labelled `unknown`, never silently "delete". Any live reference means demote or drop the re-export, never delete; when ambiguous, take the narrowest edit.
 
 The picking agent confirms the verdict with a probe. Use `grep -rnw`, not `rg -w`: the host `rg` shim silently ignores `-w`. A multi-line import defeats line-scoped grep, so the compiler is the proof: confirm the removal with `npm run typecheck:test` before stamping a symbol dead. If `npm test` or `tsc` goes red after a delete, revert to demote or drop-the-re-export.
 
