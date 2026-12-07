@@ -686,21 +686,21 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
     assert.ok(!r.review.includes("Baseline-raise check"));
   });
 
-  test("packet: an unreadable PR body is `unavailable`, never evaluated as an empty body", async () => {
+  test("packet: an unreadable PR body is unavailable, never evaluated as an empty body", async () => {
     const r = await raisedPacket((argv) => (argv[0] === "pr" && argv[1] === "view" ? fail("HTTP 502") : undefined));
     assert.match(r.standards, /Baseline-raise check \(informational\): unavailable — PR body unreadable\n$/);
     assert.ok(!r.standards.includes("- unmatched:"));
     assert.ok(r.degraded.includes("baseline-raise"));
   });
 
-  test("packet: a fixture show that fails for any reason but an absent path is `unavailable`", async () => {
+  test("packet: a fixture show that fails for any reason but an absent path is unavailable", async () => {
     const r = await raisedPacket(prBodyGh(""), { [`show ${HEAD}:${RATCHET_FX}`]: fail("fatal: unable to read tree") });
     assert.match(r.standards, /unavailable — show 0123456789ab:test\/fixtures\/test-subject-baseline\.json failed/);
     assert.ok(!r.standards.includes("- unmatched:"));
     assert.ok(r.degraded.includes("baseline-raise"));
   });
 
-  test("packet: a baseline fixture absent at the merge-base is skipped, not `unavailable`", async () => {
+  test("packet: a baseline fixture absent at the merge-base is skipped, not unavailable", async () => {
     const r = await raisedPacket(prBodyGh(""), { [`show ${MERGE_BASE}:${RATCHET_FX}`]: fail("fatal: path does not exist") });
     assert.match(r.standards, /unmatched=0 cleared=0 malformed=0\n$/);
     assert.ok(!r.degraded.includes("baseline-raise"));
