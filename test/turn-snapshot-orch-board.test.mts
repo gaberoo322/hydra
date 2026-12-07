@@ -31,6 +31,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { main } from "../scripts/autopilot/turn-snapshot.ts";
+import { OPEN_STATES } from "../src/lifecycle/index.ts";
 import {
   collectNeedsQaNumbers,
   collectOrchBoard,
@@ -182,22 +183,8 @@ function count(issues: readonly { labels: string[] }[]): string {
 }
 
 describe("untriaged_orphans exclusion set (#2828, #2958)", () => {
-  test("every lifecycle + operator-wait label excludes the issue on its own", () => {
-    const required = [
-      "ready-for-agent",
-      "in-progress",
-      "blocked",
-      "needs-qa",
-      "needs-triage",
-      "needs-research",
-      "target-backlog",
-      "ready-for-human",
-      "needs-info",
-      "needs-tickets",
-      "hitl-grill",
-      "parked", // #5319: ADR-0047 human-hold - sweep_orch must not re-triage a parked issue out of the park
-    ];
-    for (const label of required) {
+  test("every lifecycle open state, and target-backlog, excludes the issue on its own", () => {
+    for (const label of [...OPEN_STATES, "target-backlog"]) {
       assert.ok(UNTRIAGED_ORPHAN_EXCLUDED_LABELS.includes(label), `exclusion set missing "${label}"`);
       assert.equal(count([{ labels: [label] }]), "0", `"${label}" alone must not be an orphan`);
     }
@@ -205,6 +192,11 @@ describe("untriaged_orphans exclusion set (#2828, #2958)", () => {
       !UNTRIAGED_ORPHAN_EXCLUDED_LABELS.includes("needs-design-concept"),
       'untriaged_orphans must NOT unconditionally exclude "needs-design-concept" (#4096)',
     );
+  });
+
+  test("a qa-passed-only issue is not an orphan: its exits are reconcile's, not the sweep's", () => {
+    assert.equal(count([{ labels: ["qa-passed"] }]), "0");
+    assert.equal(count([{ labels: ["qa-passed"] }, { labels: [] }]), "1");
   });
 });
 

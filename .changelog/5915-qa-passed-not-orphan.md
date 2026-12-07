@@ -1,0 +1,1 @@
+- fix: stop counting qa-passed issues as untriaged orphans, which dispatched sweep_orch with nothing to route (#5915)

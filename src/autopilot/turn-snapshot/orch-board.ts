@@ -35,8 +35,8 @@
  *                     (decide.py then fails open on the coarse count, #3709).
  *   untriaged-orphans the count of open issues carrying NONE of
  *                     {@link UNTRIAGED_ORPHAN_EXCLUDED_LABELS} and no
- *                     `wayfinder:`-prefixed label (#2426 and the issues on
- *                     each label below). Standalone read; failure → 0, so a
+ *                     `wayfinder:`-prefixed label (#2426). Standalone read;
+ *                     failure → 0, so a
  *                     gh outage never spuriously fires a sweep.
  *   needs-qa          the open `needs-qa` issue numbers in gh's DEFAULT order
  *                     (contract #638: needs-qa on an issue means "diff not
@@ -57,6 +57,7 @@
 import { deriveBoardState } from "../board-state.ts";
 import { ORCH_BOARD_LABELS } from "../../board-labels.ts";
 import { isZeroStateExempt } from "../../github/blockers.ts";
+import { OPEN_STATES } from "../../lifecycle/index.ts";
 import { parseIssueRows } from "../../github/issues.ts";
 import { DEGRADE, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
@@ -164,52 +165,19 @@ export function needsQaNumbers(read: GhJsonRead): Classified<readonly number[]> 
 }
 
 /**
- * The lifecycle / parking labels that make an open issue NOT an untriaged
- * orphan (#2426): the dev_orch path keys only on `ready-for-agent` and the
- * triage path only on `needs-triage`, so an issue carrying none of these is
- * invisible to both and the `untriaged_orphans_orch` signal fires sweep_orch
- * to route it. Every entry is EXACT-name; the wayfinder family is a prefix
- * test ({@link WAYFINDER_LABEL_PREFIX}). Why each parking label is here:
+ * The labels that make an open issue NOT an untriaged orphan (#2426): every
+ * lifecycle open state ({@link OPEN_STATES}) plus the `target-backlog` routing
+ * label, matched by EXACT name. Derived, never hand-listed: an issue with a
+ * state label is already in a lane with an owner (agent, reconcile or operator
+ * hold), so sweep_orch has nothing to route, and a state added to the lifecycle
+ * is excluded here with no edit (#2828, #2958, #3817, #4025, #4220, #5319 and
+ * #5915 were each a state missing from the old hand list).
  *
- *   - `ready-for-human` (#2828): a terminal operator queue (e.g. a hydra-grill
- *     handoff, ADR-0034 §8.1) — counting it re-triaged the queue every turn.
- *   - `needs-info` (#2958): parked for operator ACs / a design pick; sweep
- *     cannot advance it (run 038937ae churn).
- *   - `needs-tickets` (#3817): a standalone parking lane whose consumer is the
- *     `tickets_orch` producer (#4014); sweep has no rule for it.
- *   - `hitl-grill` (#4025): a TERMINAL park state no agent may action;
- *     counting it drained the very inbox the label holds.
- *   - `needs-dev-resume` (#4220): tracked in-flight state — reap.py's dev_orch
- *     stall backstop (#3866) queues a resume on `state.dev_resume_pending`,
- *     and hydra-qa's GLM-PR bounce (#4460 INV-7) routes the forward-fix lane
- *     through it. Counting it (run 9b671faa) fired a sweep that relabelled the
- *     anchor out from under the queued resume.
- *
- * Deliberately NOT here: `needs-design-concept` (#4096 removed it — without
- * `ready-for-agent` it is an unreachable lane whose only recovery is this
- * backstop; with `ready-for-agent` it stays excluded via that entry), and
- * `meta-friction` (the backstop's motivating example). Producer/category
- * tags (`design-qa`, `cleanup-scan`, `architecture-scan`, `tool-scout`),
- * PR-only labels (`operator-approved`, `glm-authored`,
- * `no-rebase`) and modifier tags (`keep-open`,
- * `design-concept-exempt`, `glm-eligible`, `glm-withhold`, …) always ride
- * alongside a lifecycle label, so they are audited out, not added.
+ * Flags are not states and so do not exclude: `needs-design-concept` (#4096 —
+ * without `ready-for-agent` it is an unreachable lane whose only recovery is
+ * this backstop) and `meta-friction` (the backstop's motivating example).
  */
-export const UNTRIAGED_ORPHAN_EXCLUDED_LABELS: readonly string[] = [
-  ORCH_BOARD_LABELS.ready_for_agent,
-  ORCH_BOARD_LABELS.in_progress,
-  ORCH_BOARD_LABELS.blocked,
-  ORCH_BOARD_LABELS.needs_qa,
-  ORCH_BOARD_LABELS.needs_triage,
-  ORCH_BOARD_LABELS.needs_research,
-  ORCH_BOARD_LABELS.target_backlog,
-  "ready-for-human",
-  "needs-info",
-  "needs-tickets",
-  "hitl-grill",
-  "needs-dev-resume",
-  "parked", // #5319: ADR-0047 human-hold; else sweep_orch re-triages a parked issue out of the park
-];
+export const UNTRIAGED_ORPHAN_EXCLUDED_LABELS: readonly string[] = [...OPEN_STATES, ORCH_BOARD_LABELS.target_backlog];
 
 /**
  * The untriaged-orphan count over `number,labels,body` rows, or `null` when the
