@@ -58,6 +58,10 @@ const SHAPE_FIXTURES = {
   "step-cite": { hit: "Run Step 0.6 first.", miss: "Run the claim step first." },
   "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
+  "two-hop-filing": {
+    hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
+    miss: "File it with `npx tsx scripts/lifecycle.ts file`.",
+  },
 } satisfies Record<Shape, ShapeFixture>;
 
 describe("playbook-vocabulary-ratchet: every shape entry has a hit and a non-hit fixture", () => {
@@ -551,5 +555,54 @@ describe("playbook-vocabulary-ratchet: fence and file entry tables", () => {
     const text = ["````bash", "```text mktemp", "run", "````"].join("\n");
     assert.deepEqual(hits(text, "mktemp-no-trap"), []);
     assert.deepEqual(hits(text, "shell-lines"), ["1 shell-lines bash fence, 2 lines"]);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the two-hop-filing shape", () => {
+  const hop = (text: string): string[] => hits(text, "two-hop-filing");
+  const F = "```";
+
+  test("each first-state advance after a create in one fenced block is a hit, blank lines included", () => {
+    const text = [
+      `${F}bash`,
+      'PARENT=$(gh issue create --title "$T")',
+      'npx tsx scripts/lifecycle.ts advance "$PARENT" needs-triage --actor x',
+      "",
+      'CHILD=$(gh issue create --title "$C")',
+      "npx tsx scripts/lifecycle.ts advance ${CHILD} needs-triage --actor x",
+      F,
+    ].join("\n");
+    assert.deepEqual(hop(text), [
+      '3 two-hop-filing advance "$PARENT" needs-triage',
+      "6 two-hop-filing advance ${CHILD} needs-triage",
+    ]);
+  });
+
+  test("a pair hard-wrapped across prose or blockquote lines is a hit", () => {
+    assert.deepEqual(hop("Run `gh issue\ncreate`, then `advance\n<N> needs-triage`."), ["2 two-hop-filing advance <N> needs-triage"]);
+    assert.deepEqual(hop("> `gh issue create` it, then advance\n> 422 needs-triage."), ["1 two-hop-filing advance 422 needs-triage"]);
+  });
+
+  test("a blank line or a fence boundary between create and advance is no hit", () => {
+    assert.deepEqual(hop("`gh issue create` the map.\n\n`advance <N> needs-triage` later."), []);
+    assert.deepEqual(hop([`${F}bash`, "gh issue create", F, "`advance <N> needs-triage`"].join("\n")), []);
+    assert.deepEqual(hop(["`gh issue create`", F, "advance <N> needs-triage", F].join("\n")), []);
+  });
+
+  test("a create addressed to the Target does not pair, on its own line or a continuation", () => {
+    assert.deepEqual(hop('`gh issue create --repo "$TARGET_GH_REPO"` then `advance <N> needs-triage`.'), []);
+    const wrapped = [`${F}bash`, "gh issue create \\", '  --repo "$TARGET_GH_REPO"', "advance <N> needs-triage", F].join("\n");
+    assert.deepEqual(hop(wrapped), []);
+  });
+
+  test("a bare create, an advance with no earlier create and a re-route phrase are no hits", () => {
+    assert.deepEqual(hop("`gh issue create` the wayfinder map."), []);
+    assert.deepEqual(hop("`advance <N> needs-triage` moves it; `gh issue create` is elsewhere."), []);
+    assert.deepEqual(hop("After `gh issue create`, re-advance to needs-triage."), []);
+  });
+
+  test("a Historical: line contributes neither a create nor a hit", () => {
+    assert.deepEqual(hop("Historical: `gh issue create` came first.\n`advance <N> needs-triage`"), []);
+    assert.deepEqual(hop("`gh issue create`\nHistorical: `advance <N> needs-triage`"), []);
   });
 });

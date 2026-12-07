@@ -148,6 +148,33 @@ const SHELL_INFO = new Set(["bash", "sh", "zsh", "shell"]);
 /** A CommonMark fence line, optionally inside blockquote prefixes. */
 const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 
+/** The marker that opened the current fence. */
+interface OpenFence {
+  char: string;
+  len: number;
+}
+
+/** What one line does to fence structure; `inner` is a non-closing marker inside an open fence. */
+type FenceStep = { kind: "open"; fence: OpenFence; info: string } | { kind: "close" | "inner" | "text" };
+
+function fenceStep(line: string, open: OpenFence | null): FenceStep {
+  const fm = FENCE_RE.exec(line);
+  if (!fm) return { kind: "text" };
+  const marker = fm[1];
+  const rest = fm[2].trim();
+  if (open) return { kind: marker[0] === open.char && marker.length >= open.len && rest === "" ? "close" : "inner" };
+  if (marker[0] === "`" && rest.includes("`")) return { kind: "text" };
+  return { kind: "open", fence: { char: marker[0], len: marker.length }, info: (rest.split(/\s+/)[0] ?? "").toLowerCase() };
+}
+
+/** An empty line, or an empty blockquote line: what ends a prose paragraph. */
+const BLANK_LINE_RE = /^\s*(?:>\s*)*$/;
+const BLOCKQUOTE_PREFIX_RE = /^\s*(?:>\s?)+/;
+
+/** two-hop-filing: the create half, and the first-state write that follows it (an issue token, so "re-advance to needs-triage" never matches). */
+const ISSUE_CREATE_RE = /\bgh\s+issue\s+create\b/g;
+const FIRST_STATE_ADVANCE_RE = /\badvance\s+(?:<[^<>\n]*>|["']?\$\{?\w+\}?["']?|\d+)\s+needs-triage(?![\w-])/g;
+
 /** Split on `sep` at parenthesis depth 0. */
 function splitTopLevel(text: string, sep: string): string[] {
   const out: string[] = [];
@@ -359,6 +386,53 @@ interface FileEntry {
   help?: string;
 }
 
+/** One line of a paragraph or fenced block, blockquote prefix removed. */
+interface BlockLine {
+  line: number;
+  text: string;
+}
+
+/** The text's blocks: blank-line-delimited prose paragraphs and whole fenced blocks. A `Historical:` line is left out of its block. */
+function textBlocks(text: string): BlockLine[][] {
+  const blocks: BlockLine[][] = [[]];
+  let fence: OpenFence | null = null;
+  text.split("\n").forEach((line, i) => {
+    const step = fenceStep(line, fence);
+    if (step.kind === "open" || step.kind === "close") {
+      fence = step.kind === "open" ? step.fence : null;
+      blocks.push([]);
+    } else if (!fence && BLANK_LINE_RE.test(line)) {
+      blocks.push([]);
+    } else if (!HISTORICAL_EXEMPT_RE.test(line)) {
+      blocks[blocks.length - 1].push({ line: i + 1, text: line.replace(BLOCKQUOTE_PREFIX_RE, "") });
+    }
+  });
+  return blocks;
+}
+
+/** The command that starts at `from`: the rest of its line plus its backslash-continuation lines. */
+function commandText(text: string, from: number): string {
+  const lines = text.slice(from).split("\n");
+  let last = 0;
+  while (last < lines.length - 1 && /\\\s*$/.test(lines[last])) last++;
+  return lines.slice(0, last + 1).join("\n");
+}
+
+/** One hit per first-state advance that follows a non-Target `gh issue create` in the same block. */
+function twoHopHits(block: readonly BlockLine[]): ScanHit[] {
+  const text = block.map((l) => l.text).join("\n");
+  const create = Array.from(text.matchAll(ISSUE_CREATE_RE)).find(
+    (m) => !commandText(text, m.index + m[0].length).includes("TARGET_GH_REPO"),
+  );
+  if (!create) return [];
+  return Array.from(text.matchAll(FIRST_STATE_ADVANCE_RE))
+    .filter((m) => m.index > create.index)
+    .map((m) => ({
+      line: block[text.slice(0, m.index).split("\n").length - 1].line,
+      phrase: m[0].replace(/\s+/g, " "),
+    }));
+}
+
 /** Every shape decided from a whole file, one entry each; the Target token list lives in target-coupling-check.ts, which applies the Historical: exemption itself. */
 export const FILE_SHAPES = [
   /** target: a hardcoded Target name; detection is delegated to target-coupling-check.ts, which owns the token list. */
@@ -368,6 +442,12 @@ export const FILE_SHAPES = [
       classifyFile(file, text, "playbooks")
         .filter((v) => v.severity === "name")
         .map((v) => ({ line: v.line, phrase: v.token })),
+  },
+  /** two-hop-filing: an Orchestrator Work Item filed by hand: a `gh issue create` followed, in the same paragraph or fenced block, by an `advance <issue> needs-triage`. A create addressed to the Target (outside the lifecycle seam) and a create with no first-state write (not a Work Item) are not hits. */
+  {
+    shape: "two-hop-filing",
+    scan: (_file, text) => textBlocks(text).flatMap(twoHopHits),
+    help: "two-hop-filing: file with one `npx tsx scripts/lifecycle.ts file` call (add --lane/--reason/--rationale for a lane other than needs-triage); docs/operator-playbooks/_fragments/issue-first-state.md holds the filing contract.",
   },
 ] as const satisfies readonly FileEntry[];
 
@@ -379,7 +459,7 @@ export const SHAPES: readonly Shape[] = [...LINE_SHAPES, ...FENCE_SHAPES, ...FIL
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
   const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
-  let fence: { char: string; len: number; scans: { shape: Shape; scan: FenceScan }[] } | null = null;
+  let fence: (OpenFence & { scans: { shape: Shape; scan: FenceScan }[] }) | null = null;
   const closeFence = (): void => {
     if (!fence) return;
     for (const { shape, scan } of fence.scans) {
@@ -390,25 +470,21 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
   text.split("\n").forEach((line, i) => {
     const lineNo = i + 1;
     const historical = HISTORICAL_EXEMPT_RE.test(line);
-    const fm = FENCE_RE.exec(line);
-    if (fm) {
-      const marker = fm[1];
-      const rest = fm[2].trim();
-      if (fence) {
-        if (marker[0] === fence.char && marker.length >= fence.len && rest === "") closeFence();
-        else for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: true });
-        return;
+    const step = fenceStep(line, fence);
+    if (step.kind === "close") return closeFence();
+    if (step.kind === "inner") {
+      for (const { scan } of fence?.scans ?? []) scan.line({ text: line, line: lineNo, historical, marker: true });
+      return;
+    }
+    if (step.kind === "open") {
+      const view: FenceView = { info: step.info, line: lineNo };
+      const scans: { shape: Shape; scan: FenceScan }[] = [];
+      for (const entry of FENCE_SHAPES) {
+        const scan = entry.open(view);
+        if (scan) scans.push({ shape: entry.shape, scan });
       }
-      if (!(marker[0] === "`" && rest.includes("`"))) {
-        const view: FenceView = { info: (rest.split(/\s+/)[0] ?? "").toLowerCase(), line: lineNo };
-        const scans: { shape: Shape; scan: FenceScan }[] = [];
-        for (const entry of FENCE_SHAPES) {
-          const scan = entry.open(view);
-          if (scan) scans.push({ shape: entry.shape, scan });
-        }
-        fence = { char: marker[0], len: marker.length, scans };
-        return;
-      }
+      fence = { ...step.fence, scans };
+      return;
     }
     if (fence) {
       for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: false });
