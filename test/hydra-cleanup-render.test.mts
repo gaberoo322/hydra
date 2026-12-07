@@ -39,7 +39,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readTexts } from "../scripts/ci/playbook-duplicate-ratchet.ts";
 import {
   parseKnipReport,
   validateFinding,
@@ -364,10 +364,7 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
 });
 
 describe("rendered outcome list agrees with the playbook section it cites (#5944)", () => {
-  const playbook = readFileSync(
-    new URL("../docs/operator-playbooks/hydra-cleanup.md", import.meta.url),
-    "utf8",
-  ).split("\n");
+  const playbook = readTexts()["docs/operator-playbooks/hydra-cleanup.md"].split("\n");
 
   /** First-column cells of the first table under the heading numbered `step`. */
   function playbookOutcomes(step: string): string[] {

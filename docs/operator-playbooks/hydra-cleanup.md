@@ -89,7 +89,7 @@ Every drop appears in the report with its reason, never silently. The per-run ca
 | Delete | Truly dead; the flagged line is the definition. | Delete it and any imports that only referenced it. |
 | Demote | Still referenced inside its own file. | Drop only `export`. Never delete. |
 | Fix at the relay | The flagged line is a re-export (`from` clause); the definition is live elsewhere. | Remove only the re-export line. |
-| Delete the coupled set | A Redis key generator whose sibling generators are pinned by the same `test/redis-keys.test.mts` assertions. | Remove the generator(s) and their test assertions as one atomic set under a `scope-justification:` block naming the test file. |
+| Delete the coupled set | Redis key generator sharing `test/redis-keys.test.mts` assertions with siblings. | Remove generators and assertions as one atomic set, under a `scope-justification:` block naming the test file. |
 
 `classifyExportFix()` decides delete vs demote from the symbol's own file; an undecidable case is labelled `unknown`, never silently "delete". Any live reference means demote or drop the re-export, never delete; when ambiguous, take the narrowest edit.
 
