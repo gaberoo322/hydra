@@ -236,7 +236,7 @@ With re-review context, add this **re-review brief** to every reviewer prompt, a
 
 #### 7.0b Merge danger check
 
-The dev declares `Merge danger: <one-way|two-way> — <reason>` in the PR body; the one-way-door detector observes the diff; `packet.ts` compares them and prints `.mergeDanger` (`finding` and `gapLine`). Pass `--packet "$PK"` to `route`: it adds a non-null `finding` to the step-8 map under the synthetic key `merge-danger-check` (`under-declared` is a **medium**, `missing`/`malformed` a **low**, `over-declared` no finding) and appends the `Merge-danger-gap:` line to the verdict comment. Step 8 says how that key is treated.
+The dev declares `Merge danger: <one-way|two-way> — <reason>` in the PR body; the one-way-door detector observes the diff; `packet.ts` compares them and prints `.mergeDanger` (`finding` and `gapLine`). Pass `--packet "$PK"` to `route`: it adds a non-null `finding` to the step-8 map under the synthetic key `merge-danger-check` (`under-declared` is a **medium**, `missing`/`malformed` a **low**, `over-declared` no finding) and appends the `Merge-danger-gap:` line to the verdict comment.
 
 #### 7a. Standard pass (`.fanout.mode` = `standard`)
 
