@@ -11,7 +11,8 @@
  * (<sha12>…<head12>):` header, the `===== <f> @ <head12> =====` sections, the
  * deleted-file sentinel, the appended re-review context and the informational
  * Merge-danger line). The packet NEVER carries the standards text — that goes
- * only to the Standards prompts (the Spec axis must not see it). An unreadable
+ * only to the Standards prompts (the Spec axis must not see it), followed there
+ * by the informational Baseline-raise verdict (#5928). An unreadable
  * standards catalog exits 1 BEFORE anything is written, so no reviewer is
  * spawned on a packet missing its rule set.
  */
@@ -28,6 +29,7 @@ import {
   runCli,
   tryParse,
   DEFAULT_API_BASE,
+  type CmdResult,
   type PlumbingPorts,
 } from "./_lib.ts";
 import {
@@ -41,10 +43,19 @@ import { compareMergeDanger, parseMergeDangerField } from "../../src/qa/change-s
 import { isMechanicalCompanion } from "../../src/scope-section.ts";
 import { detectOneWayDoor } from "../../src/qa/one-way-door.ts";
 import { loadCodingStandards, type LoadResult } from "../../src/qa/standards-loader.ts";
+import {
+  evaluateBaselineRaise,
+  formatPacketUnavailable,
+  formatPacketVerdict,
+  withRegistryPolarity,
+  type FixturePair,
+} from "../ci/baseline-raise-check.ts";
 
 export const NO_STANDARDS_SENTINEL =
   "No CODING_STANDARDS.md at repo root — judge against the Fowler battery and the remaining Hydra checks only";
 const DELETED_SENTINEL = "(file deleted or absent at the PR head — see the diff above)";
+/** `git show` stderr for a path that is not in that revision (any other failure is an unreadable input). */
+const PATH_ABSENT_RE = /does not exist|exists on disk, but not in/i;
 
 /** What bash command substitution does to a captured stdout: drop trailing newlines. */
 const chomp = (s: string): string => s.replace(/\n+$/, "");
@@ -68,6 +79,38 @@ export function readPreflight(path: string): PreflightResult {
     throw new UsageError(`--preflight is not a valid preflight result: ${parsed.error.issues[0]?.message ?? "invalid"}`);
   }
   return parsed.data;
+}
+
+/**
+ * Run the shared decider over the changed baseline fixtures, both sides read
+ * with `git show` (never the worktree's disk). Any input that cannot be read (a
+ * show failing for a reason other than an absent path included) is `ok: false`.
+ */
+async function checkBaselineRaises(
+  ports: PlumbingPorts,
+  input: { fixedSha: string; headSha: string; changedNames: string[]; body: CmdResult },
+): Promise<{ ok: true; block: string } | { ok: false; reason: string }> {
+  const { fixedSha, headSha, changedNames, body } = input;
+  if (!body.ok) return { ok: false, reason: "PR body unreadable" };
+  const guarded = changedNames
+    .map((path) => withRegistryPolarity({ path, base: null, head: null }))
+    .filter((pair) => pair.polarity !== undefined);
+  const mergeBaseRes = await ports.git(["merge-base", fixedSha, headSha]);
+  const mergeBase = (mergeBaseRes.ok && mergeBaseRes.stdout.trim()) || fixedSha;
+  const fixtures: FixturePair[] = [];
+  for (const pair of guarded) {
+    const texts: (string | null)[] = [];
+    for (const sha of [mergeBase, headSha]) {
+      const shown = await ports.git(["show", `${sha}:${pair.path}`]);
+      if (!shown.ok && !PATH_ABSENT_RE.test(shown.stderr)) {
+        return { ok: false, reason: `show ${sha.slice(0, 12)}:${pair.path} failed: ${shown.stderr.slice(0, 120).trim()}` };
+      }
+      texts.push(shown.ok ? shown.stdout : null);
+    }
+    fixtures.push({ ...pair, base: texts[0] ?? null, head: texts[1] ?? null });
+  }
+  const result = evaluateBaselineRaise({ fixtures, changedFiles: changedNames, prBody: body.stdout });
+  return { ok: true, block: formatPacketVerdict(result) };
 }
 
 export async function runPacket(
@@ -108,7 +151,7 @@ export async function runPacket(
     const shown = await ports.git(["show", `${headSha}:${f}`]);
     let body: string;
     if (shown.ok) body = chomp(shown.stdout);
-    else if (/does not exist|exists on disk, but not in/i.test(shown.stderr)) body = DELETED_SENTINEL;
+    else if (PATH_ABSENT_RE.test(shown.stderr)) body = DELETED_SENTINEL;
     else {
       // Not a missing path: a transient error must not read as a deleted file.
       console.error(`[hydra-qa] WARN: show ${headSha12}:${f} failed — packet entry unavailable:`, shown.stderr.slice(0, 300));
@@ -152,11 +195,13 @@ export async function runPacket(
   const companionPaths = hits.length > 0 ? hits.join(", ") : "none";
   packet += `\n\nMechanical companions in this diff (gate-forced regenerations — never scope creep; ratchet direction is still reviewed): ${companionPaths}`;
 
+  // The PR body, read ONCE: only the 7.0b and 7.0d evaluators ever see it.
+  const bodyRes = await ports.gh(["pr", "view", String(prNumber), "--repo", repo, "--json", "body", "--jq", ".body"]);
+
   // 7.0b merge danger (#5258, escalate-only): declared field vs the detector.
   let mdFinding: unknown = null;
   let mdGap: string | null = null;
   try {
-    const bodyRes = await ports.gh(["pr", "view", String(prNumber), "--repo", repo, "--json", "body", "--jq", ".body"]);
     const pathsRes = await ports.git(["diff", "--no-renames", "--name-only", `${fixedSha}...${headSha}`]);
     if (!bodyRes.ok || !pathsRes.ok) throw new Error("merge-danger inputs unreadable");
     const paths = pathsRes.stdout.split("\n").filter((l) => l !== "");
@@ -171,13 +216,22 @@ export async function runPacket(
     degraded.push("merge-danger");
   }
 
+  // 7.0d baseline raises (#5928): standards-packet material, so never in `packet`.
+  const raises = await checkBaselineRaises(ports, { fixedSha, headSha, changedNames, body: bodyRes });
+  if ("reason" in raises) {
+    console.error(`[hydra-qa] WARN: baseline-raise check unavailable — no rows named: ${raises.reason}`);
+    degraded.push("baseline-raise");
+  }
+  const baselineBlock = "reason" in raises ? formatPacketUnavailable(raises.reason) : raises.block;
+
   // Write the files — the only side effect.
   const dir = deps.outDir ?? mkdtempSync(join(tmpdir(), "qa-packet-"));
   const reviewPacketPath = join(dir, "review-packet.txt");
   writeFileSync(reviewPacketPath, packet);
   const standardsFound = standards.found === true;
   const standardsPacketPath = join(dir, "standards-packet.txt");
-  writeFileSync(standardsPacketPath, standardsFound ? (standards as { text: string }).text : NO_STANDARDS_SENTINEL);
+  const catalog = standardsFound ? (standards as { text: string }).text : NO_STANDARDS_SENTINEL;
+  writeFileSync(standardsPacketPath, `${catalog}\n\n${baselineBlock}\n`);
   let specInputPath: string | null = null;
   if (pre.spec.input !== null && pre.spec.input !== undefined) {
     specInputPath = join(dir, "spec-input.json");

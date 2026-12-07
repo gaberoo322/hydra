@@ -12,7 +12,10 @@ import { join } from "node:path";
 import {
   evaluateBaselineRaise,
   buildFixturePairs,
+  formatPacketUnavailable,
+  formatPacketVerdict,
   parseBaselineRaiseLines,
+  withRegistryPolarity,
 } from "../scripts/ci/baseline-raise-check.ts";
 import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts";
 import { listBaselineFixtures, registryRowFor, rowEnforcement, rowPolarity } from "../scripts/ci/ratchets.ts";
@@ -299,5 +302,47 @@ describe("commit-pinned head reads and nested-row subjects", () => {
   test("path absent at head commit yields null head (retired fixture)", () => {
     const [p] = buildFixturePairs([FX], "MB", "H", (sha) => (sha === "MB" ? "{}" : null));
     assert.equal(p.head, null);
+  });
+});
+
+describe("packet verdict block", () => {
+  const SR = "test/fixtures/test-source-read-baseline.json";
+  const HEAD_LINE = "Baseline-raise check (informational):";
+  const judge = (key: string, prBody = "") =>
+    evaluateBaselineRaise({ fixtures: [pair({ [key]: 1 }, { [key]: 2 }, SR)], changedFiles: [], prBody });
+  const disclosure = (block: string) => block.split("disclose with: ")[1].replace("<reason>", "reviewed");
+
+  test("no unmatched row prints the header alone", () => {
+    assert.equal(
+      formatPacketVerdict(run({ a: 1 }, { a: 1 }, [], "Baseline-raise: nope.json k - r")),
+      `${HEAD_LINE} unmatched=0 cleared=0 malformed=1`,
+    );
+  });
+
+  test("the paste-ready line of a multi-tab key clears the row it was printed for", () => {
+    const key = "pins\ttest/a.test.mts\tcode";
+    const block = formatPacketVerdict(judge(key));
+    assert.equal(
+      block,
+      `${HEAD_LINE} unmatched=1 cleared=0 malformed=0\n` +
+        `- unmatched: ${SR} pins:test/a.test.mts:code raised 1->2 out-of-diff=no; disclose with: Baseline-raise: ${SR} pins:test/a.test.mts:code — <reason>`,
+    );
+    assert.equal(judge(key, disclosure(block)).ok, true);
+  });
+
+  test("a key holding whitespace is offered the per-fixture `*`, which clears it", () => {
+    const key = "title\ttest/a.test.mts\ta title with spaces";
+    const block = formatPacketVerdict(judge(key));
+    assert.ok(block.endsWith(`Baseline-raise: ${SR} * — <reason>`), block);
+    assert.equal(judge(key, disclosure(block)).ok, true);
+  });
+
+  test("the unavailable block names the reason and no rows", () => {
+    assert.equal(formatPacketUnavailable("PR body unreadable"), `${HEAD_LINE} unavailable — PR body unreadable`);
+  });
+
+  test("withRegistryPolarity attaches a polarity to a registered ratchet only", () => {
+    assert.equal(withRegistryPolarity({ path: FLOOR, base: null, head: null }).polarity, "floor");
+    assert.equal("polarity" in withRegistryPolarity({ path: "src/a.ts", base: null, head: null }), false);
   });
 });
