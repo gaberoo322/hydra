@@ -1,0 +1,1 @@
+- fix: cleanup-scan issues list the same outcomes, by name, as the hydra-cleanup playbook table (#5944)

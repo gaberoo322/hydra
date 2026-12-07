@@ -39,6 +39,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { readTexts } from "../scripts/ci/playbook-duplicate-ratchet.ts";
 import {
   parseKnipReport,
   validateFinding,
@@ -299,11 +300,11 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
     // The buggy rg -w probe (issue #1733) must be gone — the host rg shim drops -w.
     assert.ok(!/rg -n --no-heading -w/.test(body), "rg -w probe must be replaced by grep -rnw (issue #1733)");
 
-    // All four sub-cases (a)–(d), each with its directive verb.
-    assert.match(body, /\*\*\(a\) Truly dead\*\*.*\*\*delete\*\*/);
-    assert.match(body, /\*\*\(b\) Internally referenced\*\*.*\*\*drop only the `export` keyword\*\*/);
-    assert.match(body, /\*\*\(c\) Re-export, definition live elsewhere\*\*.*\*\*remove only the re-export line\*\*/);
-    assert.match(body, /\*\*\(d\) Coupled Redis key generator\*\*.*\*\*remove the full coupled set atomically\*\*/);
+    // Every outcome bullet, each with its directive verb.
+    assert.match(body, /\*\*Delete\*\*.*\*\*delete\*\* the symbol/);
+    assert.match(body, /\*\*Demote\*\*.*\*\*drop only the `export` keyword\*\*/);
+    assert.match(body, /\*\*Fix at the relay\*\*.*\*\*remove only the re-export line\*\*/);
+    assert.match(body, /\*\*Delete the coupled set\*\*.*\*\*remove the full coupled set atomically\*\*/);
 
     // The false-positive revert note + a pointer to Step 2.5 of the playbook.
     assert.match(body, /that is knip's false positive surfacing/);
@@ -321,7 +322,7 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
     assert.match(body, /classify before you delete/);
     // A file finding has no symbol, so the probe substitutes the path.
     assert.match(body, /grep -rnw "dashboard\/src\/components\/Toast\.jsx" src test/);
-    assert.match(body, /\*\*\(d\) Coupled Redis key generator\*\*/);
+    assert.match(body, /\*\*Delete the coupled set\*\*/);
   });
 
   test("renderBody leads with a DEMOTE recommendation when finding.fix is 'demote' (#1449)", () => {
@@ -360,6 +361,65 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
       assert.match(body, /classify before you delete/);
     }
   });
+});
+
+describe("rendered outcome list agrees with the playbook section it cites (#5944)", () => {
+  const playbook = readTexts()["docs/operator-playbooks/hydra-cleanup.md"].split("\n");
+
+  /** First-column cells of the first table under the heading numbered `step`. */
+  function playbookOutcomes(step: string): string[] {
+    const start = playbook.findIndex((line) => {
+      const [marks, number] = line.split(" ");
+      return marks.startsWith("#") && number === step;
+    });
+    assert.ok(start >= 0, `the playbook has no heading numbered ${step}`);
+    const depth = playbook[start].split(" ")[0].length;
+    const rows: string[] = [];
+    let fenced = false;
+    for (const line of playbook.slice(start + 1)) {
+      if (line.startsWith("```")) fenced = !fenced;
+      const [marks] = line.split(" ");
+      if (!fenced && marks.startsWith("#") && marks.length <= depth) break;
+      if (line.startsWith("|")) rows.push(line);
+      else if (rows.length > 0) break;
+    }
+    // Drop the header and separator rows.
+    return rows.slice(2).map((row) => row.split("|")[1].trim());
+  }
+
+  /** Bold labels of the bullets in the rendered `## What to do` section. */
+  function renderedOutcomes(body: string): string[] {
+    const section = body.split("\n## What to do\n")[1].split("\n## ")[0];
+    return section
+      .split("\n")
+      .filter((line) => line.startsWith("- **"))
+      .map((line) => line.split("**")[1]);
+  }
+
+  const renderers: Array<[string, string]> = [
+    ["renderBody", renderBody({ kind: "export", path: "src/x.ts", name: "deadConst" }, ISO)],
+    [
+      "renderBatchBody",
+      renderBatchBody(
+        "src/schemas",
+        [
+          { kind: "export", path: "src/schemas/a.ts", name: "A" },
+          { kind: "export", path: "src/schemas/b.ts", name: "B" },
+        ],
+        ISO,
+      ),
+    ],
+  ];
+
+  for (const [renderer, body] of renderers) {
+    test(`${renderer} lists exactly the outcomes of the playbook step it cites`, () => {
+      const cited = body.match(/Step ([\d.]+) of the hydra-cleanup playbook/);
+      assert.ok(cited, "the rendered body must cite a playbook step");
+      const outcomes = playbookOutcomes(cited[1]);
+      assert.ok(outcomes.length > 0, "the cited step must carry an outcome table");
+      assert.deepEqual(renderedOutcomes(body), outcomes);
+    });
+  }
 });
 
 describe("findingIdentity / identityFromOpenIssueTitle — stable identity, not title (#1167 cause 2)", () => {
