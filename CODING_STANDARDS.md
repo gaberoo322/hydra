@@ -132,7 +132,7 @@ Authoring standard for `docs/operator-playbooks/` and its fragments. A shrink-on
 
 ### STD-PLAYBOOK-POINT-DONT-RESTATE
 
-Name where a fact lives (the dispatch-class taxonomy, a script's help output, the tier endpoint) and read it at run time. Do not copy numbers, enums, key shapes, symbol names, step or gate numbers or line-number cites into prose.
+Name where a fact lives (the dispatch-class taxonomy, a script's help output) and read it at run time. Never copy numbers, exit codes, enums, key shapes, field or symbol names, step or gate numbers or line-number cites into prose.
 
 enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
