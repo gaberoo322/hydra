@@ -218,11 +218,11 @@ export async function runPacket(
 
   // 7.0d baseline raises (#5928): standards-packet material, so never in `packet`.
   const raises = await checkBaselineRaises(ports, { fixedSha, headSha, changedNames, body: bodyRes });
-  if (!raises.ok) {
+  if ("reason" in raises) {
     console.error(`[hydra-qa] WARN: baseline-raise check unavailable — no rows named: ${raises.reason}`);
     degraded.push("baseline-raise");
   }
-  const baselineBlock = raises.ok ? raises.block : formatPacketUnavailable(raises.reason);
+  const baselineBlock = "reason" in raises ? formatPacketUnavailable(raises.reason) : raises.block;
 
   // Write the files — the only side effect.
   const dir = deps.outDir ?? mkdtempSync(join(tmpdir(), "qa-packet-"));
