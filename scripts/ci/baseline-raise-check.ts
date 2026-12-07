@@ -14,8 +14,10 @@
  * polarity (a fixture, or an external without one) is skipped.
  *
  * Split of duties: `evaluateBaselineRaise` is pure and never throws (unit
- * tested over synthetic base/head pairs); the CLI below is the only live
- * reader (git show + the PR body from env) and exits 0 on every path except
+ * tested over synthetic base/head pairs). It has two live readers, which do
+ * their own git reads: the QA packet (`scripts/qa/packet.ts`, which prints
+ * `formatPacketVerdict` into the standards packet) and the CLI below (git show
+ * + the PR body from env), which exits 0 on every path except
  * usage (2), unless `--strict` is passed (exit 1 on findings). Wired as an
  * advisory step in advisory-checks.yml — never ci.yml (Verifier Core).
  */
@@ -120,9 +122,9 @@ function subjectCandidates(row: BaselineJsonRow): string[] | null {
   return cands.length ? cands : null;
 }
 
-/** The tab-free spelling of a `<path>\t<ident>` key (`<path>:<ident>`), since a Baseline-raise key is one \S+ token. */
+/** The tab-free spelling of a tab-joined key (`<path>:<ident>`), since a Baseline-raise key is one \S+ token. */
 function tabFreeKey(key: string): string {
-  return key.replace("\t", ":");
+  return key.replaceAll("\t", ":");
 }
 
 function isOutOfDiff(row: BaselineJsonRow, changed: ReadonlySet<string>): boolean {
@@ -191,6 +193,34 @@ export function evaluateBaselineRaise(input: {
     }
   }
   return { ok: findings.length === 0, findings, cleared, blanket, malformedLines };
+}
+
+/** Attach the registry's polarity to a pair; a fixture with no direction is returned unchanged. */
+export function withRegistryPolarity(pair: FixturePair): FixturePair {
+  const row = registryRowFor(pair.path);
+  const polarity = row ? rowPolarity(row) : undefined;
+  return polarity === undefined ? pair : { ...pair, polarity };
+}
+
+const PACKET_HEADER = "Baseline-raise check (informational):";
+
+/** The QA standards-packet block: the counts, then one line per unmatched row with the line that would disclose it. */
+export function formatPacketVerdict(r: BaselineRaiseResult): string {
+  const out = [`${PACKET_HEADER} unmatched=${r.findings.length} cleared=${r.cleared.length} malformed=${r.malformedLines.length}`];
+  for (const f of r.findings) {
+    const key = tabFreeKey(f.key);
+    // A key holding whitespace is not one token: only the per-fixture `*` can name it.
+    const token = /\s/.test(key) ? "*" : key;
+    out.push(
+      `- unmatched: ${f.fixture} ${key} ${f.kind} ${f.from}->${f.to} out-of-diff=${f.outOfDiff ? "yes" : "no"}; disclose with: Baseline-raise: ${f.fixture} ${token} — <reason>`,
+    );
+  }
+  return out.join("\n");
+}
+
+/** The block when the inputs could not be read: it names no rows. */
+export function formatPacketUnavailable(reason: string): string {
+  return `${PACKET_HEADER} unavailable — ${reason}`;
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────
@@ -265,11 +295,7 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
       .filter(Boolean);
     const fixtures = buildFixturePairs(listBaselineFixtures(root), mergeBase, head, (sha, path) =>
       gitShow(root, sha, path),
-    ).map((pair) => {
-      const row = registryRowFor(pair.path);
-      const polarity = row ? rowPolarity(row) : undefined;
-      return polarity === undefined ? pair : { ...pair, polarity };
-    });
+    ).map(withRegistryPolarity);
     const result = evaluateBaselineRaise({ fixtures, changedFiles, prBody: env.PR_BODY ?? "" });
     for (const f of result.findings) {
       console.log(`::warning title=baseline-raise::${f.fixture} ${f.key} ${f.kind} ${f.from}->${f.to}`);

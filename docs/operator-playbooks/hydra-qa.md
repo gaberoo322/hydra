@@ -203,7 +203,7 @@ node --no-warnings --experimental-strip-types scripts/qa/packet.ts --preflight "
 jq '{reviewPacketPath, standardsPacketPath, standardsFound, specInputPath, priorFindings, rereviewDiffBase, degraded}' "$PK"
 ```
 
-`packet.ts` is a pure read (temp files only). It builds the diff + the full contents of every changed file at the PR head (`.pr.headSha`, fetched via `refs/pull/<N>/head`; no checkout) ONCE, appends the re-review context (7.0a) and the informational Merge-danger line (7.0b), and loads `CODING_STANDARDS.md` through the loader. An unreachable PR head or an unreadable catalog exits 1 **before** any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = the contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = the contents of `.standardsPacketPath` (the Standards-only rule catalog; it is NEVER part of `$REVIEW_PACKET` and the Spec reviewer never receives it); `$SPEC_INPUT_JSON` = the contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
+`packet.ts` is a pure read (temp files only). It builds the diff + every changed file at the PR head (`.pr.headSha`, via `refs/pull/<N>/head`; no checkout) ONCE, appends the re-review context (7.0a) and Merge-danger line (7.0b), loads `CODING_STANDARDS.md`, and appends to that catalog a `Baseline-raise check` line (changed ratchet fixtures read by `git show`, judged against the PR body; unreadable inputs print `unavailable` and add `baseline-raise` to `.degraded`). An unreachable PR head or unreadable catalog exits 1 **before** any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = contents of `.standardsPacketPath` (Standards only: NEVER part of `$REVIEW_PACKET`, never given to the Spec reviewer); `$SPEC_INPUT_JSON` = contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
 
 **Shared packet discipline (applies to EVERY reviewer sub-agent — both axes,
 every `.fanout.mode`).** Embed `$REVIEW_PACKET` inline at the top of each
@@ -228,7 +228,7 @@ judged against the packet instead of against a self-assembled view of the repo.
 
 #### 7.0a Re-review context after a FAIL
 
-On a PR whose latest QA verdict was a FAIL with a findings table, `packet.ts` appends the prior findings (and the incremental `git diff <prior sha>..HEAD` when the prior `sha=` is still an ancestor of HEAD) to the packet — `.priorFindings` / `.rereviewDiffBase` are non-empty. This is prompt context only: reviewers still review the FULL diff and changed files, and the engine fold alone decides the verdict. Nothing is filtered or demoted. Every unreadable input means no context: a plain first-pass review.
+On a PR whose latest QA verdict was a FAIL with a findings table, `packet.ts` appends the prior findings (and the incremental `git diff <prior sha>..HEAD` when the prior `sha=` is still an ancestor of HEAD) to the packet — `.priorFindings` / `.rereviewDiffBase` are non-empty. This is prompt context only: reviewers still review the FULL diff, and the engine fold alone decides the verdict. Every unreadable input means no context: a plain first-pass review.
 
 With re-review context, add this **re-review brief** to every reviewer prompt, after the findings contract:
 
@@ -236,7 +236,7 @@ With re-review context, add this **re-review brief** to every reviewer prompt, a
 
 #### 7.0b Merge danger check
 
-The dev declares `Merge danger: <one-way|two-way> — <reason>` in the PR body; the one-way-door detector observes the diff; `packet.ts` compares them and prints `.mergeDanger` (`finding` and `gapLine`). Pass `--packet "$PK"` to `route`: it adds a non-null `finding` to the step-8 map under the synthetic key `merge-danger-check` (`under-declared` is a **medium**, `missing`/`malformed` a **low**, `over-declared` no finding) and appends the `Merge-danger-gap:` line to the verdict comment. Do NOT add `merge-danger-check` to `.fanout.reviewers`, and do not write the row yourself.
+The dev declares `Merge danger: <one-way|two-way> — <reason>` in the PR body; the one-way-door detector observes the diff; `packet.ts` compares them and prints `.mergeDanger` (`finding` and `gapLine`). Pass `--packet "$PK"` to `route`: it adds a non-null `finding` to the step-8 map under the synthetic key `merge-danger-check` (`under-declared` is a **medium**, `missing`/`malformed` a **low**, `over-declared` no finding) and appends the `Merge-danger-gap:` line to the verdict comment. Step 8 says how that key is treated.
 
 #### 7a. Standard pass (`.fanout.mode` = `standard`)
 
@@ -279,9 +279,9 @@ Judgement calls that are not defects do not go in the findings list. The engine'
 
 - `$REVIEW_PACKET` inline (the diff + full changed-file contents), per the shared packet discipline in the packet section. `$FIXED_SHA` is for reference only — the reviewer does NOT run `git diff` / `git show` or an exploratory tool loop.
 - The standards-source files the reviewer MAY open by name (one, to cite a specific rule — not read end-to-end): `CLAUDE.md`, `CONTEXT.md`, `docs/adr/*.md`, `docs/agents/*.md`, `.editorconfig` (machine-enforced — note but don't re-check), `tsconfig.json`. `CODING_STANDARDS.md` is already inlined below as `$STANDARDS_PACKET`.
-- `$STANDARDS_PACKET` inline (packet section) — the Standards-only rule catalog. The Spec reviewer never receives it.
+- `$STANDARDS_PACKET` inline (packet section): the rule catalog and the `Baseline-raise check` line.
 - Brief: *"The diff and changed-file contents are in the packet — judge off it, with no exploratory tool loop (the shared packet discipline). Report every place the diff violates a documented standard as a row in the findings contract, citing the standard (file + the rule) inside the row's `finding`. Leave judgement calls out of the list. Skip anything tooling enforces (typecheck, lint — CI already runs these). Findings block plus one paragraph, under 400 words."*
-- **Attributing a failing test:** QA reads CI results via `statusCheckRollup` and must not `gh pr checkout`. If you do need to reproduce a test failure locally inside an isolated worktree, run `npm run test:debug` rather than `npm test` + a re-run-and-grep: it runs the identical flags (including `--test-force-exit`) but writes a TAP stream to `test-debug.tap`, so the per-test `not ok <n> - <name>` lines (which the default reporter drops under force-exit) and the `# pass/# fail` footer are both captured in a single run. The failing suite name is then greppable from the file without a second full-suite invocation.
+- **Attributing a failing test:** QA reads CI results via `statusCheckRollup` and must not `gh pr checkout`. To reproduce a failure inside an isolated worktree, run `npm run test:debug`: same flags as `npm test`, but its `test-debug.tap` keeps the per-test `not ok <n> - <name>` lines (dropped by the default reporter under force-exit) and the `# pass/# fail` footer.
 - **Refactoring-smell battery (Martin Fowler, via upstream `code-review` v1.1).** In addition to the documented standards, scan the diff for these twelve smells and **name each one you find** so the finding is actionable — apply them universally **unless a repo-documented standard explicitly overrides**. Report a smell only where you can point at the specific hunk; do not invent speculative concerns.
   - **Mysterious Name** — function/variable/type names that obscure intent. Fix: rename clearly; if no honest name fits, the design needs rethinking.
   - **Duplicated Code** — identical logic across hunks/files. Fix: extract shared logic into one place and call it.
@@ -299,6 +299,7 @@ Judgement calls that are not defects do not go in the findings list. The engine'
   - **CONTEXT.md vocabulary** — new identifiers in the diff must either appear in the glossary or be local-scope (test fixtures, private helpers). Flag vocabulary drift.
   - **ADR conformance** — if the diff touches an area governed by an ADR, the change must not contradict it.
   - **Coding standards catalog** — apply every rule in the inlined CODING_STANDARDS.md catalog; a finding's `finding` text begins with the rule ID token (`STD-<AREA>-<NAME>: ...`) or, for a smell, the exact Fowler smell name. Severity follows the rule's own text, defaulting to low when the rule is silent.
+  - **Baseline disclosure** — cite a missing or mismatched `Baseline-raise:` line (`STD-BASELINE-EDIT-ROWS`, medium) ONLY for a row that check names as unmatched. On `unmatched=0` or `unavailable`, raise no disclosure row nor call the body unchecked; `malformed` is informational. Out-of-diff and blanket-writer rows stay your call.
   - **Tier alignment** — the PR body's `Tier: N` line (populated by `hydra-dev` from `/api/tier`) must agree with the artifact's `interfaceImpact` if an artifact is present.
 
 **Spec sub-agent prompt** — include:

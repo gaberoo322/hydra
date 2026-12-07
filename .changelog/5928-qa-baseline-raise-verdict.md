@@ -1,0 +1,1 @@
+- fix: QA standards reviewers get a deterministic Baseline-raise verdict, so a disclosed baseline raise is no longer reported as unverifiable (#5928)

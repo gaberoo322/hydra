@@ -642,6 +642,70 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
   const prBodyGh = (body: string) => (argv: string[]): CmdResult | undefined =>
     argv[0] === "pr" && argv[1] === "view" ? ok(body) : undefined;
 
+  const NO_RAISES = "Baseline-raise check (informational): unmatched=0 cleared=0 malformed=0";
+  const RATCHET_FX = "test/fixtures/test-subject-baseline.json";
+  const MERGE_BASE = "c".repeat(40);
+
+  /** One ceiling fixture in the diff, its `src/a.ts` row raised from 1 to 2 at the PR head. */
+  async function raisedPacket(gh: (argv: string[]) => CmdResult | undefined, over: Record<string, CmdResult> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "qa-packet-test-"));
+    try {
+      const h = harness({
+        gitHandler: packetGit({
+          [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok(`src/a.ts\n${RATCHET_FX}\n`),
+          [`merge-base ${BASE_SHA} ${HEAD}`]: ok(`${MERGE_BASE}\n`),
+          [`show ${MERGE_BASE}:${RATCHET_FX}`]: ok(JSON.stringify({ "src/a.ts": 1 })),
+          [`show ${HEAD}:${RATCHET_FX}`]: ok(JSON.stringify({ "src/a.ts": 2 })),
+          ...over,
+        }),
+        ghHandler: gh,
+      });
+      const r = await runPacket(readyPre(), "gaberoo322/hydra", h.ports, { loadStandards: standardsOk, outDir: dir });
+      return {
+        degraded: r.degraded,
+        standards: readFileSync(r.standardsPacketPath as string, "utf8"),
+        review: readFileSync(r.reviewPacketPath, "utf8"),
+        bodyReads: h.gh.filter((a) => a[0] === "pr" && a[1] === "view").length,
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("packet: a disclosed baseline raise is unmatched=0 with no row line, and the body is read once", async () => {
+    const r = await raisedPacket(prBodyGh(`Baseline-raise: ${RATCHET_FX} src/a.ts — second case file\n`));
+    assert.equal(r.standards, "RULES-TEXT\n\nBaseline-raise check (informational): unmatched=0 cleared=1 malformed=0\n");
+    assert.ok(!r.review.includes("Baseline-raise check"), "the Spec axis never sees the verdict");
+    assert.equal(r.bodyReads, 1);
+    assert.deepEqual(r.degraded, []);
+  });
+
+  test("packet: an undisclosed baseline raise names the fixture and row in the standards packet only", async () => {
+    const r = await raisedPacket(prBodyGh("Merge danger: two-way — docs\n"));
+    assert.match(r.standards, /unmatched=1 cleared=0 malformed=0\n- unmatched: test\/fixtures\/test-subject-baseline\.json src\/a\.ts raised 1->2 out-of-diff=no;/);
+    assert.ok(!r.review.includes("Baseline-raise check"));
+  });
+
+  test("packet: an unreadable PR body is `unavailable`, never evaluated as an empty body", async () => {
+    const r = await raisedPacket((argv) => (argv[0] === "pr" && argv[1] === "view" ? fail("HTTP 502") : undefined));
+    assert.match(r.standards, /Baseline-raise check \(informational\): unavailable — PR body unreadable\n$/);
+    assert.ok(!r.standards.includes("- unmatched:"));
+    assert.ok(r.degraded.includes("baseline-raise"));
+  });
+
+  test("packet: a fixture show that fails for any reason but an absent path is `unavailable`", async () => {
+    const r = await raisedPacket(prBodyGh(""), { [`show ${HEAD}:${RATCHET_FX}`]: fail("fatal: unable to read tree") });
+    assert.match(r.standards, /unavailable — show 0123456789ab:test\/fixtures\/test-subject-baseline\.json failed/);
+    assert.ok(!r.standards.includes("- unmatched:"));
+    assert.ok(r.degraded.includes("baseline-raise"));
+  });
+
+  test("packet: a baseline fixture absent at the merge-base is skipped, not `unavailable`", async () => {
+    const r = await raisedPacket(prBodyGh(""), { [`show ${MERGE_BASE}:${RATCHET_FX}`]: fail("fatal: path does not exist") });
+    assert.match(r.standards, /unmatched=0 cleared=0 malformed=0\n$/);
+    assert.ok(!r.degraded.includes("baseline-raise"));
+  });
+
   test("packet: every git revision is the PR head sha, never the worktree HEAD, and nothing mutates the worktree (#5520)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "qa-packet-test-"));
     try {
@@ -715,7 +779,7 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
         packet,
       );
       assert.ok(!packet.includes("RULES-TEXT"), "the Spec axis never sees the standards catalog");
-      assert.equal(readFileSync(r.standardsPacketPath as string, "utf8"), "RULES-TEXT");
+      assert.equal(readFileSync(r.standardsPacketPath as string, "utf8"), `RULES-TEXT\n\n${NO_RAISES}\n`);
       assert.equal(r.standardsFound, true);
       assert.equal(readFileSync(r.specInputPath as string, "utf8"), JSON.stringify(CONCEPT));
       assert.match(packet, /\n\nMerge danger check \(informational\): declared=two-way detector=\w[\w-]* outcome=\w[\w-]* classes=.*$/);
@@ -769,7 +833,7 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
         outDir: dir,
       });
       assert.equal(r.standardsFound, false);
-      assert.equal(readFileSync(r.standardsPacketPath as string, "utf8"), NO_STANDARDS_SENTINEL);
+      assert.equal(readFileSync(r.standardsPacketPath as string, "utf8"), `${NO_STANDARDS_SENTINEL}\n\n${NO_RAISES}\n`);
       assert.equal(r.specInputPath, null, "no artifact, no spec input file");
     } finally {
       rmSync(dir, { recursive: true, force: true });
