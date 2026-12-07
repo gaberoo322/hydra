@@ -29,6 +29,7 @@ import {
   runCli,
   tryParse,
   DEFAULT_API_BASE,
+  type CmdResult,
   type PlumbingPorts,
 } from "./_lib.ts";
 import {
@@ -82,30 +83,34 @@ export function readPreflight(path: string): PreflightResult {
 
 /**
  * Run the shared decider over the changed baseline fixtures, both sides read
- * with `git show` (never the worktree's disk). Throws when a show fails for any
- * reason but an absent path; the caller turns that into `unavailable`.
+ * with `git show` (never the worktree's disk). Any input that cannot be read (a
+ * show failing for a reason other than an absent path included) is `ok: false`.
  */
-async function baselineRaiseBlock(
+async function checkBaselineRaises(
   ports: PlumbingPorts,
-  input: { fixedSha: string; headSha: string; changedNames: string[]; prBody: string },
-): Promise<string> {
-  const { fixedSha, headSha, changedNames, prBody } = input;
+  input: { fixedSha: string; headSha: string; changedNames: string[]; body: CmdResult },
+): Promise<{ ok: true; block: string } | { ok: false; reason: string }> {
+  const { fixedSha, headSha, changedNames, body } = input;
+  if (!body.ok) return { ok: false, reason: "PR body unreadable" };
   const guarded = changedNames
     .map((path) => withRegistryPolarity({ path, base: null, head: null }))
     .filter((pair) => pair.polarity !== undefined);
   const mergeBaseRes = await ports.git(["merge-base", fixedSha, headSha]);
   const mergeBase = (mergeBaseRes.ok && mergeBaseRes.stdout.trim()) || fixedSha;
-  const show = async (sha: string, path: string): Promise<string | null> => {
-    const shown = await ports.git(["show", `${sha}:${path}`]);
-    if (shown.ok) return shown.stdout;
-    if (PATH_ABSENT_RE.test(shown.stderr)) return null;
-    throw new Error(`show ${sha.slice(0, 12)}:${path} failed: ${shown.stderr.slice(0, 120).trim()}`);
-  };
   const fixtures: FixturePair[] = [];
   for (const pair of guarded) {
-    fixtures.push({ ...pair, base: await show(mergeBase, pair.path), head: await show(headSha, pair.path) });
+    const texts: (string | null)[] = [];
+    for (const sha of [mergeBase, headSha]) {
+      const shown = await ports.git(["show", `${sha}:${pair.path}`]);
+      if (!shown.ok && !PATH_ABSENT_RE.test(shown.stderr)) {
+        return { ok: false, reason: `show ${sha.slice(0, 12)}:${pair.path} failed: ${shown.stderr.slice(0, 120).trim()}` };
+      }
+      texts.push(shown.ok ? shown.stdout : null);
+    }
+    fixtures.push({ ...pair, base: texts[0] ?? null, head: texts[1] ?? null });
   }
-  return formatPacketVerdict(evaluateBaselineRaise({ fixtures, changedFiles: changedNames, prBody }));
+  const result = evaluateBaselineRaise({ fixtures, changedFiles: changedNames, prBody: body.stdout });
+  return { ok: true, block: formatPacketVerdict(result) };
 }
 
 export async function runPacket(
@@ -212,15 +217,12 @@ export async function runPacket(
   }
 
   // 7.0d baseline raises (#5928): standards-packet material, so never in `packet`.
-  let baselineBlock: string;
-  try {
-    if (!bodyRes.ok) throw new Error("PR body unreadable");
-    baselineBlock = await baselineRaiseBlock(ports, { fixedSha, headSha, changedNames, prBody: bodyRes.stdout });
-  } catch (err) {
-    console.error("[hydra-qa] WARN: baseline-raise check unavailable — no rows named:", err);
+  const raises = await checkBaselineRaises(ports, { fixedSha, headSha, changedNames, body: bodyRes });
+  if (!raises.ok) {
+    console.error(`[hydra-qa] WARN: baseline-raise check unavailable — no rows named: ${raises.reason}`);
     degraded.push("baseline-raise");
-    baselineBlock = formatPacketUnavailable(err instanceof Error ? err.message : String(err));
   }
+  const baselineBlock = raises.ok ? raises.block : formatPacketUnavailable(raises.reason);
 
   // Write the files — the only side effect.
   const dir = deps.outDir ?? mkdtempSync(join(tmpdir(), "qa-packet-"));
