@@ -1204,6 +1204,16 @@ describe("POST /api/usage/session-block - model-limit (issue #5955)", () => {
     });
   });
 
+  test("a line with no usable reset gets the 60-min lifetime, not the classifier's 30 minutes", async () => {
+    await withResetAnchor(undefined, async () => {
+      const post = findHandler(createUsageRouter(), "POST", "/usage/session-block");
+      const before = Date.now();
+      await post!(mockReq({ line: "You've hit your Fable limit · resets soon" }), mockRes());
+      const flag = await getModelExhaustedUntil();
+      assert.ok(flag !== null && flag >= before + MODEL_EXHAUSTION_TTL_MS - 1000, `flag=${flag}`);
+    });
+  });
+
   test("a stated reset is clamped to seven days", () => {
     const now = 1_000_000;
     const week = 7 * 86_400_000;
