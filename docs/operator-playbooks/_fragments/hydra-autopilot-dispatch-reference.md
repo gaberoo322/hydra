@@ -241,28 +241,27 @@ turn). This section covers the three causes.
 **Fable unavailable: model-access error.** The `fable` alias is not entitled in
 every environment. A background `Agent(model="fable", …)` dispatch can die in
 under a second with *"There's an issue with the selected model (claude-fable-5) …
-it may not exist or you may not have access to it"* (0 tokens, 0 tool uses). When
-a `fable`-routed dispatch terminates immediately this way, `decide.py` re-dispatches
-the identical action with `escalate_model: opus` in the same plan, so the class is
-never left unrun and the parent does not detect it. This applies to the
-`inherit-parent` classes (`wire_or_retire_target`, `design_qa_target`,
-`wayfinder_orch`) when the parent session's saved default is Fable, and to
+it may not exist or you may not have access to it"* (0 tokens, 0 tool uses).
+`decide.py` then re-dispatches with `escalate_model: opus` in the same plan. This
+applies to the `inherit-parent` classes (`wire_or_retire_target`,
+`design_qa_target`, `wayfinder_orch`) under a Fable-default parent, and to
 `dev_orch`'s `escalate_model` hint. If the fallback becomes the steady state,
 every such dispatch silently pays Opus prices: demote the class instead. **Before
 re-promoting any class to Fable, verify entitlement returned** with a throwaway
-`Agent(model="fable", …)` smoke test that does not die in under a second with the
-model-access error. Time alone does not fix it.
+`Agent(model="fable", …)` smoke test that does not die with that error. Time
+alone does not fix it.
 
-**Fable out of weekly usage credits.** The same immediate-death shape has a second
-cause with a different fix. Fable's weekly allowance runs out BEFORE the
-account-wide limit, and the CLI then exits 1 with *"You're out of usage credits.
-Switch to another model, …"*. That is a quota 429, not a model-access error, and
-the CLI's own `--fallback-model` does NOT catch it. When a `fable`-routed
-dispatch, or the parent session itself, dies with that notice:
+**Fable quota exhausted.** Two notices, both quota 429s that the CLI's own
+`--fallback-model` does NOT catch: *"You're out of usage credits. …"* (dies at
+once) and *"You've hit your Fable limit · resets Dec 9, 9am
+(America/Los_Angeles)"* (can arrive after real work;
+`scripts/autopilot/classify-notices.ts`, run by `turn.sh`, classifies the
+`notice`). A session-limit notice is account-wide and is never replayed. When a
+`fable`-routed dispatch, or the parent session, dies this way:
 
 1. **The flag is armed for you** for an in-run subagent death: the instant-death
    `reap` action carries the notice and `reap.py` POSTs it. The manual command,
-   for a death no reap saw:
+   for a death no reap saw (send the whole notice line):
 
    ```bash
    curl -sf --max-time 5 -X POST -H 'content-type: application/json' \
@@ -270,26 +269,16 @@ dispatch, or the parent session itself, dies with that notice:
      http://localhost:4000/api/usage/session-block
    ```
 
-   The server classifies the kind (`out-of-credits`) and arms the MODEL-SCOPED
-   exhaustion flag, surfaced as `.reasons.fableExhaustedUntil` with a TTL bounded
-   by the next Weekly Reset Anchor boundary. It is never a session block. On a
-   parent-session death the ExecStopPost reap posts this automatically
-   (`bootstrap.sh` greps the journal); post it yourself only for an in-run
-   subagent death.
+   The server arms the MODEL-SCOPED exhaustion flag
+   (`.reasons.fableExhaustedUntil`), never a session block. A Fable-limit line
+   lasts until its stated reset (at most 7 days); otherwise the TTL is bounded
+   by the next Weekly Reset Anchor boundary. The ExecStopPost reap posts a
+   parent-session credits death itself, but `bootstrap.sh` does not recognise a
+   parent Fable-limit death: post that one by hand.
 2. **The opus replay** is emitted by `decide.py` the SAME turn, at most once per
    original dispatch. Do not leave the class unrun.
 3. Apply the pre-resolution rule (SKILL.md § Per-class model routing) for the rest
    of the turn; the next Turn Snapshot reads the armed flag either way.
-
-**Fable weekly limit.** The third cause: *"You've hit your Fable limit · resets
-Dec 9, 9am (America/Los_Angeles)"*. It can arrive after real work, so
-`scripts/autopilot/classify-notices.ts` (run by `turn.sh`) classifies the
-`notice` itself and the same reap, POST and one-time opus replay apply. The
-server arms the same model-scoped flag (kind `model-limit`) until the stated
-reset, at most 7 days; a line with no usable reset gets the credits lifetime
-above. A session-limit notice is account-wide and is never replayed. A
-parent-session death on this notice is not recognised by `bootstrap.sh`; post
-the whole line with the command above.
 
 The flag self-clears by TTL: the pace-gate tick after expiry launches the parent
 on Fable again and logs `model-fallback: opus->fable reason=flag-expired`. Verify
