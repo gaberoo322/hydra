@@ -33,6 +33,7 @@ const {
   LINE_SHAPES,
   FENCE_SHAPES,
   FILE_SHAPES,
+  AMBIENT_VARS,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
@@ -57,6 +58,7 @@ const SHAPE_FIXTURES = {
   "process-meta": { hit: "This is tracked as a follow-up.", miss: "File a follow-up when it recurs." },
   "step-cite": { hit: "Run Step 0.6 first.", miss: "Run the claim step first." },
   "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
+  "unbound-fence-var": { hit: "```bash\necho \"$PR_NUM\"\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
   "two-hop-filing": {
     hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
@@ -604,5 +606,128 @@ describe("playbook-vocabulary-ratchet: the two-hop-filing shape", () => {
   test("a Historical: line contributes neither a create nor a hit", () => {
     assert.deepEqual(hop("Historical: `gh issue create` came first.\n`advance <N> needs-triage`"), []);
     assert.deepEqual(hop("`gh issue create`\nHistorical: `advance <N> needs-triage`"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the unbound-fence-var shape", () => {
+  const unbound = (...lines: string[]): string[] => hits(["```bash", ...lines, "```"].join("\n"), "unbound-fence-var");
+
+  test("one hit per distinct name per block, at its first unbound read", () => {
+    assert.deepEqual(unbound('echo "$A" ${B}', 'echo "$A" "${#C}" "${D%x}"'), [
+      "2 unbound-fence-var $A",
+      "2 unbound-fence-var $B",
+      "3 unbound-fence-var $C",
+      "3 unbound-fence-var $D",
+    ]);
+  });
+
+  test("a binding in an earlier block does not bind a later block", () => {
+    const text = ["```bash", "A=1", "```", "", "```sh", 'echo "$A"', "```"].join("\n");
+    assert.deepEqual(hits(text, "unbound-fence-var"), ["6 unbound-fence-var $A"]);
+  });
+
+  test("prose and a non-shell fence are not scanned", () => {
+    assert.deepEqual(hits("Read $A.\n\n```text\necho $A\n```", "unbound-fence-var"), []);
+  });
+
+  test("assignment forms bind, wherever they sit in the block", () => {
+    assert.deepEqual(
+      unbound('echo "$A $B $C $D"', "A=1; export B=2", "C+=(x)", "D[0]=y", 'X="$(E=1)"', "local F=1", 'echo "$X $F"'),
+      [],
+    );
+  });
+
+  test("an assignment-looking word inside a string does not bind", () => {
+    assert.deepEqual(unbound('echo "set A=1 first" "$A"'), ["2 unbound-fence-var $A"]);
+  });
+
+  test("for, read, mapfile and readarray bind their names", () => {
+    assert.deepEqual(
+      unbound(
+        'for f in *; do echo "$f"; done',
+        'while IFS= read -r row; do echo "$row"; done',
+        "read -r -d '' body rest < x",
+        "mapfile -t rows < x",
+        "readarray -d '' parts < x",
+        'echo "$body $rest ${rows[@]} ${parts[0]}"',
+      ),
+      [],
+    );
+  });
+
+  test('a : "${V:?}" line binds V, continuation lines included', () => {
+    assert.deepEqual(unbound(': "${A:?set A to the PR number}" \\', '  "${B:?set B to the PR\'s head}"', 'echo "$A $B"'), []);
+  });
+
+  test("a :? read outside a : command guards only itself", () => {
+    assert.deepEqual(unbound('echo "${A:?unset}"'), []);
+    assert.deepEqual(unbound('echo "${A:?unset}"', 'echo "$A"'), ["3 unbound-fence-var $A"]);
+  });
+
+  test("set-ness tests and non-empty defaults are not hits", () => {
+    assert.deepEqual(unbound('echo "${A:+x}" "${B+x}" "${C:-d}" "${D-d}"'), []);
+  });
+
+  test("a := expansion binds its name", () => {
+    assert.deepEqual(unbound(': "${E:=d}"', 'echo "$E"'), []);
+  });
+
+  test("an empty default is a hit", () => {
+    assert.deepEqual(unbound('echo "${A:-}" "${B-}"'), ["2 unbound-fence-var $A", "2 unbound-fence-var $B"]);
+  });
+
+  test("a read nested in a default word is a hit", () => {
+    assert.deepEqual(unbound('echo "${A:-$B}"'), ["2 unbound-fence-var $B"]);
+  });
+
+  test("special and positional parameters are not hits", () => {
+    assert.deepEqual(unbound('echo $? $! $$ $# $@ $* $0 $9 $- $_ ${#} "$$LITERAL"'), []);
+  });
+
+  test("HOME, HYDRA_ROOT and the Target seam exports are bound everywhere", () => {
+    assert.deepEqual(unbound('cd "$HOME" "$HYDRA_ROOT"', 'gh -R "$TARGET_GH_REPO" "$TARGET_VERIFY_TEST"'), []);
+  });
+
+  test("the ambient list is derived from both seam renderers", () => {
+    assert.ok(AMBIENT_VARS.has("TARGET_GH_REPO"));
+    assert.ok([...AMBIENT_VARS].some((n) => n.startsWith("TARGET_CAP_")));
+  });
+
+  test("the file's frontmatter arguments are bound in its blocks", () => {
+    const text = ["---", "name: x", "arguments: [pr_ref, scope]", "---", "```bash", 'echo "$pr_ref $scope $other"', "```"];
+    assert.deepEqual(hits(text.join("\n"), "unbound-fence-var"), ["6 unbound-fence-var $other"]);
+  });
+
+  test('single-quoted programs are not read, across lines and inside "$( )"', () => {
+    assert.deepEqual(unbound("jq -r '", "  .a as $x", "  | $x' f.json", 'N="$(jq -r \'.b as $y | $y\' f.json)"'), []);
+  });
+
+  test("reading resumes after a single-quoted program closes", () => {
+    assert.deepEqual(unbound("awk '{print $x}' \"$F\""), ["2 unbound-fence-var $F"]);
+  });
+
+  test("comments and escaped dollars are not read", () => {
+    assert.deepEqual(unbound("# uses $A", "echo ok # and $B", 'echo \\$C "\\$D"'), []);
+  });
+
+  test("a quoted heredoc body is not read", () => {
+    assert.deepEqual(unbound("cat <<'EOF'", "$A it's", "EOF", "cat <<\\END", "$B", "END"), []);
+  });
+
+  test("an unquoted heredoc body is read and its apostrophes open no string", () => {
+    assert.deepEqual(unbound("cat <<EOF", "it's $A", "EOF", 'echo "$B"'), ["3 unbound-fence-var $A", "5 unbound-fence-var $B"]);
+  });
+
+  test("a Historical: line binds but is not read", () => {
+    assert.deepEqual(unbound("Historical: A=1; echo $B", 'echo "$A"'), []);
+  });
+
+  test("a non-closing inner fence marker is skipped", () => {
+    assert.deepEqual(hits(["````bash", "``` $A", "````"].join("\n"), "unbound-fence-var"), []);
+  });
+
+  test("hydra-target-qa.md declares every cross-block input", () => {
+    const found = scanRepo()["docs/operator-playbooks/hydra-target-qa.md"] ?? [];
+    assert.deepEqual(found.filter((h) => h.shape === "unbound-fence-var"), []);
   });
 });

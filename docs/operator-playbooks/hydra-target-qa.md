@@ -331,6 +331,7 @@ do not survive between Bash calls, so it persists the result in a directory name
 from `$PR_NUM` and the reviewed `$HEAD_SHA`.
 
 ```bash
+: "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}" "${FINDINGS_FILE:?set FINDINGS_FILE to the findings rows JSON file}"
 FOLDED_VERDICT="<verdict from the step-4 fold: PASS or FAIL>"
 RC_DIR="/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}"; mkdir -p "$RC_DIR"
 HEAD_REF=$(gh api "repos/$TARGET_GH_REPO/pulls/$PR_NUM" --jq .head.ref)
@@ -346,8 +347,9 @@ paths, editing inside that worktree (leave medium and high rows untouched). Then
 finish, with `$PR_NUM` and the reviewed `$HEAD_SHA` set again:
 
 ```bash
+: "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}"
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-finish \
-  --dir "/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}" \
+  --dir "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA" \
   || echo "reviewer commit: finish refused (the reason is in the note)"
 ```
 
@@ -371,15 +373,14 @@ the #4729 E2BIG lesson), so the CLI makes no `gh` call. The trailer is the LAST
 line of the comment, after a blank line:
 
 ```bash
+: "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}" "${ANCHOR_NUM:?set ANCHOR_NUM to the anchor issue number}"
 # Assign from the step-4 classifier result — never leave these unset.
 FOLDED_VERDICT="<verdict from classifyTargetQaVerdict: PASS or FAIL>"
 FOLDED_BLOCKERS="<blockers from classifyTargetQaVerdict>"
-# PR_NUM was assigned and validated in step 1; re-assert it here.
-: "${PR_NUM:?PR_NUM unset - resolve it in step 1}"
 case "$FOLDED_VERDICT" in PASS|FAIL) ;; *) echo "ABORT: FOLDED_VERDICT must be exactly PASS or FAIL, got '$FOLDED_VERDICT'" >&2; exit 1;; esac
 # The reviewer commit's outcome names the head that will merge; without one it is the reviewed head.
-RC_OUTCOME="/tmp/hydra-target-qa-commit-$PR_NUM-${HEAD_SHA:-}/outcome.json"
-TRAILER_HEAD="${HEAD_SHA:-}"; QA_FIXES='[]'
+RC_OUTCOME="/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA/outcome.json"
+TRAILER_HEAD="$HEAD_SHA"; QA_FIXES='[]'
 if [ -s "$RC_OUTCOME" ]; then
   TRAILER_HEAD=$(jq -r .headSha "$RC_OUTCOME"); QA_FIXES=$(jq -c .qaFixes "$RC_OUTCOME")
 fi
@@ -409,6 +410,7 @@ never by hand. The orchestrator's retro harvests it from the comment; this skill
 writes nothing to Redis. A render failure costs retro rows, never the verdict:
 
 ```bash
+: "${FINDINGS_FILE:?set FINDINGS_FILE to the findings rows JSON file}"
 FINDINGS_BLOCK=$(cd "$HOME/hydra" && FINDINGS_FILE="$FINDINGS_FILE" node --no-warnings --experimental-strip-types -e '
 Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
   const rows = JSON.parse(fs.readFileSync(process.env.FINDINGS_FILE, "utf8")).map((r) => ({ ...r, reviewers: [r.reviewer] }));
@@ -420,6 +422,7 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
 - `action: "merge"` — post the PASS verdict as an issue comment, strip `needs-qa`,
   and let the Target merge-on-green path proceed:
   ```bash
+  : "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}" "${ANCHOR_NUM:?set ANCHOR_NUM to the anchor issue number}" "${PATH_TAKEN:?set PATH_TAKEN to the fold path}" "${VERDICT_REASON:?set VERDICT_REASON to the fold reason}" "${FINDINGS_BLOCK?set FINDINGS_BLOCK to the rendered findings table, empty if the render failed}" "${QA_VERDICT_TRAILER:?set QA_VERDICT_TRAILER to the built trailer line}"
   REPO="$TARGET_GH_REPO"
   REVIEWER_COMMIT_NOTE=$(jq -r .note "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA/outcome.json") \
     || REVIEWER_COMMIT_NOTE="Reviewer commit: no outcome recorded"
@@ -431,6 +434,7 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
   stamp the reframe label pair so `/hydra-review` (per-Target drain) picks it up. Do NOT escalate
   through any other channel and do NOT open a remediation loop.
   ```bash
+  : "${ANCHOR_NUM:?set ANCHOR_NUM to the anchor issue number}" "${PATH_TAKEN:?set PATH_TAKEN to the fold path}" "${VERDICT_REASON:?set VERDICT_REASON to the fold reason}" "${FINDINGS_BLOCK?set FINDINGS_BLOCK to the rendered findings table, empty if the render failed}" "${QA_VERDICT_TRAILER:?set QA_VERDICT_TRAILER to the built trailer line}"
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
