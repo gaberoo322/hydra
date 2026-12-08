@@ -63,7 +63,7 @@ export function parseIssueNumber(stdout: string): number | null {
   return issueUrlLine(stdout)?.issue ?? null;
 }
 
-export function defaultFileWorkItemDeps(): FileWorkItemDeps {
+function defaultFileWorkItemDeps(): FileWorkItemDeps {
   return {
     repo: resolveGithubRepo(),
     gh: (args) => ghExec(args),
