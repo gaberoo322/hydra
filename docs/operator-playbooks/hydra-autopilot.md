@@ -501,8 +501,11 @@ The journal call is best-effort; its failure never changes what you do next.
 ### A `fable`-routed dispatch that dies instantly
 
 A `fable`-routed dispatch — a static map row, an `inherit-parent` class under
-a Fable parent, or an `escalate_model` hint — that ends in under a second
-with 0 tokens and 0 tool uses did not run. **You do not detect or replay
+a Fable parent, or an `escalate_model` hint — did not do its work when it
+ends in under a second with 0 tokens and 0 tool uses, or when its `notice`
+opens with a model-scoped exhaustion notice (`hit your Fable limit`, `out of
+usage credits`) after any amount of work (`turn.sh` classifies the notice,
+#5955). **You do not detect or replay
 this (#5323):** `decide.py` recognises it from the `completion` event, emits
 the identical dispatch with `escalate_model: opus` in the SAME plan (at most
 once per original), and marks the `reap` action `instant_death: true` so

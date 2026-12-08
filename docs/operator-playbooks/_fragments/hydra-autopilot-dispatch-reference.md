@@ -236,7 +236,7 @@ class idles until a new map or a newly unblocked ticket appears.
 ## Fable fallbacks
 
 SKILL.md carries the rule (re-dispatch the identical action on `opus` the same
-turn). This section covers the two causes.
+turn). This section covers the three causes.
 
 **Fable unavailable: model-access error.** The `fable` alias is not entitled in
 every environment. A background `Agent(model="fable", …)` dispatch can die in
@@ -280,6 +280,16 @@ dispatch, or the parent session itself, dies with that notice:
    original dispatch. Do not leave the class unrun.
 3. Apply the pre-resolution rule (SKILL.md § Per-class model routing) for the rest
    of the turn; the next Turn Snapshot reads the armed flag either way.
+
+**Fable weekly limit.** The third cause: *"You've hit your Fable limit · resets
+Dec 9, 9am (America/Los_Angeles)"*. It can arrive after real work, so
+`scripts/autopilot/classify-notices.ts` (run by `turn.sh`) classifies the
+`notice` itself and the same reap, POST and one-time opus replay apply. The
+server arms the same model-scoped flag (kind `model-limit`) until the stated
+reset, at most 7 days; a line with no usable reset gets the credits lifetime
+above. A session-limit notice is account-wide and is never replayed. A
+parent-session death on this notice is not recognised by `bootstrap.sh`; post
+the whole line with the command above.
 
 The flag self-clears by TTL: the pace-gate tick after expiry launches the parent
 on Fable again and logs `model-fallback: opus->fable reason=flag-expired`. Verify

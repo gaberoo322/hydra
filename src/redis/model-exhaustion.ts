@@ -22,7 +22,9 @@
  * `sessionBlockedUntil` (INV-3 of the #4585 design concept). #4583's
  * crash-streak backstop remains the net for UNRECOGNISED exhaustion strings.
  *
- * **Lifetime (INV-4).** The credits message carries no reset time, so the TTL
+ * **Lifetime (INV-4).** A `model-limit` notice (#5955) states its own reset:
+ * the flag lasts until then (at most 7 days). The credits message (and a
+ * model-limit line with no usable reset) carries none, so the TTL
  * is `min(now + 60min, next Weekly Reset Anchor boundary)` — self-clearing,
  * with the Weekly Anchor only an UPPER BOUND (the Fable-specific credit reset
  * is not observable and may not coincide with the account reset, so an
@@ -40,19 +42,20 @@
  * `null` (not exhausted) — the safe default is "launch on the primary".
  *
  * Write path: `POST /api/usage/session-block` arms this flag when the posted
- * line classifies as `out-of-credits` (#4583's parseExhaustionBlock — the
- * shared matcher), and emits the `model-fallback` event on the bus. The reap
+ * line classifies as a model-scoped kind (`out-of-credits` / `model-limit`,
+ * parseExhaustionBlock — the shared matcher), and emits the `model-fallback` event on the bus. The reap
  * (`bootstrap.sh --reap`) and the playbook's reactive dispatch fallback are the
  * two POSTers.
  */
 
+import { MODEL_LIMIT_RESET_MAX_MS } from "../cost/token-math.ts";
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
 import { logger } from "../logger.ts";
 
 /**
- * How long a single arming treats the primary model as exhausted (INV-4). The
- * credits notice carries no reset time; 60 minutes bounds how long Fable sits
+ * How long a single arming with no stated reset treats the primary model as
+ * exhausted (INV-4). The credits notice carries no reset time; 60 minutes bounds how long Fable sits
  * unused after its allowance actually returns, while the post-expiry re-probe
  * costs ~nothing (a 0-token 429 in <0.5s). NOT an env knob — the two failure
  * modes of a mistuned value (too short: re-probe churn; too long: silent Opus
@@ -69,8 +72,10 @@ export const MODEL_EXHAUSTION_TTL_MS = 60 * 60 * 1000;
 export const MODEL_EXHAUSTION_TTL_BUFFER_SEC = 5 * 60;
 
 /**
- * The arm instant for a model-exhaustion observation: `min(now + TTL, next
- * Weekly Reset Anchor boundary)` (INV-4). `nextWeeklyResetMs` is the NEXT
+ * The arm instant for a model-exhaustion observation. A future `statedResetMs`
+ * (read off the notice, #5955) wins, clamped to now + 7 days and NOT capped by
+ * the TTL or the Anchor. Otherwise `min(now + TTL, next Weekly Reset Anchor
+ * boundary)` (INV-4). `nextWeeklyResetMs` is the NEXT
  * fixed 7-day boundary (`projectResetWindow(anchorMs, nowMs).nextMs`) or `null`
  * when no Weekly Reset Anchor is configured — then the plain TTL applies. The
  * Anchor only ever SHORTENS the flag (upper bound), never lengthens it. Pure:
@@ -79,7 +84,11 @@ export const MODEL_EXHAUSTION_TTL_BUFFER_SEC = 5 * 60;
 export function computeModelExhaustionUntilMs(
   nowMs: number,
   nextWeeklyResetMs: number | null,
+  statedResetMs: number | null = null,
 ): number {
+  if (statedResetMs !== null && Number.isFinite(statedResetMs) && statedResetMs > nowMs) {
+    return Math.min(statedResetMs, nowMs + MODEL_LIMIT_RESET_MAX_MS);
+  }
   const ttlMs = nowMs + MODEL_EXHAUSTION_TTL_MS;
   if (nextWeeklyResetMs === null || !Number.isFinite(nextWeeklyResetMs) || nextWeeklyResetMs <= nowMs) {
     return ttlMs;
@@ -116,8 +125,9 @@ export async function getModelExhaustedUntil(nowMs: number = Date.now()): Promis
 
 /**
  * Arm the model-exhaustion flag for the primary model. The instant is
- * computed HERE (INV-4: `min(now + 60min, next Weekly Reset Anchor boundary)`)
- * — callers pass the anchor-derived boundary (or null when unanchored), never
+ * computed HERE ({@link computeModelExhaustionUntilMs}) — callers pass the
+ * anchor-derived boundary (or null when unanchored) and the notice's stated
+ * reset when it has one, never
  * the #4583 generic block instant (that 30-min figure belongs to the
  * crash-streak/session-block semantics, not this flag). Stored as the raw
  * epoch-ms string with a TTL to the instant (+ buffer) so the key self-expires.
@@ -126,8 +136,9 @@ export async function getModelExhaustedUntil(nowMs: number = Date.now()): Promis
 export async function setModelExhaustedUntil(
   nowMs: number = Date.now(),
   nextWeeklyResetMs: number | null = null,
+  statedResetMs: number | null = null,
 ): Promise<number> {
-  const untilMs = computeModelExhaustionUntilMs(nowMs, nextWeeklyResetMs);
+  const untilMs = computeModelExhaustionUntilMs(nowMs, nextWeeklyResetMs, statedResetMs);
   const ttlSec =
     Math.ceil((untilMs - nowMs) / 1000) + MODEL_EXHAUSTION_TTL_BUFFER_SEC;
   const r = getRedisConnection();

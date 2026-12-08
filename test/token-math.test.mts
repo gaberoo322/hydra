@@ -29,6 +29,10 @@ import assert from "node:assert/strict";
 import {
   cacheHitRatio,
   modelToFamily,
+  CREDITS_EXHAUSTED_BLOCK_MS,
+  isModelExhaustionNotice,
+  isModelScopedExhaustionKind,
+  parseExhaustionBlock,
   parseObservedResetMs,
   parseSessionLimitReset,
   parseUsageLine,
@@ -460,5 +464,80 @@ describe("parseSessionLimitReset (issue #1089)", () => {
       ),
       null,
     );
+  });
+});
+
+describe("parseExhaustionBlock - model-limit (issue #5955)", () => {
+  const now = Date.parse("2026-12-07T20:00:00Z");
+  const OBSERVED =
+    "You've hit your Fable limit · resets Dec 9, 9am (America/Los_Angeles). Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.";
+  const limit = (reset: string) => `You've hit your Fable limit · resets ${reset}`;
+  const stated = (line: string, at = now) => parseExhaustionBlock(line, at)?.statedResetMs;
+
+  test("the observed line classifies as model-limit at its stated reset", () => {
+    const reset = Date.parse("2026-12-09T17:00:00Z");
+    assert.deepEqual(parseExhaustionBlock(OBSERVED, now), {
+      kind: "model-limit",
+      blockedUntilMs: reset,
+      statedResetMs: reset,
+    });
+  });
+
+  test("the time-only form resolves to the next such wall-clock time", () => {
+    assert.equal(stated(limit("4:40pm (America/Los_Angeles)")), Date.parse("2026-12-08T00:40:00Z"));
+  });
+
+  test("a January reset seen in December resolves into the next year", () => {
+    const at = Date.parse("2026-12-30T00:00:00Z");
+    assert.equal(stated(limit("Jan 2, 9am (America/Los_Angeles)"), at), Date.parse("2027-01-02T17:00:00Z"));
+  });
+
+  test("a dated reset past a DST change uses the offset in force at the reset", () => {
+    const at = Date.parse("2027-03-12T00:00:00Z");
+    assert.equal(stated(limit("Mar 15, 9am (America/Los_Angeles)"), at), Date.parse("2027-03-15T16:00:00Z"));
+  });
+
+  for (const [name, reset] of Object.entries({
+    "more than 7 days out": "Dec 20, 9am (America/Los_Angeles)",
+    "on a day the month lacks": "Feb 30, 9am (America/Los_Angeles)",
+    "in an unknown zone": "Dec 9, 9am (Not/AZone)",
+    "absent": "soon",
+  })) {
+    test(`a reset that is ${name} keeps the kind and states no reset`, () => {
+      assert.deepEqual(parseExhaustionBlock(limit(reset), now), {
+        kind: "model-limit",
+        blockedUntilMs: now + CREDITS_EXHAUSTED_BLOCK_MS,
+        statedResetMs: null,
+      });
+    });
+  }
+
+  test("a weekly limit is not model-scoped and stays unrecognised", () => {
+    assert.equal(parseExhaustionBlock("You've hit your weekly limit · resets Dec 9, 9am (UTC)", now), null);
+  });
+
+  test("a session-limit line with an unparseable time does not fall through to model-limit", () => {
+    assert.equal(parseExhaustionBlock("You've hit your session limit · resets 13:99pm (UTC)", now), null);
+  });
+
+  test("only out-of-credits and model-limit are model-scoped", () => {
+    assert.deepEqual(
+      ["out-of-credits", "model-limit", "session-limit", "crash-streak", null].map(isModelScopedExhaustionKind),
+      [true, true, false, false, false],
+    );
+  });
+
+  test("a notice that opens with the CLI wording is a model death", () => {
+    assert.equal(isModelExhaustionNotice(OBSERVED, now), true);
+    assert.equal(isModelExhaustionNotice("You’re out of usage credits. Switch to another model", now), true);
+  });
+
+  test("a summary that merely mentions the phrase is not a model death", () => {
+    assert.equal(isModelExhaustionNotice(`PR #12 recognises "You've hit your Fable limit"`, now), false);
+    assert.equal(isModelExhaustionNotice("Done.\nYou've hit your Fable limit", now), false);
+  });
+
+  test("a session-limit notice is not a model death", () => {
+    assert.equal(isModelExhaustionNotice("You've hit your session limit · resets 4pm (UTC)", now), false);
   });
 });

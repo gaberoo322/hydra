@@ -186,6 +186,13 @@ if [ ! -s "$EVENTS" ]; then
   echo "[turn] events: none ($EVENTS absent → [])"
 fi
 
+# Stamp `notice_model_exhaustion` on completion events (#5955): the notice
+# wording is classified in TypeScript, decide.py reads the boolean. FAIL-OPEN:
+# on failure events.json is untouched and decide.py plans without the stamp.
+if ! classify_out=$(node --no-warnings --experimental-strip-types "$SCRIPT_DIR/classify-notices.ts" "$EVENTS" 2>&1); then
+  echo "[turn] notice-classify: failed, events left unstamped: $(tail -n 1 <<<"$classify_out")"
+fi
+
 decide_err="${PLAN%.json}.decide.err"
 python3 "$SCRIPT_DIR/decide.py" decide "$STATE" "$CANDIDATES" "$EVENTS" >"$PLAN" 2>"$decide_err"
 decide_rc=$?

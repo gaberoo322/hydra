@@ -258,6 +258,34 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
   });
 });
 
+describe("decide.py - a notice-classified model death after real work (#5955)", () => {
+  const NOTICE = "You've hit your Fable limit · resets Dec 9, 9am (America/Los_Angeles)";
+  const worked = (over: Record<string, unknown> = {}) =>
+    death({ total_tokens: 4200, tool_uses: 1, duration_ms: 34_000, notice: NOTICE, notice_model_exhaustion: true, ...over });
+
+  test("the stamp reaps as an instant death and replays once on opus", () => {
+    const { plan } = runDecideReadBack(busyState(), null, [worked()]);
+    const reap = plan.actions.find((a: any) => a.type === "reap");
+    assert.deepEqual([reap.instant_death, reap.notice, reap.dispatch_model], [true, NOTICE, "fable"]);
+    assert.deepEqual(replays(plan).map((d: any) => d.prompt_args.escalate_model), ["opus"]);
+  });
+
+  test("the same completion without the stamp is a plain reap", () => {
+    const { plan } = runDecideReadBack(busyState(), null, [worked({ notice_model_exhaustion: false })]);
+    assert.equal(plan.actions.find((a: any) => a.type === "reap").instant_death, undefined);
+    assert.equal(replays(plan).length, 0);
+  });
+
+  test("a stamped death of the replay itself is not replayed again", () => {
+    const st = busyState({
+      last_dispatch_by_class: { dev_target: { turn: 3, skill: "hydra-target-build", worktreeBranch: BRANCH, prompt_args: { escalate_model: "fable", prior_attempt_status: "instant-death" } } },
+    });
+    const { plan } = runDecideReadBack(st, null, [worked()]);
+    assert.equal(replays(plan).length, 0);
+    assert.ok(plan.reasons.includes("instant-death-replay-exhausted:dev_target"), plan.reasons.join());
+  });
+});
+
 describe("decide.py - route-prs-to-review carries pr_numbers (#5323)", () => {
   const brake = (engaged: boolean) => busyState({ emergency_brake: { engaged }, slots: {}, last_dispatch_by_class: {} });
   const verdict = (n: number) => ({ type: "qa-verdict", pr_number: n, tier: 3, verdict: "PASS" });
@@ -400,6 +428,26 @@ describe("turn.sh journals its own exceptions, best-effort (#5323)", () => {
     const [e] = doc().parent_exceptions;
     assert.equal(e.cause, "script-error");
     assert.match(e.detail, /^decide:\d+$/);
+  });
+
+  test("turn.sh stamps a model-limit notice before decide.py reads it (#5955)", () => {
+    const events = join(tmp(), "events.json");
+    writeFileSync(events, JSON.stringify({ events: [
+      { type: "completion", slot: "dev_orch", task_id: "t1", total_tokens: 1, notice: "You've hit your Fable limit · resets 9am (UTC)" },
+      { type: "completion", slot: "qa_orch", task_id: "t2", total_tokens: 1, notice: "Opened PR #7" },
+    ] }));
+    const { r } = sandboxTurn(turnState(), { HYDRA_AUTOPILOT_EVENTS: events });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(events, "utf-8")).events.map((e: any) => e.notice_model_exhaustion), [true, false]);
+  });
+
+  test("an unreadable events file is left as it was and the turn still plans (#5955)", () => {
+    const events = join(tmp(), "events.json");
+    writeFileSync(events, "{not json\n");
+    const { r } = sandboxTurn(turnState(), { HYDRA_AUTOPILOT_EVENTS: events });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\[turn\] notice-classify: failed/);
+    assert.equal(readFileSync(events, "utf-8"), "{not json\n");
   });
 
   test("a clean turn journals nothing", () => {

@@ -1158,3 +1158,55 @@ describe("POST /api/usage/session-block — model-fallback bus event (issue #458
     });
   });
 });
+
+describe("POST /api/usage/session-block - model-limit (issue #5955)", () => {
+  beforeEach(async () => {
+    await cleanKey();
+    await cleanModelKey();
+  });
+
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** A Fable-limit line whose stated reset is three days out, at 09:00 UTC. */
+  function limitLine(): { line: string; resetMs: number } {
+    const d = new Date(Date.now() + 3 * 86_400_000);
+    d.setUTCHours(9, 0, 0, 0);
+    return {
+      line: `You've hit your Fable limit · resets ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, 9am (UTC)`,
+      resetMs: d.getTime(),
+    };
+  }
+
+  test("arms the model flag until the stated reset, past the 60-min TTL and the anchor, with no session block", async () => {
+    // An anchor one hour ahead would cap an unstated-reset arming.
+    await withResetAnchor(new Date(Date.now() + 3_600_000).toISOString(), async () => {
+      const post = findHandler(createUsageRouter(), "POST", "/usage/session-block");
+      const { line, resetMs } = limitLine();
+      const res = mockRes();
+      await post!(mockReq({ line, model: "fable" }), res);
+      assert.equal(res._body.kind, "model-limit");
+      assert.equal(res._body.blockedUntil, null);
+      assert.equal(await getModelExhaustedUntil(), resetMs);
+      assert.equal(await getSessionBlockedUntil(), null);
+    });
+  });
+
+  test("a confirmed fallback repeat blocks for 30 minutes, not until the stated reset", async () => {
+    await withResetAnchor(undefined, async () => {
+      const post = findHandler(createUsageRouter(), "POST", "/usage/session-block");
+      const { line } = limitLine();
+      await post!(mockReq({ line }), mockRes());
+      const res = mockRes();
+      await post!(mockReq({ line, model: "opus" }), res);
+      const block = await getSessionBlockedUntil();
+      assert.ok(block !== null, "session block armed");
+      assert.ok(Math.abs(block! - (Date.now() + CREDITS_EXHAUSTED_BLOCK_MS)) < 5000, `block=${block}`);
+      assert.equal(res._body.kind, "model-limit");
+    });
+  });
+
+  test("a stated reset is clamped to seven days", () => {
+    const now = 1_000_000;
+    const week = 7 * 86_400_000;
+    assert.equal(computeModelExhaustionUntilMs(now, null, now + 2 * week), now + week);
+  });
+});

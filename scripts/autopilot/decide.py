@@ -2409,7 +2409,8 @@ def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
     return out, synthesised_completions
 
 
-# Fable instant-death replay (#5323, ADR-0047 Decision 8). A Fable dispatch
+# Fable instant-death replay (#5323, ADR-0047 Decision 8; #5955 adds the
+# notice-classified arm, which ignores this bound). A Fable dispatch
 # that dies with ZERO tokens and ZERO tool uses inside this many ms never
 # started (the observed shape is <1s; the margin absorbs harness jitter).
 INSTANT_DEATH_MAX_MS = 5000
@@ -2437,15 +2438,21 @@ def _dispatch_model_alias(state: dict, slot: str) -> str | None:
 
 
 def is_fable_instant_death(ev: dict, state: dict) -> bool:
-    """True iff a `completion` event is a Fable instant death: total_tokens == 0
-    AND tool_uses == 0 AND 0 <= duration_ms < INSTANT_DEATH_MAX_MS AND the dead
-    dispatch resolved to Fable (`fable`, or `inherit` which may be Fable). Any
-    usage field missing or non-integer -> False (a normal completion)."""
+    """True iff a `completion` event is a Fable death worth one opus replay: the
+    dead dispatch resolved to Fable (`fable`, or `inherit` which may be Fable)
+    AND either
+      - the instant shape: total_tokens == 0 AND tool_uses == 0 AND
+        0 <= duration_ms < INSTANT_DEATH_MAX_MS (a usage field missing or
+        non-integer does not match), or
+      - `notice_model_exhaustion is True` (#5955), stamped by
+        classify-notices.ts, whatever the usage fields say: a model limit can
+        hit after real work."""
     if ev.get("type") != "completion":
         return False
-    tokens, tools, dur = (_event_int(ev, k) for k in ("total_tokens", "tool_uses", "duration_ms"))
-    if tokens != 0 or tools != 0 or dur is None or not (0 <= dur < INSTANT_DEATH_MAX_MS):
-        return False
+    if ev.get("notice_model_exhaustion") is not True:
+        tokens, tools, dur = (_event_int(ev, k) for k in ("total_tokens", "tool_uses", "duration_ms"))
+        if tokens != 0 or tools != 0 or dur is None or not (0 <= dur < INSTANT_DEATH_MAX_MS):
+            return False
     slot = ev.get("slot") or ev.get("class")
     if not slot:
         return False
@@ -2465,7 +2472,7 @@ def _rule_completion_reaps(events: list[dict], state: dict | None = None) -> _Ru
     A Fable instant death (`is_fable_instant_death`) reaps with
     `instant_death: true`, the transcribed `notice` and the resolved
     `dispatch_model` (omitted for `inherit`) so reap.py can report the
-    out-of-credits line to the usage tracker (#5323 INV-7).
+    exhaustion line to the usage tracker (#5323 INV-7).
     """
     out = _RuleOutput()
     for ev in events:

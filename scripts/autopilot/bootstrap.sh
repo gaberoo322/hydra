@@ -282,7 +282,7 @@ __reap_format_session_echo() {
   fi
   __rfse_model_until="$(printf '%s' "${__rfse_response}" | jq -r '.modelExhaustedUntil // ""' 2>/dev/null || echo "")"
   if [ -n "${__rfse_model_until}" ]; then
-    echo "[autopilot] reap: model-fallback ${__rfse_primary_model}->${__rfse_fallback_model} reason=out-of-credits until ${__rfse_model_until} (no session block, issue #4585)"
+    echo "[autopilot] reap: model-fallback ${__rfse_primary_model}->${__rfse_fallback_model} reason=${__rfse_kind} until ${__rfse_model_until} (no session block, issue #4585)"
     return 0
   fi
   # Neither field populated (recorded:false, or the #4644 no-op branch for an
