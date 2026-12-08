@@ -53,7 +53,7 @@ export interface SlotActivity {
   ageS: number;
 }
 
-export type WedgeVerdictKind =
+type WedgeVerdictKind =
   | "service-inactive"
   | "no-state"
   | "no-pid"
@@ -222,7 +222,7 @@ export async function runWedge(deps: WedgeDeps, config: WedgeConfig): Promise<We
 /** Parsed autopilot state.json: absent, present-without-pid, or the live-candidate pid + run id. */
 export type WedgeState = "missing" | "no-pid" | { pid: number; runId: string };
 
-export interface WedgeHost {
+interface WedgeHost {
   /** `true`/`false` for the unit's active state; `null` when the probe itself failed. */
   serviceActive(unit: string): Promise<boolean | null>;
   pidAlive(pid: number): boolean;
@@ -230,7 +230,7 @@ export interface WedgeHost {
   sleep(ms: number): Promise<void>;
 }
 
-export interface WedgeFiles {
+interface WedgeFiles {
   readStatePid(path: string): WedgeState;
   /** OS-heartbeat epoch seconds (file mtime, as the bash block read it), or `null` when missing/unreadable. */
   heartbeatEpochS(path: string): number | null;
@@ -250,7 +250,7 @@ export interface SlotEventRaw {
   fields: Record<string, string>;
 }
 
-export interface WedgeSlotEvents {
+interface WedgeSlotEvents {
   /**
    * Newest slot-events entries, or `null` when the read failed / timed out /
    * Redis is down (unknown activity never shields, issue #5349).

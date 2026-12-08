@@ -32,7 +32,7 @@ export const REDIS_BACKUP_STALE_KIND = "infra:redis_backup_stale";
 
 export const DEFAULT_REDIS_BACKUP_DIR = "/mnt/hydra-ssd/backups/redis";
 export const DEFAULT_REDIS_BACKUP_STALE_HOURS = 36;
-export const REDIS_BACKUP_TIMER_UNIT = "hydra-redis-backup.timer";
+const REDIS_BACKUP_TIMER_UNIT = "hydra-redis-backup.timer";
 
 export interface RedisBackupConfig {
   backupDir: string;

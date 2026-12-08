@@ -331,7 +331,7 @@ export async function runLaunchFlow(deps: LaunchFlowDeps, config: LaunchFlowConf
  * The watchdog's one typed GitHub read (ADR-0043 D1: one method per read,
  * never a generic gh(args) port).
  */
-export interface WatchdogGithub {
+interface WatchdogGithub {
   /**
    * Number of drainer (GLM) PRs created at or after `windowStartMs`, or `null`
    * when the query failed or was unparseable (a failed query is not zero).
