@@ -1,0 +1,1 @@
+- refactor: demote four unused exports in the lifecycle module (#5950)

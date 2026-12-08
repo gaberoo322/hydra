@@ -242,7 +242,7 @@ async function fetchQaLive(repo: string, prNumber: number): Promise<Fetched<QaLi
 }
 
 /** Post a comment on an issue or PR number. Never throws. */
-export async function postIssueComment(repo: string, number: number, body: string): Promise<IssueActionWriteResult> {
+async function postIssueComment(repo: string, number: number, body: string): Promise<IssueActionWriteResult> {
   try {
     const res = await ghExec(["issue", "comment", String(number), "--repo", repo, "--body", body]);
     if (res.ok === false) return { ok: false, code: res.code, stderr: res.stderr };

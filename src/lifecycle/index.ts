@@ -64,7 +64,6 @@ export {
 } from "./reconcile.ts";
 export { advance, journalEntry, type AdvanceResult } from "./seam.ts";
 export {
-  defaultFileWorkItemDeps,
   fileWorkItem,
   parseIssueNumber,
   type FileWorkItemDeps,

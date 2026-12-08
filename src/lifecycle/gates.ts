@@ -74,7 +74,7 @@ export interface CommentRecord {
 }
 
 /** When the issue last entered a state (latest `labeled` event); null = never seen. */
-export interface StateEntryRecord {
+interface StateEntryRecord {
   enteredAtMs: number | null;
 }
 
