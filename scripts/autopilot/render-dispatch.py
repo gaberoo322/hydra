@@ -100,8 +100,10 @@ ADMISSION_RULE = (
     "Admission rule (operator directive 2026-08-19): any issue you file about "
     "Hydra's own machinery (autopilot loop, CI/test harness, gates, dashboard, "
     "cost accounting, drainer, watchdog) ends in `hitl-grill` — NEVER `ready-for-agent`. "
-    "File it with flag labels only, then `advance <N> needs-triage`, then `advance <N> hitl-grill "
-    "--reason scope-negotiation --rationale \"<one line>\"`. Only the operator promotes such work "
+    "File it with one `npx tsx scripts/lifecycle.ts file --title <t> --body-file <path or -> "
+    "--lane hitl-grill --reason scope-negotiation --rationale \"<one line>\" --actor <your skill>` "
+    "call (flag labels go in `--label`). `ok: false` is final: report stage and code, never "
+    "rerun `file` for that finding, never write a label directly. Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
     "before filing; filing nothing is an acceptable outcome."
 )

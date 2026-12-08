@@ -62,7 +62,7 @@ Every lifecycle state write in this sprint is one of the calls below, run by the
 
 | Moment | Call |
 |--------|------|
-| Birth of a sprint-created issue | `gh issue create` with flag labels only (never a state label), then `npx tsx scripts/lifecycle.ts advance <N> needs-triage --actor epic-sprint` |
+| Birth of a sprint-created issue | `npx tsx scripts/lifecycle.ts file --title <t> --body-file <f> --actor epic-sprint` (lands `needs-triage`; `<N>` is the JSON line's `issue` field; contract: `_fragments/issue-first-state.md`) |
 | Sub-slice to be built in this sprint | `npx tsx scripts/lifecycle.ts advance <N> ready-for-agent --reason scoped --rationale "<epic> slice <i>" --actor epic-sprint` (needs a `## Files in scope` section in the body) |
 | Slice still `blocked`, built stacked on an unmerged sibling | `curl -s -X POST localhost:4000/api/autopilot/board/relabel -H 'content-type: application/json' -d '{"issue":<N>,"label":"ready-for-agent"}'` (the Step 1 plan approval is the authorisation), then dispatch |
 | Before launching the build agent | `npx tsx scripts/lifecycle.ts dispatch <N> --dispatch epic-sprint-<EPIC>-<N>-<unix ts> --class dev_orch --run epic-sprint-<EPIC> --purpose fresh` (`--purpose resume` from `needs-dev-resume`). Keep the dispatch id |
@@ -173,7 +173,7 @@ Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIR
 
 1. After the last merge settles, check `curl -s localhost:4000/api/health` for `deployedSha` vs `originMasterSha`. If they still differ once CI is idle, run `bash scripts/deploy.sh` once.
 2. Live-check the shipped behaviour on the deployed code, read-only or plan-only.
-3. File follow-ups for every deferred low or newly found bug: `gh issue create` with a `## Files in scope` section and no state label, then `advance <N> needs-triage --actor epic-sprint` (Lifecycle moves table).
+3. File follow-ups for every deferred low or newly found bug: a body with a `## Files in scope` section, filed with the birth call in the Lifecycle moves table.
 4. Close the epic with a comment mapping each slice to its PR, the outcome and the follow-ups.
 5. Remove the merged sprint worktrees (only clean ones), stop the watchers, and resume the autopilot if Step 0 paused it (`-d '{"paused":false}'`).
 6. Report to the operator: merged PRs, what changed, what cost time, the follow-ups, and anything that needs them.
