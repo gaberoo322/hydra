@@ -14,7 +14,7 @@ import type {
 const MARKER_PREFIX = "<!-- prospect-slate-names: ";
 const MARKER_RE = /<!-- prospect-slate-names: ([A-Za-z0-9_-]*) -->/;
 
-export interface RenderContext {
+interface RenderContext {
   /** ISO date (YYYY-MM-DD) shown in the header. */
   date: string;
   brief?: Brief;
@@ -130,7 +130,7 @@ function fullEntry(e: SlateFullEntry): string {
 }
 
 /** Every Prospect name in a Slate, full entries then rows. */
-export function slateNames(slate: Slate): string[] {
+function slateNames(slate: Slate): string[] {
   return [...slate.full.map((e) => e.assessment.prospect.name), ...slate.rows.map((r) => r.name)];
 }
 
