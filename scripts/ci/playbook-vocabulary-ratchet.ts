@@ -36,6 +36,8 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { renderShell } from "../target/print-target-facts.ts";
+import { renderCapabilityShell } from "../target/target-capabilities.ts";
 import { attributedSymbols, listPlaybooks } from "./playbook-reference-check.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 import { REPO_ROOT, escapeRegExp } from "./seam-check-lib.ts";
@@ -309,10 +311,11 @@ export const LINE_SHAPES = [
   },
 ] as const satisfies readonly LineEntry[];
 
-/** What a fence scan is told when a fence opens: the lowercased first info word and the 1-based opener line. */
+/** What a fence scan is told when a fence opens: the lowercased first info word, the 1-based opener line, and the names bound for every block of this file. */
 interface FenceView {
   info: string;
   line: number;
+  bound: ReadonlySet<string>;
 }
 
 /** One line inside an open fence; `historical` marks a `Historical:` line, `marker` a non-closing inner fence marker. */
@@ -367,6 +370,178 @@ function openMktempNoTrap(fence: FenceView): FenceScan | null {
   };
 }
 
+/**
+ * The names the Target seam exports, read off the seam's own `--sh` renderers
+ * (rendered over empty facts), so a new export is bound here with no edit.
+ */
+function seamExportNames(): string[] {
+  const facts = renderShell({
+    name: "",
+    githubRepo: "",
+    workspace: "",
+    serviceName: "",
+    webUrl: "",
+    manifestRoot: "",
+    manifest: {
+      ok: true,
+      appSubdir: "",
+      surface: [],
+      surfaceRepoRelative: [],
+      verify: { install: "", test: "", typecheck: "", build: "", lint: "" },
+    },
+  });
+  return Array.from(`${facts}\n${renderCapabilityShell({})}`.matchAll(/^export ([A-Za-z_]\w*)=/gm), (m) => m[1]);
+}
+
+/** Names bound in every fenced shell block of every playbook. */
+export const AMBIENT_VARS: ReadonlySet<string> = new Set(["HOME", "HYDRA_ROOT", ...seamExportNames()]);
+
+/** The playbook's own frontmatter `arguments: [a, b]`: the skill loader substitutes `$a` before any shell runs. */
+function frontmatterArguments(text: string): string[] {
+  const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  const list = front ? /^arguments:\s*\[([^\]]*)\]/m.exec(front[1]) : null;
+  return list ? list[1].split(",").map((a) => a.trim()) : [];
+}
+
+/** One shell line: `expanded` is the text the shell expands, `code` the part of it outside any string or heredoc. */
+interface ShellLine {
+  expanded: string;
+  code: string;
+}
+
+const HEREDOC_RE = /^<<-?[ \t]*(\\?)(["']?)([A-Za-z_]\w*)\2/;
+
+/**
+ * A line-at-a-time quote tracker whose state carries across lines. Single-quoted
+ * text, comments and quoted heredoc bodies are dropped; double-quoted text and
+ * unquoted heredoc bodies stay in `expanded` only; `$( ... )` restarts normal
+ * quoting, inside double quotes too.
+ */
+function shellStripper(): (line: string) => ShellLine {
+  const stack: ('"' | "(")[] = [];
+  let single: "'" | "$'" | null = null;
+  const heredocs: { tag: string; quoted: boolean }[] = [];
+  return (line) => {
+    if (heredocs.length > 0 && !single) {
+      const doc = heredocs[0];
+      if (line.trim() === doc.tag) heredocs.shift();
+      else if (!doc.quoted) return { expanded: line.replace(/\\./g, ""), code: "" };
+      return { expanded: "", code: "" };
+    }
+    let expanded = "";
+    let code = "";
+    const keep = (s: string): void => {
+      expanded += s;
+      if (stack[stack.length - 1] !== '"') code += s;
+    };
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (single) {
+        if (single === "$'" && ch === "\\") i++;
+        else if (ch === "'") {
+          single = null;
+          keep("'");
+        }
+        continue;
+      }
+      if (ch === "\\") {
+        if (i === line.length - 1) keep(ch);
+        i++;
+        continue;
+      }
+      if (ch === "$" && line[i + 1] === "$") {
+        i++;
+        continue;
+      }
+      if (ch === "$" && line[i + 1] === "(") {
+        keep("$(");
+        stack.push("(");
+        i++;
+        continue;
+      }
+      if (stack[stack.length - 1] === '"') {
+        if (ch === '"') stack.pop();
+        keep(ch);
+        continue;
+      }
+      if (ch === "'" || (ch === "$" && line[i + 1] === "'")) {
+        single = ch === "'" ? "'" : "$'";
+        if (ch === "$") i++;
+        keep("'");
+        continue;
+      }
+      if (ch === "#" && (i === 0 || /[\s;&|(]/.test(line[i - 1]))) break;
+      if (ch === "<" && line[i + 1] === "<") {
+        const doc = HEREDOC_RE.exec(line.slice(i));
+        if (doc) heredocs.push({ tag: doc[3], quoted: doc[1] !== "" || doc[2] !== "" });
+        const width = line[i + 2] === "<" ? 3 : 2;
+        keep(line.slice(i, i + width));
+        i += width - 1;
+        continue;
+      }
+      keep(ch);
+      if (ch === '"') stack.push('"');
+      else if (ch === "(") stack.push("(");
+      else if (ch === ")" && stack[stack.length - 1] === "(") stack.pop();
+    }
+    return { expanded, code };
+  };
+}
+
+const ASSIGN_RE = /(?:^|[\s;&|(!`{])([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=/g;
+const FOR_RE = /\bfor\s+([A-Za-z_]\w*)\s+in\b/g;
+/** `read` / `mapfile` / `readarray` in command position, capturing the command name and its words up to the next operator. */
+const READ_RE = /(?:^|[;&|({!`]|\b(?:while|until|if|then|do|else)\s|\bIFS=\S*)\s*(read|mapfile|readarray)\b([^;&|<>)`]*)/g;
+/** The flags of each builtin whose next word is the flag's value, not a variable name. */
+const READ_VALUE_FLAG_RE = /^-\w*[dpnNtui]$/;
+const MAPFILE_VALUE_FLAG_RE = /^-\w*[dnOsucC]$/;
+/** `$NAME`, or `${NAME` with its optional subscript, operator and immediate close brace. */
+const VAR_READ_RE = /\$(?:\{[#!]?([A-Za-z_]\w*)(?:\[[^\]]*\])?(:?[-=?+])?(\})?|([A-Za-z_]\w*))/g;
+
+/** The names a `read` / `mapfile` / `readarray` command binds. */
+function readTargets(command: string, args: string): string[] {
+  const valueFlag = command === "read" ? READ_VALUE_FLAG_RE : MAPFILE_VALUE_FLAG_RE;
+  const words = args.trim().split(/\s+/);
+  const names: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (valueFlag.test(words[i])) i++;
+    else if (/^[A-Za-z_]\w*$/.test(words[i])) names.push(words[i]);
+  }
+  return names;
+}
+
+/** unbound-fence-var: the reads a block never binds, each at its first read line. Binding is order-insensitive in the block. */
+function openUnboundFenceVar(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  const strip = shellStripper();
+  const binds = new Set<string>();
+  const reads = new Map<string, number>();
+  let colonCommand = false;
+  return {
+    line: ({ text, line, historical, marker }) => {
+      if (marker) return;
+      const { expanded, code } = strip(text.replace(BLOCKQUOTE_PREFIX_RE, ""));
+      for (const re of [ASSIGN_RE, FOR_RE]) for (const m of code.matchAll(re)) binds.add(m[1]);
+      for (const m of code.matchAll(READ_RE)) for (const name of readTargets(m[1], m[2])) binds.add(name);
+      colonCommand ||= /^\s*:\s/.test(code);
+      for (const [, braced, op, close, bare] of expanded.matchAll(VAR_READ_RE)) {
+        const name = braced ?? bare;
+        // `${V:=w}` assigns V; `: "${V:?}"` declares V as the block's input.
+        if (op?.endsWith("=") || (colonCommand && op?.endsWith("?"))) binds.add(name);
+        // An operator supplies a value, tests set-ness or fails loudly; an empty `${V:-}` does none of these.
+        if (op && !(op.endsWith("-") && close)) continue;
+        // `$_` is the one special parameter spelled like a name.
+        if (!historical && name !== "_" && !reads.has(name)) reads.set(name, line);
+      }
+      if (!code.endsWith("\\")) colonCommand = false;
+    },
+    close: () =>
+      Array.from(reads)
+        .filter(([name]) => !binds.has(name) && !fence.bound.has(name))
+        .map(([name, line]) => ({ line, phrase: `$${name}` })),
+  };
+}
+
 /** Every shape decided from a whole fenced block, one entry each; findHits walks this table. */
 export const FENCE_SHAPES = [
   /** shell-lines: the lines inside fenced shell blocks (bash, sh, zsh, shell), one hit per block carrying its line count. The `Historical:` exemption does not apply: this shape counts a whole fenced block, not a line. */
@@ -376,6 +551,12 @@ export const FENCE_SHAPES = [
     shape: "mktemp-no-trap",
     open: openMktempNoTrap,
     help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
+  },
+  /** unbound-fence-var: a variable a fenced shell block (bash, sh, zsh, shell) reads and no command in that block binds; each Bash call is a fresh shell, so the value is silently empty. HOME, HYDRA_ROOT, the Target seam's exports and the file's frontmatter arguments are bound everywhere; single-quoted text, comments and quoted heredocs are not read. One hit per variable per block. */
+  {
+    shape: "unbound-fence-var",
+    open: openUnboundFenceVar,
+    help: "unbound-fence-var: bind the variable in the same fenced block, or declare it as the block's input with a leading `: \"${VAR:?set VAR to <what>}\"` line; shell variables do not survive between Bash calls.",
   },
 ] as const satisfies readonly FenceEntry[];
 
@@ -459,6 +640,7 @@ export const SHAPES: readonly Shape[] = [...LINE_SHAPES, ...FENCE_SHAPES, ...FIL
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
   const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
+  const bound: ReadonlySet<string> = new Set([...AMBIENT_VARS, ...frontmatterArguments(text)]);
   let fence: (OpenFence & { scans: { shape: Shape; scan: FenceScan }[] }) | null = null;
   const closeFence = (): void => {
     if (!fence) return;
@@ -477,7 +659,7 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
       return;
     }
     if (step.kind === "open") {
-      const view: FenceView = { info: step.info, line: lineNo };
+      const view: FenceView = { info: step.info, line: lineNo, bound };
       const scans: { shape: Shape; scan: FenceScan }[] = [];
       for (const entry of FENCE_SHAPES) {
         const scan = entry.open(view);

@@ -1,0 +1,1 @@
+- feat: fail the playbook ratchet when a fenced shell block reads a variable it never binds (#5951)
