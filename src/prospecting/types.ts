@@ -98,7 +98,7 @@ export interface ProspectResearcher {
   investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted>;
 }
 
-export type Verdict = "pass" | "fail" | "fatal" | "unknown" | "not-run";
+type Verdict = "pass" | "fail" | "fatal" | "unknown" | "not-run";
 
 export interface EvidenceGap {
   lens: Lens;

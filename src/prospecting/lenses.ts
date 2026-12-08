@@ -12,7 +12,7 @@ export const LENSES: readonly Lens[] = [
   "time-to-first-dollar",
 ];
 
-export const MAX_DAYS_TO_FIRST_DOLLAR = 90;
+const MAX_DAYS_TO_FIRST_DOLLAR = 90;
 
 /** Accumulated results for one Prospect, keyed by lens. */
 export type ResultMap = Partial<Record<Lens, LensResult>>;
