@@ -24,8 +24,6 @@ export interface FixtureResearcher extends ProspectResearcher {
 
 const BUDGET: BudgetExhausted = { kind: "budget-exhausted" };
 
-export { emptyEvidence };
-
 export function createFixtureResearcher(table: FixtureResearcherTable): FixtureResearcher {
   const calls: string[] = [];
   const spent = (): boolean => table.callBudget !== undefined && calls.length >= table.callBudget;

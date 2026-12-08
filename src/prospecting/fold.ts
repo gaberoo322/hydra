@@ -10,8 +10,8 @@ import type {
   ValidationExperiment,
 } from "./types.ts";
 
-export const MAX_EXPERIMENT_COST_USD = 100;
-export const MAX_EXPERIMENT_DAYS = 14;
+const MAX_EXPERIMENT_COST_USD = 100;
+const MAX_EXPERIMENT_DAYS = 14;
 const BUILD_COST_FLOOR_PCT = 1;
 
 interface Inputs {
