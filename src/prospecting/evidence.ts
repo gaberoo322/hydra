@@ -10,7 +10,7 @@ function twelveMonthsBefore(now: Date): Date {
 }
 
 /** Form and age only. The core never fetches or matches the quote to a value. */
-export function checkEvidence(rec: EvidenceRecord | null | undefined, now: Date): EvidenceCheck {
+function checkEvidence(rec: EvidenceRecord | null | undefined, now: Date): EvidenceCheck {
   if (!rec) return { ok: false, reason: "missing" };
   let url: URL;
   try {

@@ -32,7 +32,7 @@ import type {
  */
 
 /** Spend (in weekly-quota percentage points) after which every call is `budget-exhausted`. */
-export const BUDGET_POINTS = 5;
+const BUDGET_POINTS = 5;
 const CALL_TIMEOUT_MS = 600_000;
 /** How much of a failed CLI run's output a diagnostic carries. */
 const DETAIL_TAIL_CHARS = 500;
@@ -52,10 +52,10 @@ export interface WeeklyMeterReading {
   emergencyStop: boolean;
 }
 
-export type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
+type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 
 /** Every way a researcher call can degrade. Discriminate on this, never on `detail`. */
-export type ResearcherDiagnosticCode =
+type ResearcherDiagnosticCode =
   | "spawn-failed"
   | "claude-cli-timeout"
   | "cli-exit-nonzero"
@@ -65,7 +65,7 @@ export type ResearcherDiagnosticCode =
   | "no-research"
   | "schema-invalid";
 
-export interface ResearcherDiagnostic {
+interface ResearcherDiagnostic {
   call: string;
   code: ResearcherDiagnosticCode;
   detail: string;
@@ -81,7 +81,7 @@ export interface ClaudeResearcherOptions {
   now?: () => Date;
 }
 
-export interface ResearcherDegradation {
+interface ResearcherDegradation {
   /** Investigate calls that actually spawned; budget-exhausted short-circuits are not calls. */
   calls: number;
   /** How many of those recorded a diagnostic. */
@@ -98,7 +98,7 @@ export interface ClaudeResearcher extends ProspectResearcher {
 }
 
 /** Default meter: the service's memoized `/api/usage` (no OAuth hit, no Redis here). */
-export function createHttpWeeklyMeter(base?: string): WeeklyMeter {
+function createHttpWeeklyMeter(base?: string): WeeklyMeter {
   const root = (base ?? process.env.HYDRA_API_BASE ?? "http://localhost:4000").replace(/\/$/, "");
   return async () => {
     try {
