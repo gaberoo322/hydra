@@ -1524,3 +1524,63 @@ print(json.dumps([load(drop), load(wrong), load(disagree), load(stray), load(lam
     assert.equal(got[4], null);
   });
 });
+
+/**
+ * STD-PLAYBOOK-POINT-DONT-RESTATE over the `notes` column (issue #5952): a note
+ * names the owner of a value (a column or a constant), never the value itself.
+ */
+const RESTATED_VALUE = new RegExp(
+  [
+    String.raw`\d+\s?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`,
+    String.raw`\d+-(?:second|minute|hour|day|week)s?\b`,
+    String.raw`HYDRA_[A-Z0-9_]+`,
+  ].join("|"),
+  "g",
+);
+
+const restatedValues = (notes: string): string[] => notes.match(RESTATED_VALUE) ?? [];
+
+describe("classes.json notes point at owned values instead of restating them", () => {
+  test("no row's notes states a duration or a HYDRA_* env var name", () => {
+    const offenders = DISPATCH_CLASSES.flatMap((row) => {
+      const hits = restatedValues(row.notes ?? "");
+      return hits.length > 0 ? [`${row.name}: ${hits.join(", ")}`] : [];
+    });
+    assert.deepEqual(
+      offenders,
+      [],
+      "STD-PLAYBOOK-POINT-DONT-RESTATE: name the owning column or constant " +
+        "(e.g. `cooldownSeconds`, decide.py's PIPELINE_REFIRE_SEC) without its value:\n" +
+        offenders.join("\n"),
+    );
+  });
+
+  test("the predicate flags durations and HYDRA_* env var names", () => {
+    const missed = [
+      "15 min cooldown",
+      "1h backfill cadence",
+      "Dropped from 30m to 3600s",
+      "7d class cooldown",
+      "per-tool (90d seen-list)",
+      "45-day wiring grace",
+      "env HYDRA_EXPERIMENT_TARGET_REFIRE_SEC",
+    ].filter((text) => restatedValues(text).length === 0);
+    assert.deepEqual(missed, []);
+  });
+
+  test("the predicate ignores issue numbers, dates, names and constant pointers", () => {
+    const flagged = [
+      "issue #466",
+      "ADR-0030 Decision 2",
+      "re-promoted 2026-09-02",
+      "Fable 5",
+      "slice-1 screenshot set",
+      "#3352-#3356",
+      "≤2 issues, ≤1 gated PR",
+      "decide.py's PIPELINE_REFIRE_SEC['experiment_target']",
+      "BACKFILL_SIGNAL_CLASSES",
+      "SIGNAL_COOLDOWNS",
+    ].filter((text) => restatedValues(text).length > 0);
+    assert.deepEqual(flagged, []);
+  });
+});
