@@ -795,9 +795,9 @@ The replay contract in `test/turn-snapshot-json.test.mts` (#5085) is the only gu
 
 **When you discover a defect in Hydra's own machinery, you file it as `hitl-grill`, never as `ready-for-agent`.**
 
-File it in one call: `npx tsx scripts/lifecycle.ts file --title <t> --body-file <f> --lane hitl-grill --reason scope-negotiation --rationale "<one line>" --actor <skill>` (contract: `_fragments/issue-first-state.md`).
+File it: `npx tsx scripts/lifecycle.ts file --title <t> --body-file <f> --lane hitl-grill --reason scope-negotiation --rationale "<one line>" --actor <skill>` (contract: `_fragments/issue-first-state.md`). `ok: false` is final: never rerun `file`.
 
-You may file freely — noticing defects is valuable and nothing here discourages it.
+You may file freely — noticing defects is valuable.
 What you may NOT do is promote your own finding into the dispatch queue. Only the
 operator moves an issue from `hitl-grill` to `ready-for-agent`. The `/work` inbox
 and the `/hydra-hitl-grill` skill are where they do it (`/hydra-review` ignores the lane).

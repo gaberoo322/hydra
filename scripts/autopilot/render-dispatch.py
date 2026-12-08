@@ -102,7 +102,8 @@ ADMISSION_RULE = (
     "cost accounting, drainer, watchdog) ends in `hitl-grill` — NEVER `ready-for-agent`. "
     "File it with one `npx tsx scripts/lifecycle.ts file --title <t> --body-file <path or -> "
     "--lane hitl-grill --reason scope-negotiation --rationale \"<one line>\" --actor <your skill>` "
-    "call (flag labels go in `--label`). Only the operator promotes such work "
+    "call (flag labels go in `--label`). `ok: false` is final: report stage and code, never "
+    "rerun `file` for that finding, never write a label directly. Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
     "before filing; filing nothing is an acceptable outcome."
 )
