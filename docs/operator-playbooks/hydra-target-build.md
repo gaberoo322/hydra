@@ -216,9 +216,7 @@ A non-zero exit from this block means NO push: leave `needs-dev-resume` on the i
 **Push contract (the ONLY shipping step):**
 
 ```bash
-# Fast-forward ONLY: the PR's branch carries its history; a force push would
-# orphan the QA verdict's head SHA. Never --force. Never gh pr create. Never
-# a merge from the build (the Target's automerge owns merging, as ever).
+# Fast-forward ONLY (QA's verdict names the head SHA): no --force, no gh pr create, no merge.
 git push origin "HEAD:${RESUME_BRANCH}"
 ```
 
@@ -768,20 +766,18 @@ If "ADR impact" is not `none`:
 
 **Companion-PR referencing rule.** Both separate PRs above are companion / partial PRs — neither itself finishes the anchor. Reference the anchor from the companion PR body as `Refs #N` or `Part of #N` and never put any closing verb (negated or not) next to `#N`: the closing predicate (`pr-refs.py` / `src/github/pr-refs.ts`) rejects a negated verb but a plain one still counts, and GitHub's own auto-close IGNORES negation — a companion body reading "Does not close #N" still auto-closes the anchor on merge.
 
-**Partial delivery of a fresh build.** When a FRESH (non-resume) build ships only a slice of its anchor, never open a `Refs`-only PR: the QA and dev-resume lanes find a PR through the issue it CLOSES, so it strands green and unreviewed (`targetDevResumePick` never pairs it). File a child issue on `$TARGET_GH_REPO` for exactly that slice, link it as a native sub-issue of the anchor, and open the PR with `Closes #<child>` plus `Part of #<anchor>` (never a closing verb next to the anchor). The child's first state is `in-progress`: right after the child is filed and linked, and BEFORE `gh pr create`, move it, with `CHILD_NUM` set to the child's issue number:
+**Partial delivery of a fresh build.** When a FRESH (non-resume) build ships only a slice of its anchor, never open a `Refs`-only PR: the QA and dev-resume lanes find a PR through the issue it CLOSES, so it strands green and unreviewed (`targetDevResumePick` never pairs it). File a child issue on `$TARGET_GH_REPO` for exactly that slice, link it as a native sub-issue of the anchor, and open the PR with `Closes #<child>` plus `Part of #<anchor>` (never a closing verb next to the anchor). The child's first state is `in-progress`: once it is filed and linked, BEFORE `gh pr create`, run:
 
 ```bash
 CHILD_NUM="<child issue number>"
 npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CHILD_NUM" in-progress
 ```
 
-A non-zero exit is final: still open the PR, and report `child-first-state-refused:<code>` in the summary and friction report. Never write the state label by hand, including in the child's create request.
-
-This split does not change the resume rule above (a resume never rewrites `Closes` to `Refs`; splitting is not the resume's decision) nor the companion rule (glossary/ADR companions stay `Refs`-only).
+A non-zero exit is final: still open the PR, report `child-first-state-refused:<code>`, and never write the label by hand or in the child's create request. The resume and companion rules above are unchanged.
 
 **Fence preservation for companions.** A `Refs #N` companion is not in the anchor's `closingIssuesReferences`, so the Target's `automerge.yml` operator fence cannot see the anchor's labels through the link — the fence reads the PR's OWN labels. When the anchor carries `money-critical` or `hold-for-operator`, apply that same label to the companion PR itself at creation, BEFORE its CI concludes, so a companion of a fenced anchor never becomes merge-on-green unreviewed.
 
-Gating discipline: the criteria are deliberately strict. **Both** ADR criteria must hold (hard-to-reverse AND surprising-to-a-reader AND has a real trade-off). Glossary updates fire only when you can write the one-line gloss now — if you can't, there's no glossary entry to add. Most builds will declare `none / none` — that's the expected steady state. The design-concept gate (hydra-grill) already caught the anticipated terms upfront; this step covers only the residual case where new vocabulary surfaced during implementation.
+Gating discipline: the criteria are deliberately strict. **Both** ADR criteria must hold (hard-to-reverse AND surprising-to-a-reader AND has a real trade-off). Glossary updates fire only when you can write the one-line gloss now — if you can't, there's no glossary entry to add. Most builds declare `none / none`. The design-concept gate (hydra-grill) already caught the anticipated terms upfront; this step covers only the residual case where new vocabulary surfaced during implementation.
 
 ### 6.7. Changelog fragment (or opt out)
 
