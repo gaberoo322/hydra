@@ -5944,6 +5944,29 @@ describe("decide.py — dev_target zero-yield back-off (issue #5957)", () => {
     assert.equal(plan.debug.dev_target_backoff.streak, 5);
   });
 
+  test("a stamp on an unreadable set read keeps the stored fingerprint", () => {
+    const t = makeTmp();
+    try {
+      const signals = { ...idle, target_open_pr_numbers: null };
+      runDecide(ledgerState({ signals, zero_yield_backoff: zy(1, nowSec() - HOUR, FP) }), null, [], t);
+      const entry = JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.dev_target;
+      assert.equal(entry.streak, 2);
+      assert.equal(entry.fingerprint, FP);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a stamp on a readable set read replaces the stored fingerprint", () => {
+    const t = makeTmp();
+    try {
+      runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(1, nowSec() - HOUR, "r=1|p=2") }), null, [], t);
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.dev_target.fingerprint, FP);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
   test("a suppressed turn never increments the streak", () => {
     const t = makeTmp();
     try {

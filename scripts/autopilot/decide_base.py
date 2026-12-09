@@ -972,7 +972,8 @@ def _zero_yield_entry(state: dict, cls: str) -> dict:
 
 def _zero_yield_fingerprint(state: dict, cls: str) -> str | None:
     """`cls`'s stored set fingerprint (#5957, INV-9), or None when the entry has
-    none (every discover/cleanup entry, or a stamp made on an unreadable read)."""
+    none (every discover/cleanup entry, or a dev_target never stamped on a
+    readable set read)."""
     container = state.get("zero_yield_backoff")
     entry = container.get(cls) if isinstance(container, dict) else None
     fp = entry.get("fingerprint") if isinstance(entry, dict) else None
@@ -1003,8 +1004,13 @@ def _stamp_zero_yield(state: dict, cls: str, now: int, fingerprint: str | None =
     so a planned dispatch that a LATER gate drops or whose launch fails still
     counts as one fire on the ladder. That errs toward fewer idle-board
     dispatches and is bounded by the 24h never-dark floor (INV-2), so it can
-    never wedge the class dark."""
+    never wedge the class dark.
+
+    A None `fingerprint` (#5957: a set read failed) carries the stored one over:
+    erasing it would leave the ladder unable to reset until a later stamp."""
     entry = _zero_yield_entry(state, cls)
+    if fingerprint is None:
+        fingerprint = _zero_yield_fingerprint(state, cls)
     stamped = dict(state.get("zero_yield_backoff") or {}) \
         if isinstance(state.get("zero_yield_backoff"), dict) else {}
     stamped[cls] = {"streak": entry["streak"] + 1, "last_fired": now}

@@ -188,12 +188,12 @@ function nonPrIssueNumbers(read: GhJsonRead): unknown[] | null {
   return out;
 }
 
-/** Ascending, deduplicated integer issue numbers; `null` in, or any non-integer row, reads as a failed set (#5957). */
+/** Ascending, deduplicated positive issue numbers; `null` in, or any invalid row, reads as a failed set — a partial set would fire a spurious ladder reset (#5957). */
 function sortedIssueNumbers(rows: readonly unknown[] | null): number[] | null {
   if (rows === null) return null;
   const out = new Set<number>();
   for (const n of rows) {
-    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) continue;
+    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) return null;
     out.add(n);
   }
   return [...out].sort((a, b) => a - b);
@@ -206,7 +206,6 @@ export function openPrNumbers(read: GhJsonRead): number[] | null {
   if (items === null) return null;
   const nums: unknown[] = [];
   for (const e of items) {
-    if (e === null) continue;
     if (!isObj(e)) return null;
     nums.push(e.number ?? null);
   }
