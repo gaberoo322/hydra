@@ -75,7 +75,15 @@ git push -u origin "feature/$CYCLE_ID"
 PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCLE_ID" \
   --title "<task title>" --body-file "$PR_BODY_FILE")
 PR_NUM="${PR_URL##*/}"
+# CLOSES_NUM = the issue the PR body closes: the child on a partial delivery, else
+# ANCHOR_NUM; empty for a failing-test / priorities-doc anchor or a refused Step 2 claim.
+CLOSES_NUM="${CLOSES_NUM:-${ANCHOR_NUM:-}}"
+if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa
+fi
 ```
+
+**needs-qa hand-off.** Once the PR exists, the issue it closes moves `in-progress` -> `needs-qa`, which arms `qa_target`. This applies to anchor and partial-delivery child alike through the one invocation above; an empty `CLOSES_NUM` skips it silently. A non-zero exit from the move is final and non-blocking: continue the PR flow, report `needs-qa-move-refused:<code>` in the summary and friction report, and never retry, change the operand or write the label by hand (a child whose first-state move was refused is refused here with `state-missing`; report it, do not repair it). This adds no merge gate: 7b is unchanged, an unfenced green PR is still merged without waiting for QA and a fenced PR still stops for the operator.
 
 Do NOT arm GitHub-native auto-merge and do NOT merge on the happy path:
 the Target's own automerge workflow merges a green, unfenced PR. The build's job
@@ -482,7 +490,7 @@ git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" branch
 TASK_TITLE="${ANCHOR_SUBJECT:-<task title>}"
 ```
 
-**Board close-out — `Closes #N` is the sole terminal signal (ADR-0031 Decision 4/5).** Target tracking lives as GitHub Issues on `$TARGET_GH_REPO`. When the anchor was a board issue, the PR body's `Closes #$ANCHOR_NUM` (Step 7) is what `automerge.yml` reads to close the issue explicitly on merge (GitHub's native auto-close does not fire when the Target's automerge lands the PR; ADR-0031 Decision 5). That close removes the issue from the open board and IS the terminal state-sync; the in-flight signal is the `in-progress` label the Step 2 claim stamped. Completion is also recorded by the metrics record and `cycle:completed` event below.
+**Board close-out — `Closes #N` is the sole terminal signal (ADR-0031 Decision 4/5).** Target tracking lives as GitHub Issues on `$TARGET_GH_REPO`. When the anchor was a board issue, the PR body's `Closes #$ANCHOR_NUM` (Step 7) is what `automerge.yml` reads to close the issue explicitly on merge (GitHub's native auto-close does not fire when the Target's automerge lands the PR; ADR-0031 Decision 5). That close removes the issue from the open board and IS the terminal state-sync; the in-flight signal is the `in-progress` label the Step 2 claim stamped until the PR is opened, then the `needs-qa` label the Step 7 hand-off sets (the issue sits in `needs-qa` from PR creation until the merge close). Completion is also recorded by the metrics record and `cycle:completed` event below.
 
 ```bash
 # Board anchor: automerge.yml closes the `Closes #$ANCHOR_NUM` issue explicitly

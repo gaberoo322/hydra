@@ -113,6 +113,22 @@ describe("Target playbooks write board state only through the board move command
     assert.match(section, /target-board-move\.ts" "\$CHILD_NUM" in-progress/);
   });
 
+  test("merge-flow Step 7 moves the closed issue in-progress to needs-qa right after gh pr create", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    const block = /```bash\n((?:(?!```)[\s\S])*?gh pr create --repo "\$TARGET_GH_REPO" --base main --head "feature\/\$CYCLE_ID"(?:(?!```)[\s\S])*?)```/.exec(
+      text,
+    )?.[1];
+    assert.ok(block, "the Step 7 PR-creation bash block must exist");
+    const create = block.indexOf("gh pr create");
+    const move = block.search(/target-board-move\.ts" "\$CLOSES_NUM" needs-qa/);
+    assert.ok(move > create, "the needs-qa move on $CLOSES_NUM must follow gh pr create in the same block");
+    assert.match(block, /-n "\$CLOSES_NUM"|-z "\$CLOSES_NUM"/, "an empty CLOSES_NUM must skip the move");
+    assert.match(text, /needs-qa-move-refused:/, "a refused move is reported, not repaired");
+  });
+
   test("a board-move refusal is never followed by a raw label write fallback", () => {
     for (const rel of PLAYBOOKS) {
       const text = readFileSync(resolve(REPO_ROOT, rel), "utf8");
