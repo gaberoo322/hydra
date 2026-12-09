@@ -125,8 +125,35 @@ describe("Target playbooks write board state only through the board move command
     const create = block.indexOf("gh pr create");
     const move = block.search(/target-board-move\.ts" "\$CLOSES_NUM" needs-qa/);
     assert.ok(move > create, "the needs-qa move on $CLOSES_NUM must follow gh pr create in the same block");
-    assert.match(block, /-n "\$CLOSES_NUM"|-z "\$CLOSES_NUM"/, "an empty CLOSES_NUM must skip the move");
-    assert.match(text, /needs-qa-move-refused:/, "a refused move is reported, not repaired");
+  });
+
+  test("the needs-qa move sits inside the non-empty PR_NUM and CLOSES_NUM guard", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    assert.match(
+      text,
+      /if \[ -n "\$PR_NUM" \] && \[ -n "\$CLOSES_NUM" \]; then\n(?:[^\n]*\n)*?\s*npx tsx [^\n]*target-board-move\.ts" "\$CLOSES_NUM" needs-qa[^\n]*\n(?:[^\n]*\n)*?fi\n/,
+      "an empty CLOSES_NUM must skip the move: the move must be enclosed by the guard",
+    );
+  });
+
+  test("a refused needs-qa move is reported in the hand-off paragraph, not repaired", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    const para = /\*\*needs-qa hand-off\.\*\*[^\n]*/.exec(text)?.[0] ?? "";
+    assert.match(para, /needs-qa-move-refused:<code>/);
+    assert.match(para, /never retry/);
+    assert.match(text, /# non-zero = refused; report needs-qa-move-refused:<code>, never retry/);
+  });
+
+  test("the partial-delivery section binds CLOSES_NUM to the child before Step 7", () => {
+    const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
+    const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
+    assert.match(section, /CLOSES_NUM="\$CHILD_NUM"/);
   });
 
   test("a board-move refusal is never followed by a raw label write fallback", () => {

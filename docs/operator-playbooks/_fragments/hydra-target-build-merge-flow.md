@@ -77,9 +77,10 @@ PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCL
 PR_NUM="${PR_URL##*/}"
 # CLOSES_NUM = the issue the PR body closes: the child on a partial delivery, else
 # ANCHOR_NUM; empty for a failing-test / priorities-doc anchor or a refused Step 2 claim.
-CLOSES_NUM="${CLOSES_NUM:-${ANCHOR_NUM:-}}"
+: "${ANCHOR_NUM:=}" "${CLOSES_NUM:=$ANCHOR_NUM}"
 if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa
+  # non-zero = refused; report needs-qa-move-refused:<code>, never retry
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || NEEDS_QA_RC=$?
 fi
 ```
 
