@@ -107,6 +107,12 @@ describe("Target playbooks write board state only through the board move command
     assert.ok(count >= 13, `expected at least 13 board-move invocations, found ${count}`);
   });
 
+  test("the partial-delivery paragraph moves the child into its first state", () => {
+    const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
+    const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
+    assert.match(section, /target-board-move\.ts" "\$CHILD_NUM" in-progress/);
+  });
+
   test("a board-move refusal is never followed by a raw label write fallback", () => {
     for (const rel of PLAYBOOKS) {
       const text = readFileSync(resolve(REPO_ROOT, rel), "utf8");

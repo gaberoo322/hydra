@@ -1,0 +1,1 @@
+- fix: give a Target partial-delivery child its first board state so its PR has a lane to QA (#5954)
