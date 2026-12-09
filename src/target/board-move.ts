@@ -66,6 +66,8 @@ const toClosed = [L.needsTriage, L.blocked, L.reframe, L.inProgress, L.readyForA
 
 /** Exactly the moves the shipped Target playbooks and scripts perform. */
 export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
+  // First state (#5954): the one entry for an issue with no state label.
+  { from: NONE_STATE, to: L.inProgress },
   { from: L.readyForAgent, to: L.inProgress },
   { from: L.needsDevResume, to: L.needsQa },
   { from: L.inProgress, to: NONE_STATE },
@@ -197,8 +199,14 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
     adds = [L.reframe];
   } else {
     const detected = detectState(current);
-    if ("code" in detected) return fail(detected.code);
-    from = detected.state;
+    if ("state" in detected) {
+      from = detected.state;
+    } else {
+      // A stateless issue moves only where a table row leaves NONE_STATE.
+      const enters = TARGET_TRANSITIONS.some((r) => r.from === NONE_STATE && r.to === to);
+      if (detected.code !== "state-missing" || !enters) return fail(detected.code);
+      from = NONE_STATE;
+    }
     if (from === to) return { ok: true, issue, from, to, labels: current, noop: true };
 
     const row = TARGET_TRANSITIONS.find((r) => r.from === from && r.to === to);
