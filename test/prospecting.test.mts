@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
+import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
 import type {
   Lens,
   LensEvidence,
@@ -43,6 +44,7 @@ function good(over: Partial<Table> = {}): Table {
       lens: "fragility",
       evidence: [rec()],
       dependsOnTosOrLegalViolation: false,
+      venueAccessRestricted: false,
       singleChannel: false,
     },
     "hydra-fit": {
@@ -56,6 +58,7 @@ function good(over: Partial<Table> = {}): Table {
     reach: {
       lens: "reach",
       evidence: [rec()],
+      needsAudience: true,
       incumbentsOwnResults: false,
       aiAnswersAbsorbQuery: false,
       reach: meas(1000, 2000),
@@ -83,6 +86,7 @@ describe("assess", () => {
               lens: "fragility",
               evidence: [rec()],
               dependsOnTosOrLegalViolation: true,
+              venueAccessRestricted: false,
               singleChannel: false,
             },
           }).fragility,
@@ -141,6 +145,7 @@ describe("assess", () => {
             lens: "fragility",
             evidence: [],
             dependsOnTosOrLegalViolation: true,
+            venueAccessRestricted: false,
             singleChannel: false,
           },
         },
@@ -269,6 +274,7 @@ describe("assess", () => {
       ["hydra-fit", { needsRecurringLabour: true }],
       ["reach", { incumbentsOwnResults: true }],
       ["reach", { aiAnswersAbsorbQuery: true }],
+      ["fragility", { venueAccessRestricted: true }],
     ];
     for (const [lens, flag] of cases) {
       for (const sourced of [true, false]) {
@@ -287,12 +293,72 @@ describe("assess", () => {
       lens: "fragility",
       evidence: [rec()],
       dependsOnTosOrLegalViolation: false,
+      venueAccessRestricted: false,
       singleChannel: true,
     };
     const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
     const a = await assess(prospect("P"), r, opts);
     assert.equal(a.lenses.find((l) => l.lens === "fragility")?.verdict, "fail");
     assert.equal(a.killedBy, null);
+  });
+
+  it("fragility: a sourced venue restriction kills and the reason names venue access", async () => {
+    const ev = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.killedBy?.lens, "fragility");
+    assert.match(a.killedBy?.reason ?? "", /venue/);
+  });
+
+  it("fragility: an unsourced venue restriction is a gap, not a kill", async () => {
+    const ev = { ...good().fragility, venueAccessRestricted: true, evidence: [] } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    const f = a.lenses.find((l) => l.lens === "fragility");
+    assert.equal(f?.verdict, "unknown");
+    assert.ok(f?.gaps.some((g) => g.field === "venueAccessRestricted"));
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: a no-audience prospect is not killed by incumbents or AI answers", async () => {
+    const ev = {
+      ...good().reach,
+      needsAudience: false,
+      incumbentsOwnResults: true,
+      aiAnswersAbsorbQuery: true,
+    } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "pass");
+    assert.match(reach?.reason ?? "", /no audience/);
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: a no-audience prospect with an unsourced reach measure is unknown", async () => {
+    const ev = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.lenses.find((l) => l.lens === "reach")?.verdict, "unknown");
+    assert.equal(a.killedBy, null);
+  });
+
+  it("a venue-restricted own-capital prospect is killed on fragility, before reach is researched", async () => {
+    const fragility = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
+    const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility, reach }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.killedBy?.lens, "fragility");
+    assert.ok(!r.calls.includes("reach:P"));
+  });
+
+  it("the researcher schema rejects fragility and reach payloads that omit the new flags", () => {
+    const { venueAccessRestricted: _v, ...fragility } = good().fragility as Record<string, unknown>;
+    const { needsAudience: _n, ...reach } = good().reach as Record<string, unknown>;
+    assert.equal(parseLensEvidence("fragility", fragility).ok, false);
+    assert.equal(parseLensEvidence("reach", reach).ok, false);
+    assert.equal(parseLensEvidence("fragility", good().fragility).ok, true);
+    assert.equal(parseLensEvidence("reach", good().reach).ok, true);
   });
 
   it("evidence with a non-http URL form is a gap, never a pass", async () => {
@@ -317,6 +383,7 @@ describe("scout", () => {
         lens: "fragility",
         evidence: [rec()],
         dependsOnTosOrLegalViolation: true,
+        venueAccessRestricted: false,
         singleChannel: false,
       },
     };

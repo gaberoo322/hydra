@@ -134,16 +134,19 @@ export function createHttpWeeklyMeter(
   };
 }
 
+/** The operator's jurisdiction, named only in prompt text (never on Brief, Prospect or the seam). */
+const OPERATOR_JURISDICTION = "the United States";
+
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
-    "Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does it rely on a single acquisition or revenue channel (singleChannel)?",
+    `Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does a venue or platform the revenue model REQUIRES restrict the operator's access TODAY (venueAccessRestricted): a ban, a geo-restriction, or close-only/reduce-only status for an operator in ${OPERATOR_JURISDICTION} or its account class? A venue that is open today but could revoke access is NOT this flag; that is singleChannel. Does it rely on a single acquisition or revenue channel (singleChannel)?`,
   "hydra-fit":
     "Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Does it need recurring human labour? Give the build cost as a percent of one weekly Claude quota (buildCostPct).",
   demand: "Give a measurable demand signal (searches per month, waitlists, comparable sales) as demandSignal.",
   reach:
-    "Do incumbents own the results (incumbentsOwnResults)? Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic monthly audience at month 6 as reach.",
+    "Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic month-6 monthly units of the revenue base as reach: audience members for an audience business, or deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month) when needsAudience is false.",
   yield:
-    "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month) and the minimum monthly run cost (runCostFloor, dollars).",
+    "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month, or monthly return per dollar of capacity when reach is capacity) and the minimum monthly run cost (runCostFloor, dollars).",
   "run-cost": "Give the all-in monthly run cost in dollars (runCost).",
   "time-to-first-dollar":
     "Give days from start to first revenue (days), and a validation experiment (costUsd at most 100, durationDays at most 14, with a kill criterion written in advance). Design it only; it is never run.",

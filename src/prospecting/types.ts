@@ -56,6 +56,8 @@ export type LensEvidence =
       lens: "fragility";
       evidence: EvidenceRecord[];
       dependsOnTosOrLegalViolation: boolean;
+      /** A venue the revenue model requires restricts the operator's access today (ban, geo-restriction, close-only). */
+      venueAccessRestricted: boolean;
       singleChannel: boolean;
     }
   | {
@@ -70,6 +72,8 @@ export type LensEvidence =
   | {
       lens: "reach";
       evidence: EvidenceRecord[];
+      /** False when the revenue model needs no audience (e.g. own-capital trading): the audience flags are then skipped. */
+      needsAudience: boolean;
       incumbentsOwnResults: boolean;
       aiAnswersAbsorbQuery: boolean;
       reach: Measure | null;

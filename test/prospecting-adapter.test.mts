@@ -137,7 +137,7 @@ describe("claude researcher adapter", () => {
     });
     const spawn = mockSpawn([
       { stdout: envelope(proposal(["P1", "P2"])) },
-      { stdout: envelope({ lens: "fragility", evidence: [], dependsOnTosOrLegalViolation: false, singleChannel: false }) },
+      { stdout: envelope({ lens: "fragility", evidence: [], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false }) },
     ]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter, cwd: process.cwd() });
     const slate = await scout({}, researcher, { now: NOW });
@@ -428,10 +428,10 @@ function ghHarness(opts: { slateBodies?: string[]; listFails?: boolean } = {}): 
 }
 
 const lensJson = {
-  fragility: { lens: "fragility", evidence: [rec()], dependsOnTosOrLegalViolation: false, singleChannel: false },
+  fragility: { lens: "fragility", evidence: [rec()], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false },
   "hydra-fit": { lens: "hydra-fit", evidence: [rec()], revenueApi: "stripe", needsRecurringLabour: false, buildCostPct: meas(2) },
   demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
-  reach: { lens: "reach", evidence: [rec()], incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: meas(1000, 2000) },
+  reach: { lens: "reach", evidence: [rec()], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: meas(1000, 2000) },
   yield: { lens: "yield", evidence: [], yieldPerUnit: meas(1, 2), runCostFloor: meas(10) },
   "run-cost": { lens: "run-cost", evidence: [], runCost: meas(20, 30) },
   "time-to-first-dollar": {

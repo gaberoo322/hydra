@@ -46,13 +46,13 @@ function result(
 export function emptyEvidence(lens: Lens): LensEvidence {
   switch (lens) {
     case "fragility":
-      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, singleChannel: false };
+      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false };
     case "hydra-fit":
       return { lens, evidence: [], revenueApi: "unknown", needsRecurringLabour: false, buildCostPct: null };
     case "demand":
       return { lens, evidence: [], demandSignal: null };
     case "reach":
-      return { lens, evidence: [], incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
+      return { lens, evidence: [], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
     case "yield":
       return { lens, evidence: [], yieldPerUnit: null, runCostFloor: null };
     case "run-cost":
@@ -94,6 +94,12 @@ export function evaluateLens(
       if (ev.dependsOnTosOrLegalViolation) {
         return flagFatal("dependsOnTosOrLegalViolation", "depends on a terms-of-service or legal violation");
       }
+      if (ev.venueAccessRestricted) {
+        return flagFatal(
+          "venueAccessRestricted",
+          "a required venue bans, geo-restricts or limits the operator to close-only",
+        );
+      }
       if (!wf) {
         gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
         return result(lens, "unknown", "no sourced evidence", ev, gaps);
@@ -116,11 +122,14 @@ export function evaluateLens(
       return result(lens, "pass", "measurable demand signal", ev, gaps);
     }
     case "reach": {
-      if (ev.incumbentsOwnResults) return flagFatal("incumbentsOwnResults", "incumbents own the results");
-      if (ev.aiAnswersAbsorbQuery) return flagFatal("aiAnswersAbsorbQuery", "AI answers absorb the query");
+      // No audience needed: the audience flags are not evaluated, only the capacity measure.
+      if (ev.needsAudience) {
+        if (ev.incumbentsOwnResults) return flagFatal("incumbentsOwnResults", "incumbents own the results");
+        if (ev.aiAnswersAbsorbQuery) return flagFatal("aiAnswersAbsorbQuery", "AI answers absorb the query");
+      }
       const m = measureOk(lens, "reach", ev.reach, now, gaps);
       if (!m) return result(lens, "unknown", "reach unsourced", ev, gaps);
-      return result(lens, "pass", "reach evidenced", ev, gaps);
+      return result(lens, "pass", ev.needsAudience ? "reach evidenced" : "no audience needed, capacity evidenced", ev, gaps);
     }
     case "yield": {
       const y = measureOk(lens, "yieldPerUnit", ev.yieldPerUnit, now, gaps);
