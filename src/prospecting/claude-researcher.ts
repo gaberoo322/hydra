@@ -289,7 +289,6 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
   let exhausted = false;
   let baseline: number | null = null;
   let last = 0;
-  let resetsAt: string | null = null;
   let banked = 0;
 
   /** True when the next call may proceed. Sticky and fail closed. */
@@ -314,11 +313,11 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     }
     if (baseline === null) {
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
-    } else if (reading.resetsAt !== resetsAt) {
+    } else if (reading.percent < last) {
+      // A rollover is a percent DROP. The reset anchor is floored against wall-clock time
+      // by the meter service, so it can change before (or without) the percent moving.
       banked += Math.max(0, last - baseline);
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
     }
     last = reading.percent;
     if (banked + Math.max(0, last - baseline) >= limit) {

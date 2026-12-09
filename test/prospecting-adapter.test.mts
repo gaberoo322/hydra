@@ -169,6 +169,44 @@ describe("claude researcher adapter", () => {
     assert.deepEqual(await researcher.investigate("demand", p), { kind: "budget-exhausted" });
   });
 
+  async function callsUntilRefused(readings: WeeklyMeterReading[]): Promise<number> {
+    let i = 0;
+    const researcher = createClaudeResearcher({
+      spawnImpl: mockSpawn([{ stdout: envelope(proposal(["P"])) }]).impl,
+      meter: async () => readings[i++],
+      cwd: process.cwd(),
+    });
+    const p = { name: "P", revenueModel: "x" };
+    let served = 0;
+    if (Array.isArray(await researcher.propose({}))) served++;
+    for (let n = 0; n < readings.length; n++) {
+      const r = await researcher.investigate("demand", p);
+      if ("kind" in r && r.kind === "budget-exhausted") break;
+      served++;
+    }
+    return served;
+  }
+
+  it("keeps the baseline when only the reset anchor changes", async () => {
+    const served = await callsUntilRefused([
+      { percent: 10, resetsAt: "A", emergencyStop: false },
+      { percent: 13, resetsAt: "B", emergencyStop: false },
+      { percent: 15, resetsAt: "B", emergencyStop: false },
+      { percent: 16, resetsAt: "B", emergencyStop: false },
+    ]);
+    assert.equal(served, 2, "5 points spent since the first read refuses the third call");
+  });
+
+  it("counts spend when the anchor flips one read before the percent drops", async () => {
+    const served = await callsUntilRefused([
+      { percent: 90, resetsAt: "A", emergencyStop: false },
+      { percent: 90, resetsAt: "B", emergencyStop: false },
+      { percent: 1, resetsAt: "B", emergencyStop: false },
+      { percent: 6, resetsAt: "B", emergencyStop: false },
+    ]);
+    assert.equal(served, 3, "5 points spent after the rollover refuses the fourth call");
+  });
+
   it("records one meter-unavailable diagnostic and spawns nothing when the meter cannot be read", async () => {
     const failures: [string, () => Promise<WeeklyMeterReading | null>, RegExp][] = [
       ["null", async () => null, /no reading/],
