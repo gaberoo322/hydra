@@ -773,7 +773,7 @@ CHILD_NUM="<child issue number>"
 npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CHILD_NUM" in-progress
 ```
 
-A non-zero exit is final: still open the PR, report `child-first-state-refused:<code>` in the summary and friction report, and never write the label by hand or in the child's create request. After `gh pr create`, the child continues `in-progress` -> `needs-qa` at merge-flow Step 7 through the same single invocation as an anchor.
+A non-zero exit is final: still open the PR, report `child-first-state-refused:<code>` in the summary and friction report, and never write the label by hand or in the child's create request. Set `CLOSES_NUM="$CHILD_NUM"` before Step 7; after `gh pr create`, the child continues `in-progress` -> `needs-qa` at merge-flow Step 7 through the same single invocation as an anchor.
 
 **Fence preservation for companions.** A `Refs #N` companion is not in the anchor's `closingIssuesReferences`, so the Target's `automerge.yml` operator fence cannot see the anchor's labels through the link — the fence reads the PR's OWN labels. When the anchor carries `money-critical` or `hold-for-operator`, apply that same label to the companion PR itself at creation, BEFORE its CI concludes, so a companion of a fenced anchor never becomes merge-on-green unreviewed.
 
