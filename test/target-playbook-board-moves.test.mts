@@ -59,6 +59,10 @@ function runHook(command: string): { status: number | null; stderr: string } {
 const PLAYBOOKS = targetPlaybooks();
 const SNIPPETS = PLAYBOOKS.flatMap(extractSnippets);
 
+// The move must sit between the guard's `then` and its own closing `fi` (no `fi` line in between).
+const NEEDS_QA_GUARDED_MOVE =
+  /if \[ -n "\$PR_NUM" \] && \[ -n "\$CLOSES_NUM" \]; then\n(?:(?!fi\n)[^\n]*\n)*?[^\n]*target-board-move\.ts" "\$CLOSES_NUM" needs-qa[^\n]*\n(?:(?!fi\n)[^\n]*\n)*?fi\n/;
+
 describe("Target playbooks write board state only through the board move command", () => {
   test("the Target-scope playbook set is non-empty and covers the migrated files", () => {
     for (const f of [
@@ -134,9 +138,16 @@ describe("Target playbooks write board state only through the board move command
     );
     assert.match(
       text,
-      /if \[ -n "\$PR_NUM" \] && \[ -n "\$CLOSES_NUM" \]; then\n(?:[^\n]*\n)*?\s*npx tsx [^\n]*target-board-move\.ts" "\$CLOSES_NUM" needs-qa[^\n]*\n(?:[^\n]*\n)*?fi\n/,
+      NEEDS_QA_GUARDED_MOVE,
       "an empty CLOSES_NUM must skip the move: the move must be enclosed by the guard",
     );
+  });
+
+  test("the guard-enclosure check rejects a move placed after the closing fi", () => {
+    const guarded = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  # c\nfi\nnpx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\n';
+    assert.doesNotMatch(guarded, NEEDS_QA_GUARDED_MOVE, "a move after fi is unguarded and must not match");
+    const inside = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  npx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\nfi\n';
+    assert.match(inside, NEEDS_QA_GUARDED_MOVE, "a move between if and fi stays accepted");
   });
 
   test("a refused needs-qa move is reported in the hand-off paragraph, not repaired", () => {
