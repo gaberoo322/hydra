@@ -1,0 +1,1 @@
+- fix: recognise the "hit your Fable limit" notice so Opus takes over until the stated reset, and replay the dead dispatch once even after it did some work (#5955)

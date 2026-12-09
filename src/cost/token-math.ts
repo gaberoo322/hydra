@@ -377,31 +377,18 @@ const SESSION_LIMIT_RE =
   /hit your session limit\s*[·•]?\s*resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([^)]+)\)/i;
 
 /**
- * Resolve a wall-clock `HH:MM am|pm` in a named IANA timezone to the next
- * future epoch-ms relative to `nowMs`. Uses `Intl.DateTimeFormat` (Node stdlib,
- * no deps) to read the timezone's UTC offset at `nowMs`, then walks forward at
- * most one day so a time that already passed today maps to tomorrow. Returns
- * `null` on an unknown timezone or an out-of-range time. Pure helper for
- * {@link parseSessionLimitReset}; `nowMs` is injected so it stays testable.
+ * The calendar date and UTC offset (minutes) of the instant `atMs` in a named
+ * IANA zone, via `Intl.DateTimeFormat` (Node stdlib, no deps). The offset is
+ * the formatted wall clock diffed against UTC, so it is DST-correct for the
+ * sampled instant. `null` on an unknown timezone.
  */
-function resolveWallClockInZone(
-  hour12: number,
-  minute: number,
-  meridiem: "am" | "pm",
+function zoneSample(
+  atMs: number,
   timeZone: string,
-  nowMs: number,
-): number | null {
-  if (hour12 < 1 || hour12 > 12 || minute < 0 || minute > 59) return null;
-  // 12am → 0, 12pm → 12, else add 12 for pm.
-  let hour24 = hour12 % 12;
-  if (meridiem === "pm") hour24 += 12;
-
-  // The offset (minutes) between this timezone and UTC at `nowMs`. We compute
-  // it by formatting `nowMs` in the zone and diffing against UTC — robust
-  // across DST because the offset is sampled at the relevant instant.
-  let offsetMin: number;
+): { year: number; month: number; day: number; offsetMin: number } | null {
+  let parts: Intl.DateTimeFormatPart[];
   try {
-    const dtf = new Intl.DateTimeFormat("en-US", {
+    parts = new Intl.DateTimeFormat("en-US", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -410,45 +397,66 @@ function resolveWallClockInZone(
       minute: "2-digit",
       second: "2-digit",
       hour12: false,
-    });
-    const parts = dtf.formatToParts(new Date(nowMs));
-    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
-    const asUtc = Date.UTC(
-      get("year"),
-      get("month") - 1,
-      get("day"),
-      get("hour") === 24 ? 0 : get("hour"),
-      get("minute"),
-      get("second"),
-    );
-    if (!Number.isFinite(asUtc)) return null;
-    offsetMin = Math.round((asUtc - nowMs) / 60_000);
+    }).formatToParts(new Date(atMs));
   } catch {
     /* intentional: unknown/invalid IANA timezone → Intl throws a RangeError — bail to null */
     return null;
   }
-
-  // Build "today" in the target zone from the same formatted parts, then set
-  // the target wall-clock h:m and convert back to UTC via the sampled offset.
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour12: false,
-  });
-  const parts = dtf.formatToParts(new Date(nowMs));
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
-  const y = get("year");
-  const mo = get("month");
-  const d = get("day");
-  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) return null;
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
+  const hour = get("hour") === 24 ? 0 : get("hour");
+  const asUtc = Date.UTC(year, month - 1, day, hour, get("minute"), get("second"));
+  if (!Number.isFinite(asUtc)) return null;
+  return { year, month, day, offsetMin: Math.round((asUtc - atMs) / 60_000) };
+}
 
+/**
+ * Resolve a wall-clock `HH:MM am|pm` in a named IANA timezone to the next
+ * future epoch-ms relative to `nowMs`. Without `date`, a time that already
+ * passed today maps to tomorrow. With `date` (month 1-12), it resolves the
+ * next future occurrence of that month/day, inferring the year (Dec→Jan
+ * rolls over) and re-sampling the offset at the target so a DST change in
+ * between is honoured. Returns `null` on an unknown timezone, an out-of-range
+ * time or a day the month does not have. `nowMs` is injected so it stays
+ * testable.
+ */
+function resolveWallClockInZone(
+  hour12: number,
+  minute: number,
+  meridiem: "am" | "pm",
+  timeZone: string,
+  nowMs: number,
+  date?: { month: number; day: number },
+): number | null {
+  if (hour12 < 1 || hour12 > 12 || minute < 0 || minute > 59) return null;
+  // 12am → 0, 12pm → 12, else add 12 for pm.
+  let hour24 = hour12 % 12;
+  if (meridiem === "pm") hour24 += 12;
+
+  const now = zoneSample(nowMs, timeZone);
+  if (now === null) return null;
   // candidate(UTC) = local-wall-clock(UTC-naive) - offset.
-  let candidate = Date.UTC(y, mo - 1, d, hour24, minute, 0) - offsetMin * 60_000;
-  // If the wall-clock time has already passed today, the reset is tomorrow.
-  if (candidate <= nowMs) candidate += 24 * 60 * 60 * 1000;
-  return Number.isFinite(candidate) ? candidate : null;
+  const at = (year: number, month: number, day: number, offsetMin: number) =>
+    Date.UTC(year, month - 1, day, hour24, minute, 0) - offsetMin * 60_000;
+
+  if (date === undefined) {
+    let candidate = at(now.year, now.month, now.day, now.offsetMin);
+    // If the wall-clock time has already passed today, the reset is tomorrow.
+    if (candidate <= nowMs) candidate += MS_PER_DAY;
+    return Number.isFinite(candidate) ? candidate : null;
+  }
+
+  for (const year of [now.year, now.year + 1]) {
+    // Day 0 of the following month is the last day of this one.
+    if (date.day < 1 || date.day > new Date(Date.UTC(year, date.month, 0)).getUTCDate()) continue;
+    const target = zoneSample(at(year, date.month, date.day, now.offsetMin), timeZone);
+    if (target === null) return null;
+    const candidate = at(year, date.month, date.day, target.offsetMin);
+    if (candidate > nowMs) return candidate;
+  }
+  return null;
 }
 
 /**
@@ -509,31 +517,115 @@ const OUT_OF_CREDITS_RE = /out of usage credits/i;
 export const CREDITS_EXHAUSTED_BLOCK_MS = 30 * 60 * 1000;
 
 /**
- * Classify a candidate reap exit line as one of the two known Claude Code
+ * The model names the `hit your <Model> limit` notice may carry (issue #5955).
+ * An explicit allowlist, never `\w+`: `weekly` and other words name
+ * account-wide limits, where redirecting to another model relaunches into the
+ * same wall, so they stay unrecognised (#4583 crash-streak backstop).
+ */
+const LIMITED_MODEL_NAMES = "fable|opus|sonnet|haiku";
+
+/**
+ * The per-model weekly-limit notice (issue #5955). Observed form:
+ *
+ *   You've hit your Fable limit · resets Dec 9, 9am (America/Los_Angeles).
+ */
+const MODEL_LIMIT_RE = new RegExp(`hit your (?:${LIMITED_MODEL_NAMES}) limit`, "i");
+
+/** The reset clause right after {@link MODEL_LIMIT_RE}; the `<Mon> <D>` date is optional. */
+const MODEL_LIMIT_RESET_RE =
+  /^\s*[·•]?\s*resets\s+(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([^)]+)\)/i;
+
+const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** How far ahead a notice's stated model-limit reset is believed: one weekly window. */
+export const MODEL_LIMIT_RESET_MAX_MS = WINDOW_7D_MS;
+
+/**
+ * The reset a `model-limit` line states, or `null` when it states none, it
+ * cannot be resolved, or it lies beyond {@link MODEL_LIMIT_RESET_MAX_MS}.
+ */
+function parseModelLimitReset(afterPhrase: string, nowMs: number): number | null {
+  const m = MODEL_LIMIT_RESET_RE.exec(afterPhrase);
+  if (!m) return null;
+  const [, month, day, hour, minute, meridiem, timeZone] = m;
+  const resetMs = resolveWallClockInZone(
+    Number(hour),
+    minute !== undefined ? Number(minute) : 0,
+    meridiem.toLowerCase() as "am" | "pm",
+    timeZone.trim(),
+    nowMs,
+    month !== undefined
+      ? { month: MONTH_ABBREVIATIONS.indexOf(month.toLowerCase()) + 1, day: Number(day) }
+      : undefined,
+  );
+  return resetMs !== null && resetMs - nowMs <= MODEL_LIMIT_RESET_MAX_MS ? resetMs : null;
+}
+
+type ExhaustionKind = "session-limit" | "out-of-credits" | "model-limit";
+
+/**
+ * Does this kind kill only ONE model (redirect to another) rather than the
+ * whole account (stop launching)? The one home of that distinction.
+ */
+export function isModelScopedExhaustionKind(
+  kind: string | null | undefined,
+): kind is "out-of-credits" | "model-limit" {
+  return kind === "out-of-credits" || kind === "model-limit";
+}
+
+/**
+ * Classify a candidate reap exit line as one of the known Claude Code
  * exhaustion notices and compute the block instant, or `null` when it matches
- * neither (issue #4583). Composes the unchanged {@link parseSessionLimitReset}
- * (session-limit, exact reset time) with {@link OUT_OF_CREDITS_RE} (out-of-
- * credits, fixed {@link CREDITS_EXHAUSTED_BLOCK_MS} duration) — the single
- * seam both the reap's POST body and `#api/usage/session-block` share, so a
- * third exhaustion phrasing (or #4585's model-routing reuse) has exactly one
- * place to extend. Bash selects the candidate LINE (one combined grep, newest
- * match wins — see bootstrap.sh's reap); this function ALONE decides the
- * instant, keeping the "classification lives in unit-tested TypeScript"
- * convention #1089 established. Pure: no IO, no `Date.now()`.
+ * none (issues #4583, #5955): session-limit (exact reset time), model-limit,
+ * out-of-credits (fixed {@link CREDITS_EXHAUSTED_BLOCK_MS}). The single seam
+ * `POST /api/usage/session-block` and the autopilot's notice stamper share, so
+ * a new phrasing has exactly one place to extend. Bash selects the candidate
+ * LINE (one combined grep, newest match wins — see bootstrap.sh's reap); this
+ * function ALONE decides the instant.
+ *
+ * `statedResetMs` is set only on `model-limit`: the reset the notice itself
+ * states, `null` when it states no usable one. Pure: no IO, no `Date.now()`.
  */
 export function parseExhaustionBlock(
   line: string,
   nowMs: number,
-): { blockedUntilMs: number; kind: "session-limit" | "out-of-credits" } | null {
+): { blockedUntilMs: number; kind: ExhaustionKind; statedResetMs?: number | null } | null {
   if (typeof line !== "string" || line.length === 0) return null;
   const sessionLimitMs = parseSessionLimitReset(line, nowMs);
   if (sessionLimitMs !== null) {
     return { blockedUntilMs: sessionLimitMs, kind: "session-limit" };
   }
+  const modelLimit = MODEL_LIMIT_RE.exec(line);
+  if (modelLimit) {
+    const statedResetMs = parseModelLimitReset(line.slice(modelLimit.index + modelLimit[0].length), nowMs);
+    return {
+      blockedUntilMs: statedResetMs ?? nowMs + CREDITS_EXHAUSTED_BLOCK_MS,
+      kind: "model-limit",
+      statedResetMs,
+    };
+  }
   if (OUT_OF_CREDITS_RE.test(line)) {
     return { blockedUntilMs: nowMs + CREDITS_EXHAUSTED_BLOCK_MS, kind: "out-of-credits" };
   }
   return null;
+}
+
+/** The CLI's own opening words for a model-scoped death (apostrophe-tolerant). */
+const MODEL_SCOPED_NOTICE_OPENING_RE = new RegExp(
+  `^(?:you['’]?ve hit your (?:${LIMITED_MODEL_NAMES}) limit|you['’]?re out of usage credits)`,
+  "i",
+);
+
+/**
+ * Is a completion's result text the CLI's model-scoped exhaustion notice
+ * (issue #5955)? Stricter than {@link parseExhaustionBlock}: the first line
+ * must OPEN with the CLI wording, so an agent summary that merely mentions the
+ * phrase is not read as a death. Pure.
+ */
+export function isModelExhaustionNotice(notice: string, nowMs: number): boolean {
+  const firstLine = notice.trim().split("\n")[0];
+  if (!MODEL_SCOPED_NOTICE_OPENING_RE.test(firstLine)) return false;
+  return isModelScopedExhaustionKind(parseExhaustionBlock(firstLine, nowMs)?.kind);
 }
 
 /**

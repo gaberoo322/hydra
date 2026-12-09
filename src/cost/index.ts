@@ -134,6 +134,7 @@ export {
   // over the same classifier the reap's combined journal grep feeds.
   CREDITS_EXHAUSTED_BLOCK_MS,
   parseExhaustionBlock,
+  isModelScopedExhaustionKind,
   // Weekly Reset Anchor window projection (issue #4585 re-export) — the route
   // that arms the model-exhaustion flag caps its TTL at the next fixed 7-day
   // boundary via this pure helper, same leaf the pacing math uses.

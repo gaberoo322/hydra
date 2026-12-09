@@ -500,18 +500,18 @@ The journal call is best-effort; its failure never changes what you do next.
 
 ### A `fable`-routed dispatch that dies instantly
 
-A `fable`-routed dispatch — a static map row, an `inherit-parent` class under
-a Fable parent, or an `escalate_model` hint — that ends in under a second
-with 0 tokens and 0 tool uses did not run. **You do not detect or replay
-this (#5323):** `decide.py` recognises it from the `completion` event, emits
-the identical dispatch with `escalate_model: opus` in the SAME plan (at most
-once per original), and marks the `reap` action `instant_death: true` so
-`reap.py` reports the notice. Your only duty is mechanical transcription:
-every `completion` event carries the harness notification's `total_tokens`,
-`tool_uses` and `duration_ms` verbatim plus `notice` (the first line of the
-result). The exhaustion flag's lifetime and the check to run before
-re-promoting a class to Fable are in `hydra-autopilot-dispatch-reference.md`
-§ Fable fallbacks (sibling of this SKILL.md).
+A `fable`-routed dispatch (map row, `inherit-parent` under Fable,
+or `escalate_model` hint) did not do its work if it ends in under a
+second with 0 tokens and 0 tool uses, or its `notice` opens with a model
+exhaustion notice (`hit your Fable limit`, `out of usage credits`) after any
+amount of work. **You do not detect or replay this (#5323):**
+`decide.py` emits the identical dispatch with `escalate_model: opus` in the SAME
+plan (at most once per original) and marks the `reap` action
+`instant_death: true` so `reap.py` reports the notice. Your only duty: every
+`completion` event carries the harness notification's `total_tokens`,
+`tool_uses` and `duration_ms` verbatim plus `notice` (the result's first line).
+Flag lifetime and the check before re-promoting a class to Fable:
+`hydra-autopilot-dispatch-reference.md` § Fable fallbacks (sibling file).
 
 ### `qa_target` dispatch — pass the pre-resolved PR ref (issue #4576)
 

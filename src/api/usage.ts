@@ -18,6 +18,8 @@ import { z } from "zod";
 import {
   getUsage,
   parseExhaustionBlock,
+  isModelScopedExhaustionKind,
+  CREDITS_EXHAUSTED_BLOCK_MS,
   getUsageByIssue,
   getWeightedQuotaTokensEstimate,
   getWeeklyResetAnchorMs,
@@ -91,13 +93,13 @@ const ForceQuerySchema = z.object({ force: booleanFlag() });
  * recorded:false) rather than erroring.
  *
  * `model` (QA re-review hard-blocker fix on PR #4644, issue #4585) — optional,
- * caller-reported name of the model that actually produced an `out-of-credits`
- * `line`. The reap-on-exit backstop resolves it from pace-gate.sh's last-tick
+ * caller-reported name of the model that actually produced a model-scoped
+ * (`out-of-credits` / `model-limit`) `line`. The reap-on-exit backstop resolves it from pace-gate.sh's last-tick
  * record (the model THIS run itself launched on). It exists solely to let the
- * out-of-credits repeat check tell "the fallback model died too" (a genuine
+ * repeat check tell "the fallback model died too" (a genuine
  * repeat) apart from "an independent, still-primary-model dispatch died while
  * the redirect flag happens to already be live" (a false positive — see the
- * repeat-branch comment below). Meaningless outside the out-of-credits `line`
+ * repeat-branch comment below). Meaningless outside the model-scoped `line`
  * path; an absent value is always treated conservatively (never a confirmed
  * repeat).
  */
@@ -260,7 +262,7 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
    *
    * Called by the reap-on-exit backstop (`bootstrap.sh --reap`) when the
    * autopilot exited on a recognised exhaustion notice (`hit your session
-   * limit`, `out of usage credits`) or on a message-agnostic crash-streak
+   * limit`, `hit your <Model> limit`, `out of usage credits`) or on a message-agnostic crash-streak
    * (issue #4583). A `line` is classified server-side via
    * {@link parseExhaustionBlock}; a pre-parsed `blockedUntilMs` (optionally
    * tagged `reason: "crash-streak"`) is stored as-is.
@@ -275,6 +277,10 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
    *     — never `.allow`, never `sessionBlockedUntil`. The pace-gate launches
    *     on the fallback model while it is live, and a `model-fallback` event is
    *     published (best-effort).
+   *   - `model-limit` (#5955) → the same model-scoped flag, lasting until the
+   *     reset the notice states (at most 7 days; the INV-4 lifetime when it
+   *     states no usable one). A confirmed repeat blocks for the fixed 30 min,
+   *     never until the stated reset.
    *   - `out-of-credits` **repeat** (hard-blocker fix, QA on PR #4644) → if
    *     `getModelExhaustedUntil()` is ALREADY live when this POST lands, the
    *     model this flag redirected onto has ALSO just run out of credits, so
@@ -300,7 +306,8 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
     }
     const nowMs = Date.now();
     let blockedUntilMs: number | null = parsed.data.blockedUntilMs ?? null;
-    let kind: "session-limit" | "out-of-credits" | "crash-streak" | null = null;
+    let kind: "session-limit" | "out-of-credits" | "model-limit" | "crash-streak" | null = null;
+    let statedResetMs: number | null = null;
     if (blockedUntilMs !== null) {
       // Pre-parsed instant: the ONLY kind a pre-parsed instant can carry is
       // the caller-declared `reason` (today just crash-streak) — a line-driven
@@ -311,6 +318,7 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
       if (exhaustion !== null) {
         blockedUntilMs = exhaustion.blockedUntilMs;
         kind = exhaustion.kind;
+        statedResetMs = exhaustion.statedResetMs ?? null;
       }
     }
     if (blockedUntilMs === null) {
@@ -326,7 +334,8 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
     // from #4583's 30-min block instant. The `blockedUntilMs` the classifier
     // produced for this kind is intentionally DISCARDED — UNLESS the repeat
     // branch just below reaches for it.
-    if (kind === "out-of-credits") {
+    if (isModelScopedExhaustionKind(kind)) {
+      const modelKind = kind;
       const armNowMs = nowMs;
       // Hard-blocker fix (QA review on PR #4644, issue #4585): a repeat
       // out-of-credits exit while the model-exhaustion flag is ALREADY live
@@ -359,7 +368,7 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
       // re-arm branch below, which is a same-shape refresh of the redirect
       // that was already doing its job, never an escalation to a launch
       // block.
-      const repeatBlockedUntilMs = blockedUntilMs;
+      const repeatBlockedUntilMs = nowMs + CREDITS_EXHAUSTED_BLOCK_MS;
       const reportedModel = parsed.data.model;
       const confirmedFallbackDeath =
         reportedModel !== undefined && reportedModel !== getPrimaryLaunchModel();
@@ -369,20 +378,20 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
           const stored = await setSessionBlockedUntil(repeatBlockedUntilMs, armNowMs);
           const blockedUntilIso = stored !== null ? new Date(stored).toISOString() : null;
           logger.info(
-            { routeLabel: "api/usage/session-block", kind: "out-of-credits", repeat: true, blockedUntil: blockedUntilIso },
-            "[usage] out-of-credits repeat while the model-exhaustion flag was already live — arming a session block instead of re-arming the flag (#4585 hard-blocker fix)",
+            { routeLabel: "api/usage/session-block", kind: modelKind, repeat: true, blockedUntil: blockedUntilIso },
+            "[usage] model-scoped exhaustion repeat while the model-exhaustion flag was already live — arming a session block instead of re-arming the flag (#4585 hard-blocker fix)",
           );
           // Visibility (INV-7's spirit): this is a STOP, not a redirect, so
           // the event is best-effort exactly like the redirect case.
           await publishModelFallbackEvent({
             from: getFallbackLaunchModel(),
             to: "session-block",
-            reason: "out-of-credits-repeat",
+            reason: `${modelKind}-repeat`,
             until: blockedUntilIso,
           });
           return {
             recorded: stored !== null,
-            kind: "out-of-credits",
+            kind: modelKind,
             blockedUntil: blockedUntilIso,
             blockedUntilMs: stored,
             // No model-flag change on this path — the session block is now
@@ -394,23 +403,23 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
         const anchorMs = getWeeklyResetAnchorMs();
         const nextResetMs =
           anchorMs !== null ? projectResetWindow(anchorMs, armNowMs).nextMs : null;
-        const stored = await setModelExhaustedUntil(armNowMs, nextResetMs);
+        const stored = await setModelExhaustedUntil(armNowMs, nextResetMs, statedResetMs);
         const untilIso = new Date(stored).toISOString();
         logger.info(
-          { routeLabel: "api/usage/session-block", kind: "out-of-credits", fableExhaustedUntil: untilIso },
-          `[usage] model-exhaustion flag armed: model-fallback ${getPrimaryLaunchModel()}->${getFallbackLaunchModel()} reason=out-of-credits (#4585)`,
+          { routeLabel: "api/usage/session-block", kind: modelKind, fableExhaustedUntil: untilIso },
+          `[usage] model-exhaustion flag armed: model-fallback ${getPrimaryLaunchModel()}->${getFallbackLaunchModel()} reason=${modelKind} (#4585)`,
         );
         // INV-7: the arming switch is visible on the bus. Best-effort — see
         // publishModelFallbackEvent.
         await publishModelFallbackEvent({
           from: getPrimaryLaunchModel(),
           to: getFallbackLaunchModel(),
-          reason: "out-of-credits",
+          reason: modelKind,
           until: untilIso,
         });
         return {
           recorded: true,
-          kind: "out-of-credits",
+          kind: modelKind,
           // Deliberately null: this path arms NO launch block (INV-3).
           blockedUntil: null,
           blockedUntilMs: null,
