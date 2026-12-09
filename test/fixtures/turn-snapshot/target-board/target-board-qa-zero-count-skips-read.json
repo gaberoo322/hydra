@@ -109,7 +109,11 @@
           "ok": true,
           "value": null
         },
-        "laneDegraded": false
+        "laneDegraded": false,
+        "readyNumbers": [],
+        "openPrNumbers": [
+          9
+        ]
       }
     }
   }

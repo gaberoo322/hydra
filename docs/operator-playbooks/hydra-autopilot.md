@@ -189,8 +189,9 @@ slot semantics, just cooldowns. The scope filter (`limits.scope`) is an
 **exclusion mask** (`orch-only` / `target-only` / `all`); `health` is
 the only scope-agnostic class. See `decide.py:scope_excluded()`.
 
-**Zero-yield back-off ladder (issue #4999).** A class whose only trigger is
-an idle board (`discover_target` on `target_backfill_idle`) can re-fire
+**Zero-yield back-off ladder (issue #4999).** A class whose trigger stays true
+while its dispatches yield nothing (`discover_target` on `target_backfill_idle`;
+`dev_target` on a ready lane holding only blocked parent epics) can re-fire
 forever while its dispatches file nothing — the board stays idle, the signal
 stays true, and the always-on per-run re-arm defeats the class cooldown
 across pace-gate relaunches (measured: ~73k tokens every 30 min, 0 filed).
@@ -207,7 +208,16 @@ and survives relaunches via the Run Ledger's file-only carry-forward
 `dispatch_decision` cooldown reason (`zero-yield back-off (#4999): streak=N,
 Ns remaining`) plus a `plan.debug.<class>_backoff` payload. `discover_target`
 and `cleanup_target` (#5051; same idle signal and reset set, the 1h cooldown
-still ANDs with the ladder) are enrolled (`ZERO_YIELD_BACKOFF_CLASSES` —
+still ANDs with the ladder) are enrolled, and `dev_target` (#5957) is the third:
+its idle predicate is `target_board_work_available` with no Target resume pin (a
+resume is never suppressed and never stamps), only a `TargetFresh` dispatch
+increments, and its reset is a SET CHANGE rather than a board signal — the
+entry stores a `fingerprint` (`r=<ready issue numbers>|p=<open PR numbers>`,
+from the `target_ready_issue_numbers` / `target_open_pr_numbers` signals) and
+the streak zeroes when the current one differs; a failed read of either set
+(null) or a missing stored fingerprint HOLDS the ladder. For `dev_target` the
+gate runs in the pipeline loop, before the selector, through the same shared
+helper (`ZERO_YIELD_BACKOFF_CLASSES` —
 enrolling a sibling is a new table row + a read branch or membership in an
 existing one). `research_target` is
 deliberately not enrolled: its own 6h re-fire is within budget. `decide.py` is authoritative.

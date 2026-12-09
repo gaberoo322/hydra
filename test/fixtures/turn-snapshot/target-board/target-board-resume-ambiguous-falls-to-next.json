@@ -113,7 +113,13 @@
             "headRefName": "feature/c"
           }
         },
-        "laneDegraded": false
+        "laneDegraded": false,
+        "readyNumbers": [],
+        "openPrNumbers": [
+          57,
+          58,
+          70
+        ]
       }
     }
   }

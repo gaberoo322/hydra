@@ -115,6 +115,8 @@ function healthyValues(): TurnSnapshotValues {
       needsQaPr: { ref: "https://github.com/example/target/pull/274", head: "feature/f454182f-t2-dev_target" },
       devResumePick: ok({ issue: 812, pr: 815, headRefName: "feature/resume-812" }),
       laneDegraded: false,
+      readyNumbers: [813, 814],
+      openPrNumbers: [815, 816],
     },
     untriagedOrphans: ok(1),
     needsQaNumbers: ok([4941, 4936, 4941]),
@@ -213,7 +215,7 @@ function edgeValues(): TurnSnapshotValues {
       needsTriageItems: ok([]),
     },
     // a failed Target counts read (every count key emits 0), a failed WIP read
-    targetBoard: { ...h.targetBoard, counts: FAILED, wip: FAILED, needsQaPr: { ref: "", head: "" }, devResumePick: ok(null) },
+    targetBoard: { ...h.targetBoard, counts: FAILED, wip: FAILED, needsQaPr: { ref: "", head: "" }, devResumePick: ok(null), readyNumbers: null, openPrNumbers: null },
     needsQaNumbers: FAILED,
     prGate: {
       ...h.prGate,
@@ -1087,7 +1089,7 @@ describe("turn snapshot JSON: the replay contract — decide() reads only the si
     // The same documents under a carried zero-yield back-off streak (#4999): the
     // streak-reset reads run only while an enrolled class has a streak, which no
     // captured decide() input carries. Fired an hour before the base fixture's clock.
-    const zeroYield = { zero_yield_backoff: { discover_target: { streak: 3, last_fired: baseNow - 3600 }, cleanup_target: { streak: 1, last_fired: baseNow - 3600 } } };
+    const zeroYield = { zero_yield_backoff: { discover_target: { streak: 3, last_fired: baseNow - 3600 }, cleanup_target: { streak: 1, last_fired: baseNow - 3600 }, dev_target: { streak: 3, last_fired: baseNow - 3600, fingerprint: "r=813,814|p=815,816" } } };
     const lines = [
       ...base,
       ...base.map((d) => ({ ...d, name: `${d.name}-zero-yield-streak`, overlay: zeroYield })),
@@ -1228,5 +1230,22 @@ describe("degradation reason codes are declared once in collector.ts (#5129)", (
     const codes = Object.values(DEGRADE);
     assert.equal(new Set(codes).size, codes.length);
     for (const c of codes) assert.match(c, /^[a-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$/);
+  });
+});
+
+describe("turn snapshot JSON: the Target R/P set signals (issue #5957)", () => {
+  const signals = (patch: { readyNumbers: readonly number[] | null; openPrNumbers: readonly number[] | null }) => {
+    const h = healthyValues();
+    return buildTurnSnapshot({ ...h, targetBoard: { ...h.targetBoard, ...patch } }, { nowMs: NOW_MS }).doc.signals;
+  };
+  test("a readable set is emitted as-is and a failed read is emitted as null, never as an empty list", () => {
+    const ok = signals({ readyNumbers: [4, 9], openPrNumbers: [] });
+    assert.deepEqual([ok.target_ready_issue_numbers, ok.target_open_pr_numbers], [[4, 9], []]);
+    const failed = signals({ readyNumbers: null, openPrNumbers: null });
+    assert.deepEqual([failed.target_ready_issue_numbers, failed.target_open_pr_numbers], [null, null]);
+  });
+  test("the all-degraded document carries both sets as null", () => {
+    assert.equal(ALL_DEGRADED_SIGNALS.target_ready_issue_numbers, null);
+    assert.equal(ALL_DEGRADED_SIGNALS.target_open_pr_numbers, null);
   });
 });

@@ -5842,3 +5842,141 @@ describe("decide.py — design_concept / wayfinder / research intents (issue #53
     for (const d of without) assert.equal("admission" in d, false, d.slot);
   });
 });
+
+// ---------------------------------------------------------------------------
+// dev_target zero-yield back-off (issue #5957) — enrolled in the #4999 ladder.
+// Idle = work available and no resume pin; reset = the Target R/P set changed.
+// ---------------------------------------------------------------------------
+describe("decide.py — dev_target zero-yield back-off (issue #5957)", () => {
+  const isDevTarget = (a: any) => a.type === "dispatch" && a.slot === "dev_target";
+  const decision = (plan: any) =>
+    (plan.events ?? []).find((e: any) => e.event === "dispatch_decision" && e.class === "dev_target");
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const HOUR = 3600;
+  const FP = "r=813,814|p=815,816";
+  const sets = { target_ready_issue_numbers: [814, 813, 813], target_open_pr_numbers: [816, 815] };
+  const idle = { target_board_work_available: true, ...sets };
+  const zy = (streak: number, lastFired: number, fingerprint?: string) => ({
+    dev_target: { streak, last_fired: lastFired, ...(fingerprint === undefined ? {} : { fingerprint }) },
+  });
+
+  test("a first TargetFresh dispatch stamps streak=1 with the canonical fingerprint (set order and duplicates never change it)", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({ signals: idle }), null, [], t);
+      assert.ok(findAction(plan, isDevTarget), "streak 0 dispatches");
+      const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
+      assert.equal(persisted.zero_yield_backoff.dev_target.streak, 1);
+      assert.equal(persisted.zero_yield_backoff.dev_target.fingerprint, FP);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 3 inside 4h with an unchanged R/P set suppresses with a cooldown naming the back-off", () => {
+    const last = nowSec() - 2 * HOUR;
+    const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, last, FP) }), null);
+    assert.equal(findAction(plan, isDevTarget), undefined);
+    const ev = decision(plan);
+    assert.equal(ev.outcome, "cooldown");
+    assert.match(String(ev.reason), /zero-yield back-off \(#4999\): streak=3, \d+s remaining/);
+    assert.deepEqual(plan.debug.dev_target_backoff, { streak: 3, last_fired: last, required_sec: 4 * HOUR });
+  });
+
+  test("streak 3 past 4h dispatches, annotates the reason with the new streak and persists streak=4", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, nowSec() - 5 * HOUR, FP) }), null, [], t);
+      const d = findAction(plan, isDevTarget);
+      assert.ok(d);
+      assert.match(String(d.reason), /target work queue non-empty/);
+      assert.match(String(d.reason), /zero-yield back-off rung elapsed, streak=4/);
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.dev_target.streak, 4);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 6 waits the 24h top rung, then dispatches (never dark)", () => {
+    const held = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(6, nowSec() - 5 * HOUR, FP) }), null);
+    assert.equal(findAction(held, isDevTarget), undefined);
+    assert.equal(held.debug.dev_target_backoff.required_sec, 24 * HOUR);
+    const fired = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(6, nowSec() - 25 * HOUR, FP) }), null);
+    assert.ok(findAction(fired, isDevTarget));
+  });
+
+  test("a changed ready set resets the streak, so the class dispatches inside the 4h window", () => {
+    const t = makeTmp();
+    try {
+      const signals = { ...idle, target_ready_issue_numbers: [813, 814, 900] };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, nowSec() - HOUR, FP) }), null, [], t);
+      assert.ok(findAction(plan, isDevTarget), "a new ready issue is evidence the lane moved");
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.dev_target.streak, 1,
+        "reset to 0 then the dispatch stamps 1");
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a changed open-PR set resets the streak", () => {
+    const signals = { ...idle, target_open_pr_numbers: [815] };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, nowSec() - HOUR, FP) }), null);
+    assert.ok(findAction(plan, isDevTarget));
+  });
+
+  test("a failed ready-set read (null) HOLDS the ladder: no reset, the class stays suppressed", () => {
+    const last = nowSec() - HOUR;
+    const signals = { ...idle, target_ready_issue_numbers: null };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, last, FP) }), null);
+    assert.equal(findAction(plan, isDevTarget), undefined);
+    assert.equal(plan.debug.dev_target_backoff.streak, 5);
+  });
+
+  test("a failed open-PR read (null) HOLDS the ladder", () => {
+    const signals = { ...idle, target_open_pr_numbers: null };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, nowSec() - HOUR, FP) }), null);
+    assert.equal(findAction(plan, isDevTarget), undefined);
+  });
+
+  test("an entry with no stored fingerprint never resets on a set read", () => {
+    const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(5, nowSec() - HOUR) }), null);
+    assert.equal(findAction(plan, isDevTarget), undefined);
+    assert.equal(plan.debug.dev_target_backoff.streak, 5);
+  });
+
+  test("a suppressed turn never increments the streak", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - 2 * HOUR;
+      runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, last, FP) }), null, [], t);
+      const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
+      assert.deepEqual(persisted.zero_yield_backoff.dev_target, { streak: 3, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Target resume pin is never suppressed by the ladder and never stamps it", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, target_dev_resume_pick: { issue: 812, pr: 815, branch: "feature/resume-812" } };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(6, last, FP) }), null, [], t);
+      const d = findAction(plan, isDevTarget);
+      assert.ok(d, "the resume dispatches inside the 24h rung");
+      assert.equal(d.intent.kind, "TargetResume");
+      const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
+      assert.deepEqual(persisted.zero_yield_backoff.dev_target, { streak: 6, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("without work available the ladder gate stays silent (generic idle attribution)", () => {
+    const plan = runDecide(ledgerState({
+      signals: { target_board_work_available: false, ...sets },
+      zero_yield_backoff: zy(6, nowSec() - HOUR, FP),
+    }), null);
+    assert.equal(plan.debug.dev_target_backoff, undefined);
+  });
+});

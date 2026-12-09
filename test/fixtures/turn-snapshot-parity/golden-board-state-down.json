@@ -20,6 +20,14 @@
     "target_board_work_available": true,
     "target_board_research_due": false,
     "target_wip_saturated": true,
+    "target_ready_issue_numbers": [
+      813,
+      814
+    ],
+    "target_open_pr_numbers": [
+      815,
+      816
+    ],
     "needs_qa_target": true,
     "target_needs_qa_pr_ref": "https://github.com/example/target/pull/274",
     "target_needs_qa_pr_head": "feature/f454182f-t2-dev_target",

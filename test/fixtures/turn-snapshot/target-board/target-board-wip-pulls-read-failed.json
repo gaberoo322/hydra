@@ -109,7 +109,9 @@
           "ok": false,
           "reason": "resume-read-failed"
         },
-        "laneDegraded": false
+        "laneDegraded": false,
+        "readyNumbers": [],
+        "openPrNumbers": null
       }
     }
   }
