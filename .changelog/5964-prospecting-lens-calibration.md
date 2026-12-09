@@ -1,0 +1,1 @@
+- fix: Prospecting Fragility now kills on venue-access restrictions and Reach no longer kills own-capital prospects on audience grounds (#5964)

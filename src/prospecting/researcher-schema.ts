@@ -37,6 +37,7 @@ export const LENS_SCHEMAS = {
     lens: z.literal("fragility"),
     evidence: evidenceList,
     dependsOnTosOrLegalViolation: z.boolean(),
+    venueAccessRestricted: z.boolean(),
     singleChannel: z.boolean(),
   }),
   "hydra-fit": z.object({
@@ -54,6 +55,7 @@ export const LENS_SCHEMAS = {
   reach: z.object({
     lens: z.literal("reach"),
     evidence: evidenceList,
+    needsAudience: z.boolean(),
     incumbentsOwnResults: z.boolean(),
     aiAnswersAbsorbQuery: z.boolean(),
     reach: measure.nullable(),
