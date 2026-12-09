@@ -1,9 +1,10 @@
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
 import {
   createClaudeResearcher,
+  createHttpWeeklyMeter,
   PROSPECT_SENTINEL,
   type WeeklyMeterReading,
 } from "../src/prospecting/claude-researcher.ts";
@@ -142,6 +143,7 @@ describe("claude researcher adapter", () => {
     const slate = await scout({}, researcher, { now: NOW });
     assert.equal(slate.budgetExhausted, true);
     assert.equal(spawn.calls.length, 2, "the third call is refused before spawning");
+    assert.deepEqual(researcher.diagnostics.filter((d) => d.code === "meter-unavailable"), []);
     const md = renderSlate(slate, { date: "2026-12-01" });
     assert.match(md, /Budget exhausted/);
     assert.deepEqual(decodeSlateNames(md).sort(), ["P1", "P2"]);
@@ -167,6 +169,67 @@ describe("claude researcher adapter", () => {
     assert.deepEqual(await researcher.investigate("demand", p), { kind: "budget-exhausted" });
   });
 
+  async function callsUntilRefused(readings: WeeklyMeterReading[]): Promise<number> {
+    let i = 0;
+    const researcher = createClaudeResearcher({
+      spawnImpl: mockSpawn([{ stdout: envelope(proposal(["P"])) }]).impl,
+      meter: async () => readings[i++],
+      cwd: process.cwd(),
+    });
+    const p = { name: "P", revenueModel: "x" };
+    let served = 0;
+    if (Array.isArray(await researcher.propose({}))) served++;
+    for (let n = 0; n < readings.length; n++) {
+      const r = await researcher.investigate("demand", p);
+      if ("kind" in r && r.kind === "budget-exhausted") break;
+      served++;
+    }
+    return served;
+  }
+
+  it("keeps the baseline when only the reset anchor changes", async () => {
+    const served = await callsUntilRefused([
+      { percent: 10, resetsAt: "A", emergencyStop: false },
+      { percent: 13, resetsAt: "B", emergencyStop: false },
+      { percent: 15, resetsAt: "B", emergencyStop: false },
+      { percent: 16, resetsAt: "B", emergencyStop: false },
+    ]);
+    assert.equal(served, 2, "5 points spent since the first read refuses the third call");
+  });
+
+  it("counts spend when the anchor flips one read before the percent drops", async () => {
+    const served = await callsUntilRefused([
+      { percent: 90, resetsAt: "A", emergencyStop: false },
+      { percent: 90, resetsAt: "B", emergencyStop: false },
+      { percent: 1, resetsAt: "B", emergencyStop: false },
+      { percent: 6, resetsAt: "B", emergencyStop: false },
+    ]);
+    assert.equal(served, 3, "5 points spent after the rollover refuses the fourth call");
+  });
+
+  it("records one meter-unavailable diagnostic and spawns nothing when the meter cannot be read", async () => {
+    const failures: [string, () => Promise<WeeklyMeterReading | null>, RegExp][] = [
+      ["null", async () => null, /no reading/],
+      ["throws", async () => { throw new Error("socket hang up"); }, /socket hang up/],
+      ["NaN", async () => ({ percent: NaN, resetsAt: null, emergencyStop: false }), /no reading/],
+    ];
+    for (const [label, meter, detail] of failures) {
+      const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
+      const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter, cwd: process.cwd() });
+      const first = await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+      assert.deepEqual(first, { kind: "budget-exhausted" }, label);
+      assert.deepEqual(await researcher.propose({}), { kind: "budget-exhausted" }, label);
+      assert.deepEqual(
+        researcher.diagnostics.map((d) => [d.call, d.code]),
+        [["investigate:demand:P", "meter-unavailable"]],
+        label,
+      );
+      assert.match(researcher.diagnostics[0].detail, detail, label);
+      assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} }, label);
+      assert.equal(spawn.calls.length, 0, label);
+    }
+  });
+
   it("fails closed on an unreadable meter or an emergency stop, and stays exhausted", async () => {
     const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
     const nullMeter = createClaudeResearcher({ spawnImpl: spawn.impl, meter: async () => null, cwd: process.cwd() });
@@ -177,6 +240,7 @@ describe("claude researcher adapter", () => {
       cwd: process.cwd(),
     });
     assert.deepEqual(await stop.propose({}), { kind: "budget-exhausted" });
+    assert.deepEqual(stop.diagnostics, []);
     assert.equal(spawn.calls.length, 0);
   });
 
@@ -273,6 +337,66 @@ describe("claude researcher adapter", () => {
       assert.equal(parseSentinel(prompt)?.runId, null);
     }
     assert.equal(PROSPECT_SENTINEL, "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
+  });
+});
+
+describe("createHttpWeeklyMeter", () => {
+  const usage = { percentLast7d: 79, weeklyEmergencyStop: true, weeklyResetAnchor: "2026-12-02T17:00:00Z" };
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  /** Run one read under fake time against a fetch that answers after `delayMs`, or never. */
+  async function readAfter(delayMs: number | null, tickMs: number) {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const fetchImpl = ((_url: string, init: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          if (delayMs !== null) setTimeout(() => resolve(reply({ usage })), delayMs);
+        })) as typeof fetch;
+      let settled: unknown = "pending";
+      void createHttpWeeklyMeter({ fetchImpl })().then((r) => (settled = r));
+      mock.timers.tick(tickMs);
+      await new Promise((resolve) => setImmediate(resolve));
+      return settled;
+    } finally {
+      mock.timers.reset();
+    }
+  }
+
+  it("completes a read that takes 30s", async () => {
+    assert.deepEqual(await readAfter(30_000, 30_000), {
+      percent: 79,
+      resetsAt: "2026-12-02T17:00:00Z",
+      emergencyStop: true,
+    });
+  });
+
+  it("gives up with null on a read that outlasts 60s", async () => {
+    assert.equal(await readAfter(null, 59_999), "pending");
+    assert.equal(await readAfter(null, 60_000), null);
+  });
+
+  it("reads the meter-only eligibility route", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      return reply({ allow: false, usage: { percentLast7d: 3, weeklyResetAnchor: null } });
+    }) as typeof fetch;
+    const reading = await createHttpWeeklyMeter({ base: "http://x:1/", fetchImpl })();
+    assert.deepEqual(urls, ["http://x:1/api/usage/eligibility"]);
+    assert.deepEqual(reading, { percent: 3, resetsAt: null, emergencyStop: false });
+  });
+
+  it("returns null for a non-2xx answer, a null percent or a rejected fetch", async () => {
+    const answers: (() => Promise<Response>)[] = [
+      async () => reply({ usage }, 500),
+      async () => reply({ usage: { percentLast7d: null } }),
+      async () => reply({}),
+      async () => { throw new Error("ECONNREFUSED"); },
+    ];
+    for (const answer of answers) {
+      assert.equal(await createHttpWeeklyMeter({ fetchImpl: answer as typeof fetch })(), null);
+    }
   });
 });
 

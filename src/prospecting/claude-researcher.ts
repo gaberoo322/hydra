@@ -34,6 +34,7 @@ import type {
 /** Spend (in weekly-quota percentage points) after which every call is `budget-exhausted`. */
 const BUDGET_POINTS = 5;
 const CALL_TIMEOUT_MS = 600_000;
+const METER_TIMEOUT_MS = 60_000;
 /** How much of a failed CLI run's output a diagnostic carries. */
 const DETAIL_TAIL_CHARS = 500;
 
@@ -63,7 +64,9 @@ type ResearcherDiagnosticCode =
   | "unparseable-response"
   | "empty-result"
   | "no-research"
-  | "schema-invalid";
+  | "schema-invalid"
+  /** The weekly meter gave no usable reading, so the call was refused. Not a spend limit. */
+  | "meter-unavailable";
 
 interface ResearcherDiagnostic {
   call: string;
@@ -97,23 +100,36 @@ export interface ClaudeResearcher extends ProspectResearcher {
   close(): Promise<void>;
 }
 
-/** Default meter: the service's memoized `/api/usage` (no OAuth hit, no Redis here). */
-function createHttpWeeklyMeter(base?: string): WeeklyMeter {
-  const root = (base ?? process.env.HYDRA_API_BASE ?? "http://localhost:4000").replace(/\/$/, "");
+/**
+ * Default meter: the service's meter-only `/api/usage/eligibility` (no transcript scan, no OAuth
+ * hit or Redis here). Only the usage numbers are read: autopilot pause and pace do not gate an
+ * operator-invoked run.
+ */
+export function createHttpWeeklyMeter(
+  opts: { base?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): WeeklyMeter {
+  const root = (opts.base ?? process.env.HYDRA_API_BASE ?? "http://localhost:4000").replace(/\/$/, "");
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? METER_TIMEOUT_MS;
   return async () => {
+    // Not AbortSignal.timeout: node:test mock timers do not drive it.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
     try {
-      const res = await fetch(`${root}/api/usage`, { signal: AbortSignal.timeout(10_000) });
+      const res = await fetchImpl(`${root}/api/usage/eligibility`, { signal: abort.signal });
       if (!res.ok) return null;
-      const j = (await res.json()) as Record<string, unknown>;
-      if (typeof j.percentLast7d !== "number") return null;
+      const { usage } = (await res.json()) as { usage?: Record<string, unknown> };
+      if (typeof usage?.percentLast7d !== "number") return null;
       return {
-        percent: j.percentLast7d,
-        resetsAt: typeof j.oauthSevenDayResetsAt === "string" ? j.oauthSevenDayResetsAt : null,
-        emergencyStop: j.weeklyEmergencyStop === true,
+        percent: usage.percentLast7d,
+        resetsAt: typeof usage.weeklyResetAnchor === "string" ? usage.weeklyResetAnchor : null,
+        emergencyStop: usage.weeklyEmergencyStop === true,
       };
     } catch (err) {
-      logger.warn({ err }, "[prospecting] weekly meter read failed; treating as exhausted");
+      logger.warn({ err }, "[prospecting] weekly meter read failed; meter unavailable");
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   };
 }
@@ -273,29 +289,35 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
   let exhausted = false;
   let baseline: number | null = null;
   let last = 0;
-  let resetsAt: string | null = null;
   let banked = 0;
 
   /** True when the next call may proceed. Sticky and fail closed. */
-  async function withinBudget(): Promise<boolean> {
+  async function withinBudget(call: string): Promise<boolean> {
     if (exhausted) return false;
     let reading: WeeklyMeterReading | null = null;
+    let failure = "weekly meter returned no reading";
     try {
       reading = await meter();
     } catch (err) {
-      logger.warn({ err }, "[prospecting] weekly meter threw; treating as exhausted");
+      /* intentional: the failure becomes the meter-unavailable diagnostic, logged by record() */
+      failure = err instanceof Error ? err.message : String(err);
     }
-    if (!reading || reading.emergencyStop || !Number.isFinite(reading.percent)) {
+    if (reading?.emergencyStop) {
       exhausted = true;
+      return false;
+    }
+    if (!reading || !Number.isFinite(reading.percent)) {
+      exhausted = true;
+      record(call, "meter-unavailable", failure);
       return false;
     }
     if (baseline === null) {
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
-    } else if (reading.resetsAt !== resetsAt) {
+    } else if (reading.percent < last) {
+      // A rollover is a percent DROP. The reset anchor is floored against wall-clock time
+      // by the meter service, so it can change before (or without) the percent moving.
       banked += Math.max(0, last - baseline);
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
     }
     last = reading.percent;
     if (banked + Math.max(0, last - baseline) >= limit) {
@@ -353,7 +375,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     diagnostics,
     degradation: () => ({ ...investigations, codes: { ...investigations.codes } }),
     async propose(brief: Brief): Promise<Prospect[] | BudgetExhausted> {
-      if (!(await withinBudget())) return EXHAUSTED;
+      if (!(await withinBudget("propose"))) return EXHAUSTED;
       const called = await callClaude(proposePrompt(brief, now().toISOString().slice(0, 10)), false);
       if (called.ok === false) {
         record("propose", called.code, called.detail);
@@ -367,8 +389,8 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       return parsed.value;
     },
     async investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
-      if (!(await withinBudget())) return EXHAUSTED;
       const call = `investigate:${lens}:${prospect.name}`;
+      if (!(await withinBudget(call))) return EXHAUSTED;
       investigations.calls++;
       const called = await callClaude(investigatePrompt(lens, prospect, now().toISOString().slice(0, 10)), true);
       if (called.ok === false) {

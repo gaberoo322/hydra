@@ -1,0 +1,1 @@
+- fix: Prospecting reads the weekly meter from the fast eligibility route and reports a failed read as meter-unavailable (#5963)
