@@ -511,6 +511,21 @@ describe("run_ledger carry_forward — the five historical scenarios (issue #507
     });
     assert.deepEqual(carry(JSON.stringify({ zero_yield_backoff: [] })).zero_yield_backoff, {});
   });
+
+  test("#5957 zero_yield_backoff keeps a string fingerprint, and drops only the key (not the entry) for a non-string one", () => {
+    const c = carry(
+      JSON.stringify({
+        zero_yield_backoff: {
+          kept: { streak: 2, last_fired: 1780000000, fingerprint: "r=1|p=2" },
+          numeric: { streak: 2, last_fired: 1780000000, fingerprint: 7 },
+        },
+      }),
+    );
+    assert.deepEqual(c.zero_yield_backoff, {
+      kept: { streak: 2, last_fired: 1780000000, fingerprint: "r=1|p=2" },
+      numeric: { streak: 2, last_fired: 1780000000 },
+    });
+  });
 });
 
 describe("run_ledger carry_forward — policy is data, the prior document is untrusted (issue #5073)", () => {

@@ -112,7 +112,15 @@
           "ok": false,
           "reason": "pr-refs-unavailable"
         },
-        "laneDegraded": false
+        "laneDegraded": false,
+        "readyNumbers": [
+          55,
+          176
+        ],
+        "openPrNumbers": [
+          9,
+          57
+        ]
       }
     }
   }

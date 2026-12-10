@@ -14,6 +14,8 @@
     "target_board_work_available": false,
     "target_board_research_due": true,
     "target_wip_saturated": false,
+    "target_ready_issue_numbers": null,
+    "target_open_pr_numbers": null,
     "needs_qa_target": false,
     "target_needs_qa_pr_ref": "",
     "target_needs_qa_pr_head": "",

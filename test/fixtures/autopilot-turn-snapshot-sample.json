@@ -16,6 +16,8 @@
   "target_board_work_available": true,
   "target_board_research_due": false,
   "target_wip_saturated": false,
+  "target_ready_issue_numbers": [],
+  "target_open_pr_numbers": [],
   "needs_qa_target": true,
   "target_needs_qa_pr_ref": "https://github.com/gaberoo322/claw-street-bets/pull/235",
   "target_needs_qa_pr_head": "feature/aeb984cb-t1-dev_target",

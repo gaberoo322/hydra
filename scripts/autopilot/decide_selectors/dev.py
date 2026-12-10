@@ -27,8 +27,12 @@ from decide_base import (
     _parked_read_degraded,
     _red_resume_prs,
     _signal_present,
+    _stamp_zero_yield,
     _target_dev_resume_pick_signal,
+    _target_set_fingerprint,
+    _zero_yield_entry,
     make_dispatch,
+    ZERO_YIELD_BACKOFF_LADDER,
 )
 
 
@@ -459,10 +463,16 @@ def _select_slot_dev_target(
             # now decides that instead of a silent renderer fallback.
             if isinstance(ref, str) and re.fullmatch(r"issue-\d+", ref):
                 intent = TargetFresh(anchor=ref)
-        return make_dispatch(
-            cls,
-            "hydra-target-build",
-            intent=intent,
-            reason="target work queue non-empty",
-        )
+        # Issue #5957 (INV-4): the ONLY zero-yield increment for dev_target, on the
+        # TargetFresh return — resumes, suppressed turns and selector-None turns
+        # never reach it. The stamp carries the current R/P fingerprint.
+        entry = _zero_yield_entry(state, cls)
+        _stamp_zero_yield(state, cls, now, fingerprint=_target_set_fingerprint(state, events))
+        reason = "target work queue non-empty"
+        if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
+            reason += (
+                f" (zero-yield back-off rung elapsed, "
+                f"streak={entry['streak'] + 1})"
+            )
+        return make_dispatch(cls, "hydra-target-build", intent=intent, reason=reason)
     return None
