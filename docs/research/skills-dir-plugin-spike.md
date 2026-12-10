@@ -3,30 +3,7 @@
 Issue [#5926](https://github.com/gaberoo322/hydra/issues/5926). Run 2026-12-10 on
 `claude --version` `2.1.333 (Claude Code)`, against the corpus at `ea0bd154c`.
 
-## Verdict: GO
-
-**Deciding finding:** a `<name>@skills-dir` plugin that is disabled at user scope
-loads in a project whose settings enable it, and does not load elsewhere. The
-scoping benefit the proposal rests on exists.
-
-Next step: chart a wayfinder map for the migration (issue step 2). This spike
-files nothing and changes no code. The map has to carry these constraints, each
-observed below:
-
-1. The plugin is **on by default**. Scoping needs an explicit
-   `"hydra@skills-dir": false` in `~/.claude/settings.json`, which is an operator
-   file, plus `true` in each project that uses it (`hydra`, and `hydra-betting`).
-2. A leftover flat `~/.claude/skills/<skill>/` **shadows** the plugin skill of the
-   same bare name, for both `/<skill>` and a bare Skill-tool call. Cutover has to
-   delete the flat copies. `sync-skills.sh`'s orphan prune keys on the playbook
-   still existing, so it would not remove them.
-3. **Hook order is not stable** across plugin, user and project hooks. No fence
-   may depend on running before or after another hook.
-4. Given the dispatch sentence with a bare name, the model usually passes the
-   **namespaced** `hydra:<skill>` to the Skill tool. Anything that matches on the
-   skill name has to accept both spellings.
-5. Packaging does not change the cost inside an enabled project. The saving is
-   about 4.2k tokens in each session where the plugin is off.
+**Verdict: GO**, with migration constraints. See [the end of this doc](#verdict-go).
 
 ## Method and isolation
 
@@ -339,3 +316,28 @@ model-invocable: 32 skills, name+description 7820 chars, ~1955 tok at 4 chars/to
   tested, for either layout.
 - #4965 is closed, but `~/.claude/skills/hydra-dev/.claude/settings.json` is
   still on disk. Not touched here.
+
+## Verdict: GO
+
+**Deciding finding:** a `<name>@skills-dir` plugin that is disabled at user scope
+loads in a project whose settings enable it, and does not load elsewhere. The
+scoping benefit the proposal rests on exists.
+
+Next step: chart a wayfinder map for the migration (issue step 2). This spike
+files nothing and changes no code. The map has to carry these constraints, each
+observed below:
+
+1. The plugin is **on by default**. Scoping needs an explicit
+   `"hydra@skills-dir": false` in `~/.claude/settings.json`, which is an operator
+   file, plus `true` in each project that uses it (`hydra`, and `hydra-betting`).
+2. A leftover flat `~/.claude/skills/<skill>/` **shadows** the plugin skill of the
+   same bare name, for both `/<skill>` and a bare Skill-tool call. Cutover has to
+   delete the flat copies. `sync-skills.sh`'s orphan prune keys on the playbook
+   still existing, so it would not remove them.
+3. **Hook order is not stable** across plugin, user and project hooks. No fence
+   may depend on running before or after another hook.
+4. Given the dispatch sentence with a bare name, the model usually passes the
+   **namespaced** `hydra:<skill>` to the Skill tool. Anything that matches on the
+   skill name has to accept both spellings.
+5. Packaging does not change the cost inside an enabled project. The saving is
+   about 4.2k tokens in each session where the plugin is off.
