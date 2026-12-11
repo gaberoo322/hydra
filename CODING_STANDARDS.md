@@ -74,7 +74,7 @@ enforced-by: reviewer
 
 ### STD-TEST-NO-TAUTOLOGY
 
-Import the constant; never restate a literal the module defines, and never assert your own setup. A persisted wire-format constant (Redis key prefix, label name, event-stream name, pinned download version or SHA256) may be pinned as a drift-guard.
+Import the constant; never restate a literal, list or table defined elsewhere, nor assert your own setup. A persisted wire-format constant (Redis key prefix, label name, event-stream name, pinned version or SHA256) may be pinned as a drift-guard.
 
 enforced-by: src/ast-grep-rules/test-restates-module-literal.yml (advisory), reviewer
 
@@ -86,7 +86,7 @@ enforced-by: scripts/ci/qa-fix-proof.ts (advisory), reviewer
 
 ### STD-TEST-OWN-FEATURE
 
-A test pins its own feature, never a sibling issue's prose, "added by #NNNN", or QA-history provenance (`round N`, `fix-forward`, `re-review`) in a test title or comment.
+Tests pin their own feature: titles, comments and fixture rows never carry sibling-issue references, change or QA history (`round N`, `fix-forward`, `re-review`); own-issue and `INV-N` tags pass.
 
 enforced-by: scripts/ci/test-title-provenance-scan.ts, reviewer
 
