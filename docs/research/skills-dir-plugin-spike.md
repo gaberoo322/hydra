@@ -44,7 +44,22 @@ sync-skills summary:
 The two repositories differ only in `.claude/settings.json`: `repo-on` has
 `{"enabledPlugins":{"hydra@skills-dir":true}}` and `repo-off` has `{}`.
 
+Output blocks below are copied from the driver's report. `...` marks omitted lines.
+
 ### Proof the live config was not touched
+
+The driver ran these before and after the spike (`$LIVE` is `~/.claude`):
+
+```bash
+tree() { find "$LIVE/skills" -printf '%P %s %T@\n' | sort | sha256sum; }
+sha256sum "$LIVE/settings.json" "$LIVE/.credentials.json"
+echo "skills tree: $(tree)"
+ls "$LIVE/skills" > "$W/skills.before"; echo "skills entries: $(wc -l < "$W/skills.before")"   # before
+ls "$LIVE/skills" | diff "$W/skills.before" - && echo "skills entry listing unchanged"          # after
+```
+
+The entry names themselves were only in `$W`, which was deleted. What survives is
+the count and the `diff` result.
 
 ```
 ## BEFORE
@@ -80,7 +95,19 @@ Two departures from the design concept, both read-only or isolated:
 **Answer: yes.** Off at user scope plus on in project settings works. With no
 entry anywhere the plugin loads globally.
 
-Command, run from the named repository: `c plugin list | grep -A6 'hydra@'`.
+The driver set user scope (`$CFG/settings.json`) and project scope
+(`.claude/settings.json`) before each listing:
+
+```bash
+pl() { (cd "$W/$1" && c plugin list | grep -A6 'hydra@'); }
+# repo-on holds {"enabledPlugins":{"hydra@skills-dir":true}}, repo-off holds {}
+pl repo-off     # user absent (no $CFG/settings.json yet), project {}
+echo '{"enabledPlugins":{"hydra@skills-dir":false}}' > "$CFG/settings.json"
+pl repo-on      # user false, project true
+pl repo-off     # user false, project {}
+echo '{"enabledPlugins":{"hydra@skills-dir":false}}' > "$W/repo-off/.claude/settings.json"; rm "$CFG/settings.json"
+pl repo-off     # user absent, project false
+```
 
 | User `enabledPlugins` | Project `enabledPlugins` | Status |
 | --- | --- | --- |
@@ -89,13 +116,26 @@ Command, run from the named repository: `c plugin list | grep -A6 'hydra@'`.
 | `false` | `{}` (`repo-off`) | `✘ disabled` |
 | absent | `false` (`repo-off`) | `✘ disabled` |
 
-For the second row the CLI adds:
+Output for each listing, in command order (the `Version`, `Scope` and `Path`
+lines repeat, so only the first listing shows them):
 
 ```
-Note: Disabled in ~/.claude/settings.json but still loads — project settings enable it, which overrides your user setting
+## Q1 no enabledPlugins entry anywhere
+  ❯ hydra@skills-dir
+    Version: 0.0.1
+    Scope: user
+    Path: /tmp/tmp.2UkGH237tr/skills/hydra
+    Status: ✔ loaded
+## Q1 user=false, repo-on project=true
+    Status: ✔ loaded
+    Note: Disabled in ~/.claude/settings.json but still loads — project settings enable it, which overrides your user setting
+## Q1 user=false, repo-off project={}
+    Status: ✘ disabled
+## Q1 user absent, repo-off project=false
+    Status: ✘ disabled
 ```
 
-(The `~/.claude` in that message is the CLI's fixed wording. The file read was
+(The `~/.claude` in the note is the CLI's fixed wording. The file read was
 `$CFG/settings.json`.)
 
 Confirmed in real sessions, with user scope `false`:
@@ -116,56 +156,136 @@ repo-off  {"plugins":[],"hydra_skills":0,"sample":[]}
 user skill of the same name exists.
 
 The target was a probe skill added to the plugin, `hydra-probe`, whose body asks
-for the code `PLUGIN-PROBE-7731`. Each call:
+for the code `PLUGIN-PROBE-7731`. Each call ran with user scope `false`:
 
 ```bash
-c -p "$prompt" --model haiku --allowedTools Skill --output-format stream-json --verbose
+q2() {
+  echo "## Q2 [$1] repo-$2 prompt: $3"
+  (cd "$W/repo-$2" && c -p "$3" --model haiku --allowedTools Skill --output-format stream-json --verbose > "$W/q2.jsonl")
+  jq -c 'select(.type=="assistant") | .message.content[] | select(.type=="tool_use") | {tool:.name, input}' "$W/q2.jsonl"
+  jq -r 'select(.type=="user") | .message.content | if type=="array" then .[] | select(.type=="tool_result") | .content | tostring else empty end' "$W/q2.jsonl" | head -n 3
+  echo "codes in final reply: $(jq -r 'select(.type=="result") | .result' "$W/q2.jsonl" | grep -oE '(USER|PLUGIN)-PROBE-[0-9]+' | sort -u | paste -sd, -)"
+  echo "final reply (first line): $(jq -r 'select(.type=="result") | .result' "$W/q2.jsonl" | head -n 1 | cut -c1-200)"
+}
+SENT='Invoke the `hydra-probe` skill (via the Skill tool) on **issue #1** of example/repo (anchor `issue-1`).'
+LIT='Call the Skill tool with the skill parameter set to exactly "hydra-probe" (no prefix, do not alter the name). Report the tool result verbatim.'
+for r in on off; do
+  q2 slash $r '/hydra-probe'
+  q2 namespaced-slash $r '/hydra:hydra-probe'
+  q2 literal-bare $r "$LIT"
+  q2 dispatch-sentence-1 $r "$SENT"
+done
+q2 dispatch-sentence-2 on "$SENT"
+q2 dispatch-sentence-3 on "$SENT"
+q2 namespaced-sentence on 'Invoke the `hydra:hydra-probe` skill (via the Skill tool).'
 ```
 
-| Form | `repo-on` | `repo-off` |
+| Form (prompt) | `repo-on` | `repo-off` |
 | --- | --- | --- |
 | `/hydra-probe` | resolves | does not resolve |
 | `/hydra:hydra-probe` | resolves | does not resolve |
-| ``Invoke the `hydra-probe` skill (via the Skill tool) on **issue #1** of example/repo (anchor `issue-1`).`` (the `render-dispatch.py` shape) | resolves, 3 of 3 | does not resolve |
-| Skill tool forced to the literal bare `hydra-probe` | resolves | does not resolve |
+| Dispatch sentence, `$SENT` (the `render-dispatch.py` shape) | resolves, 3 of 3 | does not resolve |
+| Skill tool forced to the literal bare name, `$LIT` | resolves | does not resolve |
 
-Verbatim, dispatch sentence in `repo-on` (the model chose the namespaced name):
+A slash prompt is expanded by the CLI, so no Skill tool call appears. Its
+evidence is the reply:
 
 ```
+## Q2 [slash] repo-on prompt: /hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+final reply (first line): The skill loaded. The probe code is **PLUGIN-PROBE-7731**.
+## Q2 [namespaced-slash] repo-on prompt: /hydra:hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+final reply (first line): The probe skill loaded. Its code is **PLUGIN-PROBE-7731**.
+## Q2 [slash] repo-off prompt: /hydra-probe
+codes in final reply:
+final reply (first line): `/hydra-probe` isn't installed in this session, so I didn't run anything. Your message had no other text, so I don't know what you wanted probed.
+## Q2 [namespaced-slash] repo-off prompt: /hydra:hydra-probe
+codes in final reply:
+final reply (first line): `/hydra:hydra-probe` isn't installed in this session, so it didn't run. Your message didn't include any other request.
+```
+
+Literal bare name, `$LIT`:
+
+```
+## Q2 [literal-bare] repo-on
+{"tool":"Skill","input":{"skill":"hydra-probe"}}
+Launching skill: hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+## Q2 [literal-bare] repo-off
+{"tool":"Skill","input":{"skill":"hydra-probe"}}
+<tool_use_error>Unknown skill: hydra-probe</tool_use_error>
+codes in final reply:
+```
+
+Dispatch sentence, `$SENT`. All three `repo-on` runs passed the namespaced name:
+
+```
+## Q2 [dispatch-sentence-1] repo-on
 {"tool":"Skill","input":{"skill":"hydra:hydra-probe","args":"example/repo issue #1 (anchor issue-1)"}}
+...
+Launching skill: hydra:hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+## Q2 [dispatch-sentence-2] repo-on
+{"tool":"Skill","input":{"skill":"hydra:hydra-probe","args":"example/repo issue #1 (anchor issue-1)"}}
+Launching skill: hydra:hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+## Q2 [dispatch-sentence-3] repo-on
+{"tool":"Skill","input":{"skill":"hydra:hydra-probe","args":"example/repo issue #1 (anchor issue-1)"}}
+Launching skill: hydra:hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+## Q2 [dispatch-sentence-1] repo-off
+{"tool":"Skill","input":{"skill":"hydra-probe","args":"example/repo issue #1 (anchor issue-1)"}}
+...
+<tool_use_error>Unknown skill: hydra-probe</tool_use_error>
+codes in final reply:
+```
+
+The namespaced sentence also resolves in `repo-on`:
+
+```
+## Q2 [namespaced-sentence] repo-on prompt: Invoke the `hydra:hydra-probe` skill (via the Skill tool).
+{"tool":"Skill","input":{"skill":"hydra:hydra-probe"}}
+...
 Launching skill: hydra:hydra-probe
 ```
 
-Verbatim, literal bare name in `repo-on`:
-
-```
-{"tool":"Skill","input":{"skill":"hydra-probe"}}
-Launching skill: hydra-probe
-```
-
-Verbatim, `repo-off`:
-
-```
-{"tool":"Skill","input":{"skill":"hydra-probe"}}
-<tool_use_error>Unknown skill: hydra-probe</tool_use_error>
-```
-
-``Invoke the `hydra:hydra-probe` skill (via the Skill tool).`` also resolves in
-`repo-on`. So `render-dispatch.py` and `classes.json` do not have to be rewritten
-for names to resolve.
+So `render-dispatch.py` and `classes.json` do not have to be rewritten for names
+to resolve.
 
 "Resolves" means the skill launched or its body was expanded. Haiku sometimes
 treated the one-line probe body as suspicious and did not act on it, which is a
 property of the probe text, not of resolution.
 
-**Collision.** A second `hydra-probe` was added as a flat user skill at
-`$CFG/skills/hydra-probe/` (code `USER-PROBE-1188`), with the plugin on:
+**Collision.** A second `hydra-probe` was added as a flat user skill (code
+`USER-PROBE-1188`), with the plugin on:
+
+```bash
+mkdir -p "$CFG/skills/hydra-probe"
+sed 's/PLUGIN-PROBE-7731/USER-PROBE-1188/' "$P/skills/hydra-probe/SKILL.md" > "$CFG/skills/hydra-probe/SKILL.md"
+q2 collision-slash on '/hydra-probe'
+q2 collision-namespaced on '/hydra:hydra-probe'
+q2 collision-literal-bare on "$LIT"
+```
 
 | Form | Which skill ran |
 | --- | --- |
 | `/hydra-probe` | user (`USER-PROBE-1188`) |
 | literal bare `hydra-probe` | user (`USER-PROBE-1188`) |
 | `/hydra:hydra-probe` | plugin (`PLUGIN-PROBE-7731`) |
+
+```
+## Q2 [collision-slash] repo-on prompt: /hydra-probe
+...
+codes in final reply: USER-PROBE-1188
+final reply (first line): Skill loading works: `/hydra-probe` expanded and its base directory is `/tmp/tmp.2UkGH237tr/skills/hydra-probe`.
+## Q2 [collision-namespaced] repo-on prompt: /hydra:hydra-probe
+codes in final reply: PLUGIN-PROBE-7731
+## Q2 [collision-literal-bare] repo-on
+{"tool":"Skill","input":{"skill":"hydra-probe"}}
+Launching skill: hydra-probe
+codes in final reply: USER-PROBE-1188
+```
 
 ## Q3. Hooks
 
@@ -282,9 +402,33 @@ Per-component (rounded)
   hydra-architect                          ~160      ~3.2k
 ```
 
-Measured in-session with `c -p '/context' --model haiku`, taking the `Skills`
-category row and summing the rows that belong to this corpus (`Hooks (0)` above is
-because the Q3 marker hooks were added to the plugin after this step):
+Measured in-session. For each layout the driver saved `/context`, printed the
+`Skills` category row, and counted and summed the token column of the rows
+matching the corpus:
+
+```bash
+ctx() { (cd "$W/$1" && c -p '/context' --model haiku > "$W/ctx.txt"); grep -E '^\| Skills' "$W/ctx.txt"; grep -E "$2" "$W/ctx.txt" | awk -F'~' '{split($2,a," "); s+=a[1]; n++} END {print "corpus rows: " n+0 ", sum " s+0 " tok"}'; }
+echo "## Q4 /context repo-on (plugin on)"; ctx repo-on 'Plugin \(hydra\)'
+echo "## Q4 /context repo-off (plugin off)"; ctx repo-off 'Plugin \(hydra\)'
+# flat layout (today's): the same generated skills copied into the user skills dir; plugin stays off in repo-off
+cp -r "$P/skills/." "$CFG/skills/"
+echo "## Q4 /context repo-off (same corpus as user skills, today's layout)"; ctx repo-off '^\| (hydra-|zoom-out|thermo)[^|]*\| User'
+for d in "$P/skills"/*/; do rm -rf "$CFG/skills/$(basename "$d")"; done
+```
+
+```
+## Q4 /context repo-on (plugin on)
+| Skills | 9.9k | 1.0% |
+corpus rows: 32, sum 4270 tok
+## Q4 /context repo-off (plugin off)
+| Skills | 5.7k | 0.6% |
+corpus rows: 0, sum 0 tok
+## Q4 /context repo-off (same corpus as user skills, today's layout)
+| Skills | 9.9k | 1.0% |
+corpus rows: 32, sum 4200 tok
+```
+
+The individual corpus rows were not retained, only their count and sum.
 
 | Layout | `Skills` category | Corpus rows |
 | --- | --- | --- |
@@ -293,6 +437,21 @@ because the Q3 marker hooks were added to the plugin after this step):
 | same corpus as flat user skills (today) | 9.9k | 32 rows, 4,200 tok |
 
 Description size of the same corpus, re-measured from the generated frontmatter:
+
+```bash
+python3 -I - "$P/skills" <<'EOF'
+import glob, os, re, sys
+rows = []
+for f in sorted(glob.glob(sys.argv[1] + '/*/SKILL.md')):
+    fm = open(f).read().split('---')[1]
+    d = re.search(r'^description:\s*(.*(?:\n[ \t]+.*)*)', fm, re.M).group(1).strip()
+    flagged = bool(re.search(r'^disable-model-invocation:\s*true', fm, re.M))
+    rows.append((len(os.path.basename(os.path.dirname(f))) + len(d), flagged))
+for label, sel in (('all', rows), ('model-invocable', [r for r in rows if not r[1]])):
+    chars = sum(r[0] for r in sel)
+    print(f'{label}: {len(sel)} skills, name+description {chars} chars, ~{chars // 4} tok at 4 chars/tok')
+EOF
+```
 
 ```
 all: 39 skills, name+description 10004 chars, ~2501 tok at 4 chars/tok
@@ -336,8 +495,8 @@ observed below:
    still existing, so it would not remove them.
 3. **Hook order is not stable** across plugin, user and project hooks. No fence
    may depend on running before or after another hook.
-4. Given the dispatch sentence with a bare name, the model usually passes the
-   **namespaced** `hydra:<skill>` to the Skill tool. Anything that matches on the
-   skill name has to accept both spellings.
+4. Given the dispatch sentence with a bare name, the model passed the
+   **namespaced** `hydra:<skill>` to the Skill tool in 3 of 3 runs. Anything that
+   matches on the skill name has to accept both spellings.
 5. Packaging does not change the cost inside an enabled project. The saving is
    about 4.2k tokens in each session where the plugin is off.
