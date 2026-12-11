@@ -29,10 +29,8 @@ overwriting any previous content. The format is:
 (One line — newlines above are line-wrap for readability only.)
 
 The denominators `<P>` and `<Q>` are derived from the Dispatch-Class
-Taxonomy (scripts/autopilot/classes.json) via decide.py's PIPELINE_SLOTS and
-SIGNAL_CLASSES tuples — `len(PIPELINE_SLOTS)` / `len(SIGNAL_CLASSES)` — never
-hardcoded (issue #4637; the old literal 6 / 5 had drifted from the live
-alphabet).
+Taxonomy (scripts/autopilot/classes.json), loaded through taxonomy.py —
+`len(PIPELINE_SLOTS)` / `len(SIGNAL_CLASSES)` — never hardcoded (issue #4637).
 
 Field semantics:
   - `<epoch>`         — current unix epoch seconds (drives mtime; the
@@ -389,8 +387,8 @@ def post_turn(state: dict, plan: dict, now: int, extra_reasons: list | None = No
     # Issue #5324 (ADR-0047 Decision 9): mirror the Run Ledger's parent-exception
     # rows for this turn and the previous one (turn.sh can journal a script-error
     # on a turn that aborts before this heartbeat). Read straight from state --
-    # the ledger stays the single writer; omitted when there are none, and the
-    # server dedupes on (run_id, turn, cause, ts_epoch).
+    # the ledger stays the single writer and the server dedupes on
+    # (run_id, turn, cause, ts_epoch).
     mirrored = _mirrored_parent_exceptions(state, int(turn_n))
     # Always forward the list (`[]` when clean): its presence marks a run as
     # mirror-era so the rate fold can tell a clean run from a pre-mirror one.
