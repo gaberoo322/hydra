@@ -64,7 +64,8 @@ export type LensEvidence =
       lens: "hydra-fit";
       evidence: EvidenceRecord[];
       revenueApi: string | null;
-      needsRecurringLabour: boolean;
+      /** Human-only operator hours per week the business needs at month 6. */
+      operatorHoursPerWeek: Measure | null;
       /** Build cost in percent of weekly quota (1 means 1%). */
       buildCostPct: Measure | null;
     }

@@ -1483,3 +1483,46 @@ describe("Target board family — a malformed payload degrades, never throws (#5
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// #5957 — the R / P sets behind the dev_target zero-yield reset
+// ---------------------------------------------------------------------------
+describe("target-board — readyNumbers / openPrNumbers are whole or null (issue #5957)", () => {
+  const board = { ready_for_agent: 2, needs_qa: 0, needs_triage: 0, needs_research: 0 };
+
+  test("well-formed rows read as ascending deduplicated sets, PR-shaped ready rows filtered", async () => {
+    const r = await runBoard({
+      board,
+      rfa: ok([...issues(9, 4, 9), { number: 11, pull_request: {} }]),
+      pulls: ok([pr(16, "b", null), pr(15, "a", null)]),
+    });
+    assert.deepEqual([r.value.readyNumbers, r.value.openPrNumbers], [[4, 9], [15, 16]]);
+  });
+
+  test("empty payload lists read as empty sets, not failed reads", async () => {
+    const r = await runBoard({ board, rfa: ok([]), pulls: ok([]) });
+    assert.deepEqual([r.value.readyNumbers, r.value.openPrNumbers], [[], []]);
+  });
+
+  test("a failed ready read nulls readyNumbers only", async () => {
+    const r = await runBoard({ board, rfa: EMPTY, pulls: ok([pr(15, "a", null)]) });
+    assert.deepEqual([r.value.readyNumbers, r.value.openPrNumbers], [null, [15]]);
+  });
+
+  test("a failed open-PR read nulls openPrNumbers only", async () => {
+    const r = await runBoard({ board, rfa: ok(issues(4)), pulls: EMPTY });
+    assert.deepEqual([r.value.readyNumbers, r.value.openPrNumbers], [[4], null]);
+  });
+
+  for (const [name, bad] of [["numberless", {}], ["non-integer", { number: 3.5 }], ["null", null]] as const) {
+    test(`a ${name} ready row nulls readyNumbers rather than yielding a partial set`, async () => {
+      const r = await runBoard({ board, rfa: ok([...issues(4), bad]) });
+      assert.equal(r.value.readyNumbers, null);
+    });
+
+    test(`a ${name} open-PR row nulls openPrNumbers rather than yielding a partial set`, async () => {
+      const r = await runBoard({ board, pulls: ok([pr(15, "a", null), bad]) });
+      assert.equal(r.value.openPrNumbers, null);
+    });
+  }
+});

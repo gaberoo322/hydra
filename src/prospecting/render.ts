@@ -47,7 +47,8 @@ function evidenceLines(ev: LensEvidence | null): string[] {
       lines.push(`  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; venue access restricted: ${ev.venueAccessRestricted}; single channel: ${ev.singleChannel}`);
       break;
     case "hydra-fit":
-      lines.push(`  - revenue API: ${ev.revenueApi ?? "none"}; recurring labour: ${ev.needsRecurringLabour}`);
+      lines.push(`  - revenue API: ${ev.revenueApi ?? "none"}`);
+      lines.push(...measureLines("operator hours per week (month 6)", ev.operatorHoursPerWeek));
       lines.push(...measureLines("build cost (% of weekly quota)", ev.buildCostPct));
       break;
     case "demand":

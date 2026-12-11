@@ -334,7 +334,9 @@ from decide_base import (
     _orch_board_read_degraded,
     _signal_present,
     _target_dev_resume_pick_signal,
+    _target_set_fingerprint,
     _zero_yield_entry,
+    _zero_yield_fingerprint,
     dispatch_anchor,
     dispatch_intent,
     dispatch_pr,
@@ -726,7 +728,9 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 # an outage must not silently restart the back-off clock.
 # #5051 enrolled cleanup_target: a new entry plus membership in the existing
 # literal branch when the signals are identical (both ride target_backfill_idle).
-ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target")
+# #5957 enrolled dev_target: its idle predicate is "work available, no resume
+# pin" and its reset is a SET CHANGE (R/P fingerprint), not a board signal.
+ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target")
 
 # Wall-clock heartbeat: even with no signal, wake every 15 min to re-poll.
 WALL_CLOCK_HEARTBEAT_SEC = 900
@@ -3275,6 +3279,11 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
+        # Zero-yield back-off (issue #5957): a PRE-selector gate for dev_target,
+        # after admission, the #4611 re-fire check and the WIP guard above, and
+        # before the selector. The same shared helper the signal loop uses.
+        if cls == "dev_target" and _apply_zero_yield_gate(out, state, events, now, cls):
+            continue
         # qa_target builder-in-flight hold (issue #4653 + the #4795 resume
         # arm) — checked BEFORE the selector, mirroring the #4475
         # dev_target_wip_saturated guard just above: a PRE-SELECTOR
@@ -3366,6 +3375,37 @@ def _rule_pipeline_dispatch(
     return out
 
 
+def _apply_zero_yield_gate(
+    out: "_RuleOutput", state: dict, events: list[dict], now: int, cls: str
+) -> bool:
+    """The zero-yield back-off gate (#4999, #5957), shared by the signal loop and
+    the pipeline loop so neither copies it (STD-DESIGN-NO-REIMPLEMENT).
+
+    Returns True iff `cls` is suppressed this turn (the decision event, debug
+    field and skip count are already recorded, so the caller just `continue`s).
+    Only ever ADDS a suppression, and only while the class's idle signal is
+    present; False for a class that is not enrolled."""
+    if cls not in ZERO_YIELD_BACKOFF_CLASSES or not _zy_idle_signal_present(state, events, cls):
+        return False
+    satisfied, zy_streak, zy_last_fired, zy_required = _zero_yield_gate(state, cls, now)
+    if satisfied:
+        return False
+    remaining = zy_required - (now - zy_last_fired)
+    out.debug[f"{cls}_backoff"] = {
+        "streak": zy_streak,
+        "last_fired": zy_last_fired,
+        "required_sec": zy_required,
+    }
+    out.events.append(
+        make_dispatch_decision_event(
+            state, now, cls=cls, outcome="cooldown",
+            reason=f"zero-yield back-off (#4999): streak={zy_streak}, {remaining}s remaining",
+        )
+    )
+    out.skipped += 1
+    return True
+
+
 def _rule_signal_classes(
     state: dict,
     events: list[dict],
@@ -3407,15 +3447,6 @@ def _rule_signal_classes(
     """
     out = _RuleOutput()
     burned = set(state.get("burned_classes") or [])
-    # Issue #4999 (INV-5) — zero the zero-yield back-off streaks FIRST, every
-    # turn, BEFORE the per-class loop: the reset must not be skip-able by the
-    # cooldown / scope / burned / budget gates inside the loop, because a
-    # board that just went non-idle (positive evidence present) must restart
-    # the ladder exactly on the turn the evidence appears — a delayed reset
-    # would wrongly hold the 4h/24h rungs against a board that has work.
-    # Mutates state in place; main() persists a changed zero_yield_backoff
-    # via the same snapshot-before/compare-after writeback as the increment.
-    _reset_zero_yield_streaks(state, events)
     backfill_dispatched = False
     for sig in SIGNAL_LOOP_ORDER:
         verdict = admission.admit(
@@ -3490,30 +3521,8 @@ def _rule_signal_classes(
         # absent idle signal keeps the generic idle attribution correct).
         # Satisfied → falls through to the normal cooldown+selector path,
         # which is where the plan-time increment (INV-4, #4999) lives.
-        if sig in ZERO_YIELD_BACKOFF_CLASSES and _zy_idle_signal_present(
-            state, events, sig
-        ):
-            satisfied, zy_streak, zy_last_fired, zy_required = _zero_yield_gate(
-                state, sig, now
-            )
-            if not satisfied:
-                remaining = zy_required - (now - zy_last_fired)
-                out.debug[f"{sig}_backoff"] = {
-                    "streak": zy_streak,
-                    "last_fired": zy_last_fired,
-                    "required_sec": zy_required,
-                }
-                out.events.append(
-                    make_dispatch_decision_event(
-                        state, now, cls=sig, outcome="cooldown",
-                        reason=(
-                            f"zero-yield back-off (#4999): "
-                            f"streak={zy_streak}, {remaining}s remaining"
-                        ),
-                    )
-                )
-                out.skipped += 1
-                continue
+        if _apply_zero_yield_gate(out, state, events, now, sig):
+            continue
         action = _select_for_signal(sig, state, events, now)
         if action is None:
             # Could be cooldown OR idle (no signal present); inspect the
@@ -4027,6 +4036,14 @@ def decide(
     #      After the sweep so the two rules read one coherent gate snapshot.
     fold(_rule_pr_gate(state, events))
 
+    # 3.9. Zero-yield back-off reset (#4999 INV-5, moved here by #5957 INV-6): zero
+    #      every enrolled class's streak on positive evidence BEFORE either
+    #      dispatch loop reads it, so a turn that carries evidence (a board that
+    #      went non-idle, a changed Target R/P set) restarts the ladder on that
+    #      turn whichever loop gates the class. Mutates state in place; main()
+    #      persists a changed zero_yield_backoff via the snapshot/compare writeback.
+    _reset_zero_yield_streaks(state, events)
+
     # 4. Pipeline dispatch (the fixed slots, in priority order).
     pipeline_out = _rule_pipeline_dispatch(
         state, candidates, events, scope, now,
@@ -4340,6 +4357,12 @@ def _zy_idle_signal_present(state: dict, events: list[dict], cls: str) -> bool:
     class reads as not-idle — the back-off gate fails open (INV-9)."""
     if cls in ("discover_target", "cleanup_target"):
         return _signal_present(state, events, "target_backfill_idle")
+    if cls == "dev_target":
+        # #5957 INV-3: a Target resume pin is never suppressed by the ladder.
+        return (
+            _signal_present(state, events, "target_board_work_available")
+            and _target_dev_resume_pick_signal(state, events) is None
+        )
     return False
 
 
@@ -4359,14 +4382,20 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
             _signal_present(state, events, "needs_triage_target")
             or _signal_present(state, events, "target_board_work_available")
         )
+    if cls == "dev_target":
+        # #5957 INV-5: SET CHANGE, fail closed — evidence needs both sets readable,
+        # a stored fingerprint, and a differing current one.
+        stored = _zero_yield_fingerprint(state, cls)
+        current = _target_set_fingerprint(state, events)
+        return stored is not None and current is not None and current != stored
     return False
 
 
 def _reset_zero_yield_streaks(state: dict, events: list[dict]) -> None:
     """INV-5 reset (#4999) — zero every enrolled class's streak on positive evidence.
 
-    Runs at the TOP of `_rule_signal_classes`, before the per-class loop, so
-    no cooldown / scope / burned / budget skip can hide a reset turn. Only
+    Runs once per turn from the decide composer, before BOTH dispatch loops
+    (#5957), so no cooldown / scope / burned / budget skip can hide a reset turn. Only
     the streak zeroes; `last_fired` stays (a re-climbing ladder measures from
     the most recent FIRE either way, since every fire re-stamps it)."""
     container = state.get("zero_yield_backoff")

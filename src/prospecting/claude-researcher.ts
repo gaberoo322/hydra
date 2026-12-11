@@ -8,7 +8,7 @@ import {
   type SpawnFn,
 } from "../claude-cli/exec.ts";
 import { logger } from "../logger.ts";
-import { emptyEvidence } from "./lenses.ts";
+import { emptyEvidence, MAX_OPERATOR_HOURS_PER_WEEK } from "./lenses.ts";
 import {
   jsonSchemaFor,
   LENS_SCHEMAS,
@@ -141,10 +141,10 @@ const LENS_GUIDE: Record<Lens, string> = {
   fragility:
     `Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does a venue or platform the revenue model REQUIRES restrict the operator's access TODAY (venueAccessRestricted): a ban, a geo-restriction, or close-only/reduce-only status for an operator in ${OPERATOR_JURISDICTION} or its account class? A venue that is open today but could revoke access is NOT this flag; that is singleChannel. Does it rely on a single acquisition or revenue channel (singleChannel)?`,
   "hydra-fit":
-    "Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Does it need recurring human labour? Give the build cost as a percent of one weekly Claude quota (buildCostPct).",
+    `Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Give the operator hours per week the business needs at month 6 (operatorHoursPerWeek). An operator hour is human-only work the agent cannot do itself: support inbox, content upkeep and rule updates count only their human share. The business does not exist yet, so do not return null just because it has no hours of its own: cite the weekly hours that the owner of a comparable existing business reports, with its url and quote, and set the range to cover how it differs. Occasional human work is a cost, not a disqualification; only a business needing above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week even at the low end is ruled out. Give the build cost as a percent of one weekly Claude quota (buildCostPct).`,
   demand: "Give a measurable demand signal (searches per month, waitlists, comparable sales) as demandSignal.",
   reach:
-    "Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic month-6 monthly units of the revenue base as reach: audience members for an audience business, or deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month) when needsAudience is false.",
+    "Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Incumbent-owned results are not disqualifying on their own: a niche is ruled out only if the reach left to it cannot cover its run cost at its yield. Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic month-6 monthly units of the revenue base as reach: audience members for an audience business (estimated realistically given any incumbents), or deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month) when needsAudience is false.",
   yield:
     "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month, or monthly return per dollar of capacity when reach is capacity) and the minimum monthly run cost (runCostFloor, dollars).",
   "run-cost": "Give the all-in monthly run cost in dollars (runCost).",

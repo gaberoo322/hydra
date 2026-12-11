@@ -113,7 +113,12 @@
             "headRefName": "feature/resume-176"
           }
         },
-        "laneDegraded": false
+        "laneDegraded": false,
+        "readyNumbers": [],
+        "openPrNumbers": [
+          57,
+          901
+        ]
       }
     }
   }

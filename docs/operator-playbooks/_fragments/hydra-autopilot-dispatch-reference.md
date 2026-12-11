@@ -273,8 +273,7 @@ once) and *"You've hit your Fable limit · resets Dec 9, 9am
    (`.reasons.fableExhaustedUntil`), never a session block. A Fable-limit line
    lasts until its stated reset (at most 7 days); otherwise the TTL is bounded
    by the next Weekly Reset Anchor boundary. The ExecStopPost reap posts a
-   parent-session credits death itself, but `bootstrap.sh` does not recognise a
-   parent Fable-limit death: post that one by hand.
+   parent-session death on either notice itself.
 2. **The opus replay** is emitted by `decide.py` the SAME turn, at most once per
    original dispatch. Do not leave the class unrun.
 3. Apply the pre-resolution rule (SKILL.md § Per-class model routing) for the rest
