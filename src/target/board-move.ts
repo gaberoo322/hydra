@@ -86,6 +86,12 @@ export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
   { from: L.reframe, to: L.needsDevResume },
   { from: L.inProgress, to: L.needsQa },
   { from: L.inProgress, to: L.readyForAgent },
+  // A build ending with no PR releases its own claim into a hold state (#5986).
+  { from: L.inProgress, to: L.readyForHuman },
+  { from: L.inProgress, to: L.blocked },
+  // Operator-session move for a held issue already back in the ready lane (#5986).
+  { from: L.readyForAgent, to: L.readyForHuman },
+  { from: L.readyForAgent, to: L.blocked },
   ...toClosed,
 ];
 
