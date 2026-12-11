@@ -44,7 +44,7 @@ export const LENS_SCHEMAS = {
     lens: z.literal("hydra-fit"),
     evidence: evidenceList,
     revenueApi: z.string().nullable(),
-    needsRecurringLabour: z.boolean(),
+    operatorHoursPerWeek: measure.nullable(),
     buildCostPct: measure.nullable(),
   }),
   demand: z.object({

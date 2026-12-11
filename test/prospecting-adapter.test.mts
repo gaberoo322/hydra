@@ -2,6 +2,7 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
+import { MAX_OPERATOR_HOURS_PER_WEEK } from "../src/prospecting/lenses.ts";
 import {
   createClaudeResearcher,
   createHttpWeeklyMeter,
@@ -340,6 +341,17 @@ describe("claude researcher adapter", () => {
   });
 });
 
+describe("researcher lens prompts", () => {
+  it("asks hydra-fit for operator hours and states the threshold from its home", async () => {
+    const spawn = mockSpawn([{ stdout: envelope("not json") }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    await researcher.investigate("hydra-fit", { name: "P", revenueModel: "x" });
+    const prompt = spawn.calls[0][spawn.calls[0].length - 1];
+    assert.ok(prompt.includes("(operatorHoursPerWeek)"));
+    assert.ok(prompt.includes(`above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`));
+  });
+});
+
 describe("createHttpWeeklyMeter", () => {
   const usage = { percentLast7d: 79, weeklyEmergencyStop: true, weeklyResetAnchor: "2026-12-02T17:00:00Z" };
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -429,7 +441,7 @@ function ghHarness(opts: { slateBodies?: string[]; listFails?: boolean } = {}): 
 
 const lensJson = {
   fragility: { lens: "fragility", evidence: [rec()], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false },
-  "hydra-fit": { lens: "hydra-fit", evidence: [rec()], revenueApi: "stripe", needsRecurringLabour: false, buildCostPct: meas(2) },
+  "hydra-fit": { lens: "hydra-fit", evidence: [rec()], revenueApi: "stripe", operatorHoursPerWeek: meas(1), buildCostPct: meas(2) },
   demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
   reach: { lens: "reach", evidence: [rec()], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: meas(1000, 2000) },
   yield: { lens: "yield", evidence: [], yieldPerUnit: meas(1, 2), runCostFloor: meas(10) },
@@ -557,6 +569,7 @@ describe("scripts/prospect.ts", () => {
     assert.equal(h.execCalls.length, 0);
     assert.equal(h.listCalls, 0);
     assert.match(out.join("\n"), /### a pitch/);
+    assert.match(out.join("\n"), /operator hours per week \(month 6\): 1 /);
   });
 });
 
