@@ -13,12 +13,15 @@ import type {
 const MAX_EXPERIMENT_COST_USD = 100;
 const MAX_EXPERIMENT_DAYS = 14;
 const BUILD_COST_FLOOR_PCT = 1;
+const OPERATOR_HOUR_COST_USD = 50;
+const WEEKS_PER_MONTH = 52 / 12;
 
 interface Inputs {
   yieldPerUnit: Measure | null;
   reach: Measure | null;
   runCost: Measure | null;
   buildCostPct: Measure | null;
+  operatorHoursPerWeek: Measure | null;
   days: Measure | null;
 }
 
@@ -37,6 +40,7 @@ function inputs(results: ResultMap, now: Date): Inputs {
     reach: r?.lens === "reach" ? evidenced(r.reach, now) : null,
     runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
     buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
+    operatorHoursPerWeek: b?.lens === "hydra-fit" ? evidenced(b.operatorHoursPerWeek, now) : null,
     days: d?.lens === "time-to-first-dollar" ? evidenced(d.days, now) : null,
   };
 }
@@ -45,6 +49,11 @@ function inputs(results: ResultMap, now: Date): Inputs {
 function revenue(i: Inputs): Range {
   if (!i.yieldPerUnit || !i.reach) return { low: 0, high: 0 };
   return { low: i.yieldPerUnit.low * i.reach.low, high: i.yieldPerUnit.high * i.reach.high };
+}
+
+/** Operator labour as a monthly dollar cost. */
+function labourCost(hoursPerWeek: number): number {
+  return hoursPerWeek * WEEKS_PER_MONTH * OPERATOR_HOUR_COST_USD;
 }
 
 /** Provisional score used to pick the top 5 for stage C. */
@@ -89,10 +98,10 @@ export function foldAssessment(
 
   const rev = revenue(i);
   // Cost-side unknowns (including lenses never run) clamp the low bound at <= 0.
-  const costGap = !i.runCost || !i.buildCostPct;
-  let profitLow = rev.low - (i.runCost?.high ?? 0);
+  const costGap = !i.runCost || !i.buildCostPct || !i.operatorHoursPerWeek;
+  let profitLow = rev.low - (i.runCost?.high ?? 0) - labourCost(i.operatorHoursPerWeek?.high ?? 0);
   if (costGap) profitLow = Math.min(profitLow, 0);
-  const profitHigh = rev.high - (i.runCost?.low ?? 0);
+  const profitHigh = rev.high - (i.runCost?.low ?? 0) - labourCost(i.operatorHoursPerWeek?.low ?? 0);
 
   return {
     prospect,

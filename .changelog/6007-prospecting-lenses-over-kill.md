@@ -1,0 +1,1 @@
+- fix: Prospecting kills on recurring labour only above a measured weekly operator-hours limit, and no longer kills a niche just because incumbents own the results (#6007)

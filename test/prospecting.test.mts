@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
+import { MAX_OPERATOR_HOURS_PER_WEEK } from "../src/prospecting/lenses.ts";
 import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
 import type {
   Lens,
@@ -51,7 +52,7 @@ function good(over: Partial<Table> = {}): Table {
       lens: "hydra-fit",
       evidence: [rec()],
       revenueApi: "stripe",
-      needsRecurringLabour: false,
+      operatorHoursPerWeek: meas(0),
       buildCostPct: meas(2),
     },
     demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
@@ -229,7 +230,7 @@ describe("assess", () => {
             lens: "hydra-fit",
             evidence: [rec()],
             revenueApi: "stripe",
-            needsRecurringLabour: false,
+            operatorHoursPerWeek: meas(0),
             buildCostPct: null,
           },
         }),
@@ -271,8 +272,6 @@ describe("assess", () => {
   it("qualitative flags are fatal when sourced and unknown when unsourced", async () => {
     const cases: Array<[Lens, Record<string, unknown>]> = [
       ["hydra-fit", { revenueApi: null }],
-      ["hydra-fit", { needsRecurringLabour: true }],
-      ["reach", { incumbentsOwnResults: true }],
       ["reach", { aiAnswersAbsorbQuery: true }],
       ["fragility", { venueAccessRestricted: true }],
     ];
@@ -286,6 +285,89 @@ describe("assess", () => {
         else assert.equal(a.killedBy, null, JSON.stringify(flag));
       }
     }
+  });
+
+  const fit = (hours: Measure | null, over: Record<string, unknown> = {}): LensEvidence =>
+    ({ ...good()["hydra-fit"], operatorHoursPerWeek: hours, ...over }) as LensEvidence;
+  const incumbents = (over: Record<string, unknown> = {}): LensEvidence =>
+    ({ ...good().reach, incumbentsOwnResults: true, ...over }) as LensEvidence;
+  const assessWith = (over: Partial<Table>) =>
+    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(over) } }), opts);
+
+  it("hydra-fit: about one operator hour per week passes", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(1)) });
+    assert.equal(a.lenses.find((l) => l.lens === "hydra-fit")?.verdict, "pass");
+    assert.equal(a.killedBy, null);
+  });
+
+  it("hydra-fit: about twenty operator hours per week is killed", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(20)) });
+    assert.equal(a.killedBy?.lens, "hydra-fit");
+    assert.match(a.killedBy?.reason ?? "", /operator hours/);
+  });
+
+  it("hydra-fit: labour kills only when the low bound is above the threshold", async () => {
+    const atThreshold = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK, 40)) });
+    assert.equal(atThreshold.killedBy, null);
+    const above = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK + 0.5)) });
+    assert.equal(above.killedBy?.lens, "hydra-fit");
+  });
+
+  it("hydra-fit: unsourced or null operator hours is a gap, never a kill or a pass", async () => {
+    for (const hours of [null, { ...meas(20), quote: " " }]) {
+      const a = await assessWith({ "hydra-fit": fit(hours) });
+      const f = a.lenses.find((l) => l.lens === "hydra-fit");
+      assert.equal(f?.verdict, "unknown");
+      assert.ok(f?.gaps.some((g) => g.field === "operatorHoursPerWeek"));
+      assert.equal(a.killedBy, null);
+    }
+  });
+
+  it("hydra-fit: an unreadable revenue API is the kill reason even when labour is also over", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(20), { revenueApi: null }) });
+    assert.match(a.killedBy?.reason ?? "", /API/);
+  });
+
+  it("charges operator hours against profit as a monthly cost, high hours on the low bound", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(1, 3)) });
+    const monthly = (hours: number) => hours * (52 / 12) * 50;
+    assert.equal(a.profit.low, 1000 - 30 - monthly(3));
+    assert.equal(a.profit.high, 4000 - 20 - monthly(1));
+    assert.equal(a.score, a.profit.low / 2);
+  });
+
+  it("an unevidenced operator-hours measure clamps the profit low bound", async () => {
+    const a = await assessWith({ "hydra-fit": fit(null) });
+    assert.equal(a.profit.low, 0);
+    assert.equal(a.score, 0);
+  });
+
+  it("reach: incumbents with evidenced reach fail without killing and research continues", async () => {
+    const a = await assessWith({ reach: incumbents() });
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "fail");
+    assert.match(reach?.reason ?? "", /incumbents/);
+    assert.equal(a.killedBy, null);
+    assert.equal(a.lenses.find((l) => l.lens === "yield")?.verdict, "pass");
+  });
+
+  it("reach: incumbents with an evidenced reach of zero is killed", async () => {
+    const a = await assessWith({ reach: incumbents({ reach: meas(0) }) });
+    assert.equal(a.killedBy?.lens, "reach");
+  });
+
+  it("reach: incumbents with unsourced reach is unknown with a reach gap, not a kill", async () => {
+    const a = await assessWith({ reach: incumbents({ reach: null }) });
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "unknown");
+    assert.ok(reach?.gaps.some((g) => g.field === "reach"));
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: incumbents plus AI answers absorbing the query is still killed", async () => {
+    const a = await assessWith({ reach: incumbents({ aiAnswersAbsorbQuery: true }) });
+    assert.equal(a.killedBy?.lens, "reach");
+    assert.match(a.killedBy?.reason ?? "", /AI answers/);
   });
 
   it("fragility: sourced singleChannel fails without killing", async () => {
@@ -361,6 +443,14 @@ describe("assess", () => {
     assert.equal(parseLensEvidence("reach", good().reach).ok, true);
   });
 
+  it("the researcher schema requires operator hours as a cited measure or null", () => {
+    const { operatorHoursPerWeek: _h, ...fit } = good()["hydra-fit"] as Record<string, unknown>;
+    assert.equal(parseLensEvidence("hydra-fit", fit).ok, false);
+    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: true }).ok, false);
+    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: null }).ok, true);
+    assert.equal(parseLensEvidence("hydra-fit", good()["hydra-fit"]).ok, true);
+  });
+
   it("evidence with a non-http URL form is a gap, never a pass", async () => {
     for (const url of ["not a url", "ftp://example.com/x", "file:///etc/passwd"]) {
       const r = createFixtureResearcher({
@@ -405,7 +495,7 @@ describe("scout", () => {
           lens: "hydra-fit",
           evidence: [rec()],
           revenueApi: "stripe",
-          needsRecurringLabour: false,
+          operatorHoursPerWeek: meas(0),
           buildCostPct: meas(pct),
         },
         "time-to-first-dollar": {
