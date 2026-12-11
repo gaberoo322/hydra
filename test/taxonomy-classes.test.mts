@@ -1529,14 +1529,12 @@ print(json.dumps([load(drop), load(wrong), load(disagree), load(stray), load(lam
  * STD-PLAYBOOK-POINT-DONT-RESTATE over the `notes` column (issue #5952): a note
  * names the owner of a value (a column or a constant), never the value itself.
  */
-const RESTATED_VALUE = new RegExp(
-  [
-    String.raw`\d+\s?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`,
-    String.raw`\d+-(?:second|minute|hour|day|week)s?\b`,
-    String.raw`HYDRA_[A-Z0-9_]+`,
-  ].join("|"),
-  "g",
-);
+const DURATION_PATTERNS = [
+  String.raw`\d+\s?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`,
+  String.raw`\d+-(?:second|minute|hour|day|week)s?\b`,
+];
+
+const RESTATED_VALUE = new RegExp([...DURATION_PATTERNS, String.raw`HYDRA_[A-Z0-9_]+`].join("|"), "g");
 
 const restatedValues = (notes: string): string[] => notes.match(RESTATED_VALUE) ?? [];
 
@@ -1582,5 +1580,61 @@ describe("classes.json notes point at owned values instead of restating them", (
       "SIGNAL_COOLDOWNS",
     ].filter((text) => restatedValues(text).length > 0);
     assert.deepEqual(flagged, []);
+  });
+});
+
+/**
+ * The same rule over Python comments (issue #5976). Durations only: decide.py
+ * reads its own HYDRA_* overrides, so a comment naming one points at the owner.
+ */
+const RESTATED_DURATION = new RegExp(DURATION_PATTERNS.join("|"), "g");
+
+/**
+ * `<line>: <match>` for every duration inside a COMMENT token. `sourceExpr` is a
+ * Python expression yielding the source text; `tokenize` decides what a comment
+ * is, so strings and docstrings are never counted.
+ */
+function commentDurations(sourceExpr: string): string[] {
+  const comments: [number, string][] = probeAutopilot(`
+import io, tokenize
+tokens = tokenize.generate_tokens(io.StringIO(${sourceExpr}).readline)
+print(json.dumps([[t.start[0], t.string] for t in tokens if t.type == tokenize.COMMENT]))
+`);
+  return comments.flatMap(([line, text]) => (text.match(RESTATED_DURATION) ?? []).map((hit) => `${line}: ${hit}`));
+}
+
+/** Allowed duration copies per file. Shrink-only: lower a number when you remove one. */
+const COMMENT_DURATION_BASELINE: Record<string, number> = {
+  "decide.py": 25,
+  "heartbeat.py": 1,
+};
+
+describe("autopilot Python comments point at owned durations instead of restating them", () => {
+  for (const [file, allowed] of Object.entries(COMMENT_DURATION_BASELINE)) {
+    test(`${file} states exactly its baselined number of durations in comments`, () => {
+      const hits = commentDurations(`open(${JSON.stringify(join(AUTOPILOT_DIR, file))}, encoding="utf-8").read()`);
+      const advice =
+        hits.length > allowed
+          ? `STD-PLAYBOOK-POINT-DONT-RESTATE: ${file} comments state ${hits.length} durations, ${allowed} allowed. ` +
+            `Name the owning column or constant without its value. Every hit (line: text):\n${hits.join("\n")}`
+          : `${file} comments state ${hits.length} durations, baseline says ${allowed}: lower its COMMENT_DURATION_BASELINE number.`;
+      assert.equal(hits.length, allowed, advice);
+    });
+  }
+
+  test("a duration in a comment is counted with its line number", () => {
+    assert.deepEqual(commentDurations(JSON.stringify("x = 1\n# 7d cooldown\ny = 2  # then 45-day grace\n")), [
+      "2: 7d",
+      "3: 45-day",
+    ]);
+  });
+
+  test("a duration inside a string literal or docstring is not counted", () => {
+    const source = 'def f():\n    """Waits 24h."""\n    return "#1 retries in 15 min"\n';
+    assert.deepEqual(commentDurations(JSON.stringify(source)), []);
+  });
+
+  test("a HYDRA_* env var name in a comment is not counted", () => {
+    assert.deepEqual(commentDurations(JSON.stringify("# override: HYDRA_EXAMPLE_REFIRE_SEC\n")), []);
   });
 });

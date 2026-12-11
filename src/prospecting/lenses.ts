@@ -14,6 +14,9 @@ export const LENSES: readonly Lens[] = [
 
 const MAX_DAYS_TO_FIRST_DOLLAR = 90;
 
+/** Hydra-fit kills when even the low bound of weekly operator hours is above this. */
+export const MAX_OPERATOR_HOURS_PER_WEEK = 5;
+
 /** Accumulated results for one Prospect, keyed by lens. */
 export type ResultMap = Partial<Record<Lens, LensResult>>;
 
@@ -46,13 +49,13 @@ function result(
 export function emptyEvidence(lens: Lens): LensEvidence {
   switch (lens) {
     case "fragility":
-      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, singleChannel: false };
+      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false };
     case "hydra-fit":
-      return { lens, evidence: [], revenueApi: "unknown", needsRecurringLabour: false, buildCostPct: null };
+      return { lens, evidence: [], revenueApi: "unknown", operatorHoursPerWeek: null, buildCostPct: null };
     case "demand":
       return { lens, evidence: [], demandSignal: null };
     case "reach":
-      return { lens, evidence: [], incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
+      return { lens, evidence: [], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
     case "yield":
       return { lens, evidence: [], yieldPerUnit: null, runCostFloor: null };
     case "run-cost":
@@ -94,6 +97,12 @@ export function evaluateLens(
       if (ev.dependsOnTosOrLegalViolation) {
         return flagFatal("dependsOnTosOrLegalViolation", "depends on a terms-of-service or legal violation");
       }
+      if (ev.venueAccessRestricted) {
+        return flagFatal(
+          "venueAccessRestricted",
+          "a required venue bans, geo-restricts or limits the operator to close-only",
+        );
+      }
       if (!wf) {
         gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
         return result(lens, "unknown", "no sourced evidence", ev, gaps);
@@ -103,11 +112,16 @@ export function evaluateLens(
     }
     case "hydra-fit": {
       if (ev.revenueApi === null) return flagFatal("revenueApi", "revenue not readable through an API");
-      if (ev.needsRecurringLabour) return flagFatal("needsRecurringLabour", "needs recurring human labour");
+      const hours = measureOk(lens, "operatorHoursPerWeek", ev.operatorHoursPerWeek, now, gaps);
+      if (hours && hours.low > MAX_OPERATOR_HOURS_PER_WEEK) {
+        return result(lens, "fatal", `needs more than ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`, ev, gaps);
+      }
       const build = measureOk(lens, "buildCostPct", ev.buildCostPct, now, gaps);
       if (!wf) gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
-      if (!build || !wf) return result(lens, "unknown", "fit claims or build cost unsourced", ev, gaps);
-      return result(lens, "pass", "revenue readable via API, no recurring labour", ev, gaps);
+      if (!build || !hours || !wf) {
+        return result(lens, "unknown", "fit claims, operator hours or build cost unsourced", ev, gaps);
+      }
+      return result(lens, "pass", "revenue readable via API, operator hours within limit", ev, gaps);
     }
     case "demand": {
       const m = measureOk(lens, "demandSignal", ev.demandSignal, now, gaps);
@@ -116,11 +130,18 @@ export function evaluateLens(
       return result(lens, "pass", "measurable demand signal", ev, gaps);
     }
     case "reach": {
-      if (ev.incumbentsOwnResults) return flagFatal("incumbentsOwnResults", "incumbents own the results");
-      if (ev.aiAnswersAbsorbQuery) return flagFatal("aiAnswersAbsorbQuery", "AI answers absorb the query");
+      // No audience needed: the audience flags are not evaluated, only the capacity measure.
+      if (ev.needsAudience && ev.aiAnswersAbsorbQuery) {
+        return flagFatal("aiAnswersAbsorbQuery", "AI answers absorb the query");
+      }
       const m = measureOk(lens, "reach", ev.reach, now, gaps);
       if (!m) return result(lens, "unknown", "reach unsourced", ev, gaps);
-      return result(lens, "pass", "reach evidenced", ev, gaps);
+      // Incumbents with positive reach never kill: the Yield Lens owns the economic floor for the reach that is left.
+      if (ev.needsAudience && ev.incumbentsOwnResults) {
+        if (m.high === 0) return result(lens, "fatal", "incumbents own the results and reach is zero", ev, gaps);
+        return result(lens, "fail", "incumbents own the results", ev, gaps);
+      }
+      return result(lens, "pass", ev.needsAudience ? "reach evidenced" : "no audience needed, capacity evidenced", ev, gaps);
     }
     case "yield": {
       const y = measureOk(lens, "yieldPerUnit", ev.yieldPerUnit, now, gaps);

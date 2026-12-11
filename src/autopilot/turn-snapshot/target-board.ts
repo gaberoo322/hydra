@@ -130,6 +130,14 @@ export interface TargetBoardSnapshot {
    * marker — same two inputs) leaves it absent, so it never fires a sweep.
    */
   readonly staleInProgress?: readonly number[];
+  /**
+   * #5957: R, the non-PR open `ready-for-agent` issue numbers (the healthy-arm REST
+   * read, or the fallback arm's derived set). `null` when that read failed — the
+   * zero-yield reset compares R by value, so an unreadable set must never read as `[]`.
+   */
+  readonly readyNumbers: readonly number[] | null;
+  /** #5957: P, every open Target PR number from the open-PR REST payload; `null` when that read failed. */
+  readonly openPrNumbers: readonly number[] | null;
   /** The lane-degraded accumulator (#4130) the scan-board collector reads. */
   readonly laneDegraded: boolean;
 }
@@ -178,6 +186,30 @@ function nonPrIssueNumbers(read: GhJsonRead): unknown[] | null {
     if ((e.pull_request ?? null) === null) out.push(e.number ?? null);
   }
   return out;
+}
+
+/** Ascending, deduplicated positive issue numbers; `null` in, or any invalid row, reads as a failed set — a partial set would fire a spurious ladder reset (#5957). */
+function sortedIssueNumbers(rows: readonly unknown[] | null): number[] | null {
+  if (rows === null) return null;
+  const out = new Set<number>();
+  for (const n of rows) {
+    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) return null;
+    out.add(n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** P (#5957): every open PR number in the REST payload, ascending and deduplicated; `null` when the read failed. */
+export function openPrNumbers(read: GhJsonRead): number[] | null {
+  if (read.kind !== "ok") return null;
+  const items = eachValue(read.data);
+  if (items === null) return null;
+  const nums: unknown[] = [];
+  for (const e of items) {
+    if (!isObj(e)) return null;
+    nums.push(e.number ?? null);
+  }
+  return sortedIssueNumbers(nums);
 }
 
 /** `[.[] | {headRefName: .head.ref, body: (.body // "")}]` — REST pulls to pr-refs rows. */
@@ -601,7 +633,7 @@ export async function collectTargetBoard(deps: TargetBoardDeps): Promise<Collect
 
   return {
     collector: TARGET_BOARD_COLLECTOR,
-    value: { counts, wip, needsQaPr, devResumePick, laneDegraded, ...(stale.length > 0 ? { staleInProgress: stale } : {}) },
+    value: { counts, wip, needsQaPr, devResumePick, laneDegraded, readyNumbers: sortedIssueNumbers(ready), openPrNumbers: openPrNumbers(pulls), ...(stale.length > 0 ? { staleInProgress: stale } : {}) },
     degraded,
     notes,
   };
@@ -615,5 +647,7 @@ export function targetBoardFallbackSnapshot(reason: DegradeReason): TargetBoardS
     needsQaPr: { ref: "", head: "" },
     devResumePick: { ok: false, reason },
     laneDegraded: true,
+    readyNumbers: null,
+    openPrNumbers: null,
   };
 }

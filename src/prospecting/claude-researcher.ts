@@ -8,7 +8,7 @@ import {
   type SpawnFn,
 } from "../claude-cli/exec.ts";
 import { logger } from "../logger.ts";
-import { emptyEvidence } from "./lenses.ts";
+import { emptyEvidence, MAX_OPERATOR_HOURS_PER_WEEK } from "./lenses.ts";
 import {
   jsonSchemaFor,
   LENS_SCHEMAS,
@@ -34,6 +34,7 @@ import type {
 /** Spend (in weekly-quota percentage points) after which every call is `budget-exhausted`. */
 const BUDGET_POINTS = 5;
 const CALL_TIMEOUT_MS = 600_000;
+const METER_TIMEOUT_MS = 60_000;
 /** How much of a failed CLI run's output a diagnostic carries. */
 const DETAIL_TAIL_CHARS = 500;
 
@@ -63,7 +64,9 @@ type ResearcherDiagnosticCode =
   | "unparseable-response"
   | "empty-result"
   | "no-research"
-  | "schema-invalid";
+  | "schema-invalid"
+  /** The weekly meter gave no usable reading, so the call was refused. Not a spend limit. */
+  | "meter-unavailable";
 
 interface ResearcherDiagnostic {
   call: string;
@@ -97,37 +100,53 @@ export interface ClaudeResearcher extends ProspectResearcher {
   close(): Promise<void>;
 }
 
-/** Default meter: the service's memoized `/api/usage` (no OAuth hit, no Redis here). */
-function createHttpWeeklyMeter(base?: string): WeeklyMeter {
-  const root = (base ?? process.env.HYDRA_API_BASE ?? "http://localhost:4000").replace(/\/$/, "");
+/**
+ * Default meter: the service's meter-only `/api/usage/eligibility` (no transcript scan, no OAuth
+ * hit or Redis here). Only the usage numbers are read: autopilot pause and pace do not gate an
+ * operator-invoked run.
+ */
+export function createHttpWeeklyMeter(
+  opts: { base?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): WeeklyMeter {
+  const root = (opts.base ?? process.env.HYDRA_API_BASE ?? "http://localhost:4000").replace(/\/$/, "");
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? METER_TIMEOUT_MS;
   return async () => {
+    // Not AbortSignal.timeout: node:test mock timers do not drive it.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
     try {
-      const res = await fetch(`${root}/api/usage`, { signal: AbortSignal.timeout(10_000) });
+      const res = await fetchImpl(`${root}/api/usage/eligibility`, { signal: abort.signal });
       if (!res.ok) return null;
-      const j = (await res.json()) as Record<string, unknown>;
-      if (typeof j.percentLast7d !== "number") return null;
+      const { usage } = (await res.json()) as { usage?: Record<string, unknown> };
+      if (typeof usage?.percentLast7d !== "number") return null;
       return {
-        percent: j.percentLast7d,
-        resetsAt: typeof j.oauthSevenDayResetsAt === "string" ? j.oauthSevenDayResetsAt : null,
-        emergencyStop: j.weeklyEmergencyStop === true,
+        percent: usage.percentLast7d,
+        resetsAt: typeof usage.weeklyResetAnchor === "string" ? usage.weeklyResetAnchor : null,
+        emergencyStop: usage.weeklyEmergencyStop === true,
       };
     } catch (err) {
-      logger.warn({ err }, "[prospecting] weekly meter read failed; treating as exhausted");
+      logger.warn({ err }, "[prospecting] weekly meter read failed; meter unavailable");
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   };
 }
 
+/** The operator's jurisdiction, named only in prompt text (never on Brief, Prospect or the seam). */
+const OPERATOR_JURISDICTION = "the United States";
+
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
-    "Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does it rely on a single acquisition or revenue channel (singleChannel)?",
+    `Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does a venue or platform the revenue model REQUIRES restrict the operator's access TODAY (venueAccessRestricted): a ban, a geo-restriction, or close-only/reduce-only status for an operator in ${OPERATOR_JURISDICTION} or its account class? A venue that is open today but could revoke access is NOT this flag; that is singleChannel. Does it rely on a single acquisition or revenue channel (singleChannel)?`,
   "hydra-fit":
-    "Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Does it need recurring human labour? Give the build cost as a percent of one weekly Claude quota (buildCostPct).",
+    `Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Give the operator hours per week the business needs at month 6 (operatorHoursPerWeek). An operator hour is human-only work the agent cannot do itself: support inbox, content upkeep and rule updates count only their human share. The business does not exist yet, so do not return null just because it has no hours of its own: cite the weekly hours that the owner of a comparable existing business reports, with its url and quote, and set the range to cover how it differs. Occasional human work is a cost, not a disqualification; only a business needing above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week even at the low end is ruled out. Give the build cost as a percent of one weekly Claude quota (buildCostPct).`,
   demand: "Give a measurable demand signal (searches per month, waitlists, comparable sales) as demandSignal.",
   reach:
-    "Do incumbents own the results (incumbentsOwnResults)? Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic monthly audience at month 6 as reach.",
+    "Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Incumbent-owned results are not disqualifying on their own: a niche is ruled out only if the reach left to it cannot cover its run cost at its yield. Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic month-6 monthly units of the revenue base as reach: audience members for an audience business (estimated realistically given any incumbents), or deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month) when needsAudience is false.",
   yield:
-    "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month) and the minimum monthly run cost (runCostFloor, dollars).",
+    "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month, or monthly return per dollar of capacity when reach is capacity) and the minimum monthly run cost (runCostFloor, dollars).",
   "run-cost": "Give the all-in monthly run cost in dollars (runCost).",
   "time-to-first-dollar":
     "Give days from start to first revenue (days), and a validation experiment (costUsd at most 100, durationDays at most 14, with a kill criterion written in advance). Design it only; it is never run.",
@@ -273,29 +292,35 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
   let exhausted = false;
   let baseline: number | null = null;
   let last = 0;
-  let resetsAt: string | null = null;
   let banked = 0;
 
   /** True when the next call may proceed. Sticky and fail closed. */
-  async function withinBudget(): Promise<boolean> {
+  async function withinBudget(call: string): Promise<boolean> {
     if (exhausted) return false;
     let reading: WeeklyMeterReading | null = null;
+    let failure = "weekly meter returned no reading";
     try {
       reading = await meter();
     } catch (err) {
-      logger.warn({ err }, "[prospecting] weekly meter threw; treating as exhausted");
+      /* intentional: the failure becomes the meter-unavailable diagnostic, logged by record() */
+      failure = err instanceof Error ? err.message : String(err);
     }
-    if (!reading || reading.emergencyStop || !Number.isFinite(reading.percent)) {
+    if (reading?.emergencyStop) {
       exhausted = true;
+      return false;
+    }
+    if (!reading || !Number.isFinite(reading.percent)) {
+      exhausted = true;
+      record(call, "meter-unavailable", failure);
       return false;
     }
     if (baseline === null) {
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
-    } else if (reading.resetsAt !== resetsAt) {
+    } else if (reading.percent < last) {
+      // A rollover is a percent DROP. The reset anchor is floored against wall-clock time
+      // by the meter service, so it can change before (or without) the percent moving.
       banked += Math.max(0, last - baseline);
       baseline = reading.percent;
-      resetsAt = reading.resetsAt;
     }
     last = reading.percent;
     if (banked + Math.max(0, last - baseline) >= limit) {
@@ -353,7 +378,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
     diagnostics,
     degradation: () => ({ ...investigations, codes: { ...investigations.codes } }),
     async propose(brief: Brief): Promise<Prospect[] | BudgetExhausted> {
-      if (!(await withinBudget())) return EXHAUSTED;
+      if (!(await withinBudget("propose"))) return EXHAUSTED;
       const called = await callClaude(proposePrompt(brief, now().toISOString().slice(0, 10)), false);
       if (called.ok === false) {
         record("propose", called.code, called.detail);
@@ -367,8 +392,8 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       return parsed.value;
     },
     async investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
-      if (!(await withinBudget())) return EXHAUSTED;
       const call = `investigate:${lens}:${prospect.name}`;
+      if (!(await withinBudget(call))) return EXHAUSTED;
       investigations.calls++;
       const called = await callClaude(investigatePrompt(lens, prospect, now().toISOString().slice(0, 10)), true);
       if (called.ok === false) {

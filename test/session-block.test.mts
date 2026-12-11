@@ -61,6 +61,8 @@ import { test, describe, beforeEach, after, before } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
 import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -532,6 +534,109 @@ describe("bootstrap.sh --reap-session-decision / --reap-crash-streak (issue #458
     const r = reapCrashStreak("exited", "0", "", "10");
     assert.equal(r.cause, "interrupted");
     assert.equal(r.post, "no", "clean exits never arm any block (#1130)");
+  });
+});
+
+/**
+ * Journal line selection (issue #5978): bootstrap.sh pipes the run journal
+ * through select-exhaustion-line.ts. These drive the journal-file seam, never
+ * HYDRA_AUTOPILOT_REAP_SESSION_LINE (an injected line skips selection).
+ */
+describe("bootstrap.sh reap selects the exhaustion line from the run journal (issue #5978)", () => {
+  const SELECTOR = join(dirname(BOOTSTRAP), "select-exhaustion-line.ts");
+  const journald = (notice: string) => `Dec 05 14:41:18 gabenuc env[1522365]: ${notice}`;
+  const FABLE = journald("You've hit your Fable limit · resets Dec 9, 9am (America/Los_Angeles)");
+  const SESSION = journald("You've hit your session limit · resets 4:40pm (America/Los_Angeles)");
+  const NOISE = journald("[autopilot] turn 3 complete");
+
+  /** Run a crash-exit reap dry-run over `journal` (null = unreadable journal file). */
+  function reapOverJournal(mode: string, journal: string | null, extraEnv: Record<string, string> = {}): string {
+    const dir = mkdtempSync(join(tmpdir(), "hydra-reap-journal-"));
+    try {
+      const file = join(dir, "journal.txt");
+      if (journal !== null) writeFileSync(file, journal);
+      const result = spawnSync(BOOTSTRAP, [mode], {
+        env: {
+          ...process.env,
+          EXIT_CODE: "exited",
+          EXIT_STATUS: "1",
+          HYDRA_AUTOPILOT_REAP_SESSION_LINE: "",
+          HYDRA_AUTOPILOT_REAP_JOURNAL_FILE: file,
+          ...extraEnv,
+        },
+        encoding: "utf-8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  function selectLine(journal: string): string {
+    const result = spawnSync("node", ["--no-warnings", "--experimental-strip-types", SELECTOR], {
+      input: journal,
+      encoding: "utf-8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+
+  test("a per-model limit notice in the journal is posted on a parent crash", () => {
+    const out = reapOverJournal("--reap-session-decision", `${NOISE}\n${FABLE}\n${NOISE}\n`);
+    assert.match(out, /cause=crash post=yes/);
+  });
+
+  test("a per-model limit notice suppresses the crash-streak backstop", () => {
+    const out = reapOverJournal("--reap-crash-streak", `${FABLE}\n`, {
+      HYDRA_AUTOPILOT_REAP_RECENT_CRASHES: "10",
+    });
+    assert.match(out, /cause=crash post=no/);
+  });
+
+  for (const [name, notice] of [
+    ["a weekly-limit line", "You've hit your weekly limit · resets Dec 9, 9am (America/Los_Angeles)"],
+    ["a session-limit line with an unparseable reset", "You've hit your session limit · resets soon"],
+  ]) {
+    test(`${name} is not posted and leaves the crash-streak backstop armed`, () => {
+      const journal = `${journald(notice)}\n`;
+      assert.match(reapOverJournal("--reap-session-decision", journal), /post=no/);
+      const streak = reapOverJournal("--reap-crash-streak", journal, {
+        HYDRA_AUTOPILOT_REAP_RECENT_CRASHES: "2",
+      });
+      assert.match(streak, /post=yes/);
+    });
+  }
+
+  test("a newer model-limit line wins over an older session-limit line", () => {
+    assert.equal(selectLine(`${SESSION}\n${FABLE}\n${NOISE}\n`), `${FABLE}\n`);
+  });
+
+  test("a newer session-limit line wins over an older model-limit line", () => {
+    assert.equal(selectLine(`${FABLE}\n${SESSION}\n${NOISE}\n`), `${SESSION}\n`);
+  });
+
+  test("a failing selector is logged and leaves the crash-streak backstop armed", () => {
+    const bin = mkdtempSync(join(tmpdir(), "hydra-reap-bin-"));
+    try {
+      writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const out = reapOverJournal("--reap-crash-streak", `${FABLE}\n`, {
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        HYDRA_AUTOPILOT_REAP_RECENT_CRASHES: "2",
+      });
+      assert.match(out, /\[autopilot\] reap: exhaustion-line selection failed/);
+      assert.match(out, /post=yes/);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("an unreadable journal file is logged and leaves the crash-streak backstop armed", () => {
+    const out = reapOverJournal("--reap-crash-streak", null, {
+      HYDRA_AUTOPILOT_REAP_RECENT_CRASHES: "2",
+    });
+    assert.match(out, /exhaustion-line selection failed, cannot read journal file/);
+    assert.match(out, /post=yes/);
   });
 });
 

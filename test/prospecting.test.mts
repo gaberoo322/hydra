@@ -2,6 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
+import { labourCost, provisionalScore } from "../src/prospecting/fold.ts";
+import { evaluateLens, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "../src/prospecting/lenses.ts";
+import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
 import type {
   Lens,
   LensEvidence,
@@ -43,19 +46,21 @@ function good(over: Partial<Table> = {}): Table {
       lens: "fragility",
       evidence: [rec()],
       dependsOnTosOrLegalViolation: false,
+      venueAccessRestricted: false,
       singleChannel: false,
     },
     "hydra-fit": {
       lens: "hydra-fit",
       evidence: [rec()],
       revenueApi: "stripe",
-      needsRecurringLabour: false,
+      operatorHoursPerWeek: meas(0),
       buildCostPct: meas(2),
     },
     demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
     reach: {
       lens: "reach",
       evidence: [rec()],
+      needsAudience: true,
       incumbentsOwnResults: false,
       aiAnswersAbsorbQuery: false,
       reach: meas(1000, 2000),
@@ -83,6 +88,7 @@ describe("assess", () => {
               lens: "fragility",
               evidence: [rec()],
               dependsOnTosOrLegalViolation: true,
+              venueAccessRestricted: false,
               singleChannel: false,
             },
           }).fragility,
@@ -141,6 +147,7 @@ describe("assess", () => {
             lens: "fragility",
             evidence: [],
             dependsOnTosOrLegalViolation: true,
+            venueAccessRestricted: false,
             singleChannel: false,
           },
         },
@@ -224,7 +231,7 @@ describe("assess", () => {
             lens: "hydra-fit",
             evidence: [rec()],
             revenueApi: "stripe",
-            needsRecurringLabour: false,
+            operatorHoursPerWeek: meas(0),
             buildCostPct: null,
           },
         }),
@@ -266,9 +273,8 @@ describe("assess", () => {
   it("qualitative flags are fatal when sourced and unknown when unsourced", async () => {
     const cases: Array<[Lens, Record<string, unknown>]> = [
       ["hydra-fit", { revenueApi: null }],
-      ["hydra-fit", { needsRecurringLabour: true }],
-      ["reach", { incumbentsOwnResults: true }],
       ["reach", { aiAnswersAbsorbQuery: true }],
+      ["fragility", { venueAccessRestricted: true }],
     ];
     for (const [lens, flag] of cases) {
       for (const sourced of [true, false]) {
@@ -282,17 +288,218 @@ describe("assess", () => {
     }
   });
 
+  const fit = (hours: Measure | null, over: Record<string, unknown> = {}): LensEvidence =>
+    ({ ...good()["hydra-fit"], operatorHoursPerWeek: hours, ...over }) as LensEvidence;
+  const incumbents = (over: Record<string, unknown> = {}): LensEvidence =>
+    ({ ...good().reach, incumbentsOwnResults: true, ...over }) as LensEvidence;
+  const assessWith = (over: Partial<Table>) =>
+    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(over) } }), opts);
+
+  it("hydra-fit: about one operator hour per week passes", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(1)) });
+    assert.equal(a.lenses.find((l) => l.lens === "hydra-fit")?.verdict, "pass");
+    assert.equal(a.killedBy, null);
+  });
+
+  it("hydra-fit: about twenty operator hours per week is killed", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(20)) });
+    assert.equal(a.killedBy?.lens, "hydra-fit");
+    assert.match(a.killedBy?.reason ?? "", /operator hours/);
+  });
+
+  it("hydra-fit: labour kills only when the low bound is above the threshold", async () => {
+    const atThreshold = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK, 40)) });
+    assert.equal(atThreshold.killedBy, null);
+    const above = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK + 0.5)) });
+    assert.equal(above.killedBy?.lens, "hydra-fit");
+  });
+
+  it("hydra-fit: unsourced or null operator hours is a gap, never a kill or a pass", async () => {
+    for (const hours of [null, { ...meas(20), quote: " " }]) {
+      const a = await assessWith({ "hydra-fit": fit(hours) });
+      const f = a.lenses.find((l) => l.lens === "hydra-fit");
+      assert.equal(f?.verdict, "unknown");
+      assert.ok(f?.gaps.some((g) => g.field === "operatorHoursPerWeek"));
+      assert.equal(a.killedBy, null);
+    }
+  });
+
+  it("hydra-fit: an unreadable revenue API is the kill reason even when labour is also over", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(20), { revenueApi: null }) });
+    assert.match(a.killedBy?.reason ?? "", /API/);
+  });
+
+  it("charges operator hours against profit as a monthly cost, high hours on the low bound", async () => {
+    const a = await assessWith({ "hydra-fit": fit(meas(1, 3)) });
+    assert.equal(a.profit.low, 1000 - 30 - labourCost(3));
+    assert.equal(a.profit.high, 4000 - 20 - labourCost(1));
+    assert.equal(a.score, a.profit.low / 2);
+  });
+
+  it("an unevidenced operator-hours measure clamps the profit low bound", async () => {
+    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
+    const a = await assessWith({ "hydra-fit": fit(null), yield: rich });
+    assert.equal(a.profit.low, 0);
+    assert.equal(a.score, 0);
+  });
+
+  it("an unevidenced operator-hours measure never outscores evidenced hours at the threshold", async () => {
+    const evidencedHours = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK)) });
+    const gap = await assessWith({ "hydra-fit": fit(null) });
+    assert.ok(evidencedHours.profit.low < 0);
+    assert.equal(gap.score, evidencedHours.score);
+  });
+
+  it("a loss scores the same at any build cost", async () => {
+    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
+    const cheap = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(1) }) });
+    const costly = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(20) }) });
+    assert.ok(cheap.profit.low < 0);
+    assert.equal(costly.score, cheap.score);
+    assert.equal(cheap.score, cheap.profit.low);
+  });
+
+  // Revenue low 1000 at build 2%.
+  const stageB = (hours: Measure | null, over: Partial<Table> = {}): number => {
+    const results: ResultMap = {};
+    const table = good({ "hydra-fit": fit(hours), ...over });
+    for (const lens of ["hydra-fit", "reach", "yield"] as const) {
+      results[lens] = evaluateLens(lens, table[lens], results, NOW);
+    }
+    return provisionalScore(results, NOW);
+  };
+
+  it("provisional score charges the high operator hours against revenue", () => {
+    assert.equal(stageB(meas(1, 3)), (1000 - labourCost(3)) / 2);
+  });
+
+  it("provisional score of a loss does not rise with build cost", () => {
+    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
+    const at = (pct: number) => stageB(hours, { "hydra-fit": fit(hours, { buildCostPct: meas(pct) }) });
+    assert.ok(at(1) < 0);
+    assert.equal(at(20), at(1));
+  });
+
+  it("provisional score of a zero-labour prospect is revenue over build cost", () => {
+    assert.equal(stageB(meas(0)), 1000 / 2);
+  });
+
+  it("provisional score charges unevidenced operator hours at the threshold", () => {
+    assert.equal(stageB(null), stageB(meas(MAX_OPERATOR_HOURS_PER_WEEK)));
+  });
+
+  it("provisional score clamps a high-revenue operator-hours gap at zero", () => {
+    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
+    assert.equal(stageB(null, { yield: rich }), 0);
+  });
+
+  it("reach: incumbents with evidenced reach fail without killing and research continues", async () => {
+    const a = await assessWith({ reach: incumbents() });
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "fail");
+    assert.match(reach?.reason ?? "", /incumbents/);
+    assert.equal(a.killedBy, null);
+    assert.equal(a.lenses.find((l) => l.lens === "yield")?.verdict, "pass");
+  });
+
+  it("reach: incumbents with an evidenced reach of zero is killed", async () => {
+    const a = await assessWith({ reach: incumbents({ reach: meas(0) }) });
+    assert.equal(a.killedBy?.lens, "reach");
+  });
+
+  it("reach: incumbents with unsourced reach is unknown with a reach gap, not a kill", async () => {
+    const a = await assessWith({ reach: incumbents({ reach: null }) });
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "unknown");
+    assert.ok(reach?.gaps.some((g) => g.field === "reach"));
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: incumbents plus AI answers absorbing the query is still killed", async () => {
+    const a = await assessWith({ reach: incumbents({ aiAnswersAbsorbQuery: true }) });
+    assert.equal(a.killedBy?.lens, "reach");
+    assert.match(a.killedBy?.reason ?? "", /AI answers/);
+  });
+
   it("fragility: sourced singleChannel fails without killing", async () => {
     const ev: LensEvidence = {
       lens: "fragility",
       evidence: [rec()],
       dependsOnTosOrLegalViolation: false,
+      venueAccessRestricted: false,
       singleChannel: true,
     };
     const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
     const a = await assess(prospect("P"), r, opts);
     assert.equal(a.lenses.find((l) => l.lens === "fragility")?.verdict, "fail");
     assert.equal(a.killedBy, null);
+  });
+
+  it("fragility: a sourced venue restriction kills and the reason names venue access", async () => {
+    const ev = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.killedBy?.lens, "fragility");
+    assert.match(a.killedBy?.reason ?? "", /venue/);
+  });
+
+  it("fragility: an unsourced venue restriction is a gap, not a kill", async () => {
+    const ev = { ...good().fragility, venueAccessRestricted: true, evidence: [] } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    const f = a.lenses.find((l) => l.lens === "fragility");
+    assert.equal(f?.verdict, "unknown");
+    assert.ok(f?.gaps.some((g) => g.field === "venueAccessRestricted"));
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: a no-audience prospect is not killed by incumbents or AI answers", async () => {
+    const ev = {
+      ...good().reach,
+      needsAudience: false,
+      incumbentsOwnResults: true,
+      aiAnswersAbsorbQuery: true,
+    } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    const reach = a.lenses.find((l) => l.lens === "reach");
+    assert.equal(reach?.verdict, "pass");
+    assert.match(reach?.reason ?? "", /no audience/);
+    assert.equal(a.killedBy, null);
+  });
+
+  it("reach: a no-audience prospect with an unsourced reach measure is unknown", async () => {
+    const ev = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.lenses.find((l) => l.lens === "reach")?.verdict, "unknown");
+    assert.equal(a.killedBy, null);
+  });
+
+  it("a venue-restricted own-capital prospect is killed on fragility, before reach is researched", async () => {
+    const fragility = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
+    const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true } as LensEvidence;
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility, reach }) } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(a.killedBy?.lens, "fragility");
+    assert.ok(!r.calls.includes("reach:P"));
+  });
+
+  it("the researcher schema rejects fragility and reach payloads that omit the new flags", () => {
+    const { venueAccessRestricted: _v, ...fragility } = good().fragility as Record<string, unknown>;
+    const { needsAudience: _n, ...reach } = good().reach as Record<string, unknown>;
+    assert.equal(parseLensEvidence("fragility", fragility).ok, false);
+    assert.equal(parseLensEvidence("reach", reach).ok, false);
+    assert.equal(parseLensEvidence("fragility", good().fragility).ok, true);
+    assert.equal(parseLensEvidence("reach", good().reach).ok, true);
+  });
+
+  it("the researcher schema requires operator hours as a cited measure or null", () => {
+    const { operatorHoursPerWeek: _h, ...fit } = good()["hydra-fit"] as Record<string, unknown>;
+    assert.equal(parseLensEvidence("hydra-fit", fit).ok, false);
+    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: true }).ok, false);
+    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: null }).ok, true);
+    assert.equal(parseLensEvidence("hydra-fit", good()["hydra-fit"]).ok, true);
   });
 
   it("evidence with a non-http URL form is a gap, never a pass", async () => {
@@ -317,6 +524,7 @@ describe("scout", () => {
         lens: "fragility",
         evidence: [rec()],
         dependsOnTosOrLegalViolation: true,
+        venueAccessRestricted: false,
         singleChannel: false,
       },
     };
@@ -338,7 +546,7 @@ describe("scout", () => {
           lens: "hydra-fit",
           evidence: [rec()],
           revenueApi: "stripe",
-          needsRecurringLabour: false,
+          operatorHoursPerWeek: meas(0),
           buildCostPct: meas(pct),
         },
         "time-to-first-dollar": {

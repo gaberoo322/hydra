@@ -44,16 +44,18 @@ function evidenceLines(ev: LensEvidence | null): string[] {
   const lines = ev.evidence.map((r) => `  - ${citation(r)}`);
   switch (ev.lens) {
     case "fragility":
-      lines.push(`  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; single channel: ${ev.singleChannel}`);
+      lines.push(`  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; venue access restricted: ${ev.venueAccessRestricted}; single channel: ${ev.singleChannel}`);
       break;
     case "hydra-fit":
-      lines.push(`  - revenue API: ${ev.revenueApi ?? "none"}; recurring labour: ${ev.needsRecurringLabour}`);
+      lines.push(`  - revenue API: ${ev.revenueApi ?? "none"}`);
+      lines.push(...measureLines("operator hours per week (month 6)", ev.operatorHoursPerWeek));
       lines.push(...measureLines("build cost (% of weekly quota)", ev.buildCostPct));
       break;
     case "demand":
       lines.push(...measureLines("demand signal", ev.demandSignal));
       break;
     case "reach":
+      lines.push(`  - needs audience: ${ev.needsAudience}`);
       lines.push(`  - incumbents own results: ${ev.incumbentsOwnResults}; AI answers absorb query: ${ev.aiAnswersAbsorbQuery}`);
       lines.push(...measureLines("reach", ev.reach));
       break;

@@ -970,7 +970,28 @@ def _zero_yield_entry(state: dict, cls: str) -> dict:
     return {"streak": streak, "last_fired": last_fired}
 
 
-def _stamp_zero_yield(state: dict, cls: str, now: int) -> None:
+def _zero_yield_fingerprint(state: dict, cls: str) -> str | None:
+    """`cls`'s stored set fingerprint (#5957, INV-9), or None when the entry has
+    none (every discover/cleanup entry, or a dev_target never stamped on a
+    readable set read)."""
+    container = state.get("zero_yield_backoff")
+    entry = container.get(cls) if isinstance(container, dict) else None
+    fp = entry.get("fingerprint") if isinstance(entry, dict) else None
+    return fp if isinstance(fp, str) else None
+
+
+def _target_set_fingerprint(state: dict, events: list[dict]) -> str | None:
+    """The canonical Target R/P fingerprint `r=<csv>|p=<csv>` (#5957, INV-8), the
+    ONE home for it: the stamp and the reset comparison both call this. None when
+    either set read failed (the snapshot carries null) — the caller fails closed."""
+    ready = ts.item_set(state, events, "target_ready_issue_numbers")
+    prs = ts.item_set(state, events, "target_open_pr_numbers")
+    if ready is None or prs is None:
+        return None
+    return "r=" + ",".join(str(n) for n in sorted(ready)) + "|p=" + ",".join(str(n) for n in sorted(prs))
+
+
+def _stamp_zero_yield(state: dict, cls: str, now: int, fingerprint: str | None = None) -> None:
     """Bump `cls`'s zero-yield streak + last_fired at plan time (INV-4, #4999).
 
     The same sanctioned in-selector state mutation as `_stamp_triage_items`
@@ -983,9 +1004,16 @@ def _stamp_zero_yield(state: dict, cls: str, now: int) -> None:
     so a planned dispatch that a LATER gate drops or whose launch fails still
     counts as one fire on the ladder. That errs toward fewer idle-board
     dispatches and is bounded by the 24h never-dark floor (INV-2), so it can
-    never wedge the class dark."""
+    never wedge the class dark.
+
+    A None `fingerprint` (#5957: a set read failed) carries the stored one over:
+    erasing it would leave the ladder unable to reset until a later stamp."""
     entry = _zero_yield_entry(state, cls)
+    if fingerprint is None:
+        fingerprint = _zero_yield_fingerprint(state, cls)
     stamped = dict(state.get("zero_yield_backoff") or {}) \
         if isinstance(state.get("zero_yield_backoff"), dict) else {}
     stamped[cls] = {"streak": entry["streak"] + 1, "last_fired": now}
+    if fingerprint is not None:
+        stamped[cls]["fingerprint"] = fingerprint
     state["zero_yield_backoff"] = stamped

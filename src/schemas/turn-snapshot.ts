@@ -108,6 +108,9 @@ const SignalsSchema = z
     target_board_work_available: z.boolean(),
     target_board_research_due: z.boolean(),
     target_wip_saturated: z.boolean(),
+    // #5957: R and P, the sets the dev_target zero-yield back-off compares by value; null = the read failed
+    target_ready_issue_numbers: NumberList.nullable(),
+    target_open_pr_numbers: NumberList.nullable(),
     needs_qa_target: z.boolean(),
     target_needs_qa_pr_ref: z.string(),
     target_needs_qa_pr_head: z.string(),
@@ -205,6 +208,8 @@ export const ALL_DEGRADED_SIGNALS: TurnSnapshotSignals = Object.freeze({
   target_board_work_available: false,
   target_board_research_due: false,
   target_wip_saturated: true,
+  target_ready_issue_numbers: null,
+  target_open_pr_numbers: null,
   needs_qa_target: false,
   target_needs_qa_pr_ref: "",
   target_needs_qa_pr_head: "",

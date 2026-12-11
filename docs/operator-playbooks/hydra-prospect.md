@@ -40,7 +40,7 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
 ## Budget and attribution
 
-The researcher reads the weekly quota meter (`/api/usage`, `percentLast7d`) before every call and stops with `budget-exhausted` once the run has spent 5 percentage points, the meter is unreadable, or the weekly emergency stop is set. The Slate still ranks whatever was assessed and carries a budget banner.
+The researcher reads the weekly meter (`/api/usage/eligibility`) before every call and stops with `budget-exhausted` after spending 5 percentage points, on an unreadable meter (logged `meter-unavailable`) or on the weekly emergency stop. The Slate still ranks whatever was assessed, with a budget banner.
 
 Every spawned session opens with the `hydra-prospect` dispatch sentinel, so its tokens appear under `hydra-prospect` in `/api/usage` `bySkillByModel`. Check that after a live run.
 

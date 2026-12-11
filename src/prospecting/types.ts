@@ -56,13 +56,16 @@ export type LensEvidence =
       lens: "fragility";
       evidence: EvidenceRecord[];
       dependsOnTosOrLegalViolation: boolean;
+      /** A venue the revenue model requires restricts the operator's access today (ban, geo-restriction, close-only). */
+      venueAccessRestricted: boolean;
       singleChannel: boolean;
     }
   | {
       lens: "hydra-fit";
       evidence: EvidenceRecord[];
       revenueApi: string | null;
-      needsRecurringLabour: boolean;
+      /** Human-only operator hours per week the business needs at month 6. */
+      operatorHoursPerWeek: Measure | null;
       /** Build cost in percent of weekly quota (1 means 1%). */
       buildCostPct: Measure | null;
     }
@@ -70,6 +73,8 @@ export type LensEvidence =
   | {
       lens: "reach";
       evidence: EvidenceRecord[];
+      /** False when the revenue model needs no audience (e.g. own-capital trading): the audience flags are then skipped. */
+      needsAudience: boolean;
       incumbentsOwnResults: boolean;
       aiAnswersAbsorbQuery: boolean;
       reach: Measure | null;

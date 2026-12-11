@@ -278,6 +278,8 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     target_board_work_available: targetCount(v.targetBoard, "target_ready_for_agent") > 0,
     target_board_research_due: targetCount(v.targetBoard, "target_ready_for_agent") === 0,
     target_wip_saturated: wip?.saturated ?? false,
+    target_ready_issue_numbers: v.targetBoard.readyNumbers === null ? null : [...v.targetBoard.readyNumbers], // #5957
+    target_open_pr_numbers: v.targetBoard.openPrNumbers === null ? null : [...v.targetBoard.openPrNumbers], // #5957
     needs_qa_target: targetCount(v.targetBoard, "target_needs_qa") > 0 && v.targetBoard.needsQaPr.allSkipped !== true, // #4796: every needs-qa issue fully PASSed at head (unknown/truncated → kept)
     target_needs_qa_pr_ref: v.targetBoard.needsQaPr.ref,
     target_needs_qa_pr_head: v.targetBoard.needsQaPr.head,

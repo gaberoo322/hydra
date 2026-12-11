@@ -189,28 +189,26 @@ slot semantics, just cooldowns. The scope filter (`limits.scope`) is an
 **exclusion mask** (`orch-only` / `target-only` / `all`); `health` is
 the only scope-agnostic class. See `decide.py:scope_excluded()`.
 
-**Zero-yield back-off ladder (issue #4999).** A class whose only trigger is
-an idle board (`discover_target` on `target_backfill_idle`) can re-fire
-forever while its dispatches file nothing — the board stays idle, the signal
-stays true, and the always-on per-run re-arm defeats the class cooldown
-across pace-gate relaunches (measured: ~73k tokens every 30 min, 0 filed).
+**Zero-yield back-off ladder (issue #4999).** A class whose trigger stays true
+while its dispatches yield nothing (`discover_target` on idle,
+`dev_target` on available work) can re-fire forever (the per-run re-arm defeats the class cooldown).
 `decide.py` keeps a per-class ladder in `state.zero_yield_backoff.<class> =
 {streak, last_fired}`: streak 0-2 → base behaviour, 3-5 consecutive zero-yield
-fires → 4h between fires, 6+ → 24h (equal to `BACKFILL_STARVATION_FLOOR_SEC`,
-so the class is never fully dark). The streak increments only on a real
-dispatch (plan-time stamp), resets only on POSITIVE non-idle evidence
+fires → 4h between fires, 6+ → 24h (`BACKFILL_STARVATION_FLOOR_SEC`, never fully dark). The streak increments only on a real
+dispatch, resets only on POSITIVE non-idle evidence
 (`needs_triage_target` /
-`target_board_work_available` — a degraded board read HOLDS the ladder, and a pass
-that files something resets it on the next snapshot with no output parsing),
-and survives relaunches via the Run Ledger's file-only carry-forward
-(`run_ledger.carry_forward`). Suppressed turns surface as their own
+`target_board_work_available`; a degraded read HOLDS the ladder, and a pass
+that files something resets it),
+and survives relaunches via the Run Ledger carry-forward. Suppressed turns surface as a
 `dispatch_decision` cooldown reason (`zero-yield back-off (#4999): streak=N,
-Ns remaining`) plus a `plan.debug.<class>_backoff` payload. `discover_target`
+Ns remaining`) plus `plan.debug.<class>_backoff`. `discover_target`
 and `cleanup_target` (#5051; same idle signal and reset set, the 1h cooldown
-still ANDs with the ladder) are enrolled (`ZERO_YIELD_BACKOFF_CLASSES` —
-enrolling a sibling is a new table row + a read branch or membership in an
-existing one). `research_target` is
-deliberately not enrolled: its own 6h re-fire is within budget. `decide.py` is authoritative.
+still ANDs with the ladder) are enrolled, as is `dev_target`: idle means work
+available with no Target resume pin (a resume never stamps), only a fresh
+dispatch increments, and the reset is a SET CHANGE — in the Target ready lane
+or open PRs; an unreadable set HOLDS the ladder. `decide.py` is authoritative
+for the predicates and the enrolled classes. `research_target` is not enrolled:
+its 6h re-fire is within budget.
 
 ## Action-to-tool table
 

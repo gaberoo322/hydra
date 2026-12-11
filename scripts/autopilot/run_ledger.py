@@ -187,6 +187,8 @@ def _norm_zero_yield_backoff(value, ctx):
     for k, v in value.items():
         if isinstance(v, dict) and _integral(v.get("streak")) and _integral(v.get("last_fired")):
             out[k] = {"streak": int(v["streak"]), "last_fired": int(v["last_fired"])}
+            if isinstance(v.get("fingerprint"), str):  # #5957: the dev_target set fingerprint survives a relaunch
+                out[k]["fingerprint"] = v["fingerprint"]
     return out
 
 
