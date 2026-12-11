@@ -173,7 +173,7 @@ describe("Target playbooks write board state only through the board move command
   test("the partial-delivery section tells Step 7 to bind CLOSES_NUM to the child literally", () => {
     const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
     const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
-    assert.match(section, /literally into the `CLOSES_NUM` binding of the Step 7 fence/);
+    assert.match(section, /literally into the merge-flow fence's `CLOSES_NUM` binding/);
   });
 
   test("a board-move refusal is never followed by a raw label write fallback", () => {
