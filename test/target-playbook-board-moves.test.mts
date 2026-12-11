@@ -150,6 +150,15 @@ describe("Target playbooks write board state only through the board move command
     assert.match(inside, NEEDS_QA_GUARDED_MOVE, "a move between if and fi stays accepted");
   });
 
+  test("the Step 7 fence binds CLOSES_NUM itself instead of defaulting an unset value", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    assert.match(text, /^CLOSES_NUM="<[^"\n]*>"$/m);
+    assert.doesNotMatch(text, /\$\{CLOSES_NUM:=/);
+  });
+
   test("a refused needs-qa move is reported in the hand-off paragraph, not repaired", () => {
     const text = readFileSync(
       resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
@@ -161,10 +170,10 @@ describe("Target playbooks write board state only through the board move command
     assert.match(text, /# non-zero = refused; report needs-qa-move-refused:<code>, never retry/);
   });
 
-  test("the partial-delivery section binds CLOSES_NUM to the child before Step 7", () => {
+  test("the partial-delivery section tells Step 7 to bind CLOSES_NUM to the child literally", () => {
     const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
     const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
-    assert.match(section, /CLOSES_NUM="\$CHILD_NUM"/);
+    assert.match(section, /literally into the `CLOSES_NUM` binding of the Step 7 fence/);
   });
 
   test("a board-move refusal is never followed by a raw label write fallback", () => {

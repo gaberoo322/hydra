@@ -75,16 +75,16 @@ git push -u origin "feature/$CYCLE_ID"
 PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCLE_ID" \
   --title "<task title>" --body-file "$PR_BODY_FILE")
 PR_NUM="${PR_URL##*/}"
-# CLOSES_NUM = the issue the PR body closes: the child on a partial delivery, else
-# ANCHOR_NUM; empty for a failing-test / priorities-doc anchor or a refused Step 2 claim.
-: "${ANCHOR_NUM:=}" "${CLOSES_NUM:=$ANCHOR_NUM}"
+# Bind it literally: the issue the PR body closes (the child on a partial delivery, else
+# the anchor); empty for a failing-test / priorities-doc anchor or a refused Step 2 claim.
+CLOSES_NUM="<issue the PR body closes, or empty>"
 if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then
   # non-zero = refused; report needs-qa-move-refused:<code>, never retry
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || NEEDS_QA_RC=$?
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || true
 fi
 ```
 
-**needs-qa hand-off.** Once the PR exists, the issue it closes moves `in-progress` -> `needs-qa`, which arms `qa_target`. This applies to anchor and partial-delivery child alike through the one invocation above; an empty `CLOSES_NUM` skips it silently. A non-zero exit from the move is final and non-blocking: continue the PR flow, report `needs-qa-move-refused:<code>` in the summary and friction report, and never retry, change the operand or write the label by hand (a child whose first-state move was refused is refused here with `state-missing`; report it, do not repair it). This adds no merge gate: 7b is unchanged, an unfenced green PR is still merged without waiting for QA and a fenced PR still stops for the operator.
+**needs-qa hand-off.** Once the PR exists, the issue it closes moves `in-progress` -> `needs-qa`, which arms `qa_target`. This applies to anchor and partial-delivery child alike through the one invocation above; an empty `CLOSES_NUM` skips it silently. A non-zero exit from the move is final and non-blocking: continue the PR flow, report `needs-qa-move-refused:<code>` (the code the move printed) in the summary and friction report, and never retry, change the operand or write the label by hand. This adds no merge gate: 7b is unchanged, an unfenced green PR is still merged without waiting for QA and a fenced PR still stops for the operator.
 
 Do NOT arm GitHub-native auto-merge and do NOT merge on the happy path:
 the Target's own automerge workflow merges a green, unfenced PR. The build's job

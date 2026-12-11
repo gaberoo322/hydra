@@ -40,7 +40,8 @@ dev_target dispatch exists in the run. A no-PR claim at that moment is
 orphaned. A live build that opens a PR becomes PR-backed; one that ends
 without a PR is released to `ready-for-agent` by
 `reap_stall._handle_dev_target_stall` (#4195). Recency (label, comment,
-commit) is never used as liveness evidence.
+commit) is never used as liveness evidence. A PR whose issue already moved to
+`needs-qa` no longer carries `in-progress`, so it is deliberately not WIP.
 
 CONTRACT (pure — never shells out to `gh`):
   default   stdin JSON `{"in_progress": [int, ...], "prs": [{headRefName, body}, ...]}`
