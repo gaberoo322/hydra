@@ -350,6 +350,15 @@ describe("assess", () => {
     assert.equal(gap.score, evidencedHours.score);
   });
 
+  it("a loss scores the same at any build cost", async () => {
+    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
+    const cheap = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(1) }) });
+    const costly = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(20) }) });
+    assert.ok(cheap.profit.low < 0);
+    assert.equal(costly.score, cheap.score);
+    assert.equal(cheap.score, cheap.profit.low);
+  });
+
   // Revenue low 1000 at build 2%.
   const stageB = (hours: Measure | null, over: Partial<Table> = {}): number => {
     const results: ResultMap = {};
@@ -361,7 +370,14 @@ describe("assess", () => {
   };
 
   it("provisional score charges the high operator hours against revenue", () => {
-    assert.equal(stageB(meas(1, MAX_OPERATOR_HOURS_PER_WEEK)), (1000 - labourCost(MAX_OPERATOR_HOURS_PER_WEEK)) / 2);
+    assert.equal(stageB(meas(1, 3)), (1000 - labourCost(3)) / 2);
+  });
+
+  it("provisional score of a loss does not rise with build cost", () => {
+    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
+    const at = (pct: number) => stageB(hours, { "hydra-fit": fit(hours, { buildCostPct: meas(pct) }) });
+    assert.ok(at(1) < 0);
+    assert.equal(at(20), at(1));
   });
 
   it("provisional score of a zero-labour prospect is revenue over build cost", () => {

@@ -136,7 +136,7 @@ export function evaluateLens(
       }
       const m = measureOk(lens, "reach", ev.reach, now, gaps);
       if (!m) return result(lens, "unknown", "reach unsourced", ev, gaps);
-      // Incumbents alone never kill: the Yield Lens owns the economic floor for the reach that is left.
+      // Incumbents with positive reach never kill: the Yield Lens owns the economic floor for the reach that is left.
       if (ev.needsAudience && ev.incumbentsOwnResults) {
         if (m.high === 0) return result(lens, "fatal", "incumbents own the results and reach is zero", ev, gaps);
         return result(lens, "fail", "incumbents own the results", ev, gaps);
