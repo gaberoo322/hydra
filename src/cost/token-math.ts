@@ -579,9 +579,10 @@ export function isModelScopedExhaustionKind(
  * none (issues #4583, #5955): session-limit (exact reset time), model-limit,
  * out-of-credits (fixed {@link CREDITS_EXHAUSTED_BLOCK_MS}). The single seam
  * `POST /api/usage/session-block` and the autopilot's notice stamper share, so
- * a new phrasing has exactly one place to extend. Bash selects the candidate
- * LINE (one combined grep, newest match wins — see bootstrap.sh's reap); this
- * function ALONE decides the instant.
+ * a new phrasing has exactly one place to extend. The reap picks the candidate
+ * LINE with this function too (`scripts/autopilot/select-exhaustion-line.ts`,
+ * newest classifiable journal line wins); this function ALONE decides the
+ * instant.
  *
  * `statedResetMs` is set only on `model-limit`: the reset the notice itself
  * states, `null` when it states no usable one. Pure: no IO, no `Date.now()`.

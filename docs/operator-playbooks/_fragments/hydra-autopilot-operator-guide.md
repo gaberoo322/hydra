@@ -102,9 +102,11 @@ verbatim and performs the effects it names. The verdict's ladder:
 
 **Session-limit hard block.** When the Claude Code rolling session window is
 exhausted, the CLI prints `You've hit your session limit · resets <t>` and the
-autopilot exits `code=1`. The reap-on-exit backstop (`bootstrap.sh --reap`) scans
-the journal for that line and POSTs it to `POST /api/usage/session-block`, which
-parses the reset and records a self-expiring block
+autopilot exits `code=1`. The reap-on-exit backstop (`bootstrap.sh --reap`) takes
+the newest exhaustion notice in the run's journal
+(`scripts/autopilot/select-exhaustion-line.ts`) and POSTs it to
+`POST /api/usage/session-block`, which, for this notice, parses the reset and
+records a self-expiring block
 (`hydra:autopilot:session-blocked-until`, TTL to the reset instant). While the
 block is in the future, the eligibility route forces `allow=false` and surfaces
 `reasons.sessionBlockedUntil`, so the gate skips relaunch into the exhausted

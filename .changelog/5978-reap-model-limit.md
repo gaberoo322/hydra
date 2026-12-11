@@ -1,0 +1,1 @@
+- fix: a parent autopilot session that dies on a per-model limit notice now arms the model fallback instead of counting as a plain crash (#5978)
