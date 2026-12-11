@@ -290,16 +290,55 @@ __reap_format_session_echo() {
   echo "[autopilot] reap: session-block POST recorded no exhaustion state (kind=${__rfse_kind})"
 }
 
-# Issue #4583 (INV-1/INV-2): the ONE combined pattern the reap's journal scan
-# greps for — both known exit-notice phrasings, so a single `grep -iE ... |
-# tail -n 1` picks the NEWEST matching line regardless of which notice it is.
-# Never grep the two patterns separately with a fixed precedence: a storm reap
-# can scan a window spanning hours (a stale started_epoch), so a fixed
-# session-limit-first order could pick a stale session-limit line whose
-# already-passed reset resolves to TOMORROW via resolveWallClockInZone — a
-# phantom ~24h block. The newest line is the one that actually killed THIS
-# process. Shared by both live journal-scan branches below.
-REAP_EXHAUSTION_GREP_PATTERN='hit your session limit|out of usage credits'
+# __reap_resolve_session_line [live] — set REAP_SESSION_LINE to the exhaustion
+# notice that killed this run, or empty. The one resolution path the live
+# --reap and the two dry-runs share. Reads REAP_CAUSE + REAP_STARTED_EPOCH.
+#
+# Only cause=crash resolves a line (issue #1130). An injected
+# HYDRA_AUTOPILOT_REAP_SESSION_LINE is used as-is. Otherwise the run journal
+# goes through select-exhaustion-line.ts, which keeps the NEWEST line the
+# server's own classifier (parseExhaustionBlock) accepts — bash holds no notice
+# wording (issue #5978). Newest wins across kinds: a stale session-limit line
+# whose passed reset resolves to TOMORROW must not beat the line that actually
+# killed this run (issue #4583).
+#
+# Journal source: HYDRA_AUTOPILOT_REAP_JOURNAL_FILE when set (test seam), else
+# journalctl, and only for `live` — the dry-runs never read the host journal.
+# A selector failure logs and leaves the line empty, so the crash-streak
+# backstop stays in force. Never aborts the reap.
+__reap_resolve_session_line() {
+  REAP_SESSION_LINE=""
+  [ "${REAP_CAUSE}" = "crash" ] || return 0
+  REAP_SESSION_LINE="${HYDRA_AUTOPILOT_REAP_SESSION_LINE:-}"
+  [ -z "${REAP_SESSION_LINE}" ] || return 0
+
+  local journal="" selected="" scope=()
+  if [ -n "${HYDRA_AUTOPILOT_REAP_JOURNAL_FILE:-}" ]; then
+    if ! journal="$(cat "${HYDRA_AUTOPILOT_REAP_JOURNAL_FILE}" 2>&1)"; then
+      echo "[autopilot] reap: exhaustion-line selection failed, cannot read journal file: ${journal}"
+      return 0
+    fi
+  elif [ "${1:-}" = "live" ] && command -v journalctl >/dev/null 2>&1; then
+    # Scope the read to THIS run (since started_epoch) so a stale line from a
+    # prior run cannot match; bounded tail only when the epoch is unavailable.
+    scope=(-n 200)
+    if [ -n "${REAP_STARTED_EPOCH:-}" ] && [ "${REAP_STARTED_EPOCH}" != "0" ]; then
+      scope=(--since "@${REAP_STARTED_EPOCH}")
+    fi
+    if ! journal="$(journalctl --user -u hydra-autopilot.service "${scope[@]}" --no-pager 2>/dev/null)"; then
+      echo "[autopilot] reap: journal read failed — selecting from whatever it returned"
+    fi
+  fi
+  [ -n "${journal}" ] || return 0
+
+  # The selector's own stderr reaches the unit journal, naming the cause.
+  if selected="$(printf '%s\n' "${journal}" \
+    | node --no-warnings --experimental-strip-types "$(dirname "$0")/select-exhaustion-line.ts")"; then
+    REAP_SESSION_LINE="${selected}"
+  else
+    echo "[autopilot] reap: exhaustion-line selection failed — no session line"
+  fi
+}
 
 # Issue #4583 (INV-4): message-agnostic crash-streak backstop. However many
 # exhaustion phrasings the reap recognises, there will always be a NEXT one it
@@ -515,9 +554,9 @@ if [ "${1:-}" = "--reap-derive-cause" ]; then
 fi
 
 # Dry-run (issue #1130): echo the session-block arming decision for the current
-# $EXIT_CODE/$EXIT_STATUS + injected $HYDRA_AUTOPILOT_REAP_SESSION_LINE. No
-# journal scan, no POST — purely the cause-gate under test. Output shape:
-# `cause=<c> post=<yes|no>`.
+# $EXIT_CODE/$EXIT_STATUS + the line __reap_resolve_session_line resolves
+# (injected line or journal file). No journalctl read, no POST — the cause gate
+# and line selection under test. Output shape: `cause=<c> post=<yes|no>`.
 # Dry-run (issue #2030): echo the slots-occupied count `__reap_count_slots_occupied`
 # derives from a given state.json path (pipeline slots + background classes
 # fired this run). No POST, no journal scan — purely the count under test, so a
@@ -530,21 +569,21 @@ fi
 
 if [ "${1:-}" = "--reap-session-decision" ]; then
   __reap_derive_cause
-  REAP_SESSION_LINE="${HYDRA_AUTOPILOT_REAP_SESSION_LINE:-}"
+  __reap_resolve_session_line
   __reap_session_should_post
   echo "cause=${REAP_CAUSE} post=${REAP_SESSION_SHOULD_POST}"
   exit 0
 fi
 
 # Dry-run (issue #4583 INV-4): echo the crash-streak arming decision for the
-# current $EXIT_CODE/$EXIT_STATUS + injected $HYDRA_AUTOPILOT_REAP_SESSION_LINE
+# current $EXIT_CODE/$EXIT_STATUS + the resolved session line
 # (feeds the INV-6 priority gate — the exhaustion-line path, when it would
 # post, always wins) + injected $HYDRA_AUTOPILOT_REAP_RECENT_CRASHES (stands in
 # for the journal marker-count scan). No journal scan, no POST — purely the
 # gate + threshold arithmetic under test. Output shape: `cause=<c> post=<yes|no>`.
 if [ "${1:-}" = "--reap-crash-streak" ]; then
   __reap_derive_cause
-  REAP_SESSION_LINE="${HYDRA_AUTOPILOT_REAP_SESSION_LINE:-}"
+  __reap_resolve_session_line
   __reap_session_should_post
   __reap_crash_streak_should_post
   echo "cause=${REAP_CAUSE} post=${REAP_CRASH_STREAK_SHOULD_POST}"
@@ -664,14 +703,10 @@ if [ "${1:-}" = "--reap" ]; then
   __reap_derive_cause
   REAP_ENDED_EPOCH="$(date -u +%s)"
 
-  # Issue #1089 (widened by #4583): exhaustion hard-block detection. When the
-  # Claude Code rolling SESSION window is exhausted the CLI prints (to the
-  # journal)
-  #   You've hit your session limit · resets 4:40pm (America/Los_Angeles)
-  # or, on the SEPARATE per-model credits exhaustion #4583 added recognition
-  # for,
-  #   You're out of usage credits. Switch to another model, ...
-  # and exits code=1 either way — which __reap_derive_cause maps to `crash`.
+  # Issue #1089 (widened by #4583): exhaustion hard-block detection. When a
+  # usage limit is exhausted (the rolling session window, or a per-model limit
+  # or credits allowance) the CLI prints a notice to the journal and exits
+  # code=1 — which __reap_derive_cause maps to `crash`.
   # If the pace-gate then relaunches the service it dies instantly again,
   # repeatedly, until the quota resets, abandoning all in-flight dispatches
   # (the credits notice stormed 240 relaunches over ~14h before #4583, run
@@ -681,7 +716,7 @@ if [ "${1:-}" = "--reap" ]; then
   # + parses the exit (server-side, via `parseExhaustionBlock`) and records a
   # self-expiring guard so the pace-gate skips relaunch until it passes.
   # WHERE it lands depends on the kind (issue #4585): `session-limit` arms the
-  # session BLOCK as before (skip relaunch); `out-of-credits` arms the
+  # session BLOCK as before (skip relaunch); a model-scoped kind arms the
   # MODEL-SCOPED exhaustion flag instead — a REDIRECT, not a stop, surfaced
   # as .reasons.fableExhaustedUntil so the pace-gate's exec branch launches
   # the next run on the fallback model (opus) until the flag expires
@@ -698,45 +733,20 @@ if [ "${1:-}" = "--reap" ]; then
   #      detection entirely, so an hours-old exhaustion line left in the
   #      journal by a PRIOR run can no longer re-arm a block when this run
   #      exits cleanly.
-  #   2. Run-scoped scan — the journal grep is bounded to THIS run (since the
+  #   2. Run-scoped scan — the journal read is bounded to THIS run (since the
   #      state file's started_epoch) instead of a 200-line window that spans
   #      prior runs, so even a crash only matches its OWN exhaustion line.
-  # Before this, a clean code=0 exit re-grepped a stale line and parked the
+  # Before this, a clean code=0 exit re-read a stale line and parked the
   # autopilot for hours with the usage meter empty.
   #
-  # Issue #4583 (INV-2): ONE combined grep (REAP_EXHAUSTION_GREP_PATTERN, both
-  # phrasings) piped to `tail -n 1` — never two greps with a fixed precedence
-  # (see the pattern's own docstring above for why a fixed order can pick a
-  # phantom-tomorrow session-limit line over the real newest exhaustion line).
+  # Which line gets POSTed, the cause gate, the run scoping and the test seams
+  # live in __reap_resolve_session_line.
   #
-  # Testability: HYDRA_AUTOPILOT_REAP_SESSION_LINE injects the candidate line
-  # directly (the test harness can't poke the journal); when unset and the run
-  # crashed we read THIS run's journal for the just-exited run. The cause-gate
-  # decision is pinned by the `--reap-session-decision` dry-run above.
-  # Read this run's start epoch once — both the exhaustion-line scan AND the
-  # issue #2479 crash_detail journal fallback scope their journal reads to it
-  # so a stale prior-run line cannot leak in.
+  # Read this run's start epoch once — both the exhaustion-line selection AND
+  # the issue #2479 crash_detail journal fallback scope their journal reads to
+  # it so a stale prior-run line cannot leak in.
   REAP_STARTED_EPOCH="$(python3 "$(dirname "$0")/run_ledger.py" get "${REAP_STATE_PATH}" started_epoch --prior --default 0 2>/dev/null || echo 0)"
-  REAP_SESSION_LINE="${HYDRA_AUTOPILOT_REAP_SESSION_LINE:-}"
-  if [ "${REAP_CAUSE}" = "crash" ]; then
-    if [ -z "${REAP_SESSION_LINE}" ] && command -v journalctl >/dev/null 2>&1; then
-      # Scope the scan to THIS run (since started_epoch) so a stale line from a
-      # prior run cannot match. Fall back to the bounded tail only when the
-      # start epoch is unavailable — still safe because the cause=crash gate
-      # already holds. Newest match wins; the server-side classifier is the
-      # real filter.
-      if [ -n "${REAP_STARTED_EPOCH}" ] && [ "${REAP_STARTED_EPOCH}" != "0" ]; then
-        REAP_SESSION_LINE="$(journalctl --user -u hydra-autopilot.service --since "@${REAP_STARTED_EPOCH}" --no-pager 2>/dev/null \
-          | grep -iE "${REAP_EXHAUSTION_GREP_PATTERN}" | tail -n 1 || echo "")"
-      else
-        REAP_SESSION_LINE="$(journalctl --user -u hydra-autopilot.service -n 200 --no-pager 2>/dev/null \
-          | grep -iE "${REAP_EXHAUSTION_GREP_PATTERN}" | tail -n 1 || echo "")"
-      fi
-    fi
-  else
-    # Clean / interrupted exit — never arm a session block (issue #1130).
-    REAP_SESSION_LINE=""
-  fi
+  __reap_resolve_session_line live
   __reap_session_should_post
 
   # Issue #4583 (INV-4): the crash-streak marker-count MUST be taken before

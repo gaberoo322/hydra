@@ -639,6 +639,18 @@
       }
     },
     {
+      "name": "HYDRA_AUTOPILOT_REAP_JOURNAL_FILE",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/bootstrap.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/bootstrap.sh"
+      }
+    },
+    {
       "name": "HYDRA_AUTOPILOT_REAP_JOURNAL_TAIL",
       "readSites": [
         {
