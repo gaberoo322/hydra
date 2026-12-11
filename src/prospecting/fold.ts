@@ -1,5 +1,5 @@
 import { checkMeasure } from "./evidence.ts";
-import { LENSES, type ResultMap } from "./lenses.ts";
+import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
 import type {
   Assessment,
   EvidenceGap,
@@ -52,16 +52,25 @@ function revenue(i: Inputs): Range {
 }
 
 /** Operator labour as a monthly dollar cost. */
-function labourCost(hoursPerWeek: number): number {
+export function labourCost(hoursPerWeek: number): number {
   return hoursPerWeek * WEEKS_PER_MONTH * OPERATOR_HOUR_COST_USD;
+}
+
+/**
+ * Monthly labour charge for one bound of the hours measure. Unevidenced hours are charged at the
+ * kill threshold, so a gap never beats a Prospect evidenced at it.
+ */
+function chargedLabour(m: Measure | null, bound: "low" | "high"): number {
+  return labourCost(m ? m[bound] : MAX_OPERATOR_HOURS_PER_WEEK);
 }
 
 /** Provisional score used to pick the top 5 for stage C. */
 export function provisionalScore(results: ResultMap, now: Date): number {
   const i = inputs(results, now);
-  const score = revenue(i).low / Math.max(i.buildCostPct?.low ?? 0, BUILD_COST_FLOOR_PCT);
-  // A build-cost gap can never raise a score.
-  return i.buildCostPct ? score : Math.min(score, 0);
+  const profitLow = revenue(i).low - chargedLabour(i.operatorHoursPerWeek, "high");
+  const score = profitLow / Math.max(i.buildCostPct?.low ?? 0, BUILD_COST_FLOOR_PCT);
+  // A build-cost or labour gap can never raise a score.
+  return i.buildCostPct && i.operatorHoursPerWeek ? score : Math.min(score, 0);
 }
 
 export function validExperiment(x: ValidationExperiment | null | undefined): x is ValidationExperiment {
@@ -99,7 +108,7 @@ export function foldAssessment(
   const rev = revenue(i);
   // Cost-side unknowns (including lenses never run) clamp the low bound at <= 0.
   const costGap = !i.runCost || !i.buildCostPct || !i.operatorHoursPerWeek;
-  let profitLow = rev.low - (i.runCost?.high ?? 0) - labourCost(i.operatorHoursPerWeek?.high ?? 0);
+  let profitLow = rev.low - (i.runCost?.high ?? 0) - chargedLabour(i.operatorHoursPerWeek, "high");
   if (costGap) profitLow = Math.min(profitLow, 0);
   const profitHigh = rev.high - (i.runCost?.low ?? 0) - labourCost(i.operatorHoursPerWeek?.low ?? 0);
 

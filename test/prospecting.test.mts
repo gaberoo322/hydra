@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
-import { MAX_OPERATOR_HOURS_PER_WEEK } from "../src/prospecting/lenses.ts";
+import { labourCost, provisionalScore } from "../src/prospecting/fold.ts";
+import { evaluateLens, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "../src/prospecting/lenses.ts";
 import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
 import type {
   Lens,
@@ -330,16 +331,50 @@ describe("assess", () => {
 
   it("charges operator hours against profit as a monthly cost, high hours on the low bound", async () => {
     const a = await assessWith({ "hydra-fit": fit(meas(1, 3)) });
-    const monthly = (hours: number) => hours * (52 / 12) * 50;
-    assert.equal(a.profit.low, 1000 - 30 - monthly(3));
-    assert.equal(a.profit.high, 4000 - 20 - monthly(1));
+    assert.equal(a.profit.low, 1000 - 30 - labourCost(3));
+    assert.equal(a.profit.high, 4000 - 20 - labourCost(1));
     assert.equal(a.score, a.profit.low / 2);
   });
 
   it("an unevidenced operator-hours measure clamps the profit low bound", async () => {
-    const a = await assessWith({ "hydra-fit": fit(null) });
+    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
+    const a = await assessWith({ "hydra-fit": fit(null), yield: rich });
     assert.equal(a.profit.low, 0);
     assert.equal(a.score, 0);
+  });
+
+  it("an unevidenced operator-hours measure never outscores evidenced hours at the threshold", async () => {
+    const evidencedHours = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK)) });
+    const gap = await assessWith({ "hydra-fit": fit(null) });
+    assert.ok(evidencedHours.profit.low < 0);
+    assert.equal(gap.score, evidencedHours.score);
+  });
+
+  // Revenue low 1000 at build 2%.
+  const stageB = (hours: Measure | null, over: Partial<Table> = {}): number => {
+    const results: ResultMap = {};
+    const table = good({ "hydra-fit": fit(hours), ...over });
+    for (const lens of ["hydra-fit", "reach", "yield"] as const) {
+      results[lens] = evaluateLens(lens, table[lens], results, NOW);
+    }
+    return provisionalScore(results, NOW);
+  };
+
+  it("provisional score charges the high operator hours against revenue", () => {
+    assert.equal(stageB(meas(1, MAX_OPERATOR_HOURS_PER_WEEK)), (1000 - labourCost(MAX_OPERATOR_HOURS_PER_WEEK)) / 2);
+  });
+
+  it("provisional score of a zero-labour prospect is revenue over build cost", () => {
+    assert.equal(stageB(meas(0)), 1000 / 2);
+  });
+
+  it("provisional score charges unevidenced operator hours at the threshold", () => {
+    assert.equal(stageB(null), stageB(meas(MAX_OPERATOR_HOURS_PER_WEEK)));
+  });
+
+  it("provisional score clamps a high-revenue operator-hours gap at zero", () => {
+    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
+    assert.equal(stageB(null, { yield: rich }), 0);
   });
 
   it("reach: incumbents with evidenced reach fail without killing and research continues", async () => {
