@@ -86,7 +86,7 @@ enforced-by: scripts/ci/qa-fix-proof.ts (advisory), reviewer
 
 ### STD-TEST-OWN-FEATURE
 
-A test pins its own feature, never a sibling issue's prose, "added by #NNNN", or QA-history provenance (`round N`, `fix-forward`, `re-review`) in a test title or comment.
+Tests pin their own feature: titles, comments and fixture rows never carry sibling-issue references, change or QA history (`round N`, `fix-forward`, `re-review`); own-issue and `INV-N` tags pass.
 
 enforced-by: scripts/ci/test-title-provenance-scan.ts, reviewer
 
