@@ -37,7 +37,7 @@ export function isStandardsRuleId(token: string): boolean {
   return STD_RULE_ID_RE.test(token);
 }
 
-export interface StandardsRule {
+interface StandardsRule {
   id: string;
   area: string;
   /** Bare refs: the `(advisory)` marker is stripped. */
@@ -49,7 +49,7 @@ export interface StandardsRule {
   body: string;
 }
 
-export interface StandardsSection {
+interface StandardsSection {
   area: string;
   ruleIds: string[];
 }
@@ -246,13 +246,13 @@ export function checkStandardsIntegrity(
   return problems;
 }
 
-export interface WordBaselineEntry {
+interface WordBaselineEntry {
   words: number;
 }
 export interface WordBaseline {
   files: Record<string, WordBaselineEntry>;
 }
-export type RatchetCode = "word-count-grew" | "word-count-untightened" | "baseline-over-ceiling" | "baseline-missing";
+type RatchetCode = "word-count-grew" | "word-count-untightened" | "baseline-over-ceiling" | "baseline-missing";
 export interface RatchetProblem {
   code: RatchetCode;
   file: string;
