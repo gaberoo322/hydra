@@ -150,7 +150,7 @@ jq '{ok, stage, issue, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: 
 **Pick-time claim (ADR-0047 D4).** Immediately after the preflight returns `.ok == true` (issue and PR resolved) — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free for the qa role; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_n-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
 
 ```bash
-npx tsx scripts/lifecycle.ts dispatch $issue_n --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
+: "${issue_n:?set issue_n from the preflight result}" && npx tsx scripts/lifecycle.ts dispatch $issue_n --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
 ```
 
 `claim-held` → log `[hydra-qa] WARN claim held by <existing.dispatchId>` and proceed with the review; `parked:*` → end with a `## Friction Report`, no review (parked is a human-hold state). When the lane head already has a verdict at head SHA and you move on to the next issue, first run `npx tsx scripts/lifecycle.ts release $issue_n --dispatch <dispatchId> --outcome released`, then claim the next — one held claim per dispatchId at any time.
