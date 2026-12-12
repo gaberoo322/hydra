@@ -400,6 +400,13 @@ describe("hydra-qa step 10 label effects stay plain text pins (issue #4735, INV-
     assert.ok(!QA_PLAYBOOK.includes("${issue_number}"), "found ${issue_number} in hydra-qa.md");
   });
 
+  test("hydra-qa.md passes the raw skill argument only through the lenient --issue-arg flag, and nowhere after preflight", () => {
+    const uses = QA_PLAYBOOK.split("\n").filter((l) => l.includes("$issue_number"));
+    assert.equal(uses.length, 1, `raw token used ${uses.length} times: ${uses.join(" | ")}`);
+    assert.match(uses[0] as string, /preflight\.ts --issue-arg "\$issue_number"/);
+    assert.match(QA_PLAYBOOK, /re-run the preflight with `--issue <pinned N>`/);
+  });
+
   test("no direct state-label write survives in route.ts or the playbook: only the lifecycle seam moves state (ADR-0047 D4, #5317)", () => {
     const routeSrc = readFileSync(join(REPO_ROOT, "scripts", "qa/route.ts"), "utf8");
     assert.doesNotMatch(routeSrc, /"--(?:add|remove)-label"/, "no gh issue edit label flags");

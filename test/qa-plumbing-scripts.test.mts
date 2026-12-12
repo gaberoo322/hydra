@@ -212,6 +212,34 @@ const httpFound = (tier: number | null): PlumbingPorts["http"] => async (path) =
 const PRE_OPTS: PreflightOptions = { issue: 5269, pr: 77, repo: "gaberoo322/hydra", mode: "warn" };
 
 describe("preflight (steps 1-6.7 in one read-only call)", () => {
+  test("preflight --issue-arg: a numeric, #N or issue-N value pins the issue and reports nothing ignored", async () => {
+    for (const raw of ["5269", "#5269", "issue-5269"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.issue, 5269, raw);
+      assert.equal(r.issueArgIgnored, undefined, raw);
+      assert.ok(!h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${raw}: no self-select`);
+    }
+  });
+
+  test("preflight --issue-arg: a scope word, flag, empty or unexpanded token is dropped, self-selects and is reported", async () => {
+    for (const raw of ["orch", "--afk", "", "$issue_number", "0", "5269 x"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.ok, true, JSON.stringify(raw));
+      assert.equal(r.issueArgIgnored, raw);
+      assert.ok(h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${JSON.stringify(raw)}: self-selected the needs-qa head`);
+      PreflightResultSchema.parse(r);
+    }
+  });
+
+  test("preflight --issue-arg: the strict --issue wins when both are given", async () => {
+    const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const r = await runPreflight({ ...PRE_OPTS, issue: 5269, issueArg: "orch" }, h.ports);
+    assert.equal(r.issue, 5269);
+    assert.equal(r.issueArgIgnored, undefined);
+  });
+
   test("preflight: unreachable tier classifier yields tier null, adversarial true and gate admit", async () => {
     const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(null) });
     const r = await runPreflight(PRE_OPTS, h.ports);

@@ -137,21 +137,24 @@ verdict the autopilot can act on beats one only an external resume can finish.
 
 ### 1. Preflight — issue, PR, fixed point, spec, CI, tier, admission, fan-out (one call)
 
+The skill argument is untrusted text (a dispatched worker may pass a scope word or nothing), so it reaches preflight only through the lenient `--issue-arg` flag: a positive integer, optionally `#`- or `issue-`-prefixed, pins the issue; anything else is dropped (preflight self-selects the needs-qa head) and reported as `issueArgIgnored`. When `issueArgIgnored` is set and your dispatch prompt pins an issue, re-run the preflight with `--issue <pinned N>` before claiming. After the call use the preflight's `issue_n` only, never the raw argument token.
+
 ```bash
 PF=$(mktemp)
-node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue $issue_number > "$PF" \
+node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue-arg "$issue_number" > "$PF" \
   || { echo "[hydra-qa] ERROR: preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
+issue_n=$(jq -r '.issue // empty' "$PF")
 pr_number=$(jq -r '.pr.number // empty' "$PF")
-jq '{ok, stage, issue, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode}' "$PF"
+jq '{ok, stage, issue, issueArgIgnored, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode}' "$PF"
 ```
 
-**Pick-time claim (ADR-0047 D4).** Immediately after the preflight returns `.ok == true` (issue and PR resolved) — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free for the qa role; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_number-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
+**Pick-time claim (ADR-0047 D4).** Immediately after the preflight returns `.ok == true` (issue and PR resolved) — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free for the qa role; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_n-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
 
 ```bash
-npx tsx scripts/lifecycle.ts dispatch $issue_number --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
+npx tsx scripts/lifecycle.ts dispatch $issue_n --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
 ```
 
-`claim-held` → log `[hydra-qa] WARN claim held by <existing.dispatchId>` and proceed with the review; `parked:*` → end with a `## Friction Report`, no review (parked is a human-hold state). When the lane head already has a verdict at head SHA and you move on to the next issue, first run `npx tsx scripts/lifecycle.ts release $issue_number --dispatch <dispatchId> --outcome released`, then claim the next — one held claim per dispatchId at any time.
+`claim-held` → log `[hydra-qa] WARN claim held by <existing.dispatchId>` and proceed with the review; `parked:*` → end with a `## Friction Report`, no review (parked is a human-hold state). When the lane head already has a verdict at head SHA and you move on to the next issue, first run `npx tsx scripts/lifecycle.ts release $issue_n --dispatch <dispatchId> --outcome released`, then claim the next — one held claim per dispatchId at any time.
 
 Preflight is **read-only** and fails closed exactly as the old bash did: no tier → `tier.num: null, adversarial: true` (deeper review); a failed admission call → `admit`; a failed fan-out sizing → the full fan-out; unreadable required contexts → the all-optional mapping tagged in `.degraded`. It prints ONE JSON object. Branch on it:
 
@@ -458,7 +461,7 @@ for failed in "${FAILED_CRITERIA[@]}"; do
       --arg outcome "qa-fail" \
       --arg cue "$cue" \
       --arg context "PR #${pr_number}: ${failed}" \
-      --arg cycleId "hydra-qa-$issue_number-$(date +%s)" \
+      --arg cycleId "hydra-qa-$issue_n-$(date +%s)" \
       '{skill: $skill, outcome: $outcome, cue: $cue, context: $context, cycleId: $cycleId}')" \
     || echo "WARN: lesson capture failed (non-fatal)"
 done
