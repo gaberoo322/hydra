@@ -39,7 +39,7 @@ export const ANTHROPIC_SLOT_ALIASES: readonly string[] = Object.freeze([
 export const LEGACY_PROVIDER_ID = "zai";
 
 /** True when `model` would route to Anthropic rather than a worker provider. */
-export function isFirstPartyModelName(model: string): boolean {
+function isFirstPartyModelName(model: string): boolean {
   const n = model.trim().toLowerCase();
   return ANTHROPIC_SLOT_ALIASES.includes(n) || /^claude-/i.test(n);
 }
@@ -246,7 +246,7 @@ export function foreignPrefixesFor(providers: readonly WorkerProvider[]): string
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Repo-relative path of the committed default list. */
-export const PROVIDERS_RELATIVE_PATH = "config/glm/providers.json";
+const PROVIDERS_RELATIVE_PATH = "config/glm/providers.json";
 
 /** Absolute path of the committed default list. */
 export const DEFAULT_PROVIDERS_PATH = resolve(REPO_ROOT, PROVIDERS_RELATIVE_PATH);

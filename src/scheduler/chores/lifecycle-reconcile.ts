@@ -23,7 +23,7 @@ import {
 import { persistJournal, writeReconcileReport } from "../../redis/lifecycle-journal.ts";
 
 /** Production deps: real gh, real Redis, mode from the git-tracked rollout config. */
-export function defaultReconcileDeps(): ReconcileDeps {
+function defaultReconcileDeps(): ReconcileDeps {
   const seam = defaultSeamDeps();
   return {
     seam,
