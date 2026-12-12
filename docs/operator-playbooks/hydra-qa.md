@@ -137,14 +137,19 @@ verdict the autopilot can act on beats one only an external resume can finish.
 
 ### 1. Preflight — issue, PR, fixed point, spec, CI, tier, admission, fan-out (one call)
 
-The skill arg goes only to `--issue-arg` (see the script header); if the result says the arg was ignored and your prompt pins an issue, re-run with `--issue <pinned N>` before claiming.
+The skill arg goes only to `--issue-arg` (see the script header). Bind `PINNED` to the issue number your dispatch prompt pins, or leave it empty when it pins none; a non-zero exit of either preflight call is a pre-verdict stop and posts nothing.
 
 ```bash
+PINNED=""   # the pinned issue number from your prompt, or empty
 PF=$(mktemp)
 node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue-arg "$issue_number" > "$PF" \
   || { echo "[hydra-qa] ERROR: preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
+if [ -n "$PINNED" ] && [ -n "$(jq -r '.issueArgIgnored // empty' "$PF")" ]; then
+  node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue "$PINNED" > "$PF" \
+    || { echo "[hydra-qa] ERROR: pinned preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
+fi
 issue_n=$(jq -r '.issue // empty' "$PF"); pr_number=$(jq -r '.pr.number // empty' "$PF")
-jq '{ok, stage, issue, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode}' "$PF"
+jq '{ok, stage, issue, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode, issueArgIgnored}' "$PF"
 ```
 
 **Pick-time claim (ADR-0047 D4).** Immediately after the preflight returns `.ok == true` (issue and PR resolved) — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free for the qa role; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_n-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
@@ -460,7 +465,7 @@ for failed in "${FAILED_CRITERIA[@]}"; do
       --arg outcome "qa-fail" \
       --arg cue "$cue" \
       --arg context "PR #${pr_number}: ${failed}" \
-      --arg cycleId "hydra-qa-${issue_n:?}-$(date +%s)" \
+      --arg cycleId "hydra-qa-${issue_n:-unknown}-$(date +%s)" \
       '{skill: $skill, outcome: $outcome, cue: $cue, context: $context, cycleId: $cycleId}')" \
     || echo "WARN: lesson capture failed (non-fatal)"
 done

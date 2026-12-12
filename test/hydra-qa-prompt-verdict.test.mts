@@ -404,7 +404,8 @@ describe("hydra-qa step 10 label effects stay plain text pins (issue #4735, INV-
     const uses = QA_PLAYBOOK.split("\n").filter((l) => l.includes("$issue_number"));
     assert.equal(uses.length, 1, `raw token used ${uses.length} times: ${uses.join(" | ")}`);
     assert.match(uses[0] as string, /preflight\.ts --issue-arg "\$issue_number"/);
-    assert.match(QA_PLAYBOOK, /re-run with `--issue <pinned N>` before claiming/);
+    assert.match(QA_PLAYBOOK, /\.issueArgIgnored \/\/ empty/, "the fence reads the ignore signal");
+    assert.match(QA_PLAYBOOK, /preflight\.ts --issue "\$PINNED"/, "the fence re-runs with the pinned issue");
   });
 
   test("no direct state-label write survives in route.ts or the playbook: only the lifecycle seam moves state (ADR-0047 D4, #5317)", () => {
