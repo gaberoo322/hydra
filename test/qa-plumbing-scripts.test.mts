@@ -2192,6 +2192,7 @@ const targetFacts = (manifest: TargetFacts["manifest"] = resolvedManifest(["src/
   serviceName: "target-web.service",
   webUrl: "http://localhost:1",
   manifestRoot: "/ws",
+  worktreeRoot: "/ws/app/.worktrees/",
   manifest,
 });
 const unresolvedFacts = (): TargetFacts => targetFacts({ ok: false, errors: ["manifest missing"] });

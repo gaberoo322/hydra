@@ -410,6 +410,7 @@ function seamExportNames(): string[] {
     serviceName: "",
     webUrl: "",
     manifestRoot: "",
+    worktreeRoot: "",
     manifest: {
       ok: true,
       appSubdir: "",

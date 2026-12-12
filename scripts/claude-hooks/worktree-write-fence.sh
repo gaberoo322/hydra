@@ -87,12 +87,13 @@ try:
 except Exception:
   print("")' 2>/dev/null || true)
 
+# A parse failure leaves AGENT_ID empty, which only switches the Target rule off (fail open).
 AGENT_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,sys
 try:
   v = json.load(sys.stdin).get("agent_id","")
   print(v if isinstance(v, str) else "")
 except Exception:
-  print("")' 2>/dev/null || true)
+  print("")' 2>/dev/null) || AGENT_ID=""
 
 # No file_path → nothing to fence (Edit/Write always send one; MultiEdit too).
 if [ -z "$FILE_PATH" ]; then

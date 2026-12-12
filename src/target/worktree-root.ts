@@ -51,6 +51,7 @@ export function resolveTargetWorktreeRoot(
     if (loaded.ok === false) return { ok: false, errors: loaded.errors };
     return { ok: true, root: targetWorktreeRoot(workspace, loaded.manifest.verify.appSubdir) };
   } catch (err: any) {
+    /* intentional: folded into the result's `errors`, which every caller logs or surfaces */
     return { ok: false, errors: [`[target-worktree-root] manifest load threw: ${err?.message ?? err}`] };
   }
 }

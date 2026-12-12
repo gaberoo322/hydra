@@ -41,6 +41,7 @@
 // production caller wires the real `isLivePid` value from `process-probe.ts`
 // into the deps bag; this module only needs the `LivePidCheck` type here.
 import type { LivePidCheck } from "./process-probe.ts";
+import { logger } from "./logger.ts";
 
 /** Minimal worktree shape parsed out of `git worktree list --porcelain`. */
 export interface WorktreeRow {
@@ -299,7 +300,7 @@ export async function pruneOrphanedTargetWorktrees(
   // call so an unresolved manifest runs no mutation at all.
   const scope = deps.resolveWorktreeRoot(workspace);
   if (scope.ok === false) {
-    console.error(`[Hydra] Startup worktree prune: Target worktree root unresolved — skipping (${scope.errors.join("; ")})`);
+    logger.error({ errors: scope.errors }, "worktree prune: Target worktree root unresolved — skipping (fail closed)");
     return 0;
   }
 
