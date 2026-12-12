@@ -74,6 +74,12 @@ PLAYBOOK_PATH = os.path.join(REPO_ROOT, "docs", "operator-playbooks", "hydra-aut
 SELF_ISOLATION_FRAGMENT_PATH = os.path.join(
     REPO_ROOT, "docs", "operator-playbooks", "_fragments", "target-self-isolation-preamble.md"
 )
+ISSUE_FIRST_STATE_FRAGMENT_PATH = os.path.join(
+    REPO_ROOT, "docs", "operator-playbooks", "_fragments", "issue-first-state.md"
+)
+LIFECYCLE_SEAM_WRITES_FRAGMENT_PATH = os.path.join(
+    REPO_ROOT, "docs", "operator-playbooks", "_fragments", "lifecycle-seam-writes.md"
+)
 STATE_PATH = run_ledger.resolve_state_path()
 PLAN_PATH = os.environ.get("HYDRA_AUTOPILOT_PLAN", "/tmp/hydra-autopilot-plan.json")
 
@@ -100,10 +106,9 @@ ADMISSION_RULE = (
     "Admission rule (operator directive 2026-08-19): any issue you file about "
     "Hydra's own machinery (autopilot loop, CI/test harness, gates, dashboard, "
     "cost accounting, drainer, watchdog) ends in `hitl-grill` — NEVER `ready-for-agent`. "
-    "File it with one `npx tsx scripts/lifecycle.ts file --title <t> --body-file <path or -> "
-    "--lane hitl-grill --reason scope-negotiation --rationale \"<one line>\" --actor <your skill>` "
-    "call (flag labels go in `--label`). `ok: false` is final: report stage and code, never "
-    "rerun `file` for that finding, never write a label directly. Only the operator promotes such work "
+    "The filing command and its failure rule live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "`; "
+    "the lane and reason for a self-filed defect live in `" + PLAYBOOK_PATH + "` section "
+    "\"Self-filed work\". Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
     "before filing; filing nothing is an acceptable outcome."
 )
@@ -119,8 +124,8 @@ LABEL_API_RULE = (
 # STATE-label rule (ADR-0047) -- orchestrator slots only; the Target board is
 # outside the lifecycle seam. Carries the flag-label mechanics too.
 LIFECYCLE_LABEL_RULE = (
-    "Issue STATE labels (the 13 lifecycle states) move only through "
-    "`npx tsx scripts/lifecycle.ts advance <N> <to> ...`; a refusal exits non-zero and is "
+    "Issue STATE labels (the 13 lifecycle states) move only through the lifecycle seam "
+    "(command: `" + LIFECYCLE_SEAM_WRITES_FRAGMENT_PATH + "`); a refusal exits non-zero and is "
     "final — never fall back to `gh issue edit`/`gh api` for a state. FLAG labels "
     "(provenance, `conflict-fix-attempted`, `needs-design-concept`, `glm-*`): " + LABEL_API_RULE
 )

@@ -222,6 +222,11 @@ function render(slot: string, a: Record<string, unknown>, state?: Record<string,
   return JSON.parse(r.stdout.trim());
 }
 
+/** The spelled-out lifecycle command, verbs, flags and reason enum a rendered prompt must only point at (the homes own them). */
+const LIFECYCLE_COMMAND_TEXT = /scripts\/lifecycle\.ts|--lane|--reason|--rationale|--actor|--title|--body-file|scope-negotiation/;
+const FILE_FRAGMENT = join(REPO_ROOT, "docs", "operator-playbooks", "_fragments", "issue-first-state.md");
+const ADVANCE_FRAGMENT = join(REPO_ROOT, "docs", "operator-playbooks", "_fragments", "lifecycle-seam-writes.md");
+
 const count = (hay: string, needle: string) => hay.split(needle).length - 1;
 
 // ---------------------------------------------------------------------------
@@ -358,6 +363,43 @@ describe("render-dispatch.py — dev_orch is a pure function of the Dispatch Int
     research_target: { build: researchTargetAction, sig: RESEARCH_TARGET_SIGNATURE },
     experiment_target: { build: experimentTargetAction, sig: EXPERIMENT_TARGET_SIGNATURE },
   };
+
+  test("experiment_target escalate mode renders the reconcile sentence and never the step-mode text", () => {
+    const out = render("experiment_target", experimentTargetAction({ kind: "TargetExperimentDue", mode: "escalate" }));
+    assert.match(out.prompt, /experiment-escalations\.ts reconcile/);
+    assert.match(out.prompt, /Final message: the reconcile JSON line verbatim/);
+    assert.doesNotMatch(out.prompt, /The Target reports a loop step is due/);
+  });
+
+  test("table: every *_INTENT_RENDERERS map pairs with exactly one slot and renders every key to a non-empty Task section", () => {
+    const probe = [
+      "import importlib.util, json, sys",
+      "sys.path.insert(0, sys.argv[2])",
+      "spec = importlib.util.spec_from_file_location('render_dispatch', sys.argv[1])",
+      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+      "maps = {n: sorted(getattr(m, n)) for n in dir(m) if n.endswith('_INTENT_RENDERERS')}",
+      "slots = {s: sorted(k) for s, k in m.db.INTENT_KINDS_BY_SLOT.items()}",
+      "print(json.dumps({'maps': maps, 'slots': slots}))",
+    ].join("\n");
+    const out = JSON.parse(
+      spawnSync("python3", ["-c", probe, SCRIPT, join(REPO_ROOT, "scripts", "autopilot")], { encoding: "utf-8" }).stdout,
+    ) as { maps: Record<string, string[]>; slots: Record<string, string[]> };
+    assert.ok(Object.keys(out.maps).length >= 9, "introspection found the renderer maps");
+    const paired = new Set<string>();
+    for (const [name, keys] of Object.entries(out.maps)) {
+      const slots = Object.entries(out.slots).filter(([, kinds]) => JSON.stringify(kinds) === JSON.stringify(keys)).map(([s]) => s);
+      assert.equal(slots.length, 1, `${name} pairs with exactly one slot`);
+      assert.equal(paired.has(slots[0]), false, `${slots[0]} has one map`);
+      paired.add(slots[0]);
+      const t = SAMPLE_BY_SLOT[slots[0]];
+      assert.ok(t, `${slots[0]} has a sample builder`);
+      for (const kind of keys) {
+        const rendered = render(slots[0], t.build({ kind, ...SAMPLE_FIELDS, rest: ["issue-13"] }));
+        const task = rendered.prompt.split("## Task")[1] ?? "";
+        assert.ok(task.trim().length > 0, `${slots[0]}/${kind} renders a non-empty Task section`);
+      }
+    }
+  });
 
   test("completeness: every kind of every slot in INTENT_KINDS_BY_SLOT renders (a kind without a renderer, or a slot without a test signature, turns this red)", () => {
     const bySlot: Record<string, string[]> = JSON.parse(
@@ -855,16 +897,18 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const retro = render("retro_orch", action("retro_orch", "hydra-retro", { prompt_args: { apply: true } }));
     assert.match(retro.prompt, /`apply: true` — this is a REAL run, not a dry run/);
     assert.match(retro.prompt, /Admission rule \(operator directive 2026-08-19\)/);
-    assert.match(retro.prompt, /scripts\/lifecycle\.ts file /);
-    assert.match(retro.prompt, /--lane hitl-grill --reason scope-negotiation/);
+    assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
+    assert.match(retro.prompt, /hydra-autopilot\.md` section "Self-filed work"/);
+    assert.doesNotMatch(retro.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.doesNotMatch(retro.prompt, /advance <N> needs-triage/);
     assert.doesNotMatch(retro.prompt, /NEVER `ready-for-agent` or `needs-triage`/);
     assert.match(retro.prompt, /Invoke the `hydra-retro` skill \(via the Skill tool; apply: true\)/);
     const sweep = render("sweep_orch", action("sweep_orch", "hydra-sweep", { prompt_args: { scope: "orch", anchor: "issue-4823" } }));
     assert.match(sweep.prompt, /match by closing ref, not by title/);
     assert.match(sweep.prompt, /put its name in the URL PATH \(`DELETE \.\.\.\/labels\/<name>`\)/);
-    assert.match(sweep.prompt, /scripts\/lifecycle\.ts advance <N> <to>/);
-    assert.match(retro.prompt, /Issue STATE labels .* move only through `npx tsx scripts\/lifecycle\.ts advance <N> <to> \.\.\.`/);
+    assert.match(sweep.prompt, /_fragments\/lifecycle-seam-writes\.md/);
+    assert.doesNotMatch(sweep.prompt, LIFECYCLE_COMMAND_TEXT);
+    assert.match(retro.prompt, /Issue STATE labels .* move only through the lifecycle seam/);
     assert.match(retro.prompt, /refusal exits non-zero and is final/);
     // QA round 2: a Target sweep keeps the flag-label mechanics but NOT the
     // orchestrator-seam state rule (the Target board is outside the seam).
@@ -875,6 +919,17 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const health = render("health", action("health", "hydra-doctor"));
     assert.doesNotMatch(health.prompt, /Admission rule/);
     assert.match(health.prompt, /Invoke the `hydra-doctor` skill \(via the Skill tool\) and follow it end to end/);
+  });
+
+  test("the home paths a rendered prompt names are absolute, exist, and still carry the command they stand in for", () => {
+    const retro = render("retro_orch", action("retro_orch", "hydra-retro", { prompt_args: { apply: true } }));
+    const named = (re: RegExp) => retro.prompt.match(re)?.[0];
+    const filing = named(/\/\S*_fragments\/issue-first-state\.md/);
+    const advancing = named(/\/\S*_fragments\/lifecycle-seam-writes\.md/);
+    assert.equal(filing, FILE_FRAGMENT);
+    assert.equal(advancing, ADVANCE_FRAGMENT);
+    assert.match(readFileSync(filing!, "utf-8"), /scripts\/lifecycle\.ts file/);
+    assert.match(readFileSync(advancing!, "utf-8"), /scripts\/lifecycle\.ts advance/);
   });
 
   test("dispatcher notes are appended verbatim, after the skeleton", () => {
