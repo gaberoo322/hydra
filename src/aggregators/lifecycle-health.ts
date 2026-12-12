@@ -172,7 +172,7 @@ export function foldParentExceptions(runs: readonly RunTurns[]): ParentException
 }
 
 /** `foldParentExceptions` shaped as the scorecard field (rate null when turns=0). */
-export function parentExceptionMetric(
+function parentExceptionMetric(
   runs: readonly RunTurns[],
   windowDays: number,
   baseline: BaselineEcho | null,
