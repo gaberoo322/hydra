@@ -446,6 +446,16 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
     assert.equal(checked, 7);
   });
 
+  test("known gap: the unparseable fixture's own printed disclose line does not clear it", () => {
+    const line = `Baseline-raise: ${FU} / — reviewed`;
+    assert.ok(printed.includes(line), "the unparseable fixture is offered the `/` token");
+    const r = evaluate(line);
+    assert.deepEqual(r.cleared, []);
+    assert.equal(r.findings.length, first.findings.length);
+    assert.ok(r.findings.some((f) => f.fixture === FU && f.kind === "unparseable"));
+    assert.equal(r.ok, false);
+  });
+
   test("every object-key shape clears one finding and the array path clears its two element rows", () => {
     const size = (token: string, fixture = FA) => groups.get(`Baseline-raise: ${fixture} ${token} — reviewed`);
     for (const t of ["src/plain.ts", "files/docs/x.md/issue-cite", ".github/workflows/ci.yml:artipacked", "pins:test/a.test.mts:code"]) {
