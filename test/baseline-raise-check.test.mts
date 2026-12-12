@@ -17,6 +17,7 @@ import {
   parseBaselineRaiseLines,
   withRegistryPolarity,
 } from "../scripts/ci/baseline-raise-check.ts";
+import { toRows } from "../scripts/ci/zizmor-ratchet.ts";
 import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts";
 import { listBaselineFixtures, registryRowFor, rowEnforcement, rowPolarity } from "../scripts/ci/ratchets.ts";
 
@@ -337,6 +338,17 @@ describe("packet verdict block", () => {
     assert.equal(judge(key, disclosure(block)).ok, true);
   });
 
+  test("a `*` clearance is named in the verdict, one line per blanket fixture, after the unmatched rows", () => {
+    const key = "title\ttest/a.test.mts\ta title with spaces";
+    const first = formatPacketVerdict(judge(key));
+    assert.ok(!first.includes("- blanket:"), first);
+    const cleared = formatPacketVerdict(judge(key, `Baseline-raise: ${SR} * — reviewed`));
+    const lines = cleared.split("\n");
+    assert.equal(lines[0], `${HEAD_LINE} unmatched=0 cleared=1 malformed=0`);
+    assert.equal(lines.length, 2);
+    assert.ok(lines[1].startsWith(`- blanket: ${SR} `), cleared);
+  });
+
   test("the unavailable block names the reason and no rows", () => {
     assert.equal(formatPacketUnavailable("PR body unreadable"), `${HEAD_LINE} unavailable — PR body unreadable`);
   });
@@ -344,5 +356,94 @@ describe("packet verdict block", () => {
   test("withRegistryPolarity attaches a polarity to a registered ratchet only", () => {
     assert.equal(withRegistryPolarity({ path: FLOOR, base: null, head: null }).polarity, "floor");
     assert.equal("polarity" in withRegistryPolarity({ path: "src/a.ts", base: null, head: null }), false);
+  });
+});
+
+describe("Baseline-raise disclosure round-trip (printed line fed back as the PR body)", () => {
+  const FA = "test/fixtures/test-source-read-baseline.json";
+  const FB = "scripts/ci/skill-size-baseline.json";
+  const FC = "test/fixtures/suite-total-baseline.json";
+  const FU = "scripts/ci/zizmor-baseline.json";
+
+  const rowsOf = (n: number) => ({
+    "src/plain.ts": n,
+    files: { "docs/x.md": { "issue-cite": n } },
+    ...toRows({ ".github/workflows/ci.yml": { artipacked: n } }),
+    ...toRows({ pins: { "test/a.test.mts\tcode": n } }),
+    ...toRows({ title: { "a title with spaces": n } }),
+    hits: n === 1 ? ["x"] : ["x", "y", "z"],
+  });
+  const fixtures = [
+    pair(rowsOf(1), rowsOf(2), FA),
+    pair({ "src/other.ts": 1 }, { "src/other.ts": 2 }, FB),
+    pair(["a"], ["a", "b"], FC),
+    { path: FU, base: "{", head: "{}", polarity: "ceiling" as const },
+  ];
+  const evaluate = (prBody = "") => evaluateBaselineRaise({ fixtures, changedFiles: [], prBody });
+  const first = evaluate();
+  const block = formatPacketVerdict(first);
+  const printed = block
+    .split("\n")
+    .filter((l) => l.startsWith("- unmatched: "))
+    .map((l) => l.split("disclose with: ")[1].replace("<reason>", "reviewed"));
+  const tokenOf = (line: string, fixture: string) => line.slice(`Baseline-raise: ${fixture} `.length).replace(/ — reviewed$/, "");
+  const groups = new Map<string, number>();
+  for (const line of printed) groups.set(line, (groups.get(line) ?? 0) + 1);
+
+  test("the fixture set reaches every key shape and two fixtures with a sibling raise", () => {
+    assert.equal(printed.length, first.findings.length);
+    assert.ok(first.findings.filter((f) => f.fixture === FA).length >= 2);
+    assert.ok(new Set(first.findings.map((f) => f.fixture)).size >= 2);
+  });
+
+  test("each shape is offered its expected token: only the whitespace key takes `*`", () => {
+    const tokens = (fixture: string) => printed.filter((l) => l.startsWith(`Baseline-raise: ${fixture} `)).map((l) => tokenOf(l, fixture));
+    assert.deepEqual(tokens(FA).sort(), [
+      "*",
+      ".github/workflows/ci.yml:artipacked",
+      "files/docs/x.md/issue-cite",
+      "hits",
+      "hits",
+      "pins:test/a.test.mts:code",
+      "src/plain.ts",
+    ]);
+    assert.deepEqual(tokens(FB), ["src/other.ts"]);
+    assert.deepEqual(tokens(FC), ["/"]);
+    assert.deepEqual(tokens(FU), ["/"]);
+  });
+
+  test("an exact-leg line clears exactly the findings printed under the same key", () => {
+    let checked = 0;
+    for (const [line, size] of groups) {
+      const fixture = line.split(" ")[1];
+      if (tokenOf(line, fixture) === "*" || fixture === FU) continue;
+      const r = evaluate(line);
+      assert.equal(r.cleared.length, size, line);
+      assert.equal(r.findings.length, first.findings.length - size, line);
+      assert.deepEqual(r.blanket, [], line);
+      assert.ok(!formatPacketVerdict(r).includes("- blanket:"), line);
+      checked++;
+    }
+    assert.equal(checked, 7);
+  });
+
+  test("every object-key shape clears one finding and the array path clears its two element rows", () => {
+    const size = (token: string, fixture = FA) => groups.get(`Baseline-raise: ${fixture} ${token} — reviewed`);
+    for (const t of ["src/plain.ts", "files/docs/x.md/issue-cite", ".github/workflows/ci.yml:artipacked", "pins:test/a.test.mts:code"]) {
+      assert.equal(size(t), 1, t);
+    }
+    assert.equal(size("hits"), 2);
+  });
+
+  test("the `*` line clears every raise of its own fixture, none of another, and the verdict names it", () => {
+    const line = `Baseline-raise: ${FA} * — reviewed`;
+    assert.ok(printed.includes(line), "the whitespace key must be offered the per-fixture `*`");
+    const r = evaluate(line);
+    const inFa = first.findings.filter((f) => f.fixture === FA);
+    assert.equal(r.cleared.length, inFa.length);
+    assert.ok(r.cleared.every((f) => f.fixture === FA));
+    assert.deepEqual(r.findings.map((f) => f.fixture).sort(), first.findings.filter((f) => f.fixture !== FA).map((f) => f.fixture).sort());
+    assert.deepEqual(r.blanket, [FA]);
+    assert.ok(formatPacketVerdict(r).includes(`- blanket: ${FA} `));
   });
 });

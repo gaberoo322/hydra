@@ -204,7 +204,7 @@ export function withRegistryPolarity(pair: FixturePair): FixturePair {
 
 const PACKET_HEADER = "Baseline-raise check (informational):";
 
-/** The QA standards-packet block: the counts, then one line per unmatched row with the line that would disclose it. */
+/** The QA standards-packet block: the counts, one line per unmatched row with the line that would disclose it, then one line per blanket-cleared fixture. */
 export function formatPacketVerdict(r: BaselineRaiseResult): string {
   const out = [`${PACKET_HEADER} unmatched=${r.findings.length} cleared=${r.cleared.length} malformed=${r.malformedLines.length}`];
   for (const f of r.findings) {
@@ -214,6 +214,10 @@ export function formatPacketVerdict(r: BaselineRaiseResult): string {
     out.push(
       `- unmatched: ${f.fixture} ${key} ${f.kind} ${f.from}->${f.to} out-of-diff=${f.outOfDiff ? "yes" : "no"}; disclose with: Baseline-raise: ${f.fixture} ${token} — <reason>`,
     );
+  }
+  // A `*` line clears every raise in its fixture, so the verdict says which fixtures a blanket covered.
+  for (const fixture of r.blanket) {
+    out.push(`- blanket: ${fixture} every raise in this fixture was cleared by a \`*\` Baseline-raise line`);
   }
   return out.join("\n");
 }
