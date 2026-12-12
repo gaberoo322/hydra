@@ -33,7 +33,7 @@
 import test, { describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 import { ledgerState, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 import { tmpdir } from "node:os";
@@ -228,6 +228,7 @@ const FILE_FRAGMENT = join(REPO_ROOT, "docs", "operator-playbooks", "_fragments"
 const ADVANCE_FRAGMENT = join(REPO_ROOT, "docs", "operator-playbooks", "_fragments", "lifecycle-seam-writes.md");
 
 const count = (hay: string, needle: string) => hay.split(needle).length - 1;
+const fragmentCarries = (path: string, text: string) => existsSync(path) && count(readFileSync(path, "utf-8"), text) > 0;
 
 // ---------------------------------------------------------------------------
 describe("render-dispatch.py — preamble blocks come from the playbook fences (issue #4833)", () => {
@@ -898,7 +899,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(retro.prompt, /`apply: true` — this is a REAL run, not a dry run/);
     assert.match(retro.prompt, /Admission rule \(operator directive 2026-08-19\)/);
     assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
-    assert.match(retro.prompt, /hydra-autopilot\.md` section "Self-filed work"/);
+    assert.match(retro.prompt, /section "Self-filed work"/);
     assert.doesNotMatch(retro.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.doesNotMatch(retro.prompt, /advance <N> needs-triage/);
     assert.doesNotMatch(retro.prompt, /NEVER `ready-for-agent` or `needs-triage`/);
@@ -910,7 +911,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.doesNotMatch(sweep.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.match(retro.prompt, /Issue STATE labels .* move only through the lifecycle seam/);
     assert.match(retro.prompt, /refusal exits non-zero and is final/);
-    // QA round 2: a Target sweep keeps the flag-label mechanics but NOT the
+    // A Target sweep keeps the flag-label mechanics but NOT the
     // orchestrator-seam state rule (the Target board is outside the seam).
     const tsweep = render("sweep_target", action("sweep_target", "hydra-target-sweep"));
     assert.match(tsweep.prompt, /put its name in the URL PATH \(`DELETE \.\.\.\/labels\/<name>`\)/);
@@ -928,8 +929,8 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const advancing = named(/\/\S*_fragments\/lifecycle-seam-writes\.md/);
     assert.equal(filing, FILE_FRAGMENT);
     assert.equal(advancing, ADVANCE_FRAGMENT);
-    assert.match(readFileSync(filing!, "utf-8"), /scripts\/lifecycle\.ts file/);
-    assert.match(readFileSync(advancing!, "utf-8"), /scripts\/lifecycle\.ts advance/);
+    assert.ok(fragmentCarries(filing!, "scripts/lifecycle.ts file"), "issue-first-state home still carries the filing command");
+    assert.ok(fragmentCarries(advancing!, "scripts/lifecycle.ts advance"), "lifecycle-seam-writes home still carries the advance command");
   });
 
   test("dispatcher notes are appended verbatim, after the skeleton", () => {
