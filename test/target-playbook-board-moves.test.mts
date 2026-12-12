@@ -59,6 +59,10 @@ function runHook(command: string): { status: number | null; stderr: string } {
 const PLAYBOOKS = targetPlaybooks();
 const SNIPPETS = PLAYBOOKS.flatMap(extractSnippets);
 
+// The move must sit between the guard's `then` and its own closing `fi` (no `fi` line in between).
+const NEEDS_QA_GUARDED_MOVE =
+  /if \[ -n "\$PR_NUM" \] && \[ -n "\$CLOSES_NUM" \]; then\n(?:(?!fi\n)[^\n]*\n)*?[^\n]*target-board-move\.ts" "\$CLOSES_NUM" needs-qa[^\n]*\n(?:(?!fi\n)[^\n]*\n)*?fi\n/;
+
 describe("Target playbooks write board state only through the board move command", () => {
   test("the Target-scope playbook set is non-empty and covers the migrated files", () => {
     for (const f of [
@@ -111,6 +115,65 @@ describe("Target playbooks write board state only through the board move command
     const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
     const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
     assert.match(section, /target-board-move\.ts" "\$CHILD_NUM" in-progress/);
+  });
+
+  test("merge-flow Step 7 moves the closed issue in-progress to needs-qa right after gh pr create", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    const block = /```bash\n((?:(?!```)[\s\S])*?gh pr create --repo "\$TARGET_GH_REPO" --base main --head "feature\/\$CYCLE_ID"(?:(?!```)[\s\S])*?)```/.exec(
+      text,
+    )?.[1];
+    assert.ok(block, "the Step 7 PR-creation bash block must exist");
+    const create = block.indexOf("gh pr create");
+    const move = block.search(/target-board-move\.ts" "\$CLOSES_NUM" needs-qa/);
+    assert.ok(move > create, "the needs-qa move on $CLOSES_NUM must follow gh pr create in the same block");
+  });
+
+  test("the needs-qa move sits inside the non-empty PR_NUM and CLOSES_NUM guard", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    assert.match(
+      text,
+      NEEDS_QA_GUARDED_MOVE,
+      "an empty CLOSES_NUM must skip the move: the move must be enclosed by the guard",
+    );
+  });
+
+  test("the guard-enclosure check rejects a move placed after the closing fi", () => {
+    const guarded = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  # c\nfi\nnpx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\n';
+    assert.doesNotMatch(guarded, NEEDS_QA_GUARDED_MOVE, "a move after fi is unguarded and must not match");
+    const inside = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  npx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\nfi\n';
+    assert.match(inside, NEEDS_QA_GUARDED_MOVE, "a move between if and fi stays accepted");
+  });
+
+  test("the Step 7 fence binds CLOSES_NUM itself instead of defaulting an unset value", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    assert.match(text, /^CLOSES_NUM="<[^"\n]*>"$/m);
+    assert.doesNotMatch(text, /\$\{CLOSES_NUM:=/);
+  });
+
+  test("a refused needs-qa move is reported in the hand-off paragraph, not repaired", () => {
+    const text = readFileSync(
+      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
+      "utf8",
+    );
+    const para = /\*\*needs-qa hand-off\.\*\*[^\n]*/.exec(text)?.[0] ?? "";
+    assert.match(para, /needs-qa-move-refused:<code>/);
+    assert.match(para, /never retry/);
+    assert.match(text, /# non-zero = refused; report needs-qa-move-refused:<code>, never retry/);
+  });
+
+  test("the partial-delivery section tells Step 7 to bind CLOSES_NUM to the child literally", () => {
+    const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
+    const section = /\*\*Partial delivery of a fresh build\.\*\*[\s\S]*?(?=\n\*\*Fence preservation)/.exec(text)?.[0] ?? "";
+    assert.match(section, /literally into the merge-flow fence's `CLOSES_NUM` binding/);
   });
 
   test("a board-move refusal is never followed by a raw label write fallback", () => {
