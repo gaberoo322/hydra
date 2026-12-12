@@ -47,7 +47,7 @@ const TIGHTEN_LABEL = "skip-changelog";
 const TIGHTEN_TIMEOUT_MS = 10 * 60 * 1000;
 const GIT_TIMEOUT_MS = 120_000;
 
-export type RatchetTightenOutcome = "opened" | "updated" | "unchanged" | "no-slack" | "refused" | "failed";
+type RatchetTightenOutcome = "opened" | "updated" | "unchanged" | "no-slack" | "refused" | "failed";
 
 export interface RatchetTightenResult {
   outcome: RatchetTightenOutcome;
@@ -70,7 +70,7 @@ export interface TightenJson {
   blocked: number;
 }
 
-export interface TightenRun {
+interface TightenRun {
   exitCode: number;
   stdout: string;
   timedOut: boolean;
