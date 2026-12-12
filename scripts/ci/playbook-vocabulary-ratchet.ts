@@ -134,6 +134,27 @@ const STEP_DEFINITION_RE = new RegExp(
   `^(\\s*(?:>\\s*)*(?:#{1,6}\\s+|(?:[-*+]|\\d+\\.)\\s+)?\\**)${STEP_LABEL}(?=\\**\\s*(?:[:.\\u2014\\u2013-]|'s|$))`,
 );
 
+/**
+ * The duration pattern sources, one home (STD-DESIGN-NO-REIMPLEMENT): a digit run plus a duration unit
+ * (`24h`, `90 min`, `7 days`) and its hyphenated adjective form (`45-day`). Strings, not a compiled
+ * regex, because each consumer composes them differently (the taxonomy tests join them with other
+ * alternatives; the `unit-number` shape wraps them in a lookbehind).
+ */
+export const DURATION_PATTERNS: readonly string[] = [
+  String.raw`\d+\s?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`,
+  String.raw`\d+-(?:second|minute|hour|day|week)s?\b`,
+];
+
+/** The closed non-duration nouns the `unit-number` shape counts after a digit run. */
+const UNIT_NOUNS = "(?:percentage points?|classes|rounds?|tokens)";
+/** A digit run (not after `#`, a word character or `.`) before a duration unit or a closed noun. */
+const UNIT_NUMBER_RE = new RegExp(
+  `(?<![#\\w.])(?:${DURATION_PATTERNS.join("|")}|\\d+[ -]${UNIT_NOUNS}\\b)`,
+  "g",
+);
+/** Tokens that look like a duration but are not: an HTTP status plural (`404s`) and a numbered label (`Step 2d`, `Phase 2d`, `Gate 1`). */
+const UNIT_NUMBER_STRIP_RE = new RegExp(`\\b[45]\\d\\ds\\b|\\b(?:${STEP_LABEL}|Phase \\d+[a-z]?)`, "g");
+
 /** A `mktemp` command word; a `trap` word anywhere in the same fenced shell block discharges every mktemp in it. */
 const MKTEMP_RE = /\bmktemp\b/g;
 const TRAP_RE = /\btrap\b/;
@@ -308,6 +329,13 @@ export const LINE_SHAPES = [
     where: "prose",
     match: fromRegex(COUNT_BEFORE_CONST_RE),
     help: "count-before-const: drop the number (\"the VERIFIER_CORE_PATHS files\"); the constant's home owns the count (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+  /** unit-number: a digit run directly before a duration unit (`24h`, `7 days`, `45-day`) or one of `percentage points`, `classes`, `rounds`, `tokens` (not in a fenced block; an HTTP status plural and a `Step`/`Phase`/`Gate` label are stripped first). The number restates its owner's value and drifts when it changes. */
+  {
+    shape: "unit-number",
+    where: "prose",
+    match: fromRegex(UNIT_NUMBER_RE, (l) => l.replace(UNIT_NUMBER_STRIP_RE, " ")),
+    help: "unit-number: name the owning constant, column or script instead of copying the number and its unit (STD-PLAYBOOK-POINT-DONT-RESTATE).",
   },
 ] as const satisfies readonly LineEntry[];
 

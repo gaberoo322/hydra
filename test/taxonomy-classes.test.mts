@@ -37,6 +37,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { DURATION_PATTERNS } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
+
 import {
   BRAIN_BASE,
   BRAIN_ENTRY,
@@ -1529,11 +1531,6 @@ print(json.dumps([load(drop), load(wrong), load(disagree), load(stray), load(lam
  * STD-PLAYBOOK-POINT-DONT-RESTATE over the `notes` column (issue #5952): a note
  * names the owner of a value (a column or a constant), never the value itself.
  */
-const DURATION_PATTERNS = [
-  String.raw`\d+\s?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`,
-  String.raw`\d+-(?:second|minute|hour|day|week)s?\b`,
-];
-
 const RESTATED_VALUE = new RegExp([...DURATION_PATTERNS, String.raw`HYDRA_[A-Z0-9_]+`].join("|"), "g");
 
 const restatedValues = (notes: string): string[] => notes.match(RESTATED_VALUE) ?? [];
