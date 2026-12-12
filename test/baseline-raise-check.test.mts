@@ -349,6 +349,25 @@ describe("packet verdict block", () => {
     assert.ok(lines[1].startsWith(`- blanket: ${SR} `), cleared);
   });
 
+  test("blanket lines come after every unmatched line, one per blanket fixture, even with several rows under one `*`", () => {
+    const SB = "scripts/ci/skill-size-baseline.json";
+    const SC = "test/fixtures/suite-total-baseline.json";
+    const ws = (a: number) => ({ "t1\tx\ta b": a, "t2\tx\tc d": a });
+    const r = evaluateBaselineRaise({
+      fixtures: [pair(ws(1), ws(2), SR), pair({ "k\tx\ta b": 1 }, { "k\tx\ta b": 2 }, SB), pair({ plain: 1 }, { plain: 2 }, SC)],
+      changedFiles: [],
+      prBody: `Baseline-raise: ${SR} * — reviewed\nBaseline-raise: ${SB} * — reviewed`,
+    });
+    assert.equal(r.findings.length, 1);
+    const lines = formatPacketVerdict(r).split("\n");
+    const unmatchedAt = lines.map((l, i) => (l.startsWith("- unmatched:") ? i : -1)).filter((i) => i >= 0);
+    const blanketAt = lines.map((l, i) => (l.startsWith("- blanket:") ? i : -1)).filter((i) => i >= 0);
+    assert.equal(unmatchedAt.length, 1);
+    assert.equal(blanketAt.length, 2);
+    assert.ok(Math.min(...blanketAt) > Math.max(...unmatchedAt), lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`- blanket: ${SR} `)) && lines.some((l) => l.startsWith(`- blanket: ${SB} `)));
+  });
+
   test("the unavailable block names the reason and no rows", () => {
     assert.equal(formatPacketUnavailable("PR body unreadable"), `${HEAD_LINE} unavailable — PR body unreadable`);
   });
