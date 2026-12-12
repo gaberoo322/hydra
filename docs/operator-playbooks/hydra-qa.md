@@ -137,17 +137,14 @@ verdict the autopilot can act on beats one only an external resume can finish.
 
 ### 1. Preflight — issue, PR, fixed point, spec, CI, tier, admission, fan-out (one call)
 
-The skill arg goes only to `--issue-arg` (see the script header). Bind `PINNED` to the issue number your dispatch prompt pins, or leave it empty when it pins none; a non-zero exit of either preflight call is a pre-verdict stop and posts nothing.
+The skill arg goes only to `--issue-arg` (see the script header). Bind `PINNED` to the issue your dispatch prompt pins (empty when none); the fence will re-run with `--issue <pinned N>` before claiming; a non-zero exit is a pre-verdict stop, nothing posted.
 
 ```bash
 PINNED=""   # the pinned issue number from your prompt, or empty
 PF=$(mktemp)
 node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue-arg "$issue_number" > "$PF" \
   || { echo "[hydra-qa] ERROR: preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
-if [ -n "$PINNED" ] && [ -n "$(jq -r '.issueArgIgnored // empty' "$PF")" ]; then
-  node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue "$PINNED" > "$PF" \
-    || { echo "[hydra-qa] ERROR: pinned preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
-fi
+[ -n "$PINNED" ] && [ -n "$(jq -r '.issueArgIgnored // empty' "$PF")" ] && { node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue "$PINNED" > "$PF" || exit 1; }
 issue_n=$(jq -r '.issue // empty' "$PF"); pr_number=$(jq -r '.pr.number // empty' "$PF")
 jq '{ok, stage, issue, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode, issueArgIgnored}' "$PF"
 ```
