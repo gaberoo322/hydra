@@ -4,6 +4,8 @@
 // (no fs / network / Redis) and imports nothing from scripts/ — scripts and
 // src consumers import it from here.
 
+import { isAbbreviatedCommitSha } from "../github/commit-sha.ts";
+
 /** The verdict vocabulary of the trailer (also scripts/ci/qa-verdict.ts's). */
 export type FinalVerdict =
   | "PASS"
@@ -81,7 +83,7 @@ export const QA_VERDICT_UNKNOWN_SHA = "unknown";
  * so `PASS` can never shadow `PASS-pending-CI`.
  */
 const QA_VERDICT_TRAILER_RE =
-  /^QA-Verdict:[ \t]+(PASS-pending-CI|FAIL-pending-CI|PASS|FAIL)[ \t]+pr=(\d+)[ \t]+round=(\d+)[ \t]+sha=([0-9a-fA-F]{7,40}|unknown)[ \t]+blockers=(\d+)[ \t]+max_severity=(high|medium|low|none)(?:[ \t]+qa-fixes=([0-9a-fA-F]{7,40}(?:,[0-9a-fA-F]{7,40})*))?[ \t]*\r?$/gm;
+  /^QA-Verdict:[ \t]+(PASS-pending-CI|FAIL-pending-CI|PASS|FAIL)[ \t]+pr=(\d+)[ \t]+round=(\d+)[ \t]+sha=([0-9a-fA-F]+|unknown)[ \t]+blockers=(\d+)[ \t]+max_severity=(high|medium|low|none)(?:[ \t]+qa-fixes=([0-9a-fA-F]+(?:,[0-9a-fA-F]+)*))?[ \t]*\r?$/gm;
 
 /**
  * Parse EVERY well-formed `QA-Verdict:` line in a comment/review body, in
@@ -99,6 +101,9 @@ export function parseQaVerdictTrailers(
     const pr = Number.parseInt(m[2] as string, 10);
     const round = Number.parseInt(m[3] as string, 10);
     if (pr < 1 || round < 1) continue;
+    const sha = m[4] as string;
+    if (sha !== QA_VERDICT_UNKNOWN_SHA && !isAbbreviatedCommitSha(sha)) continue;
+    if (m[7] !== undefined && !(m[7] as string).split(",").every(isAbbreviatedCommitSha)) continue;
     out.push({
       verdict: m[1] as FinalVerdict,
       pr,
@@ -167,7 +172,7 @@ export function qaVerdictShaMatches(
 ): boolean {
   const head = String(headSha ?? "").trim().toLowerCase();
   const sha = String(t.sha ?? "").toLowerCase();
-  if (head.length === 0 || !/^[0-9a-f]{7,40}$/.test(sha)) return false;
+  if (head.length === 0 || !isAbbreviatedCommitSha(sha)) return false;
   return head.startsWith(sha);
 }
 
