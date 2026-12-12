@@ -1,0 +1,1 @@
+- refactor: point the dispatch-prompt filing and state-label rules at their fragment homes instead of copying the lifecycle command (#6004)
