@@ -131,6 +131,15 @@ describe("print-target-facts CLI (INV-7)", () => {
     assert.equal(facts.capabilities.healthRoute.ok, false);
   });
 
+  test("the Target worktree root is a JSON field and a --sh export (empty appSubdir)", () => {
+    const json = run([]);
+    assert.equal(json.status, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).worktreeRoot, `${root}/.worktrees/`);
+    const sh = run(["--sh"]);
+    assert.equal(sh.status, 0, sh.stderr);
+    assert.match(sh.stdout, new RegExp(`^export TARGET_WORKTREE_ROOT='${root}/\\.worktrees/'$`, "m"));
+  });
+
   test("--sh mode appends TARGET_CAP_* exports that eval cleanly", () => {
     const r = run(["--sh"]);
     assert.equal(r.status, 0, r.stderr);

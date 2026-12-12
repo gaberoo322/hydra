@@ -72,6 +72,32 @@ describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
     assert.equal(received.now, now, "now is forwarded");
   });
 
+  test("INV-5: forwards the injected Target worktree-root resolver into the pruner's deps bag", async () => {
+    let received: any = null;
+    const resolveWorktreeRoot = () => ({ ok: true as const, root: "/ws/.worktrees/" });
+    await runWorktreeOrphanPrune({
+      getWorkspace: () => "/ws",
+      resolveWorktreeRoot,
+      prune: async (_workspace, _gitOpts, pruneDeps) => {
+        received = pruneDeps;
+        return 0;
+      },
+    });
+    assert.equal(received.resolveWorktreeRoot, resolveWorktreeRoot);
+  });
+
+  test("INV-5: with no injected resolver the production default is passed to the pruner", async () => {
+    let received: any = null;
+    await runWorktreeOrphanPrune({
+      getWorkspace: () => "/ws",
+      prune: async (_workspace, _gitOpts, pruneDeps) => {
+        received = pruneDeps;
+        return 0;
+      },
+    });
+    assert.equal(typeof received.resolveWorktreeRoot, "function");
+  });
+
   test("returns the reclaimed count the pruner reports", async () => {
     const reclaimed = await runWorktreeOrphanPrune({
       getWorkspace: () => "/ws",

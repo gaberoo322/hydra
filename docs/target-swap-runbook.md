@@ -124,6 +124,8 @@ journalctl --user -u hydra-orchestrator.service -f    # watch for the target-con
 
 On boot, `target-config.ts` logs the resolved target name/workspace/repo. Confirm they're the gaming values, not betting.
 
+Then re-run the Claude hook installer so the write fence follows the new Target: `bash scripts/setup-claude-hooks.sh`. It resolves the Target workspace and worktree root through `print-target-facts` and rewrites the roots file beside the installed hooks; deploys re-run it too, but a swap without a deploy would leave the fence guarding the old Target's paths. The orphan-worktree prune needs no step: it re-reads the Target Manifest each tick.
+
 ### Step 5 — Verify the swap grounded correctly
 
 ```bash

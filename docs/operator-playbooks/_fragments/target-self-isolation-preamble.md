@@ -95,5 +95,5 @@ esac
 
 From that point on every Edit/Write/Bash file mutation against the Target uses
 worktree-anchored paths (`$TARGET_WT/...`) only. The installed
-`worktree-write-fence.sh` PreToolUse hook provides the ghost-write protection
-harness isolation plays for the orchestrator-only classes.
+`worktree-write-fence.sh` PreToolUse hook backs that discipline up (see the build
+playbook's path discipline).

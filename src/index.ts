@@ -14,6 +14,7 @@ import { gitExec } from "./github/git.ts";
 import { isGhFailure, isGhOk } from "./github/exec.ts";
 import { isLivePid } from "./process-probe.ts";
 import { pruneOrphanedTargetWorktrees } from "./worktree-orphan.ts";
+import { resolveTargetWorktreeRoot } from "./target/worktree-root.ts";
 import { statSync, readFileSync } from "node:fs";
 import { startConsumers } from "./notification-consumer.ts";
 import { slotEventsBridgeConsumer } from "./autopilot/slot-events-bridge.ts";
@@ -125,6 +126,7 @@ async function main() {
         statSync,
         isLivePid,
         now: Date.now,
+        resolveWorktreeRoot: resolveTargetWorktreeRoot,
       });
       if (reclaimed > 0) console.log(`[Hydra] Startup cleanup: reclaimed ${reclaimed} orphan worktree(s) before stale-branch sweep`);
     } catch (err: any) {

@@ -1,0 +1,1 @@
+- fix: fence Target main-checkout writes and prune orphaned Target worktrees from the Target manifest instead of hardcoded hydra-betting paths (#6020)

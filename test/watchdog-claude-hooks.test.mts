@@ -74,11 +74,32 @@ function baseEnv(): Record<string, string> {
   };
 }
 
-function runSetup(args: string[] = []): { out: string; status: number } {
+// A stand-in for print-target-facts: the installer resolves the Target roots
+// through it (issue #6020), and these tests must not depend on whichever Target
+// the host is configured for. `json` is what the stand-in prints; `rc` its exit.
+function factsStub(json: string, rc = 0): string {
+  const path = join(tmp, `facts-${rc}-${Math.abs(hashOf(json))}.sh`);
+  writeFileSync(path, `#!/usr/bin/env bash\ncat <<'JSON'\n${json}\nJSON\nexit ${rc}\n`, { mode: 0o755 });
+  return path;
+}
+function hashOf(s: string): number {
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return h;
+}
+const GOOD_FACTS = JSON.stringify({ workspace: "/srv/fixture-target", worktreeRoot: "/srv/fixture-target/.worktrees/" });
+const UNRESOLVED_FACTS = JSON.stringify({ workspace: "/srv/fixture-target", worktreeRoot: null });
+
+function runSetup(args: string[] = [], printFacts?: string): { out: string; status: number } {
   const r = spawnSync("bash", [SETUP, ...args], {
     encoding: "utf-8",
     timeout: WATCHDOG_SPAWN_TIMEOUT_MS,
-    env: { ...baseEnv(), CLAUDE_HOOKS_DIR: hooksDir, CLAUDE_SETTINGS: settings },
+    env: {
+      ...baseEnv(),
+      CLAUDE_HOOKS_DIR: hooksDir,
+      CLAUDE_SETTINGS: settings,
+      PRINT_TARGET_FACTS: printFacts ?? factsStub(GOOD_FACTS),
+    },
   });
   return { out: `${r.stdout ?? ""}${r.stderr ?? ""}`, status: r.status ?? -1 };
 }
@@ -171,6 +192,44 @@ describe("setup-claude-hooks.sh (#5064)", () => {
     assert.equal(removed.status, 0, removed.out);
     assert.ok(lstatSync(settings).isSymbolicLink(), "settings.json must still be a symlink after --remove");
     assert.equal(JSON.parse(readFileSync(target, "utf-8")).hooks?.PreToolUse, undefined);
+  });
+
+  it("INV-11: install writes the roots file from print-target-facts, atomically, with no temp file left", () => {
+    const r = runSetup();
+    assert.equal(r.status, 0, r.out);
+    assert.equal(
+      readFileSync(join(hooksDir, "target-roots"), "utf-8"),
+      "TARGET_WORKSPACE=/srv/fixture-target\nTARGET_WORKTREE_ROOT=/srv/fixture-target/.worktrees/\n",
+    );
+    assert.deepEqual(readdirSync(hooksDir).filter((f) => f.startsWith(".target-roots.")), []);
+  });
+
+  it("INV-11: a resolve failure keeps the old roots file, still installs the hooks, and exits non-zero", () => {
+    assert.equal(runSetup().status, 0);
+    const before = readFileSync(join(hooksDir, "target-roots"), "utf-8");
+    for (const name of expectedHooks()) rmSync(join(hooksDir, name));
+
+    const failed = runSetup([], factsStub(UNRESOLVED_FACTS, 1));
+    assert.notEqual(failed.status, 0, failed.out);
+    assert.match(failed.out, /could not resolve the Target roots/);
+    assert.equal(readFileSync(join(hooksDir, "target-roots"), "utf-8"), before, "the previous roots file is untouched");
+    for (const name of expectedHooks()) {
+      assert.ok(existsSync(join(hooksDir, name)), `${name} is still installed on a roots resolve failure`);
+    }
+  });
+
+  it("INV-11: a first-time resolve failure writes no roots file", () => {
+    const failed = runSetup([], factsStub("not json", 1));
+    assert.notEqual(failed.status, 0, failed.out);
+    assert.equal(existsSync(join(hooksDir, "target-roots")), false);
+  });
+
+  it("INV-11: --remove deletes the roots file and --list output does not grow", () => {
+    const listed = runSetup(["--list"]).out;
+    assert.equal(runSetup().status, 0);
+    assert.equal(runSetup(["--list"]).out, listed, "the expected-hook set is unchanged by the roots file");
+    assert.equal(runSetup(["--remove"]).status, 0);
+    assert.equal(existsSync(join(hooksDir, "target-roots")), false);
   });
 
   it("rejects an unknown argument with usage and exit 2, touching nothing", () => {
