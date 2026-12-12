@@ -525,12 +525,13 @@ carries `--repo <TREPO>`, and exploration uses that Target's workspace
 the prior attempts, with transcript deep-links, *before* the prompt.
 
 **Fix-forward resolution stamps `needs-dev-resume` (issue #4739).** When a
-Target `reframe` row has an OPEN PR closing it and the operator resolves to
+Target row has an OPEN PR closing it, in either entry state (a `reframe` row, or
+an issue left with no state label after a QA PASS), and the operator resolves to
 continue that PR (slot 1 **"Fix forward on PR #N"**, or slot 2 *Provide
 implementation approach*), ensure the label exists on $TREPO
 (`gh label create needs-dev-resume --repo "$TREPO" --description "Held fix-forward: dev_target resumes the open PR" --color B60205 || true`),
 then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume`
-from `~/hydra` (strips the pair, stamps `needs-dev-resume`) — **never
+from `~/hydra` (strips the `reframe` pair if present, stamps `needs-dev-resume`) — **never
 `ready-for-agent`**. A non-ok result is final: report it, never fall back to
 `gh` label writes. A bare `ready-for-human` row (no `reframe`) is refused: leave
 it held and file a Hydra issue for the missing transition.
