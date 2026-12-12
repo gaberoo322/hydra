@@ -519,7 +519,13 @@ function cleanAlternatives(
  *
  *   select-decision          stdin: REST comments array  -> OperatorDecision JSON or ""
  *                            exit 0; stdin that is not JSON exits 1, prints nothing
- *   should-capture <paths..>                             -> "yes" | "no"; exit 0
+ *   should-capture [--stdin] <paths..>                   -> "yes" | "no"; exit 0
+ *                            --stdin also reads paths from stdin, split on any
+ *                            whitespace run (the fence passes EXPECTED_PATHS this way
+ *                            because zsh does not word-split an unquoted variable);
+ *                            the classified set is stdin plus argv. Zero paths in
+ *                            total with --stdin exits 1, prints nothing (never "no"),
+ *                            so an unbound EXPECTED_PATHS lands in the capture arm
  *   parse <raw>                                          -> artifact JSON or ""
  *                            exit 0 always: absent or corrupt input prints "" (recapture)
  *   stale <concept-json> <decision-json>                 -> "stale" | "fresh"
@@ -544,8 +550,18 @@ export function runCli(argv: string[], readStdin: () => string = () => readFileS
         const sel = selectOperatorDecision(JSON.parse(readStdin()));
         return { out: sel ? JSON.stringify(sel) : "", code: 0 };
       }
-      case "should-capture":
-        return { out: shouldCaptureDesignConcept(rest) ? "yes" : "no", code: 0 };
+      case "should-capture": {
+        const useStdin = rest.includes("--stdin");
+        const paths = rest.filter((a) => a !== "--stdin");
+        if (useStdin) {
+          paths.unshift(...readStdin().split(/\s+/).filter((t) => t.length > 0));
+          if (paths.length === 0) {
+            console.error("target-design-concept should-capture: --stdin received no paths (EXPECTED_PATHS unbound or empty)");
+            return { out: "", code: 1 };
+          }
+        }
+        return { out: shouldCaptureDesignConcept(paths) ? "yes" : "no", code: 0 };
+      }
       case "parse": {
         const dc = parseDesignConcept(rest[0] ?? "");
         return { out: dc ? JSON.stringify(dc) : "", code: 0 };

@@ -477,13 +477,13 @@ diff against — proceed straight to Step 5.
 
 ```bash
 # EXPECTED_PATHS is the planner's `scopeBoundary.in` risk-critical surface,
-# space- or newline-separated; ANCHOR_REF is anchor.reference (e.g. "issue-1056").
+# whitespace-separated; ANCHOR_REF is anchor.reference (e.g. "issue-1056").
 DC_KEY="hydra:target:design-concept:${ANCHOR_REF}"
 
 DC_CLI="${HYDRA_GATE_DIR:-}/scripts/target/target-design-concept.ts"
 if [ -f "$DC_CLI" ]; then
-  # Risk surface from the SERVING checkout's manifest, never the branch's own copy.
-  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture $EXPECTED_PATHS)
+  # SERVING manifest; paths on stdin (zsh won't split); non-zero exit captures.
+  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture --stdin <<<"${EXPECTED_PATHS:-}")
 else
   # Fail CLOSED: this step only runs for risk-critical builds, so a missing
   # mirror must not silently skip the artifact. Treat as capture-required and
