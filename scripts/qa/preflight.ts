@@ -3,7 +3,7 @@
  * ADR-0046 Decision 7).
  *
  *   node --experimental-strip-types scripts/qa/preflight.ts \
- *     --issue N [--pr N] [--repo owner/name]
+ *     --issue N [--issue-arg RAW] [--pr N] [--repo owner/name]
  *
  * READ-ONLY: no label, comment, checkout or Redis write. Prints ONE JSON
  * object ({@link PreflightResultSchema}). Every unknown fails closed exactly
@@ -36,6 +36,12 @@ import { bodyClosesIssue, closingIssuesInBody, referencedIssuesInBody } from "..
 
 export interface PreflightOptions {
   issue?: number;
+  /**
+   * Raw, untrusted skill argument (`--issue-arg`). Accepts a positive integer
+   * optionally prefixed `#` or `issue-`; anything else is dropped (self-select)
+   * and reported as `issueArgIgnored`. `issue` wins when both are given.
+   */
+  issueArg?: string;
   pr?: number;
   repo: string;
   /** `warn` (Phase A) or `enforce` — `$DESIGN_CONCEPT_MODE`. */
@@ -121,12 +127,27 @@ This PR cannot be reviewed because the design-concept artifact for issue #${pare
 QA mode: \`${mode}\`. See [epic #437](https://github.com/gaberoo322/hydra/issues/437) for the design-concept gate rollout plan.`;
 }
 
+/** Parse a raw skill argument: `N`, `#N` or `issue-N` (N positive) -> N; anything else -> null. */
+export function parseIssueArg(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const m = /^(?:#|issue-)?([0-9]+)$/.exec(raw.trim());
+  if (m === null || Number(m[1]) < 1) return null;
+  return Number(m[1]);
+}
+
 export async function runPreflight(opts: PreflightOptions, ports: PlumbingPorts): Promise<PreflightResult> {
+  const result = await runPreflightCore(opts, ports);
+  const parsedArg = parseIssueArg(opts.issueArg);
+  const ignored = opts.issueArg !== undefined && opts.issue === undefined && parsedArg === null;
+  return ignored ? { ...result, issueArgIgnored: opts.issueArg ?? null } : result;
+}
+
+async function runPreflightCore(opts: PreflightOptions, ports: PlumbingPorts): Promise<PreflightResult> {
   const { repo } = opts;
   const degraded: string[] = [];
 
   // 1. Select issue.
-  let issue = opts.issue ?? null;
+  let issue = opts.issue ?? parseIssueArg(opts.issueArg);
   if (issue === null) {
     const list = await ghList(ports, [
       "issue", "list", "--repo", repo, "--label", "needs-qa", "--state", "open", "--json", "number", "--limit", "1",
@@ -351,6 +372,7 @@ if (isEntrypoint(import.meta.url)) {
     const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const opts: PreflightOptions = {
       issue: intFlag(argv, "--issue"),
+      issueArg: flagValue(argv, "--issue-arg"),
       pr: intFlag(argv, "--pr"),
       repo,
       mode: process.env.DESIGN_CONCEPT_MODE || "warn",

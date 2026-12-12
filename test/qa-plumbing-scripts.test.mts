@@ -212,6 +212,34 @@ const httpFound = (tier: number | null): PlumbingPorts["http"] => async (path) =
 const PRE_OPTS: PreflightOptions = { issue: 5269, pr: 77, repo: "gaberoo322/hydra", mode: "warn" };
 
 describe("preflight (steps 1-6.7 in one read-only call)", () => {
+  test("preflight --issue-arg: a numeric, #N or issue-N value pins the issue and reports nothing ignored", async () => {
+    for (const raw of ["5269", "#5269", "issue-5269"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.issue, 5269, raw);
+      assert.equal(r.issueArgIgnored, undefined, raw);
+      assert.ok(!h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${raw}: no self-select`);
+    }
+  });
+
+  test("preflight --issue-arg: a scope word, flag, empty or unexpanded token is dropped, self-selects and is reported", async () => {
+    for (const raw of ["orch", "--afk", "", "$issue_number", "0", "5269 x"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.ok, true, JSON.stringify(raw));
+      assert.equal(r.issueArgIgnored, raw);
+      assert.ok(h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${JSON.stringify(raw)}: self-selected the needs-qa head`);
+      PreflightResultSchema.parse(r);
+    }
+  });
+
+  test("preflight --issue-arg: the strict --issue wins when both are given", async () => {
+    const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const r = await runPreflight({ ...PRE_OPTS, issue: 5269, issueArg: "orch" }, h.ports);
+    assert.equal(r.issue, 5269);
+    assert.equal(r.issueArgIgnored, undefined);
+  });
+
   test("preflight: unreachable tier classifier yields tier null, adversarial true and gate admit", async () => {
     const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(null) });
     const r = await runPreflight(PRE_OPTS, h.ports);
@@ -1793,6 +1821,51 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
       for (const c of calls) {
         assert.ok(!/(issue (edit|comment)|pr (comment|merge|edit)|-X (POST|DELETE))/.test(c), `a write was issued: ${c}`);
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preflight CLI: --issue orch stays a strict usage error (exit 2) and --issue-arg orch self-selects and reports issueArgIgnored", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
+    try {
+      fakeBin(
+        dir,
+        "gh",
+        [
+          'case "$*" in',
+          '  *"issue list"*) echo \'[{"number":5269}]\' ;;',
+          '  *"pr view"*"baseRefName"*) echo \'{"baseRefName":"master","mergeStateStatus":"CLEAN","headRefName":"b","headRefOid":"' + HEAD + '","labels":[],"body":"Closes #5269"}\' ;;',
+          '  *required_status_checks*) echo \'{"contexts":["test"]}\' ;;',
+          `  *statusCheckRollup*) echo '{"statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;`,
+          '  *"pr list"*) echo \'[{"number":77,"body":"Closes #5269"}]\' ;;',
+          '  *"issue view"*) echo \'{"labels":[]}\' ;;',
+          '  *pulls/*/files*) echo \'[[{"filename":"src/a.ts"}]]\' ;;',
+          '  *) echo "fake-gh: unmatched: $*" >&2; exit 1 ;;',
+          "esac",
+        ].join("\n"),
+      );
+      fakeBin(
+        dir,
+        "git",
+        ['case "$1" in', "  fetch|cat-file) exit 0 ;;", `  rev-parse) echo ${BASE_SHA} ;;`, "  diff) echo src/a.ts ;;", "  *) exit 1 ;;", "esac"].join("\n"),
+      );
+      const env = { HYDRA_GIT_BIN: join(dir, "git"), HYDRA_API_BASE: "http://127.0.0.1:1" };
+      const strict = spawnScript("preflight.ts", ["--issue", "orch"], { dir, env });
+      assert.equal(strict.status, 2, strict.stderr);
+      assert.match(strict.stderr, /"code":"schema-validation-failed"/);
+
+      const lenient = spawnScript("preflight.ts", ["--issue-arg", "orch"], { dir, env });
+      assert.equal(lenient.status, 0, lenient.stderr);
+      const ignored = PreflightResultSchema.parse(JSON.parse(lenient.stdout));
+      assert.equal(ignored.issue, 5269, "self-selected the needs-qa head");
+      assert.equal(ignored.issueArgIgnored, "orch");
+
+      const pinned = spawnScript("preflight.ts", ["--issue-arg", "#5269"], { dir, env });
+      assert.equal(pinned.status, 0, pinned.stderr);
+      const ok = PreflightResultSchema.parse(JSON.parse(pinned.stdout));
+      assert.equal(ok.issue, 5269);
+      assert.equal(ok.issueArgIgnored, undefined, "a valid arg is not reported ignored");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

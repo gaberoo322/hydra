@@ -461,7 +461,8 @@ def _render_review_lane(intent, skill: str | None) -> list[str]:
     rest_n = [str(_issue_number(r)) for r in intent.rest]
     rest = f"; the rest of the lane, in order: {', '.join('#' + n for n in rest_n)}" if rest_n else ""
     return [
-        f"Invoke the `{skill}` skill (via the Skill tool; scope: orch, repo {ORCH_REPO}). "
+        f"Invoke the `{skill}` skill (via the Skill tool) with Skill args `\"{_issue_number(intent.anchor)}\"` and nothing else "
+        f"(no scope word, no flags). Board: orch, repo {ORCH_REPO}. "
         f"Review **issue #{_issue_number(intent.anchor)}** (the selector's parked-filtered needs-qa lane head - "
         f"do NOT self-select a different needs-qa issue){rest}. {_QA_FIND_PR}"
     ]
@@ -469,7 +470,7 @@ def _render_review_lane(intent, skill: str | None) -> list[str]:
 
 def _render_review_self_select(intent, skill: str | None) -> list[str]:
     return [
-        f"Invoke the `{skill}` skill (via the Skill tool; scope: orch, repo {ORCH_REPO}). "
+        f"Invoke the `{skill}` skill (via the Skill tool) with no Skill args. Board: orch, repo {ORCH_REPO}. "
         f"Resolve the needs-qa lane head yourself. {_QA_FIND_PR}"
     ]
 
