@@ -199,6 +199,21 @@ if [ -n "$TARGET_WS" ]; then
   MAIN_TREE_ROOTS+=("$TARGET_WS")
 fi
 
+# INV-7 (issue #6020): a subagent whose cwd is an orchestrator worktree may write
+# under the Target worktree root (a self-isolated Target dispatch keeps the
+# orchestrator cwd). Reads stay fenced; a cwd inside the Target workspace is
+# judged by the in-cwd rule below.
+if [ -n "$TARGET_WT" ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
+  case "$CWD/" in
+    "$TARGET_WS"*) ;;
+    *)
+      case "$FILE_REAL/" in
+        "$TARGET_WT"*) exit 0 ;;
+      esac
+      ;;
+  esac
+fi
+
 targets_main_tree=0
 matched_main_root=""
 for root in "${MAIN_TREE_ROOTS[@]}"; do

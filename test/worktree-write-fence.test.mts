@@ -356,6 +356,26 @@ describe("worktree-write-fence — Target roots file (issue #6020)", () => {
     assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
   });
 
+  test("INV-7: a subagent with an orchestrator-WORKTREE cwd writing under the Target worktree root is ALLOWED", () => {
+    const r = runHook({
+      cwd: "/home/gabe/hydra/.claude/worktrees/agent-abc123",
+      tool_name: "Edit",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WT}/claude-cycle-7/src/x.ts` },
+    });
+    assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
+  });
+
+  test("INV-7 sibling: a subagent with an orchestrator-worktree cwd is still DENIED writing the Target main checkout", () => {
+    const r = runHook({
+      cwd: "/home/gabe/hydra/.claude/worktrees/agent-abc123",
+      tool_name: "Edit",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 2, `expected deny, got ${r.status}; stderr=${r.stderr}`);
+  });
+
   test("INV-9: a main-thread session (no agent_id) is never denied writing the Target main checkout", () => {
     const r = runHook({
       cwd: SUBAGENT_CWD,
