@@ -900,6 +900,14 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(retro.prompt, /Admission rule \(operator directive 2026-08-19\)/);
     assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
     assert.match(retro.prompt, /section "Self-filed work"/);
+    assert.match(retro.prompt, /actor you pass is your own skill name/);
+    for (const slot of ["research_target", "discover_target"]) {
+      const t = render(slot, action(slot, slot === "research_target" ? "hydra-target-research" : "hydra-target-discover"));
+      assert.match(t.prompt, /filing command that refuses or fails is final/, slot);
+      assert.doesNotMatch(t.prompt, /Issue STATE labels/, slot);
+    }
+    const hl = render("health", action("health", "hydra-doctor"));
+    assert.doesNotMatch(hl.prompt, /filing command that refuses or fails is final/);
     assert.doesNotMatch(retro.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.doesNotMatch(retro.prompt, /advance <N> needs-triage/);
     assert.doesNotMatch(retro.prompt, /NEVER `ready-for-agent` or `needs-triage`/);
