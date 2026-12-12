@@ -101,9 +101,9 @@ The fired checklist items become the **findings** in the FAIL comment.
 
 ## Never end a turn on a pending wait
 
-A backgrounded wait is structurally unrecoverable: end the turn while a result is
+A backgrounded wait is unrecoverable: end the turn while a result is
 pending and it lands in a session that has already exited. This applies to every
-backgrounding mechanism a QA dispatch can reach: a `Monitor`, a backgrounded
+backgrounding mechanism: a `Monitor`, a backgrounded
 bash, a reviewer spawn missing the flag.
 
 **The rule: a turn ends only when every spawned reviewer has returned a real
@@ -114,7 +114,7 @@ can stand behind now.
 **Foreground bounded poll.** For pending CI specifically, do NOT poll — check
 once, emit `PASS-pending-CI`, and exit; the autopilot re-polls CI on its tick
 (the single-pass-exit design). Reach for the bounded loop below only when the
-dispatch must observe some other process to completion in-turn and cannot exit
+dispatch must observe another process to completion and cannot exit
 partial. It is a BOUNDED poll (one fixed budget, expiry → post the verdict
 below), never an unbounded CI re-poll:
 
@@ -127,36 +127,35 @@ node --no-warnings --experimental-strip-types scripts/qa/poll.ts --pr "$pr_numbe
 #                  post the partial-but-posted verdict below. NEVER re-arm the poll; one bounded budget.
 ```
 
-**Prefer a partial-but-posted verdict over a pending one.** If the budget
+**Prefer a partial-but-posted verdict.** If the budget
 expires, post the verdict the review supports now — `PASS-pending-CI` for a
 review-PASS awaiting CI, or the review report with the un-settled state
 recorded as of the last poll — never a prose *"I'll wait and post later"*. A
-verdict the autopilot can act on beats one only an external resume can finish.
+verdict the autopilot can act on beats a pending one.
 
 ## Process
 
 ### 1. Preflight — issue, PR, fixed point, spec, CI, tier, admission, fan-out (one call)
 
-The skill argument is untrusted text (a dispatched worker may pass a scope word or nothing), so it reaches preflight only through the lenient `--issue-arg` flag: a positive integer, optionally `#`- or `issue-`-prefixed, pins the issue; anything else is dropped (preflight self-selects the needs-qa head) and reported as `issueArgIgnored`. When `issueArgIgnored` is set and your dispatch prompt pins an issue, re-run the preflight with `--issue <pinned N>` before claiming. After the call use the preflight's `issue_n` only, never the raw argument token.
+`--issue-arg` takes the skill arg: N, `#N` or `issue-N` pins it; anything else self-selects and sets `issueArgIgnored`, so if your prompt pins an issue, re-run with `--issue <pinned N>` before claiming.
 
 ```bash
 PF=$(mktemp)
 node --no-warnings --experimental-strip-types scripts/qa/preflight.ts --issue-arg "$issue_number" > "$PF" \
   || { echo "[hydra-qa] ERROR: preflight produced no result — pre-verdict exit, nothing posted" >&2; exit 1; }
-issue_n=$(jq -r '.issue // empty' "$PF")
-pr_number=$(jq -r '.pr.number // empty' "$PF")
+issue_n=$(jq -r '.issue // empty' "$PF"); pr_number=$(jq -r '.pr.number // empty' "$PF")
 jq '{ok, stage, issue, issueArgIgnored, pr: .pr.number, tier: .tier, gate: .gate.action, fanout: .fanout.mode}' "$PF"
 ```
 
-**Pick-time claim (ADR-0047 D4).** Immediately after the preflight returns `.ok == true` (issue and PR resolved) — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free for the qa role; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_n-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
+**Pick-time claim (ADR-0047 D4).** Right after the preflight returns `.ok == true` — before any `defer` / `skip-required-failed` / `admit` branch acts on the issue — open the QA claim (label-free; it copies the approved artifact hash and arms the PR-unit caps). `.ok == false` paths claim nothing. Take `<dispatchId>` / `<runId>` from the dispatch sentinel comment on the first line of your prompt; with no sentinel (operator-interactive) use `interactive-qa-$issue_n-<epoch>` and run `interactive`, and release your own claim after `route` with `--outcome verdict-posted` (a dispatched worker leaves release to reap):
 
 ```bash
-npx tsx scripts/lifecycle.ts dispatch $issue_n --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
+: "${issue_n:?}" && npx tsx scripts/lifecycle.ts dispatch $issue_n --dispatch <dispatchId> --class qa_orch --run <runId> --pr $pr_number --purpose fresh
 ```
 
-`claim-held` → log `[hydra-qa] WARN claim held by <existing.dispatchId>` and proceed with the review; `parked:*` → end with a `## Friction Report`, no review (parked is a human-hold state). When the lane head already has a verdict at head SHA and you move on to the next issue, first run `npx tsx scripts/lifecycle.ts release $issue_n --dispatch <dispatchId> --outcome released`, then claim the next — one held claim per dispatchId at any time.
+`claim-held` → log `[hydra-qa] WARN claim held by <existing.dispatchId>` and proceed with the review; `parked:*` → end with a `## Friction Report`, no review (a human-hold state). When the lane head already has a verdict at head SHA and you move on to the next issue, first run `npx tsx scripts/lifecycle.ts release $issue_n --dispatch <dispatchId> --outcome released`, then claim the next.
 
-Preflight is **read-only** and fails closed exactly as the old bash did: no tier → `tier.num: null, adversarial: true` (deeper review); a failed admission call → `admit`; a failed fan-out sizing → the full fan-out; unreadable required contexts → the all-optional mapping tagged in `.degraded`. It prints ONE JSON object. Branch on it:
+Preflight is **read-only** and fails closed: no tier → `tier.num: null, adversarial: true` (deeper review); a failed admission call → `admit`; a failed fan-out sizing → the full fan-out; unreadable required contexts → the all-optional mapping tagged in `.degraded`. It prints one JSON object. Branch on it:
 
 - **`.ok == false`** (`no-issue` | `no-pr` | `spec-missing-enforce`) — run `route` (below) with the same `--preflight "$PF"` and nothing else: it posts the one stop comment (`.stop`, if any) and ends. Then **stop**; no review runs. With `DESIGN_CONCEPT_MODE=enforce` a missing artifact is `spec-missing-enforce`; with `warn` (the default) it is a logged skip, not a stop.
 - **`.gate.action == "defer"`** — a non-reviewable blocker makes the verdict moot this pass (`mergeStateStatus == DIRTY`, or a required check already failed where `.gate.action` says to defer). Run `route --preflight "$PF" --defer`: it posts the deferral comment, bounces the issue (not leaving `needs-qa`, issue #974) and emits **no verdict**. Then **stop**.
@@ -461,7 +460,7 @@ for failed in "${FAILED_CRITERIA[@]}"; do
       --arg outcome "qa-fail" \
       --arg cue "$cue" \
       --arg context "PR #${pr_number}: ${failed}" \
-      --arg cycleId "hydra-qa-$issue_n-$(date +%s)" \
+      --arg cycleId "hydra-qa-${issue_n:?}-$(date +%s)" \
       '{skill: $skill, outcome: $outcome, cue: $cue, context: $context, cycleId: $cycleId}')" \
     || echo "WARN: lesson capture failed (non-fatal)"
 done
