@@ -221,6 +221,70 @@ describe("assess", () => {
     assert.equal(await withYield(0.005), null);
   });
 
+  describe("signed yieldPerUnit", () => {
+    const yieldEv = (y: Measure | null, floor: Measure | null = meas(10)): LensEvidence => ({
+      lens: "yield",
+      evidence: [],
+      yieldPerUnit: y,
+      runCostFloor: floor,
+    });
+    const reachResult: ResultMap = {
+      reach: { lens: "reach", verdict: "pass", reason: "", evidence: good().reach, gaps: [] },
+    };
+    const run = (ev: LensEvidence, prior: ResultMap = reachResult) => evaluateLens("yield", ev, prior, NOW);
+
+    it("a sourced all-negative yield is fatal 'yield is not positive'", () => {
+      const r = run(yieldEv(meas(-0.164, -0.011)));
+      assert.equal(r.verdict, "fatal");
+      assert.equal(r.reason, "yield is not positive");
+    });
+
+    it("a zero-high yield is fatal", () => {
+      assert.equal(run(yieldEv(meas(-1, 0))).verdict, "fatal");
+    });
+
+    it("a non-positive yield kills with reach unevidenced and the floor missing", () => {
+      const r = run(yieldEv(meas(-0.5, -0.1), null), {});
+      assert.equal(r.verdict, "fatal");
+      assert.ok(r.gaps.some((g) => g.field === "runCostFloor"));
+    });
+
+    it("a yield straddling zero is not killed by the non-positive rule", () => {
+      assert.equal(run(yieldEv(meas(-0.1, 0.5))).verdict, "pass");
+      assert.equal(run(yieldEv(meas(-0.1, 0.5)), {}).verdict, "unknown");
+    });
+
+    it("a malformed yield is a gap, never a kill", () => {
+      const r = run(yieldEv(meas(0.5, -0.5)));
+      assert.equal(r.verdict, "unknown");
+      assert.ok(r.gaps.some((g) => g.field === "yieldPerUnit" && g.reason === "bad-number"));
+    });
+
+    it("measures that cannot be negative still reject low < 0", () => {
+      const r = evaluateLens("run-cost", { lens: "run-cost", evidence: [], runCost: meas(-1, 5) }, {}, NOW);
+      assert.equal(r.verdict, "unknown");
+      assert.ok(r.gaps.some((g) => g.field === "runCost" && g.reason === "bad-number"));
+      const f = run(yieldEv(meas(0.5), meas(-1, 5)));
+      assert.ok(f.gaps.some((g) => g.field === "runCostFloor" && g.reason === "bad-number"));
+    });
+
+    it("a negative yield lowers score and profit versus treating it as unevidenced", async () => {
+      const a = async (y: Measure) =>
+        assess(
+          prospect("P"),
+          createFixtureResearcher({
+            prospects: [],
+            lenses: { P: good({ yield: yieldEv(y) }) },
+          }),
+          opts,
+        );
+      const neg = await a(meas(-0.1, 0.5));
+      // revenue low = -0.1 * reach.high (2000) = -200, not -0.1 * 1000
+      assert.equal(neg.profit.low, -200 - 30 - labourCost(0));
+      assert.equal(neg.profit.high, 0.5 * 2000 - 20 - labourCost(0));
+    });
+  });
+
   it("a missing cost-side number can never raise the score", async () => {
     const r = createFixtureResearcher({
       prospects: [],

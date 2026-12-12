@@ -1,4 +1,4 @@
-import { checkMeasure, hasWellFormedEvidence } from "./evidence.ts";
+import { checkMeasure, checkSignedMeasure, hasWellFormedEvidence } from "./evidence.ts";
 import type { EvidenceGap, Lens, LensEvidence, LensResult, Measure } from "./types.ts";
 
 /** Funnel order. */
@@ -26,8 +26,9 @@ function measureOk(
   m: Measure | null,
   now: Date,
   gaps: EvidenceGap[],
+  check: typeof checkMeasure = checkMeasure,
 ): Measure | null {
-  const c = checkMeasure(m, now);
+  const c = check(m, now);
   if (c.ok === false) {
     gaps.push({ lens, field, reason: c.reason });
     return null;
@@ -144,8 +145,10 @@ export function evaluateLens(
       return result(lens, "pass", ev.needsAudience ? "reach evidenced" : "no audience needed, capacity evidenced", ev, gaps);
     }
     case "yield": {
-      const y = measureOk(lens, "yieldPerUnit", ev.yieldPerUnit, now, gaps);
+      const y = measureOk(lens, "yieldPerUnit", ev.yieldPerUnit, now, gaps, checkSignedMeasure);
       const floor = measureOk(lens, "runCostFloor", ev.runCostFloor, now, gaps);
+      // A sourced yield that cannot be positive kills regardless of floor or reach evidence.
+      if (y && y.high <= 0) return result(lens, "fatal", "yield is not positive", ev, gaps);
       if (!y || !floor) return result(lens, "unknown", "yield or run-cost floor unsourced", ev, gaps);
       const reach = evidencedReach(prior, now);
       if (!reach) {
