@@ -66,8 +66,12 @@ const toClosed = [L.needsTriage, L.blocked, L.reframe, L.inProgress, L.readyForA
 
 /** Exactly the moves the shipped Target playbooks and scripts perform. */
 export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
-  // First state (#5954): the one entry for an issue with no state label.
+  // First states for an issue with no state label: in-progress (#5954), plus the two below.
   { from: NONE_STATE, to: L.inProgress },
+  // /hydra-review fix-forward on a QA-passed issue (needs-qa -> none) whose open PR closes it; its only writer.
+  { from: NONE_STATE, to: L.needsDevResume },
+  // Entry for a Target issue born without a state label.
+  { from: NONE_STATE, to: L.needsTriage },
   { from: L.readyForAgent, to: L.inProgress },
   { from: L.needsDevResume, to: L.needsQa },
   { from: L.inProgress, to: NONE_STATE },
