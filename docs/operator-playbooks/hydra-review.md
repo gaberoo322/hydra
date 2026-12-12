@@ -525,19 +525,18 @@ carries `--repo <TREPO>`, and exploration uses that Target's workspace
 the prior attempts, with transcript deep-links, *before* the prompt.
 
 **Fix-forward resolution stamps `needs-dev-resume` (issue #4739).** When a
-Target row has an OPEN PR closing it, in either entry state (a `reframe` row, or
-an issue left with no state label after a QA PASS), and the operator resolves to
+Target row has an OPEN PR closing it, from `reframe` or from no state label
+(after a QA PASS), and the operator resolves to
 continue that PR (slot 1 **"Fix forward on PR #N"**, or slot 2 *Provide
 implementation approach*), ensure the label exists on $TREPO
 (`gh label create needs-dev-resume --repo "$TREPO" --description "Held fix-forward: dev_target resumes the open PR" --color B60205 || true`),
 then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume`
-from `~/hydra` (strips the `reframe` pair if present, stamps `needs-dev-resume`) — **never
+from `~/hydra` (stamps `needs-dev-resume`) — **never
 `ready-for-agent`**. A non-ok result is final: report it, never fall back to
 `gh` label writes. A bare `ready-for-human` row (no `reframe`) is refused: leave
 it held and file a Hydra issue for the missing transition.
-`ready-for-agent` would strand the PR: the autopilot's #4474 in-flight
-exclusion subtracts every `ready-for-agent` issue referenced by an open Target
-PR from `target_ready_for_agent`, so `dev_target` would never dispatch it.
+`ready-for-agent` would strand the PR: the #4474 in-flight exclusion removes
+open-PR-referenced `ready-for-agent` issues from `target_ready_for_agent`.
 `needs-dev-resume` is the marker the Turn Snapshot's
 `target_dev_resume_pick` reads; /hydra-review is its ONLY writer on the Target
 repo (hydra-target-qa's FAIL routing goes to the operator first). The
