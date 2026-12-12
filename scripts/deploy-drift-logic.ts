@@ -38,6 +38,8 @@
  * Read-only by contract: nothing here mutates any ref or working tree.
  */
 
+import { isAbbreviatedCommitSha } from "../src/github/commit-sha.ts";
+
 /**
  * Verdict for the deployed-build drift check.
  *   - `in-sync`  — deployed SHA == origin/master HEAD (short-SHA match).
@@ -80,7 +82,7 @@ export function shortSha(raw: string | null | undefined): string | null {
   if (raw == null) return null;
   const trimmed = String(raw).trim().toLowerCase();
   // A git SHA is 40 hex chars; accept any all-hex prefix of length >= 7.
-  if (!/^[0-9a-f]{7,40}$/.test(trimmed)) return null;
+  if (!isAbbreviatedCommitSha(trimmed)) return null;
   return trimmed.slice(0, 12);
 }
 

@@ -27,6 +27,7 @@ import { execFileSync } from "node:child_process";
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
+import { isFullCommitSha } from "../../src/github/commit-sha.ts";
 import { getTargetGithubRepo } from "../../src/target-config.ts";
 import {
   createGhQaMergeGuardFetcher,
@@ -51,10 +52,7 @@ export type QaMergeRefusalReason =
   | "unknown-repo"
   | "judged-sha-required";
 
-const FULL_SHA = /^[0-9a-f]{40}$/i;
 
-/** True for a full 40-hex commit SHA (the only shape `--judged-sha` accepts). */
-export const isFullSha = (s: string): boolean => FULL_SHA.test(s);
 
 export interface QaMergePrState {
   headSha: string;
@@ -139,7 +137,7 @@ export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
     }
     if (judge === "caller") {
       judgedSha = (opts.judgedSha ?? "").trim().toLowerCase();
-      if (!isFullSha(judgedSha)) {
+      if (!isFullCommitSha(judgedSha)) {
         return { outcome: "refused", reason: "head-unknown", pr, guard: null, judgedSha: null, detail: "malformed judged sha" };
       }
     } else {
@@ -246,7 +244,7 @@ if (isEntrypoint(import.meta.url)) {
     !Number.isInteger(pr) ||
     pr < 1 ||
     !["auto", "merge", "arm"].includes(mode) ||
-    (hasJudged && !isFullSha(judgedRaw))
+    (hasJudged && !isFullCommitSha(judgedRaw))
   ) {
     console.error("usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm] [--judged-sha <40-hex>]");
     process.exit(2);

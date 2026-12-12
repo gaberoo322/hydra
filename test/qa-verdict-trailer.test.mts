@@ -243,3 +243,27 @@ describe("QA-Verdict trailer — optional qa-fixes= field (#5266)", () => {
     assert.equal(parseQaVerdictTrailer(`${BASE} qa-fixes=abcdef0,`), null);
   });
 });
+
+describe("parseQaVerdictTrailers sha= shape gate (isAbbreviatedCommitSha)", () => {
+  const line = (sha: string, extra = "") =>
+    `QA-Verdict: PASS pr=7 round=1 sha=${sha} blockers=0 max_severity=none${extra}`;
+
+  test("a 6-hex or 41-hex sha= yields no trailer", () => {
+    assert.deepEqual(parseQaVerdictTrailers(line("abcdef")), []);
+    assert.deepEqual(parseQaVerdictTrailers(line("a".repeat(41))), []);
+  });
+
+  test("a qa-fixes list with one 6-hex element skips the whole line", () => {
+    assert.deepEqual(parseQaVerdictTrailers(line("abcdef0", " qa-fixes=abcdef0,abcdef")), []);
+  });
+
+  test("sibling shape: valid 7-hex and 40-hex sha= still parse; sha=unknown still parses", () => {
+    assert.equal(parseQaVerdictTrailers(line("abcdef0")).length, 1);
+    assert.equal(parseQaVerdictTrailers(line("a".repeat(40))).length, 1);
+    assert.equal(parseQaVerdictTrailers(line("unknown")).length, 1);
+    assert.deepEqual(
+      parseQaVerdictTrailers(line("abcdef0", " qa-fixes=abcdef0,ABCDEF1"))[0]?.qaFixes,
+      ["abcdef0", "abcdef1"],
+    );
+  });
+});

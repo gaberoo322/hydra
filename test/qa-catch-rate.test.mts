@@ -557,3 +557,24 @@ describe("qa-catch-rate linked-issue predicate is src/github/pr-refs.ts (issue #
     assert.equal(src.includes("linkedIssueRe"), false);
   });
 });
+
+describe("QA-Override sha shape gate (isAbbreviatedCommitSha)", () => {
+  test("parseQaOverrides drops a 6-hex or 41-hex sha", () => {
+    assert.deepEqual(parseQaOverrides("QA-Override: pr=42 sha=abcdef reason=x"), []);
+    assert.deepEqual(parseQaOverrides(`QA-Override: pr=42 sha=${"a".repeat(41)} reason=x`), []);
+  });
+
+  test("parseQaOverrides sibling shape: 7-hex and 40-hex still parse", () => {
+    assert.equal(parseQaOverrides("QA-Override: pr=42 sha=abcdef0 reason=x").length, 1);
+    assert.equal(parseQaOverrides(`QA-Override: pr=42 sha=${"A".repeat(40)} reason=x`).length, 1);
+  });
+
+  test("renderQaOverrideLine refuses an 11-hex sha and a 41-hex sha", () => {
+    assert.equal(renderQaOverrideLine({ pr: 7, headSha: "a".repeat(11), reason: "x" }), null);
+    assert.equal(renderQaOverrideLine({ pr: 7, headSha: "a".repeat(41), reason: "x" }), null);
+    assert.equal(
+      renderQaOverrideLine({ pr: 7, headSha: "a".repeat(12), reason: "x" }),
+      `QA-Override: pr=7 sha=${"a".repeat(12)} reason=x`,
+    );
+  });
+});

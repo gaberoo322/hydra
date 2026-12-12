@@ -6,6 +6,7 @@
  * scripts/ci/qa-verdict.ts re-exports the names its consumers import.
  */
 
+import { isAbbreviatedCommitSha } from "../github/commit-sha.ts";
 import { QA_FINDINGS_HEADING } from "./fold.ts";
 import { isFailVerdict, parseQaVerdictTrailers, qaVerdictShaMatches, type QaVerdictTrailer } from "./verdict-trailer.ts";
 
@@ -126,7 +127,7 @@ export function decideReReviewContext(input: {
   if (!isReviewedFailRound(tier, prior, input.priorFindings)) {
     return none(`round ${prior.round} has no findings table to verify (a CI-only round reviewed nothing).`);
   }
-  if (!/^[0-9a-f]{7,40}$/.test(prior.sha)) {
+  if (!isAbbreviatedCommitSha(prior.sha)) {
     return tableOnly(`the prior verdict's sha=${prior.sha} is not a commit.`);
   }
   if (qaVerdictShaMatches(prior, input.headSha)) {

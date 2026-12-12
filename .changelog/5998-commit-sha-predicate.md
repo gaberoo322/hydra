@@ -1,0 +1,1 @@
+- refactor: centralise the git commit-SHA shape predicates in one module (#5998)

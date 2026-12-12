@@ -2043,6 +2043,13 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     assert.equal(rows1[0]?.length, 0, "a fold with no findings appends an empty row set at its own round");
   });
 
+  test("pass 2a: an uppercase 40-hex --reviewer-fixed is accepted and lower-cased before verification", async () => {
+    const trailer = `QA-Verdict: PASS-pending-CI pr=77 round=2 sha=${NEW12} blockers=0 max_severity=none`;
+    const h = harness({ ghHandler: rcGh(NEW_HEAD), phase: cannedPhase({ ...FAIL_CANNED, blocking: [foldedFinding({ location: "docs/guide.md:3" })], reviewerCommit: COMMIT_A, trailer }) });
+    const r = await runRoute({ ...ROUTE_OPTS, reviewerFixed: NEW_HEAD.toUpperCase() }, readyPre(), h.ports, realDeps([]));
+    assert.equal(r.nextStep, "none", "the uppercase sha verified against the lower-case head");
+  });
+
   test("pass 2a: a verified reviewer commit yields PASS-pending-CI at the new head; the trailer input carries headSha and qaFixes; bare PASS is unreachable", async () => {
     const rec = recording({ ...FAIL_CANNED, reviewerCommit: COMMIT_A });
     const h = harness({ ghHandler: rcGh(NEW_HEAD), phase: rec.phase });
