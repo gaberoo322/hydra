@@ -107,6 +107,8 @@ describe("moveTargetBoardIssue", () => {
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
       "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
       "ready-for-human>ready-for-agent", "none>in-progress",
+      "ready-for-agent>ready-for-human", "ready-for-agent>blocked",
+      "in-progress>ready-for-human", "in-progress>blocked",
       ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent", "ready-for-human"].map(
         (f) => `${f}>closed`,
       ),
@@ -188,6 +190,36 @@ describe("moveTargetBoardIssue", () => {
     });
     assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
     assert.deepEqual(calls[1].body, { labels: ["money-critical", "ready-for-agent"] });
+  });
+
+  for (const [from, to] of [
+    ["ready-for-agent", "ready-for-human"],
+    ["ready-for-agent", "blocked"],
+    ["in-progress", "ready-for-human"],
+    ["in-progress", "blocked"],
+  ] as const) {
+    test(`${from} moves to ${to} in one PUT; flag labels survive`, () => {
+      const { adapter, calls } = fake({ labels: [from, "money-critical"] });
+      const r = moveTargetBoardIssue({ issue: 491, to }, adapter);
+      assert.deepEqual(r, { ok: true, issue: 491, from, to, labels: ["money-critical", to] });
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+      assert.deepEqual(calls[1].body, { labels: ["money-critical", to] });
+    });
+  }
+
+  test("no other state gains a move into ready-for-human or blocked", () => {
+    for (const [from, to, code] of [
+      ["blocked", "ready-for-human", "illegal-transition"],
+      ["needs-qa", "ready-for-human", "illegal-transition"],
+      ["needs-qa", "blocked", "illegal-transition"],
+      ["needs-dev-resume", "blocked", "illegal-transition"],
+      ["money-critical", "blocked", "state-missing"],
+    ] as const) {
+      const { adapter, calls } = fake({ labels: [from] });
+      const r = moveTargetBoardIssue({ issue: 9, to }, adapter);
+      assert.deepEqual(r, { ok: false, issue: 9, code, written: false }, `${from}>${to}`);
+      assert.deepEqual(calls.map((c) => c.method), ["GET"], `${from}>${to}`);
+    }
   });
 
   test("none clears the state label and adds nothing", () => {

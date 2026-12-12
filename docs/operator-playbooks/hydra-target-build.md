@@ -846,6 +846,13 @@ autopilot resumes next tick; a built-and-green-locally PR that is still local
 (or unmerged with no PR) because you backgrounded a monitor and stopped is the
 failure mode.
 
+**Releasing the claim with no PR (fresh builds only).** This applies when a FRESH build ends with no PR and no partial-delivery child, its anchor is still `in-progress` under its own claim, and what is left is not something another build can do. A resume dispatch never runs it (its issue carries `needs-dev-resume` and holds no claim). A failed or crashed build, and a suspected-shipped anchor skip, are not this case. `$ANCHOR_NUM` is the anchor's issue number. FIRST post one comment saying what is left and, for `ready-for-human`, the exact choice or measurement the operator must supply; for `blocked`, the blocker number: `gh issue comment "$ANCHOR_NUM" --repo "$TARGET_GH_REPO" --body "<what is left>"`. Open the comment with "Held: waiting on ..." and never write the phrase "Operator decision" in it: the scope-reading step reads that phrase, whoever wrote it, as a binding decision. If the comment command exits non-zero, run no move and report the failure in the summary and the friction report. THEN run exactly one move, straight from `in-progress`:
+
+- Left waiting on an operator choice or operator measurement: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-human`
+- Left waiting on another issue: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" blocked`
+
+Use `blocked` only when all three hold: the anchor's body carries a `Blocked by #N` line for the blocker; #N is OPEN on `$TARGET_GH_REPO`; and #N's own body does not list the anchor as its blocker. If any is false or cannot be confirmed, use `ready-for-human`. A non-zero exit is final: report the refusal code in the summary and the friction report, and never write a label by hand.
+
 ### 7–10. Merge, deploy, verify, state sync, and report
 
 > **Resume dispatches (Step 0.7) NEVER reach this phase** — the PR already exists (`resume_pr`) and the Target's automerge owns merging. The resume's shipping step is one fast-forward push (`git push origin HEAD:$RESUME_BRANCH`, Step 0.7's push contract) plus the `needs-dev-resume` → `needs-qa` relabel, preceded by the closing-ref guard and fence-label mirror (Step 0.7 pre-push guards); no PR creation, no merge, no changelog fragment, no deploy steps.
