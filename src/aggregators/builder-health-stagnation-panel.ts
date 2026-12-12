@@ -74,7 +74,7 @@ export type Realm = "orch" | "target";
  * A per-realm stagnation block: the detector verdict for each realm, or `null`
  * when that realm has no instrumented series (dark, never fabricated).
  */
-export interface RealmStagnation {
+interface RealmStagnation {
   orch: StagnationResult | null;
   target: StagnationResult | null;
 }
