@@ -483,7 +483,10 @@ DC_KEY="hydra:target:design-concept:${ANCHOR_REF}"
 DC_CLI="${HYDRA_GATE_DIR:-}/scripts/target/target-design-concept.ts"
 if [ -f "$DC_CLI" ]; then
   # Risk surface from the SERVING checkout's manifest, never the branch's own copy.
-  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture $EXPECTED_PATHS)
+  # Paths go in on stdin (quoted here-string): zsh does not word-split an unquoted
+  # variable. A non-zero exit (no paths bound, crash) leaves CAPTURE empty, which
+  # the fence below treats as capture-required; only the exact string "no" skips.
+  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture --stdin <<<"${EXPECTED_PATHS:-}")
 else
   # Fail CLOSED: this step only runs for risk-critical builds, so a missing
   # mirror must not silently skip the artifact. Treat as capture-required and
