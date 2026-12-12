@@ -1,7 +1,7 @@
 /**
- * The Target worktree root seam (issue #6020, src/target/worktree-root.ts) and
- * the `worktreeRoot` field / `TARGET_WORKTREE_ROOT` export print-target-facts
- * derives from it.
+ * The Target worktree root seam (issue #6020, src/target/worktree-root.ts).
+ * The print-target-facts field/export built on it is covered in
+ * target-playbook-capability-branches.test.mts.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,6 @@ import {
   targetWorktreeRoot,
   resolveTargetWorktreeRoot,
 } from "../src/target/worktree-root.ts";
-import { renderShell, type TargetFacts } from "../scripts/target/print-target-facts.ts";
 
 const okManifest = (appSubdir: string) =>
   ({ ok: true, manifest: { verify: { appSubdir } } }) as any;
@@ -45,29 +44,5 @@ describe("resolveTargetWorktreeRoot", () => {
       throw new Error("disk on fire");
     });
     assert.equal(r.ok, false);
-  });
-});
-
-describe("print-target-facts TARGET_WORKTREE_ROOT export", () => {
-  const facts = (worktreeRoot: string | null): TargetFacts => ({
-    name: "t",
-    githubRepo: "o/t",
-    workspace: "/srv/t",
-    serviceName: "t.service",
-    webUrl: "http://localhost:1",
-    manifestRoot: "/srv/t",
-    worktreeRoot,
-    manifest: {
-      ok: true,
-      appSubdir: "",
-      surface: [],
-      surfaceRepoRelative: [],
-      verify: { install: "i", test: "t", typecheck: "c", build: "b", lint: "" },
-    },
-  });
-
-  test("the shell render exports the worktree root", () => {
-    const out = renderShell(facts("/srv/t/.worktrees/"));
-    assert.ok(out?.includes("export TARGET_WORKTREE_ROOT='/srv/t/.worktrees/'"));
   });
 });
