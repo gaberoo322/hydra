@@ -100,16 +100,14 @@ message reports the deliverable the skill defines, or a hard blocker via a
 `## Friction Report` section. State only what you directly observed in this
 session."""
 
-# The admission rule (operator directive 2026-08-19; playbook § Self-filed
-# work) — carried by every issue-producing class.
+# The admission rule (operator directive 2026-08-19; playbook) — carried by every issue-producing class.
 ADMISSION_RULE = (
     "Admission rule (operator directive 2026-08-19): any issue you file about "
     "Hydra's own machinery (autopilot loop, CI/test harness, gates, dashboard, "
     "cost accounting, drainer, watchdog) ends in `hitl-grill` — NEVER `ready-for-agent`. "
-    "The filing command and its failure rule live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "`; "
-    "the lane and reason for a self-filed defect live in `" + PLAYBOOK_PATH + "` section "
-    "\"Self-filed work\". The actor you pass is your own skill name (the fragment's "
-    "`{{SKILL_NAME}}` placeholder is yours to fill). Only the operator promotes such work "
+    "The filing command, its failure rule and the actor to pass live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "`; "
+    "the lane and reason for a self-filed defect live in `" + PLAYBOOK_PATH + "`. "
+    "Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
     "before filing; filing nothing is an acceptable outcome."
 )
@@ -132,7 +130,7 @@ LIFECYCLE_LABEL_RULE = (
 )
 
 # Target issue-producing slots sit outside the lifecycle seam but keep the
-# failure-is-final policy (QA #6033): no command text, the fragment owns it.
+# failure-is-final policy (no command text, the fragment owns it.
 TARGET_FILING_RULE = (
     "A filing command that refuses or fails is final — never fall back to writing a state label "
     "directly with `gh issue edit`/`gh api`."

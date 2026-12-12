@@ -899,8 +899,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(retro.prompt, /`apply: true` — this is a REAL run, not a dry run/);
     assert.match(retro.prompt, /Admission rule \(operator directive 2026-08-19\)/);
     assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
-    assert.match(retro.prompt, /section "Self-filed work"/);
-    assert.match(retro.prompt, /actor you pass is your own skill name/);
+    assert.doesNotMatch(retro.prompt, /Self-filed work|SKILL_NAME/);
     const t = render("cleanup_target", action("cleanup_target", "hydra-target-cleanup", { isolation: "self" }));
     assert.match(t.prompt, /filing command that refuses or fails is final/);
     assert.doesNotMatch(t.prompt, /Issue STATE labels/);
