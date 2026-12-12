@@ -180,12 +180,13 @@ describe("worktree-orphan: classifyOrphanWorktree decision order", () => {
 // entirely through the injected PruneDeps bag (no real git / fs / clock / pid).
 // ---------------------------------------------------------------------------
 describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => {
-  const WORKSPACE = "/home/gabe/hydra-betting";
+  const WORKSPACE = "/srv/fixture-target";
   const gitOpts = { cwd: WORKSPACE, timeout: 30_000 };
-  // Issue #4177: the reclaim now scopes to `web/.worktrees/` (nested under the
-  // app subdir so node_modules resolves by ancestor walk, no reach-back
-  // symlink) instead of the prior `/dev/shm/hydra-worktrees/` pool.
-  const ORPHAN = `${WORKSPACE}/web/.worktrees/claude-cycle-9001`;
+  // Issue #6020: the reclaim scopes to the Target worktree root the injected
+  // resolver returns (the manifest-derived `<workspace>/<appSubdir>/.worktrees/`),
+  // not a hardcoded subdirectory. This fixture mirrors an empty appSubdir.
+  const WORKTREE_ROOT = `${WORKSPACE}/.worktrees/`;
+  const ORPHAN = `${WORKTREE_ROOT}claude-cycle-9001`;
 
   // A recording git stub: replays canned stdout per subcommand and records the
   // arg vectors it was called with. Any subcommand not in `responses` returns
@@ -221,6 +222,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
     statSync: () => ({ mtimeMs: 0 }), // epoch-0 mtime → very old (past the floor)
     isLivePid: () => false, // default: no pid is live
     now: () => (DEFAULT_WORKTREE_MIN_AGE_SECONDS + 3600) * 1000, // well past the floor
+    resolveWorktreeRoot: () => ({ ok: true, root: WORKTREE_ROOT }),
     ...over,
   });
 
@@ -246,7 +248,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
     // is the broader hydra-branch-prune skill's job now (same as any other
     // out-of-scope worktree).
     const oldLocationOrphan = "/dev/shm/hydra-worktrees/hydra-betting-worktree-claude-cycle-8999";
-    const scopePrefix = `${WORKSPACE}/web/.worktrees/`;
+    const scopePrefix = WORKTREE_ROOT;
     const result = classifyOrphanWorktree(
       {
         path: oldLocationOrphan,
@@ -257,6 +259,45 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       baseCtx({ mainWorktreePath: WORKSPACE, scopePrefix }),
     );
     assert.equal(result.action, "skip-out-of-scope");
+  });
+
+  test("INV-2: scope follows the resolved root — a nested appSubdir root reclaims there, not at the workspace .worktrees/", async () => {
+    const nestedRoot = `${WORKSPACE}/web/.worktrees/`;
+    const nestedOrphan = `${nestedRoot}claude-cycle-9002`;
+    const rootOrphan = ORPHAN; // lives under <workspace>/.worktrees/, out of the nested scope
+    const git = makeGit({
+      "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
+      "worktree list --porcelain": [
+        `worktree ${WORKSPACE}`, "HEAD 0091486", "branch refs/heads/main", "",
+        `worktree ${nestedOrphan}`, "HEAD 8b923c2", "branch refs/heads/feature/claude-cycle-9002", "",
+        `worktree ${rootOrphan}`, "HEAD 8b923c3", "branch refs/heads/feature/claude-cycle-9001", "",
+      ].join("\n"),
+    });
+    const reclaimed = await pruneOrphanedTargetWorktrees(
+      WORKSPACE,
+      gitOpts,
+      baseDeps({ gitExec: git.gitExec, resolveWorktreeRoot: () => ({ ok: true, root: nestedRoot }) }),
+    );
+    assert.equal(reclaimed, 1);
+    const removed = git.calls.filter((c) => c[0] === "worktree" && c[1] === "remove");
+    assert.deepEqual(removed.map((c) => c.at(-1)), [nestedOrphan]);
+  });
+
+  test("INV-3: an unresolved Target worktree root fails closed — no git call at all, 0 reclaimed", async () => {
+    const git = makeGit({
+      "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
+      "worktree list --porcelain": porcelain,
+    });
+    const reclaimed = await pruneOrphanedTargetWorktrees(
+      WORKSPACE,
+      gitOpts,
+      baseDeps({
+        gitExec: git.gitExec,
+        resolveWorktreeRoot: () => ({ ok: false, errors: ["[target-manifest] missing"] }),
+      }),
+    );
+    assert.equal(reclaimed, 0);
+    assert.deepEqual(git.calls, [], "no 'worktree remove', no 'worktree prune', no git call of any kind");
   });
 
   test("a LIVE-pid lock is skipped (0 reclaimed) — never destroys an active agent's worktree", async () => {

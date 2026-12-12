@@ -42,12 +42,30 @@ import test, { describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const HOOK = resolve(REPO_ROOT, "scripts/claude-hooks/worktree-write-fence.sh");
 
-function runHook(payload: Record<string, unknown>): {
+// The Target roots come from an installed roots file (issue #6020), never from
+// literals in the hook. These fixture roots stand in for whatever Target is
+// configured; the layout (empty appSubdir) mirrors the live Target's.
+const TARGET_WS = "/srv/fixture-target";
+const TARGET_WT = `${TARGET_WS}/.worktrees`;
+const FIXTURE_DIR = mkdtempSync(join(tmpdir(), "fence-roots-"));
+const ROOTS_FILE = join(FIXTURE_DIR, "target-roots");
+const ABSENT_ROOTS_FILE = join(FIXTURE_DIR, "no-such-roots-file");
+writeFileSync(ROOTS_FILE, `TARGET_WORKSPACE=${TARGET_WS}\nTARGET_WORKTREE_ROOT=${TARGET_WT}/\n`);
+
+after(() => {
+  rmSync(FIXTURE_DIR, { recursive: true, force: true });
+});
+
+function runHook(
+  payload: Record<string, unknown>,
+  rootsFile: string = ROOTS_FILE,
+): {
   status: number | null;
   stdout: string;
   stderr: string;
@@ -55,6 +73,7 @@ function runHook(payload: Record<string, unknown>): {
   const r = spawnSync("bash", [HOOK], {
     input: JSON.stringify(payload),
     encoding: "utf8",
+    env: { ...process.env, HYDRA_FENCE_ROOTS_FILE: rootsFile },
   });
   return {
     status: r.status,
@@ -73,11 +92,12 @@ describe("worktree-write-fence — pass-through cases", () => {
     assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
   });
 
-  test("operator session in hydra-betting main tree is unaffected", () => {
+  test("operator session in the Target main tree is unaffected", () => {
     const r = runHook({
-      cwd: "/home/gabe/hydra-betting",
+      cwd: TARGET_WS,
       tool_name: "Write",
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/x.ts" },
+      agent_id: "a1",
+      tool_input: { file_path: `${TARGET_WS}/web/x.ts` },
     });
     assert.equal(r.status, 0);
   });
@@ -104,12 +124,12 @@ describe("worktree-write-fence — pass-through cases", () => {
     assert.equal(r.status, 0);
   });
 
-  test("dev_target worktree at the #4177 location (nested under hydra-betting/web/) allowed when file is inside it", () => {
+  test("a Target worktree under the roots-file worktree root allows a file inside it", () => {
     const r = runHook({
-      cwd: "/home/gabe/hydra-betting/web/.worktrees/claude-cycle-100",
+      cwd: `${TARGET_WT}/claude-cycle-100`,
       tool_name: "MultiEdit",
       tool_input: {
-        file_path: "/home/gabe/hydra-betting/web/.worktrees/claude-cycle-100/src/x.ts",
+        file_path: `${TARGET_WT}/claude-cycle-100/src/x.ts`,
       },
     });
     assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
@@ -159,26 +179,26 @@ describe("worktree-write-fence — deny cases", () => {
     );
   });
 
-  test("hydra-target-build worktree writing to hydra-betting main tree is DENIED", () => {
+  test("a worktree writing to the Target main tree is DENIED", () => {
     const r = runHook({
       cwd: "/dev/shm/hydra-worktrees/issue-100-dev",
       tool_name: "Write",
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/x.ts" },
+      tool_input: { file_path: `${TARGET_WS}/web/x.ts` },
     });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /worktree-write-fence/);
   });
 
-  test("hydra-target-build worktree at the #4177 location writing to hydra-betting main tree is DENIED", () => {
+  test("a Target worktree writing to the Target main tree is DENIED (INV-8)", () => {
     // Regression guard for the nested-worktree edge case: the worktree itself
-    // lives UNDER a MAIN_TREE_ROOT (/home/gabe/hydra-betting/), so a naive
-    // prefix match alone would wrongly allow every write. The in-cwd
-    // short-circuit must still gate this correctly — a write OUTSIDE cwd but
-    // inside the main tree stays denied.
+    // lives UNDER the Target workspace, so a naive prefix match alone would
+    // wrongly allow every write. The in-cwd short-circuit must still gate this
+    // correctly — a write OUTSIDE cwd but inside the Target workspace (the main
+    // checkout or a sibling worktree) stays denied.
     const r = runHook({
-      cwd: "/home/gabe/hydra-betting/web/.worktrees/claude-cycle-100",
+      cwd: `${TARGET_WT}/claude-cycle-100`,
       tool_name: "Write",
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/x.ts" },
+      tool_input: { file_path: `${TARGET_WS}/web/x.ts` },
     });
     assert.equal(r.status, 2, `expected exit 2, got ${r.status}; stderr=${r.stderr}`);
     assert.match(r.stderr, /worktree-write-fence/);
@@ -234,17 +254,17 @@ describe("worktree-write-fence — suggested-path surfacing (issue #1861)", () =
     assert.match(r.stderr, /#1861/, "deny reason references the recurrence issue");
   });
 
-  test("hydra-betting write deny re-anchors under the worktree cwd", () => {
+  test("Target write deny re-anchors under the worktree cwd", () => {
     const r = runHook({
       cwd: "/dev/shm/hydra-worktrees/issue-100-dev",
       tool_name: "Write",
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/src/x.ts" },
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
     });
     assert.equal(r.status, 2);
     assert.match(
       r.stderr,
       /\/dev\/shm\/hydra-worktrees\/issue-100-dev\/web\/src\/x\.ts/,
-      "hydra-betting path must re-anchor under the worktree, dropping the main-tree root",
+      "Target path must re-anchor under the worktree, dropping the main-tree root",
     );
   });
 });
@@ -271,7 +291,7 @@ describe("worktree-write-fence — Read steering (issue #1861)", () => {
     const r = runHook({
       cwd: wtCwd,
       tool_name: "Read",
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/shared.ts" },
+      tool_input: { file_path: `${TARGET_WS}/web/shared.ts` },
     });
     assert.equal(r.status, 2, `expected deny, got ${r.status}; stderr=${r.stderr}`);
     assert.match(r.stderr, new RegExp(wtFile.replace(/\//g, "\\/")),
@@ -284,7 +304,7 @@ describe("worktree-write-fence — Read steering (issue #1861)", () => {
       cwd: wtCwd,
       tool_name: "Read",
       // No web/only-in-main.ts exists under wtCwd → legitimate cross-reference.
-      tool_input: { file_path: "/home/gabe/hydra-betting/web/only-in-main.ts" },
+      tool_input: { file_path: `${TARGET_WS}/web/only-in-main.ts` },
     });
     assert.equal(r.status, 0,
       `cross-reference Read must pass through, got ${r.status}; stderr=${r.stderr}`);
@@ -300,6 +320,113 @@ describe("worktree-write-fence — Read steering (issue #1861)", () => {
   });
 });
 
+describe("worktree-write-fence — Target roots file (issue #6020)", () => {
+  const SUBAGENT_CWD = "/home/gabe/hydra";
+
+  test("INV-7: a subagent with cwd in the orchestrator repo is DENIED writing the Target main checkout", () => {
+    const r = runHook({
+      cwd: SUBAGENT_CWD,
+      tool_name: "Edit",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 2, `expected deny, got ${r.status}; stderr=${r.stderr}`);
+    assert.match(r.stderr, /"permissionDecision":\s*"deny"/);
+  });
+
+  test("INV-12: the Target deny names the worktree root and the workspace-relative path", () => {
+    const r = runHook({
+      cwd: SUBAGENT_CWD,
+      tool_name: "Write",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes(`${TARGET_WT}/`), "names the Target worktree root");
+    assert.ok(r.stderr.includes("web/src/x.ts"), "names the path relative to the Target workspace");
+  });
+
+  test("INV-7: a subagent writing under the Target worktree root is ALLOWED from the orchestrator cwd", () => {
+    const r = runHook({
+      cwd: SUBAGENT_CWD,
+      tool_name: "Edit",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WT}/claude-cycle-7/src/x.ts` },
+    });
+    assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
+  });
+
+  test("INV-9: a main-thread session (no agent_id) is never denied writing the Target main checkout", () => {
+    const r = runHook({
+      cwd: SUBAGENT_CWD,
+      tool_name: "Edit",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 0);
+  });
+
+  test("INV-9: a subagent whose cwd is inside the Target workspace is never denied by the Target rule", () => {
+    const r = runHook({
+      cwd: `${TARGET_WS}/web`,
+      tool_name: "Edit",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 0);
+  });
+
+  test("INV-9: a Read of the Target main checkout from the orchestrator cwd is allowed", () => {
+    const r = runHook({
+      cwd: SUBAGENT_CWD,
+      tool_name: "Read",
+      agent_id: "a1b2c3",
+      tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+    });
+    assert.equal(r.status, 0);
+  });
+
+  test("INV-10: a missing roots file leaves the fence orchestrator-only, silently", () => {
+    const r = runHook(
+      {
+        cwd: SUBAGENT_CWD,
+        tool_name: "Edit",
+        agent_id: "a1b2c3",
+        tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+      },
+      ABSENT_ROOTS_FILE,
+    );
+    assert.equal(r.status, 0);
+    assert.equal(r.stderr, "", "no error output when the roots file is absent");
+  });
+
+  test("INV-10: an unparseable roots file leaves the fence orchestrator-only", () => {
+    const bad = join(FIXTURE_DIR, "garbage-roots");
+    writeFileSync(bad, "not key value\nTARGET_WORKSPACE=relative/path\n");
+    const r = runHook(
+      {
+        cwd: SUBAGENT_CWD,
+        tool_name: "Edit",
+        agent_id: "a1b2c3",
+        tool_input: { file_path: `${TARGET_WS}/web/src/x.ts` },
+      },
+      bad,
+    );
+    assert.equal(r.status, 0);
+  });
+
+  test("INV-10: a missing roots file still fences the orchestrator main tree from a worktree", () => {
+    const r = runHook(
+      {
+        cwd: "/home/gabe/hydra/.claude/worktrees/agent-abc123",
+        tool_name: "Edit",
+        tool_input: { file_path: "/home/gabe/hydra/src/foo.ts" },
+      },
+      ABSENT_ROOTS_FILE,
+    );
+    assert.equal(r.status, 2);
+  });
+});
+
 describe("worktree-write-fence — performance", () => {
   test("typical invocation completes in under 250ms", () => {
     // PreToolUse hooks run synchronously and stall every tool call. A python
@@ -312,7 +439,7 @@ describe("worktree-write-fence — performance", () => {
       tool_input: {
         file_path: "/home/gabe/hydra/.claude/worktrees/agent-abc123/src/foo.ts",
       },
-    });
+    }); // INV-13: runs with the roots file present
     const elapsed = Date.now() - start;
     assert.equal(r.status, 0);
     assert.ok(

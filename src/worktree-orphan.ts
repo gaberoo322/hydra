@@ -256,11 +256,20 @@ export interface PruneDeps {
   isLivePid: LivePidCheck;
   /** Wall-clock source (ms since epoch) for the dir-age computation. */
   now: () => number;
+  /**
+   * Resolve the Target worktree root the reclaim is scoped to (production:
+   * `src/target/worktree-root.ts::resolveTargetWorktreeRoot`). A failed
+   * resolution makes the pruner fail closed: no git call, 0 reclaimed.
+   */
+  resolveWorktreeRoot: (
+    workspace: string,
+  ) => { ok: true; root: string } | { ok: false; errors: string[] };
 }
 
 /**
- * Reclaim orphaned `web/.worktrees/` worktrees (issue #4177; previously
- * `/dev/shm/hydra-worktrees/`) in the target workspace so the stale-branch
+ * Reclaim orphaned Target worktrees (under the manifest-derived Target
+ * worktree root, issue #6020; `web/.worktrees/` for the former hydra-betting
+ * layout, issue #4177) in the target workspace so the stale-branch
  * sweep (src/index.ts) can then delete their
  * feature branches — a registered worktree holding a `feature/*` branch makes
  * `git branch -D` fail closed (issue #2465, recurrence of #2115).
@@ -284,6 +293,15 @@ export async function pruneOrphanedTargetWorktrees(
   deps: PruneDeps,
 ): Promise<number> {
   const { gitExec, readFileSync, statSync, isLivePid: livePid, now } = deps;
+
+  // Fail closed (ADR-0026 decision 7): the scope of a destructive
+  // `git worktree remove --force` is never guessed. Resolve it before any git
+  // call so an unresolved manifest runs no mutation at all.
+  const scope = deps.resolveWorktreeRoot(workspace);
+  if (scope.ok === false) {
+    console.error(`[Hydra] Startup worktree prune: Target worktree root unresolved — skipping (${scope.errors.join("; ")})`);
+    return 0;
+  }
 
   // Locate the common git dir so we can read each worktree's lock-file body
   // (`<commonDir>/worktrees/<id>/locked`), whose `(pid N)` token feeds the
@@ -340,16 +358,11 @@ export async function pruneOrphanedTargetWorktrees(
       currentBranch: "main",
       isLivePid: livePid,
       minAgeSeconds: DEFAULT_WORKTREE_MIN_AGE_SECONDS,
-      // Scope the destructive action to the hydra-betting worktree family
-      // this reclaim exists for (the recurrence #2115 -> #2465). A worktree
-      // elsewhere is left for the hydra-branch-prune skill's broader sweep.
-      // Relocated in issue #4177: worktrees now nest under `web/.worktrees/`
-      // (not `/dev/shm/hydra-worktrees/`) so node_modules resolves by Node's
-      // upward directory walk instead of a reach-back symlink (#4175).
-      // Hardcoded to "web" — hydra-betting is the sole configured target
-      // today (its manifest's verify.appSubdir is "web"); generalize this if
-      // a second target project is ever onboarded with a different subdir.
-      scopePrefix: joinPath(workspace, "web/.worktrees") + "/",
+      // Scope the destructive action to the Target worktree family this
+      // reclaim exists for (the recurrence #2115 -> #2465), as resolved from
+      // the Target Manifest (issue #6020). A worktree elsewhere is left for the
+      // hydra-branch-prune skill's broader sweep.
+      scopePrefix: scope.root,
     });
     if (result.action !== "delete-orphan-worktree") continue;
     const removed = await gitExec(["worktree", "remove", "--force", wt.path], gitOpts);
