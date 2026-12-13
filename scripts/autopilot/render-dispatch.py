@@ -104,9 +104,9 @@ session."""
 ADMISSION_RULE = (
     "Admission rule (operator directive 2026-08-19): any issue you file about "
     "Hydra's own machinery (autopilot loop, CI/test harness, gates, dashboard, "
-    "cost accounting, drainer, watchdog) ends in `hitl-grill` — NEVER `ready-for-agent`. "
+    "cost accounting, drainer, watchdog) is NEVER filed `ready-for-agent`. "
     "The filing command, its failure rule and the actor to pass live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "`; "
-    "the lane and reason for a self-filed defect live in `" + PLAYBOOK_PATH + "`. "
+    "the lane and reason for a self-filed defect live in the admission-rule section of `" + PLAYBOOK_PATH + "`. "
     "Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
     "before filing; filing nothing is an acceptable outcome."
@@ -123,17 +123,10 @@ LABEL_API_RULE = (
 # STATE-label rule (ADR-0047) -- orchestrator slots only; the Target board is
 # outside the lifecycle seam. Carries the flag-label mechanics too.
 LIFECYCLE_LABEL_RULE = (
-    "Issue STATE labels (the 13 lifecycle states) move only through the lifecycle seam "
+    "Issue STATE labels move only through the lifecycle seam "
     "(command: `" + LIFECYCLE_SEAM_WRITES_FRAGMENT_PATH + "`); a refusal exits non-zero and is "
     "final — never fall back to `gh issue edit`/`gh api` for a state. FLAG labels "
     "(provenance, `conflict-fix-attempted`, `needs-design-concept`, `glm-*`): " + LABEL_API_RULE
-)
-
-# Target issue-producing slots sit outside the lifecycle seam but keep the
-# failure-is-final policy (no command text, the fragment owns it.
-TARGET_FILING_RULE = (
-    "A filing command that refuses or fails is final — never fall back to writing a state label "
-    "directly with `gh issue edit`/`gh api`."
 )
 
 ISSUE_PRODUCING_CLASSES = {
@@ -782,8 +775,6 @@ def task_section(slot: str, action: dict, state: dict, skill: str | None) -> lis
             # seam. Sweeps already got the rule above (append exactly once).
             if slot.endswith("_orch") and slot not in ("sweep_orch", "sweep_target"):
                 out.append(LIFECYCLE_LABEL_RULE)
-            elif slot.endswith("_target"):
-                out.append(TARGET_FILING_RULE)
         out.append("Final message: each item you filed, changed or routed (numbers, before → after as read back from GitHub) — or state plainly that nothing needed doing and why.")
 
     return out

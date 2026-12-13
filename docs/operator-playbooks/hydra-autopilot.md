@@ -762,7 +762,7 @@ The replay contract in `test/turn-snapshot-json.test.mts` (#5085) is the only gu
 
 **When you discover a defect in Hydra's own machinery, you file it as `hitl-grill`, never as `ready-for-agent`.**
 
-File it as `hitl-grill`; the filing command, reason and failure rule live in `_fragments/issue-first-state.md`.
+Self-filed work lands in the `hitl-grill` lane with reason `scope-negotiation`; the filing command and failure rule live in `_fragments/issue-first-state.md`.
 
 You may file freely — noticing defects is valuable.
 What you may NOT do is promote your own finding into the dispatch queue. Only the

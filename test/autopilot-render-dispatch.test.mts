@@ -901,10 +901,9 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
     assert.doesNotMatch(retro.prompt, /Self-filed work|SKILL_NAME/);
     const t = render("cleanup_target", action("cleanup_target", "hydra-target-cleanup", { isolation: "self" }));
-    assert.match(t.prompt, /filing command that refuses or fails is final/);
+    assert.doesNotMatch(t.prompt, /filing command that refuses or fails is final/);
     assert.doesNotMatch(t.prompt, /Issue STATE labels/);
     const hl = render("health", action("health", "hydra-doctor"));
-    assert.doesNotMatch(hl.prompt, /filing command that refuses or fails is final/);
     assert.doesNotMatch(retro.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.doesNotMatch(retro.prompt, /advance <N> needs-triage/);
     assert.doesNotMatch(retro.prompt, /NEVER `ready-for-agent` or `needs-triage`/);
@@ -925,6 +924,14 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const health = render("health", action("health", "hydra-doctor"));
     assert.doesNotMatch(health.prompt, /Admission rule/);
     assert.match(health.prompt, /Invoke the `hydra-doctor` skill \(via the Skill tool\) and follow it end to end/);
+  });
+
+  test("the admission rule points at the playbook, whose section itself states the self-filed lane and reason (#6004 INV-5)", () => {
+    const retro = render("retro_orch", action("retro_orch", "hydra-retro", { prompt_args: { apply: true } }));
+    const playbook = readFileSync(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md"), "utf-8");
+    assert.ok(retro.prompt.includes(join("docs", "operator-playbooks", "hydra-autopilot.md")));
+    assert.match(playbook, /Self-filed work lands in the `hitl-grill` lane with reason `scope-negotiation`/);
+    assert.doesNotMatch(retro.prompt, /scope-negotiation|`hitl-grill`/);
   });
 
   test("the home paths a rendered prompt names are absolute, exist, and still carry the command they stand in for", () => {
