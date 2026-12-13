@@ -63,7 +63,7 @@ For each open `needs-triage` issue:
 
 ### 3. Process blocked lane (`blocked` issues)
 
-**Also a trigger (#5167).** The autopilot also dispatches this sweep for open `blocked` items (`target_blocked_items`, each re-checked at most every 12h). `/hydra-tickets target` files dependent slices `blocked` with `Blocked by #N`; this step promotes them. Run it even when triage is empty.
+**Also a trigger (#5167).** The autopilot also dispatches this sweep for open `blocked` items (`target_blocked_items`, each re-checked at most every 12h). `/hydra-tickets target` files dependent slices `blocked` with `Blocked by #N`, and a build releasing its claim moves an issue-gated anchor to `blocked`; this step promotes both. Run it even when triage is empty.
 
 For each open `blocked` issue:
 1. Read the blocker reason from the issue body / `blocked-by #N` reference.
