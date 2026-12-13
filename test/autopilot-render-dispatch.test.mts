@@ -899,7 +899,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(retro.prompt, /`apply: true` — this is a REAL run, not a dry run/);
     assert.match(retro.prompt, /Admission rule \(operator directive 2026-08-19\)/);
     assert.match(retro.prompt, /_fragments\/issue-first-state\.md/);
-    assert.doesNotMatch(retro.prompt, /Self-filed work|SKILL_NAME/);
+    assert.doesNotMatch(retro.prompt, /SKILL_NAME/);
     assert.doesNotMatch(retro.prompt, LIFECYCLE_COMMAND_TEXT);
     assert.doesNotMatch(retro.prompt, /advance <N> needs-triage/);
     assert.doesNotMatch(retro.prompt, /NEVER `ready-for-agent` or `needs-triage`/);
@@ -927,7 +927,10 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const playbook = readFileSync(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md"), "utf-8");
     assert.ok(retro.prompt.includes(join("docs", "operator-playbooks", "hydra-autopilot.md")));
     assert.match(playbook, /Self-filed work lands in the `hitl-grill` lane with reason `scope-negotiation`/);
-    assert.doesNotMatch(retro.prompt, /scope-negotiation|`hitl-grill`/);
+    assert.doesNotMatch(retro.prompt, /scope-negotiation/);
+    assert.match(retro.prompt, /self-filed work ends in the `hitl-grill` lane/);
+    assert.match(retro.prompt, /'Self-filed work' section/);
+    assert.doesNotMatch(retro.prompt, /admission-rule section/);
     assert.match(retro.prompt, /actor is your own skill name/);
     assert.match(playbook, /^#+ .*Self-filed work/m);
   });
