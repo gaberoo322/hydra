@@ -200,7 +200,7 @@ function sortedIssueNumbers(rows: readonly unknown[] | null): number[] | null {
 }
 
 /** P (#5957): every open PR number in the REST payload, ascending and deduplicated; `null` when the read failed. */
-export function openPrNumbers(read: GhJsonRead): number[] | null {
+function openPrNumbers(read: GhJsonRead): number[] | null {
   if (read.kind !== "ok") return null;
   const items = eachValue(read.data);
   if (items === null) return null;

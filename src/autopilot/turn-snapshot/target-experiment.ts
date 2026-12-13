@@ -64,7 +64,7 @@ const PAUSE_CLASS: PausableClass = "experiment_target";
 export const EXPERIMENT_PAUSE_PATH = `/autopilot/class-pause/${PAUSE_CLASS}`;
 
 /** The status read's budget (ms). */
-export const EXPERIMENT_STATUS_TIMEOUT_MS = 3_000;
+const EXPERIMENT_STATUS_TIMEOUT_MS = 3_000;
 
 const MARKER_PREFIX = "<!-- hydra-experiment-escalation key=";
 const MARKER_RE = new RegExp(String.raw`<!--\s*hydra-experiment-escalation\s+key=(${ESCALATION_KEY_PATTERN})\s*-->`);
@@ -112,7 +112,7 @@ export function openEscalationIssues(rows: unknown): OpenEscalationIssue[] {
 }
 
 /** Drift in either direction between the reported keys and the open-issue keys. */
-export function escalationDiff(reported: readonly string[], open: readonly string[]): { missing: string[]; stale: string[] } {
+function escalationDiff(reported: readonly string[], open: readonly string[]): { missing: string[]; stale: string[] } {
   const rep = new Set(reported);
   const opn = new Set(open);
   return { missing: [...rep].filter((k) => !opn.has(k)), stale: [...opn].filter((k) => !rep.has(k)) };
