@@ -1,0 +1,1 @@
+- fix: move a fresh Target build's issue to needs-qa once its PR opens, arming qa_target (#5988)
