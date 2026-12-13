@@ -105,7 +105,7 @@ ADMISSION_RULE = (
     "Admission rule (operator directive 2026-08-19): any issue you file about "
     "Hydra's own machinery (autopilot loop, CI/test harness, gates, dashboard, "
     "cost accounting, drainer, watchdog) is NEVER filed `ready-for-agent`. "
-    "The filing command, its failure rule and the actor to pass live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "`; "
+    "The filing command and its failure rule live in `" + ISSUE_FIRST_STATE_FRAGMENT_PATH + "` (the actor is your own skill name); "
     "the lane and reason for a self-filed defect live in the admission-rule section of `" + PLAYBOOK_PATH + "`. "
     "Only the operator promotes such work "
     "into the dispatch queue. Dedupe against open AND recently closed issues "
