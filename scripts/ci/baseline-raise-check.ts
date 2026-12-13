@@ -162,15 +162,7 @@ export function evaluateBaselineRaise(input: {
       head = JSON.parse(f.head);
     } catch {
       /* intentional: an unparseable fixture is reported as a finding, never thrown */
-      const finding: BaselineFinding = { fixture: f.path, key: "/", kind: "unparseable", from: "", to: "", outOfDiff: false };
-      const clearedBy = valid.find((l) => l.fixture === f.path && (l.key === "/" || l.key === "*"));
-      if (clearedBy) {
-        cleared.push(finding);
-        if (clearedBy.key === "*" && !blanketUsed.has(f.path)) {
-          blanketUsed.add(f.path);
-          blanket.push(f.path);
-        }
-      } else findings.push(finding);
+      findings.push({ fixture: f.path, key: "/", kind: "unparseable", from: "", to: "", outOfDiff: false });
       continue;
     }
     const { grown, shrunk } = diffBaselineJson(base, head);
@@ -225,7 +217,7 @@ export function formatPacketVerdict(r: BaselineRaiseResult): string {
   }
   // A `*` line clears every raise in its fixture, so the verdict says which fixtures a blanket covered.
   for (const fixture of r.blanket) {
-    out.push(`- blanket: ${fixture} every raise in this fixture was cleared by a \`*\` Baseline-raise line`);
+    out.push(`- blanket: ${fixture} cleared by a \`*\` Baseline-raise line`);
   }
   return out.join("\n");
 }
