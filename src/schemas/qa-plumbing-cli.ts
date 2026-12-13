@@ -31,6 +31,8 @@ export const PreflightResultSchema = z.object({
   ok: z.boolean(),
   stage: z.enum(PREFLIGHT_STAGES),
   issue: z.number().int().nullable(),
+  /** The raw `--issue-arg` preflight dropped as not an issue number (it then self-selected); absent otherwise. */
+  issueArgIgnored: z.string().nullable().optional(),
   pr: z
     .object({
       number: z.number().int().positive(),

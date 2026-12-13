@@ -762,6 +762,18 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(out.prompt, /gh pr update-branch/);
   });
 
+  test("qa_orch ReviewLane names the exact Skill args (the issue number only) and keeps the scope word out of the Skill-call parenthetical", () => {
+    const out = render("qa_orch", qaAction());
+    assert.match(out.prompt, /\(via the Skill tool\) with Skill args `"4700"` and nothing else \(no scope word, no flags\)\. Board: orch, repo gaberoo322\/hydra\./);
+    assert.doesNotMatch(out.prompt, /via the Skill tool;/);
+  });
+
+  test("qa_orch ReviewSelfSelect tells the worker to pass no Skill args", () => {
+    const out = render("qa_orch", qaAction({ kind: "ReviewSelfSelect" }), renderState({ signals: {} }));
+    assert.match(out.prompt, /\(via the Skill tool\) with no Skill args\. Board: orch, repo gaberoo322\/hydra\./);
+    assert.doesNotMatch(out.prompt, /via the Skill tool;/);
+  });
+
   test("qa_orch ReviewLane with an empty rest omits the rest-of-lane clause", () => {
     const out = render("qa_orch", qaAction({ kind: "ReviewLane", anchor: "issue-4700", rest: [] }));
     assert.match(out.prompt, /different needs-qa issue\)\. Find its open PR by closing-ref/);
