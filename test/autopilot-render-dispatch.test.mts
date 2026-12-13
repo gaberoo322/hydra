@@ -913,7 +913,7 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     assert.match(sweep.prompt, /put its name in the URL PATH \(`DELETE \.\.\.\/labels\/<name>`\)/);
     assert.match(sweep.prompt, /_fragments\/lifecycle-seam-writes\.md/);
     assert.doesNotMatch(sweep.prompt, LIFECYCLE_COMMAND_TEXT);
-    assert.match(retro.prompt, /Issue STATE labels .* move only through the lifecycle seam/);
+    assert.match(retro.prompt, /Issue STATE labels move only through the lifecycle seam/);
     assert.match(retro.prompt, /refusal exits non-zero and is final/);
     // A Target sweep keeps the flag-label mechanics but NOT the
     // orchestrator-seam state rule (the Target board is outside the seam).
