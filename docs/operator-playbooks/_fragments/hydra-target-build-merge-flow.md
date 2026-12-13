@@ -80,7 +80,7 @@ PR_NUM="${PR_URL##*/}"
 CLOSES_NUM="<issue the PR body closes, or empty>"
 if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then
   # non-zero = refused; report needs-qa-move-refused:<code>, never retry
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || true
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || MOVE_RC=$?   # intentional: a refused move is non-blocking; MOVE_RC carries the code to report
 fi
 ```
 
