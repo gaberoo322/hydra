@@ -57,6 +57,7 @@ import {
   type PlumbingPorts,
   type SeamMoveResult,
 } from "./_lib.ts";
+import { isFullCommitSha } from "../../src/github/commit-sha.ts";
 import { renderCapCounts, type CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
 import { readPreflight } from "./packet.ts";
@@ -251,8 +252,13 @@ async function runRouteImpl(
     throw new UsageError(`--defer is only valid when preflight gate.action is 'defer' (got '${pre.gate.action}')`);
   }
   const deferring = pre.gate.action === "defer";
-  if (opts.reviewerFixed !== undefined && !/^[0-9a-f]{40}$/.test(opts.reviewerFixed)) {
+  if (opts.reviewerFixed !== undefined && !isFullCommitSha(opts.reviewerFixed)) {
     throw new UsageError("--reviewer-fixed must be a full 40-hex commit sha");
+  }
+  if (opts.reviewerFixed !== undefined) {
+    // Lower-case at the validation boundary so every downstream use and
+    // rendered artefact carries the canonical SHA (as qa-merge --judged-sha does).
+    opts = { ...opts, reviewerFixed: opts.reviewerFixed.toLowerCase() };
   }
 
   // One recorded effect. A failure is logged with context and never stops the

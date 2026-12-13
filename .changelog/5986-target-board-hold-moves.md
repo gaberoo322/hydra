@@ -1,0 +1,1 @@
+- fix: let a Target build or operator hold an issue in ready-for-human or blocked instead of leaving it claimable (#5986)

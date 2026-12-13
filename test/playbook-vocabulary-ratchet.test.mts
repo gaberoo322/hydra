@@ -60,6 +60,7 @@ const SHAPE_FIXTURES = {
   "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
   "unbound-fence-var": { hit: "```bash\necho \"$PR_NUM\"\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
+  "unit-number": { hit: "Keep it at most 7 days.", miss: "Keep it for the retention window." },
   "two-hop-filing": {
     hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
     miss: "File it with `npx tsx scripts/lifecycle.ts file`.",
@@ -440,6 +441,51 @@ describe("playbook-vocabulary-ratchet: the count-before-const shape", () => {
   test("a fenced block and a Historical: line are skipped", () => {
     assert.deepEqual(cnt(["```text", "six EMIT_CAP", "```"].join("\n")), []);
     assert.deepEqual(cnt("Historical: six EMIT_CAP"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the unit-number shape", () => {
+  const un = (text: string): string[] => hits(text, "unit-number");
+
+  test("duration units, abbreviations and the hyphenated form are hits", () => {
+    assert.deepEqual(un("at most 7 days, 24h, 90 min and a 45-day window."), [
+      "1 unit-number 7 days",
+      "1 unit-number 24h",
+      "1 unit-number 90 min",
+      "1 unit-number 45-day",
+    ]);
+  });
+
+  test("each closed noun is a hit", () => {
+    assert.deepEqual(un("5 percentage points, 1 percentage point, 11 classes, 3 rounds, 2 round and 400 tokens."), [
+      "1 unit-number 5 percentage points",
+      "1 unit-number 1 percentage point",
+      "1 unit-number 11 classes",
+      "1 unit-number 3 rounds",
+      "1 unit-number 2 round",
+      "1 unit-number 400 tokens",
+    ]);
+  });
+
+  test("cardinal words and unlisted nouns are silent", () => {
+    assert.deepEqual(un("seven days, one round, 3 issues, exits 1, 2 PRs."), []);
+  });
+
+  test("an HTTP status plural and a numbered label are silent", () => {
+    assert.deepEqual(un("the route 404s, 422s and 500s, then the Phase 2d handoff, Step 2d and Gate 1."), []);
+  });
+
+  test("a #-, word- or dot-prefixed digit run is silent", () => {
+    assert.deepEqual(un("see #24h, v2d, abc7 days and 1.5h."), []);
+  });
+
+  test("a fenced block and a Historical: line are skipped", () => {
+    assert.deepEqual(un(["```text", "at most 7 days", "```"].join("\n")), []);
+    assert.deepEqual(un("Historical: at most 7 days"), []);
+  });
+
+  test("the ADR corpus does not count the shape", () => {
+    assert.equal((ADR_SHAPES as readonly string[]).includes("unit-number"), false);
   });
 });
 

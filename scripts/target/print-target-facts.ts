@@ -28,6 +28,7 @@
  *              from the shared `_fragments/target-seam-preamble.md`):
  *                TARGET_NAME, TARGET_GH_REPO, TARGET_WS, TARGET_SERVICE,
  *                TARGET_WEB_URL, TARGET_APP_SUBDIR, TARGET_APP_DIR,
+ *                TARGET_WORKTREE_ROOT,
  *                TARGET_RISK_SURFACE_JSON, and the manifest's verify commands
  *                TARGET_VERIFY_INSTALL / _TEST / _TYPECHECK / _BUILD / _LINT
  *                (`_LINT` is the empty string when the manifest declares no
@@ -88,6 +89,7 @@ import {
   getTargetWebUrl,
 } from "../../src/target-config.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
+import { targetWorktreeRoot } from "../../src/target/worktree-root.ts";
 import { resolveManifestRoot } from "./target-risk-surface.ts";
 import {
   probeTargetCapabilities,
@@ -114,6 +116,11 @@ export type TargetFacts = {
   webUrl: string;
   /** The root whose `.hydra/manifest.json` was read, exactly as resolved or passed. */
   manifestRoot: string;
+  /**
+   * Where Target build worktrees live (`<workspace>/<appSubdir>/.worktrees/`,
+   * src/target/worktree-root.ts); `null` when the manifest failed to resolve.
+   */
+  worktreeRoot: string | null;
   manifest:
     | {
         ok: true;
@@ -148,12 +155,13 @@ export function collectTargetFacts(manifestRoot: string = resolveManifestRoot())
 
   const loaded = loadManifest(manifestRoot);
   if (loaded.ok === false) {
-    return { ...base, manifest: { ok: false, errors: loaded.errors } };
+    return { ...base, worktreeRoot: null, manifest: { ok: false, errors: loaded.errors } };
   }
 
   const { verify, riskCritical } = loaded.manifest;
   return {
     ...base,
+    worktreeRoot: targetWorktreeRoot(base.workspace, verify.appSubdir),
     manifest: {
       ok: true,
       appSubdir: verify.appSubdir,
@@ -195,6 +203,7 @@ export function renderShell(facts: TargetFacts): string | null {
     `export TARGET_WEB_URL=${shQuote(facts.webUrl)}`,
     `export TARGET_APP_SUBDIR=${shQuote(facts.manifest.appSubdir)}`,
     `export TARGET_APP_DIR=${shQuote(appDir)}`,
+    `export TARGET_WORKTREE_ROOT=${shQuote(facts.worktreeRoot ?? "")}`,
     `export TARGET_RISK_SURFACE_JSON=${shQuote(JSON.stringify(facts.manifest.surfaceRepoRelative))}`,
     `export TARGET_VERIFY_INSTALL=${shQuote(facts.manifest.verify.install)}`,
     `export TARGET_VERIFY_TEST=${shQuote(facts.manifest.verify.test)}`,

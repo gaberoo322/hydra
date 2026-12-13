@@ -212,6 +212,59 @@ const httpFound = (tier: number | null): PlumbingPorts["http"] => async (path) =
 const PRE_OPTS: PreflightOptions = { issue: 5269, pr: 77, repo: "gaberoo322/hydra", mode: "warn" };
 
 describe("preflight (steps 1-6.7 in one read-only call)", () => {
+  test("preflight --issue-arg: a numeric, #N or issue-N value pins the issue and reports nothing ignored", async () => {
+    for (const raw of ["5269", "#5269", "issue-5269"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.issue, 5269, raw);
+      assert.equal(r.issueArgIgnored, undefined, raw);
+      assert.ok(!h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${raw}: no self-select`);
+    }
+  });
+
+  test("preflight --issue-arg: a scope word, flag, empty or unexpanded token is dropped, self-selects and is reported", async () => {
+    for (const raw of ["orch", "--afk", "", "$issue_number", "0", "5269 x"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: raw }, h.ports);
+      assert.equal(r.ok, true, JSON.stringify(raw));
+      assert.equal(r.issueArgIgnored, raw);
+      assert.ok(h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${JSON.stringify(raw)}: self-selected the needs-qa head`);
+      PreflightResultSchema.parse(r);
+    }
+  });
+
+  test("preflight --pinned: a dropped --issue-arg falls back to the pinned issue instead of self-selecting, and is still reported", async () => {
+    for (const pinned of ["5269", "#5269", "issue-5269"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "orch", pinned }, h.ports);
+      assert.equal(r.issue, 5269, pinned);
+      assert.equal(r.issueArgIgnored, "orch", pinned);
+      assert.ok(!h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${pinned}: no self-select`);
+    }
+  });
+
+  test("preflight --pinned: absent, empty or non-numeric pin keeps the self-select; a valid --issue-arg or --issue outranks the pin", async () => {
+    for (const pinned of [undefined, "", "orch", "0"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "orch", pinned }, h.ports);
+      assert.equal(r.ok, true, JSON.stringify(pinned));
+      assert.ok(h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${JSON.stringify(pinned)}: self-selected`);
+    }
+    const h1 = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const viaArg = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "5269", pinned: "999" }, h1.ports);
+    assert.equal(viaArg.issue, 5269);
+    const h2 = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const viaIssue = await runPreflight({ ...PRE_OPTS, issue: 5269, pinned: "999" }, h2.ports);
+    assert.equal(viaIssue.issue, 5269);
+  });
+
+  test("preflight --issue-arg: the strict --issue wins when both are given", async () => {
+    const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const r = await runPreflight({ ...PRE_OPTS, issue: 5269, issueArg: "orch" }, h.ports);
+    assert.equal(r.issue, 5269);
+    assert.equal(r.issueArgIgnored, undefined);
+  });
+
   test("preflight: unreachable tier classifier yields tier null, adversarial true and gate admit", async () => {
     const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(null) });
     const r = await runPreflight(PRE_OPTS, h.ports);
@@ -1798,6 +1851,57 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
     }
   });
 
+  test("preflight CLI: --issue orch stays a strict usage error (exit 2) and --issue-arg orch self-selects and reports issueArgIgnored", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
+    try {
+      fakeBin(
+        dir,
+        "gh",
+        [
+          'case "$*" in',
+          '  *"issue list"*) echo \'[{"number":5269}]\' ;;',
+          '  *"pr view"*"baseRefName"*) echo \'{"baseRefName":"master","mergeStateStatus":"CLEAN","headRefName":"b","headRefOid":"' + HEAD + '","labels":[],"body":"Closes #5269"}\' ;;',
+          '  *required_status_checks*) echo \'{"contexts":["test"]}\' ;;',
+          `  *statusCheckRollup*) echo '{"statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;`,
+          '  *"pr list"*) echo \'[{"number":77,"body":"Closes #5269"}]\' ;;',
+          '  *"issue view"*) echo \'{"labels":[]}\' ;;',
+          '  *pulls/*/files*) echo \'[[{"filename":"src/a.ts"}]]\' ;;',
+          '  *) echo "fake-gh: unmatched: $*" >&2; exit 1 ;;',
+          "esac",
+        ].join("\n"),
+      );
+      fakeBin(
+        dir,
+        "git",
+        ['case "$1" in', "  fetch|cat-file) exit 0 ;;", `  rev-parse) echo ${BASE_SHA} ;;`, "  diff) echo src/a.ts ;;", "  *) exit 1 ;;", "esac"].join("\n"),
+      );
+      const env = { HYDRA_GIT_BIN: join(dir, "git"), HYDRA_API_BASE: "http://127.0.0.1:1" };
+      const strict = spawnScript("preflight.ts", ["--issue", "orch"], { dir, env });
+      assert.equal(strict.status, 2, strict.stderr);
+      assert.match(strict.stderr, /"code":"schema-validation-failed"/);
+
+      const lenient = spawnScript("preflight.ts", ["--issue-arg", "orch"], { dir, env });
+      assert.equal(lenient.status, 0, lenient.stderr);
+      const ignored = PreflightResultSchema.parse(JSON.parse(lenient.stdout));
+      assert.equal(ignored.issue, 5269, "self-selected the needs-qa head");
+      assert.equal(ignored.issueArgIgnored, "orch");
+
+      const pinned = spawnScript("preflight.ts", ["--issue-arg", "#5269"], { dir, env });
+      assert.equal(pinned.status, 0, pinned.stderr);
+      const ok = PreflightResultSchema.parse(JSON.parse(pinned.stdout));
+      assert.equal(ok.issue, 5269);
+      assert.equal(ok.issueArgIgnored, undefined, "a valid arg is not reported ignored");
+
+      const viaPin = spawnScript("preflight.ts", ["--issue-arg", "orch", "--pinned", "5269"], { dir, env });
+      assert.equal(viaPin.status, 0, viaPin.stderr);
+      const pinnedRes = PreflightResultSchema.parse(JSON.parse(viaPin.stdout));
+      assert.equal(pinnedRes.issue, 5269);
+      assert.equal(pinnedRes.issueArgIgnored, "orch");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("route CLI: a PASS posts through the production adapter in order; a dead Redis is named in degraded, not fatal", () => {
     const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
     try {
@@ -2043,6 +2147,13 @@ describe("route: reviewer commit class A and class B (issue #5415, executed-path
     assert.equal(rows1[0]?.length, 0, "a fold with no findings appends an empty row set at its own round");
   });
 
+  test("pass 2a: an uppercase 40-hex --reviewer-fixed is accepted and lower-cased before verification", async () => {
+    const trailer = `QA-Verdict: PASS-pending-CI pr=77 round=2 sha=${NEW12} blockers=0 max_severity=none`;
+    const h = harness({ ghHandler: rcGh(NEW_HEAD), phase: cannedPhase({ ...FAIL_CANNED, blocking: [foldedFinding({ location: "docs/guide.md:3" })], reviewerCommit: COMMIT_A, trailer }) });
+    const r = await runRoute({ ...ROUTE_OPTS, reviewerFixed: NEW_HEAD.toUpperCase() }, readyPre(), h.ports, realDeps([]));
+    assert.equal(r.nextStep, "none", "the uppercase sha verified against the lower-case head");
+  });
+
   test("pass 2a: a verified reviewer commit yields PASS-pending-CI at the new head; the trailer input carries headSha and qaFixes; bare PASS is unreachable", async () => {
     const rec = recording({ ...FAIL_CANNED, reviewerCommit: COMMIT_A });
     const h = harness({ ghHandler: rcGh(NEW_HEAD), phase: rec.phase });
@@ -2185,6 +2296,7 @@ const targetFacts = (manifest: TargetFacts["manifest"] = resolvedManifest(["src/
   serviceName: "target-web.service",
   webUrl: "http://localhost:1",
   manifestRoot: "/ws",
+  worktreeRoot: "/ws/app/.worktrees/",
   manifest,
 });
 const unresolvedFacts = (): TargetFacts => targetFacts({ ok: false, errors: ["manifest missing"] });

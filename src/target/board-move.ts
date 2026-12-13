@@ -12,6 +12,7 @@
  */
 
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
+import { extractStrictBlockerRefs } from "../github/blockers.ts";
 import { resolveGithubRepo } from "../github/issues.ts";
 import { TARGET_BOARD_LABELS } from "../target-board-labels.ts";
 import { getTargetGithubRepo } from "../target-config.ts";
@@ -90,6 +91,12 @@ export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
   { from: L.reframe, to: L.needsDevResume },
   { from: L.inProgress, to: L.needsQa },
   { from: L.inProgress, to: L.readyForAgent },
+  // A build ending with no PR releases its own claim into a hold state (#5986).
+  { from: L.inProgress, to: L.readyForHuman },
+  { from: L.inProgress, to: L.blocked },
+  // Operator-session move for a held issue already back in the ready lane (#5986).
+  { from: L.readyForAgent, to: L.readyForHuman },
+  { from: L.readyForAgent, to: L.blocked },
   ...toClosed,
 ];
 
@@ -101,6 +108,7 @@ export type MoveCode =
   | "state-ambiguous"
   | "unknown-target-state"
   | "illegal-transition"
+  | "blocker-unconfirmed"
   | "orchestrator-repo-refused"
   | "write-failed"
   | "write-unverified";
@@ -136,6 +144,7 @@ export type MoveResult =
 
 interface IssueShape {
   state?: string;
+  body?: unknown;
   labels?: unknown;
   pull_request?: unknown;
 }
@@ -166,6 +175,23 @@ function detectState(labels: readonly string[]): { state: string } | { code: Mov
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x));
+}
+
+/**
+ * A move into `blocked` is allowed only when the anchor names an OPEN blocker
+ * (`Blocked by #N`) whose own body does not name the anchor as its blocker.
+ * Anything unconfirmable returns false; the caller refuses.
+ */
+function blockerConfirmed(issue: number, anchorBody: unknown, repo: string, adapter: GhAdapter): boolean {
+  for (const n of extractStrictBlockerRefs(typeof anchorBody === "string" ? anchorBody : null)) {
+    if (n === issue) continue;
+    const res = adapter.api("GET", `repos/${repo}/issues/${n}`);
+    const other = res.ok && res.json && typeof res.json === "object" ? (res.json as IssueShape) : null;
+    if (!other || other.pull_request || other.state !== "open") continue;
+    if (extractStrictBlockerRefs(typeof other.body === "string" ? other.body : null).includes(issue)) continue;
+    return true;
+  }
+  return false;
 }
 
 /** Move a Target issue between board states in one label write. Never throws. */
@@ -215,6 +241,7 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
 
     const row = TARGET_TRANSITIONS.find((r) => r.from === from && r.to === to);
     if (!row) return fail("illegal-transition");
+    if (to === L.blocked && !blockerConfirmed(issue, body.body, repo, adapter)) return fail("blocker-unconfirmed");
     adds = row.add ?? (to === NONE_STATE || to === CLOSED_STATE ? [] : [to]);
   }
   // Derived from the GET set; only state labels are filtered, flags survive.
