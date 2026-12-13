@@ -233,6 +233,31 @@ describe("preflight (steps 1-6.7 in one read-only call)", () => {
     }
   });
 
+  test("preflight --pinned: a dropped --issue-arg falls back to the pinned issue instead of self-selecting, and is still reported", async () => {
+    for (const pinned of ["5269", "#5269", "issue-5269"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "orch", pinned }, h.ports);
+      assert.equal(r.issue, 5269, pinned);
+      assert.equal(r.issueArgIgnored, "orch", pinned);
+      assert.ok(!h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${pinned}: no self-select`);
+    }
+  });
+
+  test("preflight --pinned: absent, empty or non-numeric pin keeps the self-select; a valid --issue-arg or --issue outranks the pin", async () => {
+    for (const pinned of [undefined, "", "orch", "0"]) {
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+      const r = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "orch", pinned }, h.ports);
+      assert.equal(r.ok, true, JSON.stringify(pinned));
+      assert.ok(h.gh.some((a) => a[0] === "issue" && a[1] === "list"), `${JSON.stringify(pinned)}: self-selected`);
+    }
+    const h1 = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const viaArg = await runPreflight({ ...PRE_OPTS, issue: undefined, issueArg: "5269", pinned: "999" }, h1.ports);
+    assert.equal(viaArg.issue, 5269);
+    const h2 = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
+    const viaIssue = await runPreflight({ ...PRE_OPTS, issue: 5269, pinned: "999" }, h2.ports);
+    assert.equal(viaIssue.issue, 5269);
+  });
+
   test("preflight --issue-arg: the strict --issue wins when both are given", async () => {
     const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
     const r = await runPreflight({ ...PRE_OPTS, issue: 5269, issueArg: "orch" }, h.ports);
@@ -1866,6 +1891,12 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
       const ok = PreflightResultSchema.parse(JSON.parse(pinned.stdout));
       assert.equal(ok.issue, 5269);
       assert.equal(ok.issueArgIgnored, undefined, "a valid arg is not reported ignored");
+
+      const viaPin = spawnScript("preflight.ts", ["--issue-arg", "orch", "--pinned", "5269"], { dir, env });
+      assert.equal(viaPin.status, 0, viaPin.stderr);
+      const pinnedRes = PreflightResultSchema.parse(JSON.parse(viaPin.stdout));
+      assert.equal(pinnedRes.issue, 5269);
+      assert.equal(pinnedRes.issueArgIgnored, "orch");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

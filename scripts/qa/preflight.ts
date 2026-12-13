@@ -3,7 +3,7 @@
  * ADR-0046 Decision 7).
  *
  *   node --experimental-strip-types scripts/qa/preflight.ts \
- *     --issue N [--issue-arg RAW] [--pr N] [--repo owner/name]
+ *     --issue N [--issue-arg RAW] [--pinned N] [--pr N] [--repo owner/name]
  *
  * READ-ONLY: no label, comment, checkout or Redis write. Prints ONE JSON
  * object ({@link PreflightResultSchema}). Every unknown fails closed exactly
@@ -42,6 +42,13 @@ export interface PreflightOptions {
    * and reported as `issueArgIgnored`. `issue` wins when both are given.
    */
   issueArg?: string;
+  /**
+   * Raw issue the dispatch prompt pins (`--pinned`; same accepted forms as
+   * `issueArg`). Used only when `issue` is absent and `issueArg` is absent or
+   * dropped as not an issue number; an empty or non-numeric pin is dropped too
+   * (self-select). An ignored `issueArg` is still reported in `issueArgIgnored`.
+   */
+  pinned?: string;
   pr?: number;
   repo: string;
   /** `warn` (Phase A) or `enforce` — `$DESIGN_CONCEPT_MODE`. */
@@ -147,7 +154,7 @@ async function runPreflightCore(opts: PreflightOptions, ports: PlumbingPorts): P
   const degraded: string[] = [];
 
   // 1. Select issue.
-  let issue = opts.issue ?? parseIssueArg(opts.issueArg);
+  let issue = opts.issue ?? parseIssueArg(opts.issueArg) ?? parseIssueArg(opts.pinned);
   if (issue === null) {
     const list = await ghList(ports, [
       "issue", "list", "--repo", repo, "--label", "needs-qa", "--state", "open", "--json", "number", "--limit", "1",
@@ -373,6 +380,7 @@ if (isEntrypoint(import.meta.url)) {
     const opts: PreflightOptions = {
       issue: intFlag(argv, "--issue"),
       issueArg: flagValue(argv, "--issue-arg"),
+      pinned: flagValue(argv, "--pinned"),
       pr: intFlag(argv, "--pr"),
       repo,
       mode: process.env.DESIGN_CONCEPT_MODE || "warn",
