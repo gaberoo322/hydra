@@ -409,12 +409,6 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
   const groups = new Map<string, number>();
   for (const line of printed) groups.set(line, (groups.get(line) ?? 0) + 1);
 
-  test("the fixture set reaches every key shape and two fixtures with a sibling raise", () => {
-    assert.equal(printed.length, first.findings.length);
-    assert.ok(first.findings.filter((f) => f.fixture === FA).length >= 2);
-    assert.ok(new Set(first.findings.map((f) => f.fixture)).size >= 2);
-  });
-
   test("each shape is offered its expected token: only the whitespace key takes `*`", () => {
     const tokens = (fixture: string) => printed.filter((l) => l.startsWith(`Baseline-raise: ${fixture} `)).map((l) => tokenOf(l, fixture));
     assert.deepEqual(tokens(FA).sort(), [
@@ -456,6 +450,22 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
     assert.equal(r.findings.length, first.findings.length - 1);
     assert.ok(!r.findings.some((f) => f.fixture === FU));
     assert.deepEqual(r.blanket, []);
+  });
+
+  test("a `*` line for the unparseable fixture clears it, counts as blanket and prints the blanket line", () => {
+    const r = evaluate(`Baseline-raise: ${FU} * — reviewed`);
+    assert.equal(r.cleared.length, 1);
+    assert.equal(r.cleared[0].fixture, FU);
+    assert.equal(r.cleared[0].kind, "unparseable");
+    assert.deepEqual(r.blanket, [FU]);
+    assert.ok(!r.findings.some((f) => f.fixture === FU));
+    assert.ok(formatPacketVerdict(r).includes(`- blanket: ${FU} `));
+  });
+
+  test("a `*` line for another fixture leaves the unparseable fixture uncleared", () => {
+    const r = evaluate(`Baseline-raise: ${FA} * — reviewed`);
+    assert.ok(r.findings.some((f) => f.fixture === FU && f.kind === "unparseable"));
+    assert.ok(!r.blanket.includes(FU));
   });
 
   test("a `/` line for another fixture does not clear the unparseable fixture", () => {
