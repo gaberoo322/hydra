@@ -68,9 +68,9 @@ enforced-by: reviewer, test/test-source-read-ratchet.test.mts
 
 ### STD-TEST-PIN-PHRASE
 
-Prompt-pins assert required phrases, never exact sentences, commands, layout, order or step numbers.
+Prompt-pins assert required phrases, never exact sentences, command lines, layout, order or step numbers.
 
-enforced-by: reviewer, test/test-source-read-ratchet.test.mts
+enforced-by: reviewer
 
 ### STD-TEST-NO-TAUTOLOGY
 
