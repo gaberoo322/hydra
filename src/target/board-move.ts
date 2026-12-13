@@ -12,6 +12,7 @@
  */
 
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
+import { extractStrictBlockerRefs } from "../github/blockers.ts";
 import { resolveGithubRepo } from "../github/issues.ts";
 import { TARGET_BOARD_LABELS } from "../target-board-labels.ts";
 import { getTargetGithubRepo } from "../target-config.ts";
@@ -176,24 +177,18 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x));
 }
 
-/** Issue numbers named by `Blocked by #N` lines in an issue body. */
-function blockerNumbers(body: unknown): number[] {
-  if (typeof body !== "string") return [];
-  return [...body.matchAll(/^\s*[-*]?\s*blocked[ -]by:?\s*#(\d+)/gim)].map((m) => Number(m[1]));
-}
-
 /**
  * A move into `blocked` is allowed only when the anchor names an OPEN blocker
  * (`Blocked by #N`) whose own body does not name the anchor as its blocker.
  * Anything unconfirmable returns false; the caller refuses.
  */
 function blockerConfirmed(issue: number, anchorBody: unknown, repo: string, adapter: GhAdapter): boolean {
-  for (const n of blockerNumbers(anchorBody)) {
+  for (const n of extractStrictBlockerRefs(typeof anchorBody === "string" ? anchorBody : null)) {
     if (n === issue) continue;
     const res = adapter.api("GET", `repos/${repo}/issues/${n}`);
     const other = res.ok && res.json && typeof res.json === "object" ? (res.json as IssueShape) : null;
     if (!other || other.pull_request || other.state !== "open") continue;
-    if (blockerNumbers(other.body).includes(issue)) continue;
+    if (extractStrictBlockerRefs(typeof other.body === "string" ? other.body : null).includes(issue)) continue;
     return true;
   }
   return false;

@@ -124,6 +124,15 @@ describe("Target playbooks write board state only through the board move command
     assert.match(section, /target-board-move\.ts" "\$ANCHOR_NUM" blocked/);
   });
 
+  test("the blocked move names its three conditions and falls back to ready-for-human only on blocker-unconfirmed", () => {
+    const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
+    const section = /\*\*Releasing the claim with no PR[\s\S]*?(?=\n### )/.exec(text)?.[0] ?? "";
+    assert.match(section, /declares a blocker/);
+    assert.match(section, /open issue/);
+    assert.match(section, /does not itself declare the anchor/);
+    assert.match(section, /`blocker-unconfirmed`/);
+  });
+
   test("the no-PR hold comment must not contain the phrase Step 3.3 reads as a binding decision", () => {
     const text = readFileSync(resolve(REPO_ROOT, "docs/operator-playbooks/hydra-target-build.md"), "utf8");
     const section = /\*\*Releasing the claim with no PR[\s\S]*?(?=\n### )/.exec(text)?.[0] ?? "";

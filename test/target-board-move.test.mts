@@ -27,7 +27,9 @@ interface FakeOpts {
   /** The anchor's own issue body. */
   body?: string;
   /** Other issues the guard may read, keyed by issue number. */
-  others?: Record<number, { state: string; body?: string }>;
+  others?: Record<number, { state: string; body?: string; pull_request?: object }>;
+  /** The anchor's own issue number; any other unlisted issue read is unreadable. */
+  anchorNumber?: number;
   failPut?: boolean;
   failPatch?: boolean;
   echoWrong?: boolean;
@@ -44,7 +46,7 @@ function fake(opts: FakeOpts) {
         const peer = other ? opts.others?.[Number(other[1])] : undefined;
         if (peer) return { ok: true, status: 200, json: { ...peer, labels: [] } };
         // With `others` set, any issue read other than the anchor (491) and a listed peer is unreadable.
-        if (opts.others && other && other[1] !== "491") return { ok: false, status: 404 };
+        if (opts.others && other && other[1] !== String(opts.anchorNumber ?? 491)) return { ok: false, status: 404 };
         return {
           ok: true,
           status: 200,
@@ -225,8 +227,38 @@ describe("moveTargetBoardIssue", () => {
       const r = moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter);
       assert.deepEqual(r, { ok: true, issue: 491, from, to: "blocked", labels: ["money-critical", "blocked"] });
       assert.deepEqual(calls.map((c) => c.method), ["GET", "GET", "PUT"]);
+      assert.deepEqual(calls[2].body, { labels: ["money-critical", "blocked"] });
     });
   }
+
+  test("a blocker is confirmed past a self-reference, a PR and a closed issue to a later open one", () => {
+    const { adapter } = fake({
+      labels: ["in-progress"],
+      body: "Blocked by #491\nBlocked by #70\nBlocked by #71\nBlocked by #72",
+      others: { 70: { state: "open", pull_request: {} }, 71: { state: "closed" }, 72: { state: "open" } },
+    });
+    assert.ok(moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter).ok);
+  });
+
+  test("a self-reference alone, or a PR-typed blocker alone, never confirms a blocker", () => {
+    for (const [body, others] of [
+      ["Blocked by #491", {}],
+      ["Blocked by #70", { 70: { state: "open", pull_request: {} } }],
+    ] as [string, FakeOpts["others"]][]) {
+      const { adapter, calls } = fake({ labels: ["in-progress"], body, others });
+      const r = moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter);
+      assert.deepEqual(r, { ok: false, issue: 491, code: "blocker-unconfirmed", written: false });
+      assert.ok(!calls.some((c) => c.method === "PUT"));
+    }
+  });
+
+  test("the guard reads a non-anchor-491 issue number from the request, not a hardcoded one", () => {
+    const { adapter } = fake({
+      labels: ["in-progress"], anchorNumber: 12,
+      body: "Blocked by #77", others: { 77: { state: "open" } },
+    });
+    assert.ok(moveTargetBoardIssue({ issue: 12, to: "blocked" }, adapter).ok);
+  });
 
   for (const [name, body, others] of [
     ["no Blocked by line", "Just a body.", {}],
