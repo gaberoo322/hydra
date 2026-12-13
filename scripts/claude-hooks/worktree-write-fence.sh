@@ -20,7 +20,12 @@
 #
 #   1. DENIES Edit/Write/MultiEdit when cwd is under a recognised hydra
 #      worktree namespace AND file_path resolves under /home/gabe/hydra/ or
-#      /home/gabe/hydra-betting/ but NOT under that cwd.
+#      the Target workspace (from the roots file, below) but NOT under that cwd.
+#   1b. (issue #6020) DENIES Edit/Write/MultiEdit of a path under the Target
+#      workspace but outside the Target worktree root when the payload carries
+#      a non-empty agent_id and cwd is NOT under the Target workspace — the
+#      shape of a self-isolated Target dispatch, whose cwd stays in the
+#      orchestrator repo. A main-thread session (no agent_id) is never denied.
 #   2. DENIES a Read of a main-tree path *only when an equivalent copy exists
 #      inside the worktree* (so the agent reads its own copy, never the stale
 #      main-tree one that plants the bad absolute path for a later Edit). A
@@ -35,6 +40,16 @@
 #
 # If cwd is not a worktree namespace, the hook no-ops and exits 0 — operator
 # sessions outside the autopilot are unaffected.
+#
+# Target roots (issue #6020): the Target workspace and Target worktree root are
+# NOT hardcoded here. scripts/setup-claude-hooks.sh resolves them once through
+# print-target-facts (the Target seam) and writes `target-roots` beside the
+# installed hooks as two key=value lines:
+#   TARGET_WORKSPACE=<abs path>
+#   TARGET_WORKTREE_ROOT=<abs path>
+# This hook parses that file (no eval, no source) and never runs node, npx or
+# git. A missing or unparseable file leaves the hook orchestrator-only.
+# HYDRA_FENCE_ROOTS_FILE overrides the location (tests).
 #
 # Performance budget: <10ms per call (pure string manipulation, no I/O
 # beyond reading stdin). PreToolUse hooks run synchronously and any slow
@@ -72,6 +87,14 @@ try:
 except Exception:
   print("")' 2>/dev/null || true)
 
+# A parse failure leaves AGENT_ID empty, which only switches the Target rule off (fail open).
+AGENT_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,sys
+try:
+  v = json.load(sys.stdin).get("agent_id","")
+  print(v if isinstance(v, str) else "")
+except Exception:
+  print("")' 2>/dev/null) || AGENT_ID=""
+
 # No file_path → nothing to fence (Edit/Write always send one; MultiEdit too).
 if [ -z "$FILE_PATH" ]; then
   exit 0
@@ -85,11 +108,51 @@ WORKTREE_ROOTS=(
   "/home/gabe/hydra/.claude/worktrees/"
   "/dev/shm/hydra-worktrees/"
   "/home/gabe/hydra-worktrees/"
-  # hydra-betting (Target) worktrees, relocated off /dev/shm in issue #4177 to
-  # eliminate the reach-back node_modules symlink hazard (#4175) — nested
-  # under web/ so node_modules resolves by Node's upward walk instead.
-  "/home/gabe/hydra-betting/web/.worktrees/"
 )
+
+# Target roots from the installed roots file (issue #6020). Parsed as plain
+# key=value text — never eval'd or sourced. Both keys must be present and
+# absolute, else the Target rules stay off (orchestrator-only fence).
+ROOTS_FILE="${HYDRA_FENCE_ROOTS_FILE:-$(dirname "${BASH_SOURCE[0]}")/target-roots}"
+TARGET_WS=""
+TARGET_WT=""
+if [ -f "$ROOTS_FILE" ]; then
+  roots_ws=""
+  roots_wt=""
+  # intentional: an unreadable roots file ends the loop with a non-zero status;
+  # the hook then stays orchestrator-only (INV-10), exactly as if it were absent.
+  while IFS='=' read -r roots_key roots_val || [ -n "$roots_key" ]; do
+    case "$roots_key" in
+      TARGET_WORKSPACE) roots_ws="$roots_val" ;;
+      TARGET_WORKTREE_ROOT) roots_wt="$roots_val" ;;
+    esac
+  done < "$ROOTS_FILE" || true
+  case "$roots_ws" in
+    /?*)
+      case "$roots_wt" in
+        /?*) TARGET_WS="${roots_ws%/}/"; TARGET_WT="${roots_wt%/}/" ;;
+      esac
+      ;;
+  esac
+fi
+
+if [ -n "$TARGET_WT" ]; then
+  WORKTREE_ROOTS+=("$TARGET_WT")
+fi
+
+# Emit the deny payload on stderr (per claude-code hook contract) and exit 2.
+emit_deny() {
+  printf '%s\n' "$1" >&2
+  python3 -c "import json,sys
+print(json.dumps({
+  'hookSpecificOutput': {
+    'hookEventName': 'PreToolUse',
+    'permissionDecision': 'deny',
+    'permissionDecisionReason': sys.argv[1]
+  }
+}))" "$1" >&2
+  exit 2
+}
 
 is_worktree_cwd=0
 for root in "${WORKTREE_ROOTS[@]}"; do
@@ -99,6 +162,24 @@ for root in "${WORKTREE_ROOTS[@]}"; do
 done
 
 if [ "$is_worktree_cwd" = 0 ]; then
+  # Issue #6020 (Target main-checkout rule): a self-isolated Target dispatch
+  # keeps cwd in the orchestrator repo, so the cwd gate above never engages for
+  # it. Key on the path instead, for subagents only (agent_id present): a write
+  # under the Target workspace but outside the Target worktree root is a
+  # ghost-write into the main checkout. A main-thread session, a session rooted
+  # inside the Target workspace, and every read are never denied here.
+  if [ -n "$TARGET_WS" ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
+    case "$CWD/" in
+      "$TARGET_WS"*) exit 0 ;;
+    esac
+    FILE_REAL=$(realpath -m -- "$FILE_PATH" 2>/dev/null || printf '%s' "$FILE_PATH")
+    case "$FILE_REAL/" in
+      "$TARGET_WT"*) exit 0 ;;
+      "$TARGET_WS"*)
+        emit_deny "worktree-write-fence: refusing to ${TOOL:-Edit} '$FILE_PATH' — it resolves into the Target main checkout ('$FILE_REAL'), outside the Target worktree root '$TARGET_WT'. Re-issue the call under your own Target worktree: '${TARGET_WT}<your-worktree-id>/${FILE_REAL#"$TARGET_WS"}' (the path relative to the Target workspace, re-anchored under your worktree)."
+        ;;
+    esac
+  fi
   exit 0
 fi
 
@@ -107,13 +188,31 @@ fi
 CWD_REAL=$(realpath -m -- "$CWD" 2>/dev/null || printf '%s' "$CWD")
 FILE_REAL=$(realpath -m -- "$FILE_PATH" 2>/dev/null || printf '%s' "$FILE_PATH")
 
-# Only fence writes that target one of the two known main-tree namespaces.
+# Only fence writes that target a known main-tree namespace (orchestrator, plus
+# the Target workspace when the roots file names one).
 # Writes to /tmp, /dev/shm (other than worktrees), the user's home, etc. are
 # allowed — agents legitimately stage artefacts there.
 MAIN_TREE_ROOTS=(
   "/home/gabe/hydra/"
-  "/home/gabe/hydra-betting/"
 )
+if [ -n "$TARGET_WS" ]; then
+  MAIN_TREE_ROOTS+=("$TARGET_WS")
+fi
+
+# INV-7 (issue #6020): a subagent whose cwd is an orchestrator worktree may write
+# under the Target worktree root (a self-isolated Target dispatch keeps the
+# orchestrator cwd). Reads stay fenced; a cwd inside the Target workspace is
+# judged by the in-cwd rule below.
+if [ -n "$TARGET_WT" ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
+  case "$CWD/" in
+    "$TARGET_WS"*) ;;
+    *)
+      case "$FILE_REAL/" in
+        "$TARGET_WT"*) exit 0 ;;
+      esac
+      ;;
+  esac
+fi
 
 targets_main_tree=0
 matched_main_root=""
@@ -136,9 +235,8 @@ case "$FILE_REAL/" in
 esac
 
 # --- Issue #1861: compute the corrected worktree-anchored path to SUGGEST. ---
-# The main-tree path /home/gabe/hydra-betting/web/x.ts dispatched from a worktree
-# whose target is hydra-betting maps to <cwd>/web/x.ts; a /home/gabe/hydra/...
-# path maps to <cwd>/<rest>. We strip the matched main-tree root and re-anchor
+# A Target main-tree path <workspace>/web/x.ts maps to <cwd>/web/x.ts; a
+# /home/gabe/hydra/... path maps to <cwd>/<rest>. We strip the matched main-tree root and re-anchor
 # the remainder under cwd. This is best-effort: if the mapping is ambiguous the
 # agent still gets a precise diagnosis, just without a one-line fix.
 REL_PATH="${FILE_REAL#"$matched_main_root"}"
@@ -163,14 +261,4 @@ else
   REASON="worktree-write-fence: refusing to ${TOOL:-Edit} '$FILE_PATH' — cwd is worktree '$CWD' but file_path resolves outside it ('$FILE_REAL'). This is the issue #549/#1861 ghost-write failure mode. Re-issue the call against the worktree copy instead: '$SUGGESTED_PATH' (or use Bash(cd) to leave the worktree explicitly if that was intended)."
 fi
 
-# Emit the deny payload on stderr (per claude-code hook contract) and exit 2.
-printf '%s\n' "$REASON" >&2
-python3 -c "import json,sys
-print(json.dumps({
-  'hookSpecificOutput': {
-    'hookEventName': 'PreToolUse',
-    'permissionDecision': 'deny',
-    'permissionDecisionReason': sys.argv[1]
-  }
-}))" "$REASON" >&2
-exit 2
+emit_deny "$REASON"

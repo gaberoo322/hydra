@@ -79,6 +79,7 @@
 import { gitExec as defaultGitExec } from "../github/git.ts";
 import { isGhFailure } from "../github/exec.ts";
 import { logger } from "../logger.ts";
+import { isAbbreviatedCommitSha } from "../github/commit-sha.ts";
 import {
   listVersionProjects,
   type VersionProject,
@@ -285,7 +286,7 @@ export function parseCommitRow(
   if (sep <= 0) return null;
   const sha = line.slice(0, sep).trim();
   const date = line.slice(sep + 1).trim();
-  if (!/^[0-9a-f]{7,40}$/i.test(sha)) return null;
+  if (!isAbbreviatedCommitSha(sha)) return null;
   if (!date) return null;
   return { sha, date };
 }

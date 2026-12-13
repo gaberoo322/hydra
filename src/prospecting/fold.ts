@@ -1,4 +1,4 @@
-import { checkMeasure } from "./evidence.ts";
+import { checkMeasure, checkSignedMeasure } from "./evidence.ts";
 import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
 import type {
   Assessment,
@@ -25,8 +25,12 @@ interface Inputs {
   days: Measure | null;
 }
 
-function evidenced(m: Measure | null | undefined, now: Date): Measure | null {
-  return m && checkMeasure(m, now).ok ? m : null;
+function evidenced(
+  m: Measure | null | undefined,
+  now: Date,
+  check: typeof checkMeasure = checkMeasure,
+): Measure | null {
+  return m && check(m, now).ok ? m : null;
 }
 
 function inputs(results: ResultMap, now: Date): Inputs {
@@ -36,7 +40,7 @@ function inputs(results: ResultMap, now: Date): Inputs {
   const b = results["hydra-fit"]?.evidence;
   const d = results["time-to-first-dollar"]?.evidence;
   return {
-    yieldPerUnit: y?.lens === "yield" ? evidenced(y.yieldPerUnit, now) : null,
+    yieldPerUnit: y?.lens === "yield" ? evidenced(y.yieldPerUnit, now, checkSignedMeasure) : null,
     reach: r?.lens === "reach" ? evidenced(r.reach, now) : null,
     runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
     buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
@@ -48,7 +52,13 @@ function inputs(results: ResultMap, now: Date): Inputs {
 /** Month-6 monthly revenue range; unevidenced revenue-side numbers count as 0. */
 function revenue(i: Inputs): Range {
   if (!i.yieldPerUnit || !i.reach) return { low: 0, high: 0 };
-  return { low: i.yieldPerUnit.low * i.reach.low, high: i.yieldPerUnit.high * i.reach.high };
+  const y = i.yieldPerUnit;
+  const r = i.reach;
+  // Reach is non-negative, so a negative yield bound pairs with the opposite reach bound.
+  return {
+    low: y.low * (y.low < 0 ? r.high : r.low),
+    high: y.high * (y.high < 0 ? r.low : r.high),
+  };
 }
 
 /** Operator labour as a monthly dollar cost. */

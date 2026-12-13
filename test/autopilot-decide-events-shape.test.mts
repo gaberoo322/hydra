@@ -15,7 +15,7 @@
  *
  * Exercised through the `decide` CLI (spawnSync, own tmp dir, no Redis) — the
  * same harness as test/autopilot-decide.test.mts — so the tests also pin the
- * wire contract the playbook's Phase 3 line consumes. Every case is a new
+ * wire contract Loop step 3 ("Events-shape contract") of the playbook consumes. Every case is a new
  * top-level `describe` with no shared mutable state (each call writes its own
  * tmp dir), so nothing here can leak into a sibling.
  */

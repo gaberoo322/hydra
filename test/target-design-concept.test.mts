@@ -575,6 +575,76 @@ describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
     }
   });
 
+  describe("should-capture --stdin (zsh does not word-split an unquoted EXPECTED_PATHS)", () => {
+    const FIXTURE = fileURLToPath(new URL("./fixtures/target-manifest-fixture", import.meta.url));
+    const RISKY = "web/src/lib/execution/runner.ts";
+    const SAFE = "docs/readme.md";
+    const withManifest = (fn: () => void) => {
+      const prev = process.env.TARGET_MANIFEST_ROOT;
+      process.env.TARGET_MANIFEST_ROOT = FIXTURE;
+      try {
+        fn();
+      } finally {
+        if (prev === undefined) delete process.env.TARGET_MANIFEST_ROOT;
+        else process.env.TARGET_MANIFEST_ROOT = prev;
+      }
+    };
+
+    test("newline-delimited stdin with one risk-critical path answers yes, in either order", () => {
+      withManifest(() => {
+        assert.deepEqual(runCli(["should-capture", "--stdin"], () => `${SAFE}\n${RISKY}\n`), { out: "yes", code: 0 });
+        assert.deepEqual(runCli(["should-capture", "--stdin"], () => `${RISKY}\n${SAFE}\n`), { out: "yes", code: 0 });
+      });
+    });
+
+    test("space-separated one-line stdin gives the same answer as the newline form", () => {
+      withManifest(() => {
+        assert.equal(runCli(["should-capture", "--stdin"], () => `${SAFE} ${RISKY}`).out, "yes");
+        assert.equal(runCli(["should-capture", "--stdin"], () => `${SAFE}\t${RISKY}`).out, "yes");
+      });
+    });
+
+    test("two safe paths on stdin answer no", () => {
+      withManifest(() => {
+        assert.deepEqual(runCli(["should-capture", "--stdin"], () => `${SAFE}\nweb/src/ui/button.tsx\n`), { out: "no", code: 0 });
+      });
+    });
+
+    test("empty or whitespace-only stdin exits 1 with nothing on stdout, never no", () => {
+      withManifest(() => {
+        assert.deepEqual(runCli(["should-capture", "--stdin"], () => ""), { out: "", code: 1 });
+        assert.deepEqual(runCli(["should-capture", "--stdin"], () => " \n\t\n"), { out: "", code: 1 });
+      });
+    });
+
+    test("--stdin plus argv paths classifies the union", () => {
+      withManifest(() => {
+        assert.equal(runCli(["should-capture", "--stdin", RISKY], () => SAFE).out, "yes");
+        assert.equal(runCli(["should-capture", "--stdin", SAFE], () => RISKY).out, "yes");
+      });
+    });
+
+    test("real entrypoint reads piped fd 0 and answers yes for a risk-critical path", () => {
+      const script = fileURLToPath(new URL("../scripts/target/target-design-concept.ts", import.meta.url));
+      const r = spawnSync(process.execPath, ["--experimental-strip-types", script, "should-capture", "--stdin"], {
+        encoding: "utf8",
+        input: `${SAFE}\n${RISKY}\n`,
+        env: { ...process.env, TARGET_MANIFEST_ROOT: FIXTURE },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, "yes");
+    });
+
+    test("the Step 4.5 fence hands EXPECTED_PATHS over --stdin and never as an unquoted argv expansion", () => {
+      const playbook = readFileSync(
+        fileURLToPath(new URL("../docs/operator-playbooks/hydra-target-build.md", import.meta.url)),
+        "utf8",
+      );
+      assert.match(playbook, /should-capture --stdin <<<"\$\{EXPECTED_PATHS:-\}"/);
+      assert.doesNotMatch(playbook, /(^|[^"{])\$EXPECTED_PATHS(?![A-Za-z_])/m, "unquoted $EXPECTED_PATHS expansion");
+    });
+  });
+
   test("stale of a parseable artifact carrying the current operatorDecision is fresh", () => {
     const built = runCli(["build", JSON.stringify(sampleInput({ operatorDecision: decision }))], noStdin);
     assert.equal(runCli(["stale", built.out, JSON.stringify(decision)], noStdin).out, "fresh");

@@ -24,6 +24,10 @@ interface FakeOpts {
   state?: "open" | "closed";
   pullRequest?: boolean;
   failGet?: boolean;
+  /** The anchor's own issue body. */
+  body?: string;
+  /** Other issues the guard may read, keyed by issue number. */
+  others?: Record<number, { state: string; body?: string }>;
   failPut?: boolean;
   failPatch?: boolean;
   echoWrong?: boolean;
@@ -36,12 +40,18 @@ function fake(opts: FakeOpts) {
       calls.push({ method, path, body });
       if (method === "GET") {
         if (opts.failGet) return { ok: false, status: 500 };
+        const other = /\/issues\/(\d+)$/.exec(path);
+        const peer = other ? opts.others?.[Number(other[1])] : undefined;
+        if (peer) return { ok: true, status: 200, json: { ...peer, labels: [] } };
+        // With `others` set, any issue read other than the anchor (491) and a listed peer is unreadable.
+        if (opts.others && other && other[1] !== "491") return { ok: false, status: 404 };
         return {
           ok: true,
           status: 200,
           json: {
             state: opts.state ?? "open",
             labels: opts.labels.map((name) => ({ name })),
+            ...(opts.body !== undefined ? { body: opts.body } : {}),
             ...(opts.pullRequest ? { pull_request: {} } : {}),
           },
         };
@@ -106,7 +116,7 @@ describe("moveTargetBoardIssue", () => {
       "needs-qa>reframe", "in-progress>reframe", "ready-for-agent>reframe", "needs-triage>ready-for-agent",
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
       "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
-      "ready-for-human>ready-for-agent", "none>in-progress",
+      "ready-for-human>ready-for-agent", "none>in-progress", "none>needs-dev-resume", "none>needs-triage",
       "ready-for-agent>ready-for-human", "ready-for-agent>blocked",
       "in-progress>ready-for-human", "in-progress>blocked",
       ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent", "ready-for-human"].map(
@@ -194,9 +204,7 @@ describe("moveTargetBoardIssue", () => {
 
   for (const [from, to] of [
     ["ready-for-agent", "ready-for-human"],
-    ["ready-for-agent", "blocked"],
     ["in-progress", "ready-for-human"],
-    ["in-progress", "blocked"],
   ] as const) {
     test(`${from} moves to ${to} in one PUT; flag labels survive`, () => {
       const { adapter, calls } = fake({ labels: [from, "money-critical"] });
@@ -204,6 +212,33 @@ describe("moveTargetBoardIssue", () => {
       assert.deepEqual(r, { ok: true, issue: 491, from, to, labels: ["money-critical", to] });
       assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
       assert.deepEqual(calls[1].body, { labels: ["money-critical", to] });
+    });
+  }
+
+  for (const from of ["ready-for-agent", "in-progress"] as const) {
+    test(`${from} moves to blocked once an open blocker is confirmed`, () => {
+      const { adapter, calls } = fake({
+        labels: [from, "money-critical"],
+        body: "Slice.\n\nBlocked by #77",
+        others: { 77: { state: "open", body: "Upstream work." } },
+      });
+      const r = moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter);
+      assert.deepEqual(r, { ok: true, issue: 491, from, to: "blocked", labels: ["money-critical", "blocked"] });
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "GET", "PUT"]);
+    });
+  }
+
+  for (const [name, body, others] of [
+    ["no Blocked by line", "Just a body.", {}],
+    ["blocker closed", "Blocked by #77", { 77: { state: "closed" } }],
+    ["blocker unreadable", "Blocked by #77", {}],
+    ["mutual block", "Blocked by #77", { 77: { state: "open", body: "Blocked by #491" } }],
+  ] as [string, string, FakeOpts["others"]][]) {
+    test(`a move to blocked is refused with no write: ${name}`, () => {
+      const { adapter, calls } = fake({ labels: ["in-progress"], body, others });
+      const r = moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter);
+      assert.deepEqual(r, { ok: false, issue: 491, code: "blocker-unconfirmed", written: false });
+      assert.ok(!calls.some((c) => c.method === "PUT"));
     });
   }
 
@@ -282,8 +317,20 @@ describe("moveTargetBoardIssue", () => {
     assert.deepEqual(calls[1].body, { labels });
   });
 
+  for (const to of ["needs-dev-resume", "needs-triage"]) {
+    test(`a no-state issue enters ${to} in one PUT; flag labels survive`, () => {
+      const { adapter, calls } = fake({ labels: ["money-critical"] });
+      const r = moveTargetBoardIssue({ issue: 509, to }, adapter);
+      const labels = ["money-critical", to];
+      assert.deepEqual(r, { ok: true, issue: 509, from: "none", to, labels });
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+      assert.deepEqual(calls[1].body, { labels });
+    });
+  }
+
   test("a no-state issue is refused state-missing for every other target", () => {
-    for (const to of [...TARGET_STATES.filter((s) => s !== "in-progress"), "none", "closed"]) {
+    const entries = ["in-progress", "needs-dev-resume", "needs-triage"];
+    for (const to of [...TARGET_STATES.filter((s) => !entries.includes(s)), "none", "closed"]) {
       const { adapter, calls } = fake({ labels: ["money-critical"] });
       const r = moveTargetBoardIssue({ issue: 464, to }, adapter);
       assert.deepEqual(r, { ok: false, issue: 464, code: "state-missing", written: false }, to);

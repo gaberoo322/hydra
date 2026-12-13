@@ -92,6 +92,7 @@ import {
   parseQaVerdictErrors,
   parseQaVerdictTrailers,
 } from "../../src/qa/verdict-trailer.ts";
+import { isAbbreviatedCommitSha } from "../../src/github/commit-sha.ts";
 import { closedIssues } from "../../src/github/pr-refs.ts";
 
 /** One PR's raw QA-relevant signals, already fetched from GitHub. */
@@ -265,7 +266,7 @@ export const QA_OVERRIDE_PREFIX = "QA-Override:";
  * trailer). `reason=` runs to the end of the line and must be non-empty.
  */
 const QA_OVERRIDE_LINE_RE =
-  /^QA-Override:[ \t]+pr=(\d+)[ \t]+sha=([0-9a-fA-F]{7,40})[ \t]+reason=([^\r\n]*?)[ \t]*\r?$/gm;
+  /^QA-Override:[ \t]+pr=(\d+)[ \t]+sha=([0-9a-fA-F]+)[ \t]+reason=([^\r\n]*?)[ \t]*\r?$/gm;
 
 export interface QaOverride {
   pr: number;
@@ -288,7 +289,7 @@ export function renderQaOverrideLine(input: {
   const sha = String(input.headSha ?? "").trim().toLowerCase();
   const reason = String(input.reason ?? "").replace(/\s+/g, " ").trim();
   if (!Number.isInteger(pr) || pr < 1) return null;
-  if (!/^[0-9a-f]{12,40}$/.test(sha)) return null;
+  if (sha.length < 12 || !isAbbreviatedCommitSha(sha)) return null;
   if (reason.length === 0) return null;
   return `${QA_OVERRIDE_PREFIX} pr=${pr} sha=${sha.slice(0, 12)} reason=${reason}`;
 }
@@ -300,7 +301,7 @@ export function parseQaOverrides(body: string | null | undefined): QaOverride[] 
   for (const m of body.matchAll(QA_OVERRIDE_LINE_RE)) {
     const pr = Number.parseInt(m[1] as string, 10);
     const reason = (m[3] as string).trim();
-    if (pr < 1 || reason.length === 0) continue;
+    if (pr < 1 || reason.length === 0 || !isAbbreviatedCommitSha(m[2] as string)) continue;
     out.push({ pr, sha: (m[2] as string).toLowerCase(), reason });
   }
   return out;

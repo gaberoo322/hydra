@@ -1,0 +1,1 @@
+- chore: demote 3 unused exports in src/glm to module-private (#5997)

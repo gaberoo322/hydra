@@ -1,0 +1,1 @@
+- fix: pass Step 4.5 should-capture paths on stdin so zsh no longer reports "no" for risk-critical Target builds (#5991)

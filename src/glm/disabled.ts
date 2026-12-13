@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 /** The env override for the sentinel path. */
-export const GLM_DISABLED_FILE_ENV = "HYDRA_GLM_DISABLED_FILE";
+const GLM_DISABLED_FILE_ENV = "HYDRA_GLM_DISABLED_FILE";
 
 /** The sentinel's path relative to `$HOME`. */
 export const GLM_DISABLED_FILE_RELATIVE = ".config/hydra-glm/disabled";
