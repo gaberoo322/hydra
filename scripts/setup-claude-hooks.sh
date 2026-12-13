@@ -18,6 +18,13 @@
 #     subagents.
 #   - git-remote-fence.sh — issue #4939 Bash fence denying git remote
 #     mutation from the orchestrator gitdir.
+#   - target-roots (issue #6020) — not a hook: a two-line key=value file beside
+#     the installed hooks naming the Target workspace and the Target worktree
+#     root, resolved once here through print-target-facts (the Target seam) so
+#     worktree-write-fence.sh never runs node per tool call. Re-run this script
+#     after a Target swap so the file follows the new Target. On a resolve
+#     failure any previous file is kept, the hook scripts are still installed,
+#     and the script exits non-zero.
 #
 # Usage:
 #   bash scripts/setup-claude-hooks.sh           # install / refresh
@@ -32,6 +39,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="$REPO_ROOT/scripts/claude-hooks"
 DST_DIR="${CLAUDE_HOOKS_DIR:-$HOME/.claude/hooks/hydra}"
+ROOTS_FILE="$DST_DIR/target-roots"
 SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 
 # The list of (hook-file, matcher) pairs we manage. Matcher is a regex per
@@ -94,6 +102,38 @@ remove_hook() {
     rm -f "$dst"
     echo "  removed $dst"
   fi
+}
+
+# Resolve the Target roots through the Target seam and write the roots file the
+# write fence reads (issue #6020). PRINT_TARGET_FACTS overrides the resolver
+# with an executable path (tests); the default is print-target-facts via tsx.
+# Atomic (temp file in DST_DIR, then rename); the existing file is left
+# untouched on any failure.
+write_roots_file() {
+  local facts parsed tmp rc=0
+  if [ -n "${PRINT_TARGET_FACTS:-}" ]; then
+    facts=$("$PRINT_TARGET_FACTS") || rc=$?
+  else
+    facts=$(cd "$REPO_ROOT" && npx tsx scripts/target/print-target-facts.ts) || rc=$?
+  fi
+  # print-target-facts prints JSON even when the manifest fails (worktreeRoot is
+  # null then), so a non-zero rc alone is not decisive: the parse below is.
+  if ! parsed=$(printf '%s' "$facts" | python3 -I -c 'import json,sys
+d = json.load(sys.stdin)
+ws, wt = d.get("workspace"), d.get("worktreeRoot")
+for v in (ws, wt):
+    if not isinstance(v, str) or not v.startswith("/") or "\n" in v:
+        sys.exit(1)
+print("TARGET_WORKSPACE=" + ws)
+print("TARGET_WORKTREE_ROOT=" + wt)'); then
+    echo "setup-claude-hooks: could not resolve the Target roots via print-target-facts (exit $rc) — keeping any existing $ROOTS_FILE" >&2
+    return 1
+  fi
+  mkdir -p "$DST_DIR"
+  tmp=$(mktemp "$DST_DIR/.target-roots.XXXXXX")
+  printf '%s\n' "$parsed" > "$tmp"
+  mv -f "$tmp" "$ROOTS_FILE"
+  echo "  wrote $ROOTS_FILE"
 }
 
 # Settings patch is JSON; do it in python so we don't shell-quote ourselves
@@ -205,6 +245,7 @@ if [ "$REMOVE" = 1 ]; then
     name="${entry%%|*}"
     remove_hook "$DST_DIR/$name"
   done
+  remove_hook "$ROOTS_FILE"
   patch_settings remove "${HOOKS[@]}"
   echo "done."
   exit 0
@@ -215,6 +256,9 @@ for entry in "${HOOKS[@]}"; do
   name="${entry%%|*}"
   install_hook "$SRC_DIR/$name" "$DST_DIR/$name"
 done
+roots_rc=0
+write_roots_file || roots_rc=$?
 patch_settings install "${HOOKS[@]}"
 echo "done. hooks active for new Claude Code sessions."
 echo "to remove: bash scripts/setup-claude-hooks.sh --remove"
+exit "$roots_rc"

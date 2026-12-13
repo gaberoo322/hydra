@@ -1,0 +1,1 @@
+- fix: Prospecting Yield Lens now kills a Prospect whose sourced yield per unit is not positive (#6017)

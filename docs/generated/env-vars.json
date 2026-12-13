@@ -1352,6 +1352,18 @@
       }
     },
     {
+      "name": "HYDRA_FENCE_ROOTS_FILE",
+      "readSites": [
+        {
+          "path": "scripts/claude-hooks/worktree-write-fence.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/claude-hooks/worktree-write-fence.sh"
+      }
+    },
+    {
       "name": "HYDRA_FLOCK_BIN",
       "readSites": [
         {

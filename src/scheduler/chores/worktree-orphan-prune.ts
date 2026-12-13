@@ -2,8 +2,8 @@
  * Orphan-worktree prune chore (issue #3136).
  *
  * One of the Housekeeping chore family (`src/scheduler/chores/`). It reclaims
- * orphaned `web/.worktrees/` worktrees (issue #4177; previously
- * `/dev/shm/hydra-worktrees/`) in the target workspace so the stale-branch
+ * orphaned Target worktrees (under the manifest-derived Target worktree root,
+ * issue #6020) in the target workspace so the stale-branch
  * sweep can then delete their pinned `feature/claude-cycle-*`
  * branches — a registered worktree holding a feature branch makes `git branch -D`
  * fail closed (recurrence of #2115 -> #2465).
@@ -52,7 +52,8 @@ import { readFileSync, statSync } from "node:fs";
 import { getTargetWorkspace } from "../../target-config.ts";
 import { gitExec } from "../../github/git.ts";
 import { isLivePid } from "../../process-probe.ts";
-import { pruneOrphanedTargetWorktrees } from "../../worktree-orphan.ts";
+import { pruneOrphanedTargetWorktrees, type PruneDeps } from "../../worktree-orphan.ts";
+import { resolveTargetWorktreeRoot } from "../../target/worktree-root.ts";
 import { logger } from "../../logger.ts";
 
 /**
@@ -75,6 +76,8 @@ export interface WorktreeOrphanPruneDeps {
   isLivePid?: (pid: number) => boolean;
   /** Wall-clock source (ms since epoch). Defaults to `Date.now`. */
   now?: () => number;
+  /** Resolve the Target worktree root the prune is scoped to. Defaults to {@link resolveTargetWorktreeRoot}. */
+  resolveWorktreeRoot?: PruneDeps["resolveWorktreeRoot"];
   /**
    * Injectable prune orchestration — defaults to the shared
    * {@link pruneOrphanedTargetWorktrees}. Exposed so a unit test can assert the
@@ -86,7 +89,7 @@ export interface WorktreeOrphanPruneDeps {
 
 /**
  * Run the orphan-worktree prune chore. Reclaims eligible orphaned
- * `web/.worktrees/` worktrees in the target workspace and returns the count reclaimed this tick
+ * Target worktrees in the target workspace and returns the count reclaimed this tick
  * (0 when nothing was eligible / on any fault). Never throws.
  *
  * Returns the reclaimed count so the registry / a test can observe whether the
@@ -101,6 +104,7 @@ export async function runWorktreeOrphanPrune(
   const stat = deps.statSync ?? statSync;
   const livePid = deps.isLivePid ?? isLivePid;
   const now = deps.now ?? Date.now;
+  const resolveWorktreeRoot = deps.resolveWorktreeRoot ?? resolveTargetWorktreeRoot;
   const prune = deps.prune ?? pruneOrphanedTargetWorktrees;
 
   try {
@@ -113,6 +117,7 @@ export async function runWorktreeOrphanPrune(
       statSync: stat,
       isLivePid: livePid,
       now,
+      resolveWorktreeRoot,
     });
     if (reclaimed > 0) {
       logger.info(

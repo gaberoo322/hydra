@@ -28,12 +28,24 @@ function checkEvidence(rec: EvidenceRecord | null | undefined, now: Date): Evide
   return { ok: true };
 }
 
-export function checkMeasure(m: Measure | null | undefined, now: Date): EvidenceCheck {
+/**
+ * Signed variant: identical checks to `checkMeasure` but negative bounds are well formed. Only a
+ * measure that can legitimately be a loss (`yieldPerUnit`) opts in.
+ */
+export function checkSignedMeasure(m: Measure | null | undefined, now: Date): EvidenceCheck {
   if (!m) return { ok: false, reason: "missing" };
-  if (!Number.isFinite(m.low) || !Number.isFinite(m.high) || m.low > m.high || m.low < 0) {
+  if (!Number.isFinite(m.low) || !Number.isFinite(m.high) || m.low > m.high) {
     return { ok: false, reason: "bad-number" };
   }
   return checkEvidence(m, now);
+}
+
+/** Non-negative measures: the signed checks plus the `low < 0` rejection. */
+export function checkMeasure(m: Measure | null | undefined, now: Date): EvidenceCheck {
+  if (m && Number.isFinite(m.low) && Number.isFinite(m.high) && m.low <= m.high && m.low < 0) {
+    return { ok: false, reason: "bad-number" };
+  }
+  return checkSignedMeasure(m, now);
 }
 
 export function hasWellFormedEvidence(records: EvidenceRecord[] | undefined, now: Date): boolean {

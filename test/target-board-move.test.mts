@@ -106,7 +106,7 @@ describe("moveTargetBoardIssue", () => {
       "needs-qa>reframe", "in-progress>reframe", "ready-for-agent>reframe", "needs-triage>ready-for-agent",
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
       "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
-      "ready-for-human>ready-for-agent", "none>in-progress",
+      "ready-for-human>ready-for-agent", "none>in-progress", "none>needs-dev-resume", "none>needs-triage",
       ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent", "ready-for-human"].map(
         (f) => `${f}>closed`,
       ),
@@ -250,8 +250,20 @@ describe("moveTargetBoardIssue", () => {
     assert.deepEqual(calls[1].body, { labels });
   });
 
+  for (const to of ["needs-dev-resume", "needs-triage"]) {
+    test(`a no-state issue enters ${to} in one PUT; flag labels survive`, () => {
+      const { adapter, calls } = fake({ labels: ["money-critical"] });
+      const r = moveTargetBoardIssue({ issue: 509, to }, adapter);
+      const labels = ["money-critical", to];
+      assert.deepEqual(r, { ok: true, issue: 509, from: "none", to, labels });
+      assert.deepEqual(calls.map((c) => c.method), ["GET", "PUT"]);
+      assert.deepEqual(calls[1].body, { labels });
+    });
+  }
+
   test("a no-state issue is refused state-missing for every other target", () => {
-    for (const to of [...TARGET_STATES.filter((s) => s !== "in-progress"), "none", "closed"]) {
+    const entries = ["in-progress", "needs-dev-resume", "needs-triage"];
+    for (const to of [...TARGET_STATES.filter((s) => !entries.includes(s)), "none", "closed"]) {
       const { adapter, calls } = fake({ labels: ["money-critical"] });
       const r = moveTargetBoardIssue({ issue: 464, to }, adapter);
       assert.deepEqual(r, { ok: false, issue: 464, code: "state-missing", written: false }, to);
