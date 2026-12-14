@@ -67,7 +67,7 @@ export interface RouteInventoryRow {
 }
 
 /** The committed inventory, relative to this module (src/operator-actions/). */
-export const ROUTES_INVENTORY_PATH = resolve(
+const ROUTES_INVENTORY_PATH = resolve(
   import.meta.dirname,
   "../../docs/generated/routes.json",
 );
@@ -103,7 +103,7 @@ export function routeKey(row: { method: string; path: string }): string {
   return `${row.method} ${row.path}`;
 }
 
-export function isWriteMethod(method: string): boolean {
+function isWriteMethod(method: string): boolean {
   return method !== "GET";
 }
 
