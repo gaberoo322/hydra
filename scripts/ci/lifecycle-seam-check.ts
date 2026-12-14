@@ -135,11 +135,6 @@ function isCreateOnlyFlag(matched: string): boolean {
 }
 /** Bare `--label` only writes state on create commands (elsewhere it is a list filter). */
 const CREATE_CMD_RE = /\bcreate\b/;
-/**
- * The ONE command walker (#6047). Quote state, bracket depth, command boundaries (`;` `&&` `||` `|`, an
- * unbracketed newline, a closing bracket below the command's own depth) and heredoc bodies are read here
- * and nowhere else; the context predicates below consume the result and hold no character loop of their own.
- */
 interface CommandWalk {
   /** The command text from its start, backslash-continuations joined. */
   s: string;
@@ -172,6 +167,11 @@ function openerBase(text: string, start: number): number {
   return 0;
 }
 
+/**
+ * The ONE command walker (#6047). Quote state, bracket depth, command boundaries (`;` `&&` `||` `|`, an
+ * unbracketed newline, a closing bracket below the command's own depth) and heredoc bodies are read here
+ * and nowhere else; the context predicates below consume the result and hold no character loop of their own.
+ */
 function walkCommand(text: string, start: number, heredocEndsCommand = true): CommandWalk {
   const s = normalizeCommandText(text.slice(start));
   const lead = text[start - 1] ?? "";
@@ -246,7 +246,6 @@ function commandReaches(text: string, start: number, idx: number, heredocEndsCom
   return w.pos(idx) < w.end;
 }
 
-
 /** A bare `--label` is a create-time write when `create` appears within 300 chars before it (same or earlier line). */
 function inCreateContext(text: string, idx: number, matched = ""): boolean {
   const win = text.slice(Math.max(0, idx - 300), idx);
@@ -310,12 +309,6 @@ export const TARGET_REPO_OPERANDS: ReadonlySet<string> = new Set([
 ]);
 const REPO_FLAG_RE = /(?<![\w-])(?:--repo|-R)(?:["']?\s*,\s*|[ \t=]+)(?:"([^"]*)"|'([^']*)'|([^\s"',)\]]+))/g;
 
-/**
- * Is the flag at `idx` inside a `gh issue <subcmd>` command (shell or argv form) whose own `--repo` /
- * `-R` operand (same command, bracket depth 0) is a closed Target identifier? Target board writes are
- * outside the seam's scope. Identifier-based, so `targetRepo = 'gaberoo322/hydra'` aliasing is a
- * documented evasion, not a soundness claim.
- */
 /** A `--repo` / `-R` match is live when it is the command's own flag: at base depth and either outside every quote, or an argv element. */
 function repoFlagIsLive(w: CommandWalk, at: number, matched: string): boolean {
   if (w.depthAt[at] !== w.base) return false;
@@ -330,6 +323,12 @@ function repoFlagIsLive(w: CommandWalk, at: number, matched: string): boolean {
   return matched[flagLen] === "=" && w.s[at + matched.length] === q;
 }
 
+/**
+ * Is the flag at `idx` inside a `gh issue <subcmd>` command (shell or argv form) whose own `--repo` /
+ * `-R` operand (same command, bracket depth 0) is a closed Target identifier? Target board writes are
+ * outside the seam's scope. Identifier-based, so `targetRepo = 'gaberoo322/hydra'` aliasing is a
+ * documented evasion, not a soundness claim.
+ */
 function inTargetRepoContext(text: string, idx: number): boolean {
   const { pr, issue } = lastGhCommandStarts(text.slice(0, idx));
   if (issue < 0 || pr > issue) return false;
@@ -357,9 +356,12 @@ export const CONTEXT_EXEMPTIONS: ReadonlyArray<{
   { name: "target-repo", exempts: (text, idx) => inTargetRepoContext(text, idx) },
 ];
 
-function isContextExempt(text: string, idx: number, matched: string): boolean {
-  return CONTEXT_EXEMPTIONS.some((e) => e.exempts(text, idx, matched));
+function isContextExempt(text: string, idx: number, matched: string, only?: readonly string[]): boolean {
+  return CONTEXT_EXEMPTIONS.some((e) => (!only || only.includes(e.name)) && e.exempts(text, idx, matched));
 }
+
+/** The concat / trailing-`=` loops never took the Target-repo carve-out (their operand is unresolvable); keep that. */
+const UNRESOLVED_OPERAND_EXEMPTIONS: readonly string[] = ["pr", "create"];
 
 /** A bare list-form identifier operand that a module-scope const resolves to a NON-state literal (INV-3). */
 function resolvedNonState(operand: string, consts?: Map<string, string>): boolean {
@@ -410,7 +412,7 @@ export function scanTextSites(text: string, consts?: Map<string, string>): numbe
     }
     for (const re of [CONCAT_RE, TRAILING_EQ_RE]) {
       for (const m of line.matchAll(re)) {
-        if (isContextExempt(text, offset + (m.index ?? 0), m[0])) continue;
+        if (isContextExempt(text, offset + (m.index ?? 0), m[0], UNRESOLVED_OPERAND_EXEMPTIONS)) continue;
         hit = true; // operand not inside the literal: unresolvable, fail closed
       }
     }
