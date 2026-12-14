@@ -6,7 +6,7 @@
  * `render.ts`, delivery in `channel.ts`.
  */
 
-export type OperatorSeverity = "page" | "brief";
+type OperatorSeverity = "page" | "brief";
 
 export interface OperatorFact {
   label: string;
@@ -19,7 +19,7 @@ export interface OperatorLink {
 }
 
 /** Names an ADR-0034 §8 operator-action registry entry (resolved at render time). */
-export interface OperatorAction {
+interface OperatorAction {
   name: string;
 }
 
