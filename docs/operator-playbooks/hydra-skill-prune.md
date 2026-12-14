@@ -23,8 +23,8 @@ depth-first pass over one surface, a deterministic acceptance check, and a
 one-pass report. The decisive difference is the *surface* — `hydra-cleanup`
 prunes dead **code** (knip), `hydra-skill-prune` prunes bloated **prompts**
 (Pocock taxonomy + eval parity). Both follow the operator's standing
-*maintainability over throughput* priority and the 25% self-improvement floor
-(ADR-0003).
+*maintainability over throughput* priority and the orchestrator line
+(ADR-0048).
 
 Dispatched by the autopilot `skill_prune` signal class on the orchestrator
 idle-backfill signal, with a **7-day cooldown** — the low-cadence calendar
