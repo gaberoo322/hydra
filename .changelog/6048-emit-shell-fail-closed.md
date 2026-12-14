@@ -1,0 +1,1 @@
+- fix: make the cleanup emit shell exit non-zero on any callback throw or filing failure and fail closed when a gh issue list read is at its limit (#6048)

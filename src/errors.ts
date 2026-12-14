@@ -55,6 +55,7 @@ export type HydraErrorCode =
   | "gh-malformed-json" // --json output failed to JSON.parse
   | "gh-timeout" // the command exceeded its timeout and was killed
   | "gh-failed" // gh/git exited non-zero for any other reason
+  | "gh-truncated" // a `gh issue list` answer reached its --limit, so it may be cut off (scripts/ci/hydra-cleanup-emit.ts reads)
   // Host-Probe Adapter (src/host-probe/) result-object codes (issue #939).
   // The sibling Seam to the GitHub CLI Adapter for the host-info binaries
   // (df/free/systemctl). Same never-throw discipline: these literals appear
