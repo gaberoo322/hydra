@@ -33,6 +33,7 @@ import {
   type OpenEscalationIssue,
 } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
 import { EscalationKeySchema, type ExperimentStatus } from "../../src/schemas/target-experiment-status.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 type Escalation = ExperimentStatus["escalations"][number];
 
@@ -169,7 +170,7 @@ export async function runReconcile(argv: readonly string[], adapter: EscalationG
   return { result: { ...applied }, exit: applied.ok ? 0 : 1 };
 }
 
-if (process.argv[1] !== undefined && import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   const { result, exit } = await runReconcile(process.argv.slice(2));
   console.log(JSON.stringify(result));
   process.exit(exit);

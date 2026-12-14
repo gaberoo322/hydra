@@ -60,6 +60,7 @@ import { HydraError, NotFoundError } from "../../src/errors.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { runEmitShell, type EmitShellSpec, type EmitShellIo } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /**
  * Max issues a single cleanup run files. Since #1653 an "issue" is a BATCH
@@ -933,6 +934,6 @@ export function runCleanupEmit(argv: string[], exec: ExecFn = defaultExec, io?: 
 }
 
 // Only run when executed directly (not when imported by the test).
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   process.exitCode = runCleanupEmit(process.argv);
 }

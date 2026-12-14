@@ -52,6 +52,7 @@
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
 import { readChangedFiles } from "../../src/mutation-gate-inputs.ts";
 import { loadRiskSurface } from "../target/target-risk-surface.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /**
  * The PR-body section that a money-critical Target PR must contain. Matched
@@ -284,7 +285,7 @@ function selfTest(): number {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   const code = process.argv.includes("--self-test") ? selfTest() : main();
   process.exit(code);
 }

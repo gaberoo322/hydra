@@ -74,6 +74,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { filterMutationCandidates } from "./mutation-check.ts";
 import { readChangedFiles, parseChangedFiles } from "../../src/mutation-gate-inputs.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 // ---------------------------------------------------------------------------
 // Pin + constants
@@ -553,7 +554,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main().then((code) => process.exit(code)).catch((err) => {
     // Even an unexpected error must not block: emit a failed row and exit 0.
     process.stderr.write(`stryker-scan: unexpected error (${err?.message ?? err})\n${err?.stack ?? ""}\n`);

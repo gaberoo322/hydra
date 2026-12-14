@@ -80,6 +80,7 @@ import {
   looksLikePath,
 } from "../../src/scope-section.ts";
 import { readChangedFiles } from "../../src/mutation-gate-inputs.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export { extractScopeFromBody };
 
@@ -467,7 +468,7 @@ function main(): number {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   // Issue #4571: `--validate-issue-body` is the issue-label precondition mode
   // (see mainValidateIssueBody). It exits straight out — never falling through
   // to reportScopeViolation. Any unexpected throw is a tooling error (exit 1),

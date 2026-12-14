@@ -224,6 +224,7 @@ import { dirname } from "node:path";
 
 import { getTargetName, getTargetWebUrl } from "../../src/target-config.ts";
 import { parseCliArgs } from "../../src/cli-args.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 // ── Defaults ────────────────────────────────────────────────────────────────
 
@@ -1104,17 +1105,7 @@ async function main(): Promise<number> {
 }
 
 // Only run main when invoked directly (not when imported by tests).
-// import.meta.url vs argv[1] is the standard ESM "is this the entrypoint" guard.
-const invokedDirectly = (() => {
-  try {
-    const entry = process.argv[1] ?? "";
-    return import.meta.url === `file://${entry}` || import.meta.url.endsWith(entry.replace(/^.*\//, ""));
-  } catch {
-    return false;
-  }
-})();
-
-if (invokedDirectly) {
+if (isEntrypoint(import.meta.url)) {
   main()
     .then((code) => process.exit(code))
     .catch((err) => {

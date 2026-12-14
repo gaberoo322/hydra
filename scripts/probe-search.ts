@@ -65,6 +65,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { parseCliArgs } from "../src/cli-args.ts";
+import { isEntrypoint } from "./lib/entrypoint.mjs";
 
 /** Pinned probe CLI version — keep in lockstep with the package.json script. */
 const PROBE_SPEC = "@probelabs/probe@0.6.0-rc325";
@@ -238,6 +239,6 @@ function main(): void {
 
 // Only run as a CLI — importing the module (e.g. from the regression test) must
 // not spawn probe or call process.exit.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main();
 }

@@ -99,3 +99,38 @@ test("no script under scripts/ hand-rolls an isMain guard or the template-form e
   const lib = readFileSync(join(REPO, "scripts/qa/_lib.ts"), "utf8");
   assert.ok(!lib.includes("file://${"), "_lib.ts must not carry the template-form body");
 });
+
+// A raw entrypoint guard compares import.meta.url against a file URL it builds
+// itself (template literal or pathToFileURL), in either operand order.
+const RAW_GUARD_RES = [
+  /import\.meta\.url\s*===\s*(?:`file:\/\/|pathToFileURL\()/,
+  /(?:`file:\/\/\$\{[^`]*\}`|pathToFileURL\([^)]*\)(?:\.href)?)\s*===\s*import\.meta\.url/,
+];
+
+function hasRawEntrypointGuard(source: string): boolean {
+  return RAW_GUARD_RES.some((re) => re.test(source));
+}
+
+test("no script under scripts/ other than lib/entrypoint.mjs hand-rolls a raw import.meta.url entrypoint comparison", () => {
+  const home = join(REPO, "scripts/lib/entrypoint.mjs");
+  const offenders = walk(join(REPO, "scripts"))
+    .filter((f) => f !== home)
+    .filter((f) => hasRawEntrypointGuard(readFileSync(f, "utf8")));
+  assert.deepEqual(offenders, []);
+});
+
+test("the raw-guard detector flags each raw spelling and passes isEntrypoint", () => {
+  const raw = [
+    "if (import.meta.url === `file://${process.argv[1]}`) main();",
+    "if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();",
+    "if (process.argv[1] !== undefined && import.meta.url === `file://${process.argv[1]}`) main();",
+    "if (pathToFileURL(process.argv[1]).href === import.meta.url) main();",
+    "const entry = process.argv[1] ?? \"\";\nconst direct = import.meta.url === `file://${entry}` || import.meta.url.endsWith(entry);",
+  ];
+  for (const src of raw) assert.equal(hasRawEntrypointGuard(src), true, src);
+  assert.equal(hasRawEntrypointGuard("if (isEntrypoint(import.meta.url)) main();"), false);
+  assert.equal(
+    hasRawEntrypointGuard("if (fileURLToPath(import.meta.url) === resolve(process.argv[1])) main();"),
+    false,
+  );
+});

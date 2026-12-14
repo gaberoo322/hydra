@@ -24,6 +24,7 @@ import { listOtelAgentIds, getOtelAgentTotals, type OtelAgentTotals } from "../.
 import { getSubagentDispatch } from "../../src/redis/dispatches.ts";
 import { resolveSubagentTranscriptPath } from "../../src/transcript-store.ts";
 import { parseTranscriptFile } from "../../src/cost/index.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export interface CompareRow {
   agentId: string;
@@ -156,7 +157,7 @@ async function main(): Promise<number> {
   return compareExitCode(footer);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main()
     .then((code) => {
       // Flush stdout before exiting so piped --json output is never truncated.

@@ -143,6 +143,7 @@ const EXPECTED_MIRROR_FILES = [
   "src/schemas/target-manifest.ts",
   "src/target-config.ts",
   "src/cli-args.ts",
+  "scripts/lib/entrypoint.mjs",
 ];
 
 /**

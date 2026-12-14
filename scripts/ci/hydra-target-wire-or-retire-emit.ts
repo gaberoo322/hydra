@@ -71,6 +71,7 @@ import {
   type EmitShellSpec,
   type EmitSourceResult,
 } from "./hydra-emit-shell.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** Max decision items a single run files — judgment work must not flood triage. */
 export const WIRE_OR_RETIRE_EMIT_CAP = 3;
@@ -550,6 +551,6 @@ function main(argv: string[]): number {
 }
 
 // Only run when executed directly (not when imported by the test).
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   process.exitCode = main(process.argv);
 }

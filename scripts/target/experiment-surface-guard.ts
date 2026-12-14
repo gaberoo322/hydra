@@ -16,10 +16,10 @@
  * refuses. Prints exactly one JSON line. Exit 0 clear / 1 refused / 2 usage.
  */
 
-import { pathToFileURL } from "node:url";
 import { gitExec } from "../../src/github/git.ts";
 import { classifyRisk } from "../../src/target/risk-critical.ts";
 import { collectTargetFacts } from "./print-target-facts.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** The range a push of HEAD adds on top of the Target's main branch. */
 const GUARDED_RANGE = "origin/main...HEAD";
@@ -65,7 +65,7 @@ export async function guardOperatorSurface(repoDir: string, readSurface: () => S
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntrypoint(import.meta.url)) {
   const [flag, repoDir, ...rest] = process.argv.slice(2);
   if (flag !== "--repo" || !repoDir || rest.length > 0) {
     console.log(JSON.stringify({ ok: false, code: "usage", usage: "experiment-surface-guard.ts --repo <target worktree>" }));

@@ -17,6 +17,7 @@ import {
   type MoveRequest,
   type MoveResult,
 } from "../../src/target/board-move.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export const ghApiAdapter: GhAdapter = {
   api(method: string, path: string, body?: unknown): GhResponse {
@@ -71,7 +72,7 @@ export function runMove(
   return { result, exit: result.ok ? 0 : 1 };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   const { result, exit } = runMove(process.argv.slice(2));
   console.log(JSON.stringify(result));
   process.exit(exit);

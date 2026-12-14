@@ -97,6 +97,7 @@ import {
   shQuote,
   type TargetCapabilities,
 } from "./target-capabilities.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** The Target Manifest's verify commands; `lint` is "" when the manifest declares none. */
 export type TargetVerifyCommands = {
@@ -267,7 +268,7 @@ async function main(): Promise<number> {
   return facts.manifest.ok ? 0 : 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main().then((code) => process.exit(code)).catch((err) => {
     process.stderr.write(`Unexpected error: ${err?.message ?? err}\n${err?.stack ?? ""}\n`);
     process.exit(1);

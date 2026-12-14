@@ -48,6 +48,7 @@
 
 import { spawnSync } from "node:child_process";
 import { parseCliArgs } from "../src/cli-args.ts";
+import { isEntrypoint } from "./lib/entrypoint.mjs";
 
 /** Pinned ast-grep CLI version — keep in lockstep with the CI workflow. */
 export const AST_GREP_SPEC = "@ast-grep/cli@0.43.0";
@@ -197,6 +198,6 @@ function main(): void {
 
 // Only run as a CLI — importing the module (e.g. from the regression test) must
 // not spawn ast-grep or call process.exit.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main();
 }
