@@ -181,16 +181,15 @@
 </div>
 
 <script>
-dash.loader('digest', { description: 'Reads the sections of the digest file as one record.', fn: ({ answer }) => ({ data: answer.sections }) });
-dash.calc('summary', { inputs: ['digest'], title: 'Headline counts', description: 'Headline counts for the digest window.', fn: (digest) => digest.summary });
-dash.calc('merges', { inputs: ['digest'], title: 'PRs merged', description: 'Orchestrator pull requests merged in the window.', fn: (digest) => digest.merges });
-dash.calc('lanes', { inputs: ['digest'], title: 'Open issues by board lane', description: 'Open orchestrator issues counted per workflow label.', fn: (digest) => digest.lanes });
-dash.calc('attention', { inputs: ['digest'], title: 'Issues waiting on you', description: 'Open issues in the hitl-grill, blocked and needs-info lanes.', fn: (digest) => digest.attention });
-dash.calc('classes', { inputs: ['digest'], title: 'Tokens by dispatch class', description: 'Token use per dispatch class, read from session transcripts.', fn: (digest) => digest.classes });
-dash.calc('anchors', { inputs: ['digest'], title: 'What started each cycle', description: 'Recorded cycles counted by the trigger that started them.', fn: (digest) => digest.anchors });
-dash.calc('retries', { inputs: ['digest'], title: 'Issues dispatched more than once', description: 'Issues that appear more than once among the recent recorded cycles.', fn: (digest) => digest.retries });
-dash.calc('target_commits', { inputs: ['digest'], title: 'Target repo commits', description: 'The newest commits on the Target repository in the window.', fn: (digest) => digest.target_commits });
-dash.calc('alerts', { inputs: ['digest'], title: 'Active alerts', description: 'Alerts the orchestrator still lists as active.', fn: (digest) => digest.alerts });
+dash.calc('summary', { inputs: ['digest'], title: 'Headline counts', description: 'Headline counts for the digest window.', fn: (digest) => digest.sections.summary });
+dash.calc('merges', { inputs: ['digest'], title: 'PRs merged', description: 'Orchestrator pull requests merged in the window.', fn: (digest) => digest.sections.merges });
+dash.calc('lanes', { inputs: ['digest'], title: 'Open issues by board lane', description: 'Open orchestrator issues counted per workflow label.', fn: (digest) => digest.sections.lanes });
+dash.calc('attention', { inputs: ['digest'], title: 'Issues waiting on you', description: 'Open issues in the hitl-grill, blocked and needs-info lanes.', fn: (digest) => digest.sections.attention });
+dash.calc('classes', { inputs: ['digest'], title: 'Tokens by dispatch class', description: 'Token use per dispatch class, read from session transcripts.', fn: (digest) => digest.sections.classes });
+dash.calc('anchors', { inputs: ['digest'], title: 'What started each cycle', description: 'Recorded cycles counted by the trigger that started them.', fn: (digest) => digest.sections.anchors });
+dash.calc('retries', { inputs: ['digest'], title: 'Issues dispatched more than once', description: 'Issues that appear more than once among the recent recorded cycles.', fn: (digest) => digest.sections.retries });
+dash.calc('target_commits', { inputs: ['digest'], title: 'Target repo commits', description: 'The newest commits on the Target repository in the window.', fn: (digest) => digest.sections.target_commits });
+dash.calc('alerts', { inputs: ['digest'], title: 'Active alerts', description: 'Alerts the orchestrator still lists as active.', fn: (digest) => digest.sections.alerts });
 
 dash.calc('top_kind', {
   inputs: ['digest'],
@@ -198,7 +197,7 @@ dash.calc('top_kind', {
   description: 'The commit kind that appears most often among the merged PRs, with how many PRs had it.',
   fn: (digest) => {
     const counts = {};
-    digest.merges.forEach((m) => { counts[m.kind] = (counts[m.kind] || 0) + 1; });
+    digest.sections.merges.forEach((m) => { counts[m.kind] = (counts[m.kind] || 0) + 1; });
     const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
     return top ? [{ kind: top[0], count: top[1] }] : [];
   },
@@ -207,7 +206,7 @@ dash.calc('waiting_total', {
   inputs: ['digest'],
   title: 'Issues waiting on you',
   description: 'Open issues in the hitl-grill, blocked and needs-info lanes, added together.',
-  fn: (digest) => digest.lanes.filter((l) => l.stage === 'waiting').reduce((sum, l) => sum + Number(l.count), 0),
+  fn: (digest) => digest.sections.lanes.filter((l) => l.stage === 'waiting').reduce((sum, l) => sum + Number(l.count), 0),
 });
 
 const KINDS = ['cleanup', 'refactor', 'fix', 'test', 'chore', 'feat', 'docs', 'other'];

@@ -203,9 +203,11 @@ describe("page source", () => {
     assert.deepEqual(calcs.map((m) => m[1]).sort(), sections);
   });
 
-  test("reads the dataset id the config names", () => {
+  test("every section is read from the dataset id the config names", () => {
     const { datasetId } = readConfig(DIGEST_ARTIFACT_CONFIG);
-    assert.match(page, new RegExp(`dash\\.loader\\('${datasetId}'`));
+    const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
+    assert.ok(inputs.length > 0, "the page declares section calcs");
+    assert.deepEqual([...new Set(inputs)], [datasetId]);
   });
 });
 
