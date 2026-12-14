@@ -292,6 +292,7 @@ export function ghApiLines(path: string, jq: string, paginate: boolean): GhApiLi
       .map((l) => JSON.parse(l) as unknown);
     return { ok: true, data: rows };
   } catch (err) {
+    /* intentional: the parse error is carried in the returned failure's stderr; callers log it */
     return {
       ok: false,
       code: "gh-malformed-json",
