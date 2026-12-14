@@ -735,7 +735,7 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
     });
   }
 
-  test("create predicate: a quoted ; && | or newline between create and the flag does not end the command", () => {
+  test("create predicate: a live create reaches a bare --label across every shape, quoted boundaries included", () => {
     assert.deepEqual(scanTextSites('gh issue create --title "a; b" -l needs-qa'), [1]);
     assert.deepEqual(scanTextSites('gh issue create --title "a && b | c" -l needs-qa'), [1]);
     assert.deepEqual(scanTextSites('gh issue create --title "a\nb" -l needs-qa'), [2]); // the flag sits on physical line 2
