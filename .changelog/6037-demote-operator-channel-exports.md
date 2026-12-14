@@ -1,0 +1,1 @@
+- refactor: demote two unused operator-channel type exports (#6037)
