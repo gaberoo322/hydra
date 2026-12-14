@@ -44,7 +44,7 @@ export const QA_VERDICT_PHASES = [
 ] as const;
 export type QaVerdictPhase = (typeof QA_VERDICT_PHASES)[number];
 
-export const QaVerdictCliSchemas = {
+const QaVerdictCliSchemas = {
   checks: z.object({ pr }),
   admission: z.object({
     pr,

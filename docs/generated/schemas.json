@@ -799,15 +799,6 @@
       }
     },
     {
-      "name": "QaVerdictCliSchemas",
-      "file": "src/schemas/qa-verdict-cli.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/qa-verdict-cli.ts"
-      }
-    },
-    {
       "name": "RELABEL_TARGETS",
       "file": "src/schemas/autopilot-board.ts",
       "importedBy": [
