@@ -1,0 +1,1 @@
+- feat: /hydra-digest also publishes its numbers as a visual artifact page with charts and a board-lane diagram (#6094)
