@@ -510,8 +510,7 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
   try {
     // --jq projects the payload down to the consumed fields BEFORE it reaches
     // this process — a raw 100-entry PR page (full bodies included) blows past
-    // execFileSync's default 1 MiB stdout buffer (ENOBUFS). The raised
-    // maxBuffer is belt-and-braces on top.
+    // the default stdout buffer. ghExecSync applies the seam cap on top.
     const fetchJson = (path: string, jq: string): unknown => {
       const r = ghExecSync(["api", path, "--jq", jq]);
       if (isGhSyncFailure(r)) throw new GhIssueListError(r.code, `gh api ${path} failed: ${r.stderr.trim()}`);
