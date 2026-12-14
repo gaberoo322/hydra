@@ -1,4 +1,7 @@
 [
+  "scripts/ci/hydra-target-cleanup-emit.ts",
+  "scripts/ci/hydra-target-wire-or-retire-emit.ts",
+  "scripts/ci/target-route-crawl.ts",
   "src/autopilot/turn-snapshot/host-port.ts",
   "src/glm/pick.ts"
 ]

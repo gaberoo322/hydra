@@ -38,6 +38,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { ghExecSync, type GhErrorCode } from "../../src/github/exec.ts";
 import { posix as posixPath } from "node:path";
 import {
   parseKnipReport,
@@ -511,13 +512,11 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
     // this process — a raw 100-entry PR page (full bodies included) blows past
     // execFileSync's default 1 MiB stdout buffer (ENOBUFS). The raised
     // maxBuffer is belt-and-braces on top.
-    const fetchJson = (path: string, jq: string): unknown =>
-      JSON.parse(
-        execFileSync("gh", ["api", path, "--jq", jq], {
-          encoding: "utf-8",
-          maxBuffer: 16 * 1024 * 1024,
-        }),
-      );
+    const fetchJson = (path: string, jq: string): unknown => {
+      const r = ghExecSync(["api", path, "--jq", jq]);
+      if (!r.ok) throw new GhIssueListError(r.code, `gh api ${path} failed: ${r.stderr.trim()}`);
+      return JSON.parse(r.data);
+    };
 
     const repo = resolveGithubRepo();
     const candidates: PullRequestRef[] = [];
@@ -565,7 +564,7 @@ export const INBOX_READ_LIMIT = 200;
 
 /** A failed, unparseable or truncated `gh issue list` read of one of the emit's boards. */
 class GhIssueListError extends HydraError {
-  constructor(code: "gh-failed" | "gh-malformed-json" | "gh-truncated", message: string) {
+  constructor(code: GhErrorCode, message: string) {
     super(code, message);
   }
 }
@@ -663,14 +662,19 @@ export const HITL_GRILL_INBOX_CAP = 10;
 /** Injectable process seam: same call shape as `execFileSync` (stdout string, throws on non-zero). */
 export type ExecFn = (file: string, args: string[], opts?: { input?: string }) => string;
 
-const defaultExec: ExecFn = (file, args, opts) =>
-  execFileSync(file, args, {
+/** `gh` goes through the GitHub CLI Adapter's sync accessor; any other binary (the `npx` lifecycle call) is a plain spawn. */
+const defaultExec: ExecFn = (file, args, opts) => {
+  if (file === "gh") {
+    const r = ghExecSync(args, { stdin: opts?.input });
+    if (!r.ok) throw new GhIssueListError(r.code, r.stderr.trim() || `gh failed (${r.code})`);
+    return r.data;
+  }
+  return execFileSync(file, args, {
     input: opts?.input,
     encoding: "utf-8",
     stdio: ["pipe", "pipe", "inherit"],
-    // The dismissed-issue read carries full bodies, which can pass the 1 MiB default.
-    maxBuffer: 16 * 1024 * 1024,
   });
+};
 
 const LANE_USAGE = "usage: hydra-cleanup-emit [knip-report.json] [--apply] [--lane=hitl-grill|ready-for-agent]";
 

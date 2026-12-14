@@ -26,12 +26,23 @@
  * timeout flag, spawn error) and lets the adapters map it onto a typed
  * `{ ok:true; data } | { ok:false; code; stderr }`.
  *
+ * Sync accessor (issue #6042)
+ * ---------------------------
+ * The async primitive above is the only path for `src/`. CI and operator
+ * scripts under `scripts/` are deliberately dependency-light and synchronous,
+ * so {@link ghExecSync} is the same seam in `spawnSync` form: it lives HERE
+ * (not in `gh.ts`) because `gh.ts` pulls in the Redis rate-limit gate and the
+ * pino logger, which those scripts must stay free of. It shares
+ * {@link ghBin} and {@link classifyFailure} with the async path, owns the one
+ * HTTP-status parse ({@link parseGhHttpStatus}), and never arms the Redis
+ * backoff gate.
+ *
  * The `gh`-error `code` literals live on the `HydraErrorCode` union in
  * `src/errors.ts` as RESULT-OBJECT literals — there is deliberately no thrown
  * `GhSeamError` subclass; the seam returns, it does not raise.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 import type { HydraErrorCode } from "../errors.ts";
 
@@ -257,4 +268,98 @@ function isRateLimitStderr(stderr: string): boolean {
   return /\b(api rate limit exceeded|secondary rate limit|rate[_-]?limit[_-]?error|you have exceeded a secondary rate limit)\b/i.test(
     stderr,
   );
+}
+
+/** Default timeout for one synchronous gh call (scripts poll slow endpoints, so longer than the async 15s). */
+export const DEFAULT_GH_SYNC_TIMEOUT_MS = 60_000;
+
+/** Default max bytes captured per stream by {@link ghExecSync}: the largest read any script needs (64 MiB). */
+export const DEFAULT_GH_SYNC_MAX_BUFFER = 64 * 1024 * 1024;
+
+export interface GhSyncOptions {
+  /** Override the timeout for this call. Defaults to {@link DEFAULT_GH_SYNC_TIMEOUT_MS}. */
+  timeout?: number;
+  /** Override the per-stream byte cap. Defaults to {@link DEFAULT_GH_SYNC_MAX_BUFFER}. */
+  maxBuffer?: number;
+  /** Working directory for the spawned process. */
+  cwd?: string;
+  /** Extra environment on top of `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** Written to the child's stdin (e.g. a `--input -` request body). */
+  stdin?: string;
+}
+
+/** The failure arm of {@link GhSyncResult}: assignable to the `GhResult` failure arm, plus stdout and HTTP status. */
+export interface GhSyncFailure {
+  ok: false;
+  code: GhErrorCode;
+  stderr: string;
+  /** Whatever stdout was captured before the failure (gh api puts its JSON error body here). */
+  stdout: string;
+  /** HTTP status recovered by {@link parseGhHttpStatus}, or null when none is recoverable. */
+  httpStatus: number | null;
+}
+
+/** Result of {@link ghExecSync}; `data` is the captured stdout. Never thrown. */
+export type GhSyncResult = { ok: true; data: string; stderr: string } | GhSyncFailure;
+
+/**
+ * Recover the HTTP status of a failed `gh` call. The single home for this parse.
+ *
+ * The JSON error body on stdout carries `"status":"422"` (a string) and is the
+ * primary source; stderr (`... (HTTP 404)` from `gh api`, `HTTP 404: ...` from
+ * other verbs) is the fallback. Returns null when neither names one.
+ */
+export function parseGhHttpStatus(stdout: string, stderr: string): number | null {
+  const fromBody = /"status"\s*:\s*"?(\d{3})"?/.exec(stdout);
+  if (fromBody) return Number(fromBody[1]);
+  const fromErr = /HTTP (\d{3})/.exec(stderr);
+  if (fromErr) return Number(fromErr[1]);
+  return null;
+}
+
+/**
+ * Synchronous `gh` call for scripts. Never throws: every failure (missing
+ * binary, timeout, signal kill, output over the buffer cap, non-zero exit) is
+ * an `ok:false` result. A timed-out or over-cap call is a failure, never an
+ * `ok:true` with truncated stdout.
+ */
+export function ghExecSync(args: string[], opts: GhSyncOptions = {}): GhSyncResult {
+  const timeout = opts.timeout ?? DEFAULT_GH_SYNC_TIMEOUT_MS;
+  const maxBuffer = opts.maxBuffer ?? DEFAULT_GH_SYNC_MAX_BUFFER;
+  let r;
+  try {
+    r = spawnSync(ghBin(), args, {
+      cwd: opts.cwd,
+      env: opts.env ? { ...process.env, ...opts.env } : process.env,
+      encoding: "utf8",
+      input: opts.stdin,
+      timeout: timeout > 0 ? timeout : undefined,
+      maxBuffer,
+    });
+  } catch (err: any) {
+    /* intentional: spawnSync can throw on invalid options; surfaced as a failure result below */
+    const stderr = err?.message || String(err);
+    const raw: RawExecResult = { stdout: "", stderr, exitCode: -1, timedOut: false, spawnErrorCode: err?.code };
+    return { ok: false, code: classifyFailure(raw), stderr, stdout: "", httpStatus: null };
+  }
+  const stdout = r.stdout ?? "";
+  let stderr = r.stderr ?? "";
+  const errCode: string | undefined = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  if (r.error) stderr = stderr + (stderr ? "\n" : "") + r.error.message;
+  if (!r.error && r.status === 0) return { ok: true, data: stdout, stderr };
+  const raw: RawExecResult = {
+    stdout,
+    stderr,
+    exitCode: r.status ?? -1,
+    timedOut: errCode === "ETIMEDOUT",
+    spawnErrorCode: errCode,
+  };
+  return {
+    ok: false,
+    code: classifyFailure(raw),
+    stderr: stderr || `gh exited ${r.status ?? `by signal ${r.signal}`}`,
+    stdout,
+    httpStatus: parseGhHttpStatus(stdout, stderr),
+  };
 }

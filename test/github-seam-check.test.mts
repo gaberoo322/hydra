@@ -258,3 +258,52 @@ describe("addIssueLabel: label-write transport seam (#3755)", () => {
     }
   });
 });
+
+describe("github-seam-check: scripts/ scan surface (issue #6042)", () => {
+  test("flags a scripts/ file that spawns a literal gh binary", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/foo.ts",
+        `import { spawnSync } from "node:child_process";\nspawnSync("gh", ["api", "x"]);`,
+      ),
+      true,
+    );
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/foo.ts",
+        `const { execFileSync } = await import("node:child_process");\nexecFileSync('gh', args);`,
+      ),
+      true,
+    );
+  });
+
+  test("does NOT flag a scripts/ file that only spawns git, npm or node", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/bar.ts",
+        `import { spawnSync, execFileSync } from "node:child_process";\nspawnSync("git", ["status"]);\nexecFileSync("npm", ["test"]);`,
+      ),
+      false,
+    );
+  });
+
+  test("does NOT flag a scripts/ file that only names gh in a comment or an injected exec seam", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/baz.ts",
+        `import { execFileSync } from "node:child_process";\n// spawnSync("gh", x) was removed\nexec("gh", ["issue", "list"]);\nexecFileSync("npx", []);`,
+      ),
+      false,
+    );
+  });
+
+  test("a scripts/ file that routes through ghExecSync is clean", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/ok.ts",
+        `import { ghExecSync } from "../../src/github/exec.ts";\nghExecSync(["api", "x"]);`,
+      ),
+      false,
+    );
+  });
+});

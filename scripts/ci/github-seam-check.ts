@@ -9,8 +9,10 @@
  * `ghExec`/`ghJson`/`gitExec` are its only callers. CONTEXT.md predicted —
  * exactly as ADR-0009 (Redis) and ADR-0011 (Schemas) did before it — that prose
  * discipline alone keeps the Seam from closing. This is the CI backstop that
- * freezes the drift: it forbids a raw `node:child_process` import from any file
- * outside `src/github/`.
+ * freezes the drift: it forbids a raw `node:child_process` import from any `src/` file
+ * outside `src/github/`, and (issue #6042) a literal `gh` spawn from any file
+ * under `scripts/` — scripts use the synchronous `ghExecSync` accessor in
+ * `src/github/exec.ts` instead.
  *
  * This is a thin Adapter over the Ratchet module (`ratchet.ts`, issue #5651) and the shared primitives in
  * `seam-check-lib.ts` (issue #950): a pure, unit-testable predicate plus the
@@ -40,7 +42,7 @@
  *   3. Commit the smaller baseline alongside the migration.
  */
 
-import { seamMeasure } from "./seam-check-lib.ts";
+import { seamMeasure, stripComments } from "./seam-check-lib.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 
 /** Any import of `node:child_process` (static `from`, or a `require`/dynamic-import form). */
@@ -52,6 +54,16 @@ const CHILD_PROCESS_PATTERNS = [
   /import\(\s*['"]node:child_process['"]\s*\)/,
   /import\(\s*['"]child_process['"]\s*\)/,
 ];
+
+/**
+ * `scripts/` scan (issue #6042): a script is a violation only when it spawns a
+ * literal `gh` binary through a `node:child_process` function. Scripts that
+ * spawn git, npm, curl, journalctl or node are NOT gh callers and are not
+ * flagged. Bare `exec(` is deliberately not matched: it is the name of the
+ * injectable process seam in several scripts, not the Node primitive.
+ */
+const SCRIPTS_DIR_PREFIX = "scripts/";
+const SCRIPT_GH_SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync)\(\s*['"]gh['"]/;
 
 /** The GitHub CLI Adapter family prefix. Files inside `src/github/` ARE the seam (exempt). */
 const GITHUB_DIR_PREFIX = "src/github/";
@@ -132,6 +144,8 @@ export function fileViolatesGithubSeam(relPath: string, body: string): boolean {
   // The GitHub CLI Adapter family itself is the seam — never a violation
   // (folds in the old loop-level isInsideGithubDir skip, issue #950).
   if (relPath.startsWith(GITHUB_DIR_PREFIX)) return false;
+  // Issue #6042: under scripts/ only a literal-`gh` spawn is a violation.
+  if (relPath.startsWith(SCRIPTS_DIR_PREFIX)) return SCRIPT_GH_SPAWN.test(stripComments(body));
   if (NON_GITHUB_SPAWNERS.has(relPath)) return false;
   // Issue #939: the Host-Probe Adapter family owns its own host-info spawn —
   // a sibling Seam, not a gh/git caller — so it is carved out of this scan.
@@ -160,7 +174,7 @@ export const githubSeamRatchet = defineRatchet({
   enforcement: "advisory",
   measure: (root) =>
     seamMeasure(root, {
-      globs: ["src/*.ts", "src/**/*.ts"],
+      globs: ["src/*.ts", "src/**/*.ts", "scripts/*.ts", "scripts/**/*.ts", "scripts/*.mts", "scripts/**/*.mts"],
       predicate: fileViolatesGithubSeam,
     }),
   help: [

@@ -21,7 +21,7 @@
  * Prints exactly one JSON line. Exit 0 ok / 1 refused-or-failed / 2 usage.
  */
 
-import { spawnSync } from "node:child_process";
+import { ghExecSync } from "../../src/github/exec.ts";
 import { getTargetGithubRepo, getTargetWebUrl } from "../../src/target-config.ts";
 import {
   escalationMarker,
@@ -77,10 +77,9 @@ export interface EscalationGh {
 }
 
 function gh(args: string[], input?: string): { ok: true; stdout: string } | { ok: false; error: string } {
-  const res = spawnSync("gh", args, { encoding: "utf8", input });
-  if (res.error) return { ok: false, error: res.error.message };
-  if (res.status !== 0) return { ok: false, error: (res.stderr ?? "").trim() || `gh exited ${res.status}` };
-  return { ok: true, stdout: res.stdout };
+  const res = ghExecSync(args, { stdin: input });
+  if (!res.ok) return { ok: false, error: res.stderr.trim() || `gh failed (${res.code})` };
+  return { ok: true, stdout: res.data };
 }
 
 export const ghEscalationAdapter: EscalationGh = {
