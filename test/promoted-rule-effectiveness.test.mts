@@ -40,7 +40,7 @@ import {
   isEffectivenessCooldownExpired,
   qualifiesForRuleAction,
   type IneffectivePromotedPattern,
-} from "../src/pattern-memory/index.ts";
+} from "../src/pattern-memory/rule-effectiveness.ts";
 import { type MemoryPattern } from "../src/pattern-memory/index.ts";
 
 function makePattern(overrides: Partial<MemoryPattern>): MemoryPattern {
