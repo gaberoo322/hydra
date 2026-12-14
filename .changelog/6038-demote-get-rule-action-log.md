@@ -1,0 +1,1 @@
+- refactor: demote unused getRuleActionLog in pattern-memory (#6038)

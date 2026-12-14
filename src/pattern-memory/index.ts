@@ -61,7 +61,6 @@ export {
   evaluatePromotedPatternEffectiveness,
   qualifiesForRuleAction,
   getIneffectivePromotedPatterns,
-  getRuleActionLog,
   isEffectivenessCooldownExpired,
   isAutoDemoteEnabled,
   applyDemotionToPattern,
