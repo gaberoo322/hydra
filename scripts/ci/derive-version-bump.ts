@@ -28,6 +28,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** The three Conventional-Commits bump levels, lowest -> highest precedence. */
 export type Bump = "patch" | "minor" | "major";
@@ -191,6 +192,6 @@ function main(): void {
   process.stdout.write(nextTag(prevTag, commits) + "\n");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main();
 }

@@ -63,7 +63,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   collectPrGate,
   prGateFallbackSnapshot,
@@ -108,6 +108,7 @@ import { TARGET_BOARD_COLLECTOR } from "../../src/autopilot/turn-snapshot/target
 import { fetchExperimentStatus, TARGET_EXPERIMENT_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
 import { TARGET_RISK_SURFACE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-risk-surface.ts";
 import { TARGET_SCAN_BOARDS_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export interface CliArgs {
   collectors: string[];
@@ -615,7 +616,7 @@ function quietTargetWorkspace(): string {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntrypoint(import.meta.url)) {
   const out: string[] = [];
   const io: CliIo = {
     stdout: (t) => out.push(t),

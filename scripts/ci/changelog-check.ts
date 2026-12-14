@@ -1,3 +1,4 @@
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 /**
  * scripts/ci/changelog-check.ts — advisory changelog-fragment checker (issue #3678).
  *
@@ -148,6 +149,6 @@ function main(): void {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main();
 }

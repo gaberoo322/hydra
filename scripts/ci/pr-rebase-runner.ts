@@ -12,13 +12,13 @@
  * counted in `plan.malformed`.
  */
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import {
   classifyBatch,
   renderReport,
   type MergeStateStatus,
   type PullRequestRow,
 } from "./pr-rebase.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export interface RebaseStep {
   number: number;
@@ -100,4 +100,4 @@ function main(): void {
   process.stdout.write(JSON.stringify(buildRunnerOutput(parsed, when)));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isEntrypoint(import.meta.url)) main();

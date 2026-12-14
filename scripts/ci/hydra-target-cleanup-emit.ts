@@ -73,6 +73,7 @@ import {
 } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
 import { collectTargetFacts, toRepoRelative } from "../target/print-target-facts.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 // Re-exported so the test file references exactly one scripts/ path: the
 // test-subject-map ladder (#4134) attributes a test file to a script only when
@@ -661,6 +662,6 @@ function main(argv: string[]): number {
 }
 
 // Only run when executed directly (not when imported by the test).
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   process.exitCode = main(process.argv);
 }

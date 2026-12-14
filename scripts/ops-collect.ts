@@ -16,7 +16,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { gitExec } from "../src/github/git.ts";
 import { isGhFailure } from "../src/github/exec.ts";
 import { isIssueReadFailure, listIssuesBySearch, listOpenIssues } from "../src/github/issues.ts";
@@ -63,6 +63,7 @@ import {
   type MergesRead,
   type TargetSummary,
 } from "./ops-collect-logic.ts";
+import { isEntrypoint } from "./lib/entrypoint.mjs";
 
 const BASE = process.env.HYDRA_API_URL ?? "http://localhost:4000";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -516,6 +517,6 @@ export async function main(argv: string[]): Promise<void> {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntrypoint(import.meta.url)) {
   main(process.argv.slice(2)).then(() => process.exit(0));
 }

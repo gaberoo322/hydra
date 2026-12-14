@@ -113,6 +113,7 @@ import { listTranscriptFiles, projectsRoot } from "../../src/transcript-store.ts
 import { isOAuthUsageOk } from "../../src/cost/oauth-meter-shape.ts";
 import { logger } from "../../src/logger.ts";
 import { parseCliArgs } from "../../src/cli-args.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 const MS_PER_DAY = 86_400_000;
 const WINDOW_7D_MS = 7 * MS_PER_DAY;
@@ -810,7 +811,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main()
     .then((code) => process.exit(code))
     .catch((err) => {

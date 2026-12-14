@@ -1,0 +1,1 @@
+- refactor: route every remaining script entrypoint guard through isEntrypoint and add a required no-raw-guard test (#6045)

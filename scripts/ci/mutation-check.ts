@@ -129,6 +129,7 @@ import {
   parseIntEnv,
   readChangedFiles,
 } from "../../src/mutation-gate-inputs.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** Issue #5583: default per-PR candidate cap so a typical PR finishes in budget. */
 export const DEFAULT_MAX_MUTANTS = 32;
@@ -711,7 +712,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main().then((code) => process.exit(code)).catch((err) => {
     process.stderr.write(`Unexpected error: ${err?.message ?? err}\n${err?.stack ?? ""}\n`);
     process.exit(1);

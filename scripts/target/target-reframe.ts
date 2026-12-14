@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { moveTargetBoardIssue, type GhAdapter, type MoveRequest } from "../../src/target/board-move.ts";
 import { ghApiAdapter } from "./target-board-move.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export interface ReframeInput {
   /** Accepted and ignored: the repo comes from the Target seam (#5781). */
@@ -105,6 +106,6 @@ function main(): number {
   return runReframe(plan);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   process.exit(main());
 }

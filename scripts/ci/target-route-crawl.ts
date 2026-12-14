@@ -63,6 +63,7 @@ import type { Dirent } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
+import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /**
  * Nav-registry fallback locations, relative to the Target app dir (workspace
@@ -711,6 +712,6 @@ function main(): void {
 }
 
 // Run only as a CLI, not when imported by the test suite.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntrypoint(import.meta.url)) {
   main();
 }
