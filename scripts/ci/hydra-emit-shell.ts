@@ -119,6 +119,7 @@ function guardStage<T>(
   try {
     return { ok: true, value: run() };
   } catch (err) {
+    /* intentional: reported on the injected io.error sink; the caller returns exit 1 */
     io.error(`${name}: ${stage} threw — aborting, nothing filed: ${errMessage(err)}`);
     return { ok: false };
   }
@@ -232,6 +233,7 @@ export function runEmitShell<TSource, TOpenItem, TItem extends EmitItem>(
         io.log(`  ✓ ${spec.createItem(item)}`);
       }
     } catch (err) {
+      /* intentional: reported on the injected io.error sink; the run returns 1 after the loop */
       itemFailed = true;
       io.error(`  ✗ filing failed: ${errMessage(err)}`);
     }
