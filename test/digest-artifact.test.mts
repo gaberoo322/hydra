@@ -11,6 +11,7 @@ import {
   WAITING_LANES,
   buildDigestDataset,
   DIGEST_COLLECTORS,
+  DIGEST_NOTICE_KIND,
   datasetPatch,
   issueByPr,
   kindOf,
@@ -224,6 +225,7 @@ describe("main", () => {
       const deps: BuildDeps = {
         collect: async (hours, count) => { seen.push(hours, count); return collect(); },
         gitLog: async (hours) => { seen.push(hours); return GIT_LOG; },
+        notify: async () => ({}),
       };
       const out = join(dir, "data.json");
       const printed = await main(["build", "--window-hours", "168", "--count", "80", "--out", out], deps);
@@ -236,8 +238,27 @@ describe("main", () => {
   });
 
   test("build rejects a window that is not a positive whole number", async () => {
-    const deps: BuildDeps = { collect: async () => collect(), gitLog: async () => "" };
+    const deps: BuildDeps = { collect: async () => collect(), gitLog: async () => "", notify: async () => ({}) };
     await assert.rejects(main(["build", "--window-hours", "0"], deps), (err: { code?: string }) => err.code === "invalid-argument");
+  });
+
+  test("notify reports the page's link as the digest notice, with the summary when given", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const deps: BuildDeps = {
+      collect: async () => collect(),
+      gitLog: async () => "",
+      notify: async (kind, payload) => { calls.push([kind, payload]); return { delivered: true }; },
+    };
+    const printed = await main(["notify", "--summary", "10 merged"], deps);
+    assert.deepEqual(calls, [[DIGEST_NOTICE_KIND, { name: "Hydra digest", url: readConfig().artifactUrl, summary: "10 merged" }]]);
+    assert.deepEqual(printed, { kind: DIGEST_NOTICE_KIND, result: { delivered: true } });
+  });
+
+  test("notify without a summary sends only the name and link", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const deps: BuildDeps = { collect: async () => collect(), gitLog: async () => "", notify: async (_k, p) => { calls.push(p); return {}; } };
+    await main(["notify"], deps);
+    assert.deepEqual(Object.keys(calls[0]).sort(), ["name", "url"]);
   });
 
   test("an unknown mode is rejected", async () => {

@@ -128,7 +128,7 @@ Print to conversation. Don't write to files unless operator asks.
 
 ### 5. Publish the visual digest
 
-In an interactive session with the `Artifact` and `ArtifactData` tools, also refresh the digest's chart page; elsewhere, skip this and the text digest stands alone. The page's address and dataset id live in `config/orchestrator/digest-artifact/artifact.json`; the data file is shaped by `scripts/digest-artifact.ts`.
+When the `Artifact` and `ArtifactData` tools are available, also refresh the digest's chart page and send its link to the operator's phone; without them, skip this and the text digest stands alone. The page's address and dataset id live in `config/orchestrator/digest-artifact/artifact.json`; the data file is shaped by `scripts/digest-artifact.ts`.
 
 ```bash
 cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
@@ -145,7 +145,13 @@ Pass the same `--window-hours` as the Collect step. It runs the collectors again
 
 3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Put the page's address on the digest's first line, so the operator can open the charts.
+5. Send the page's link to the operator's phone, with the Headline as the summary. It prints the channel's result; a delivery problem shows there and never exits non-zero.
+
+   ```bash
+   cd ~/hydra && npx tsx scripts/digest-artifact.ts notify --summary "<the Headline sentence>"
+   ```
+
+6. Put the page's address on the digest's first line, so the operator can open the charts.
 
 ## Variants
 - `/hydra-digest` — default 24h

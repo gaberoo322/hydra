@@ -13,6 +13,10 @@
  *   patch --blob-url </_blob/<32 hex>>
  *     Prints the dataset fields to merge into the page's dataset document once
  *     the data file is uploaded, as JSON.
+ *   notify [--summary <one line>]
+ *     Sends the page's link to the operator's phone as an Operator Channel
+ *     notice (ADR-0045 Decision 3) and prints the channel's result as JSON.
+ *     Never fails on a delivery problem: the outcome is in the printed result.
  *
  * Every value in the data file is copied or reshaped from a collector field;
  * the only derived fields are `kind` (a title's conventional-commit prefix),
@@ -33,6 +37,7 @@ import { InvalidArgumentError } from "../src/errors.ts";
 import { gitExec } from "../src/github/git.ts";
 import { isGhFailure } from "../src/github/exec.ts";
 import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
+import { OperatorChannel } from "../src/operator-channel/index.ts";
 import { closeRedisConnections } from "../src/redis/connection.ts";
 import type {
   AlertsSummary,
@@ -50,6 +55,9 @@ import { isEntrypoint } from "./lib/entrypoint.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DIGEST_ARTIFACT_CONFIG = join(REPO_ROOT, "config", "orchestrator", "digest-artifact", "artifact.json");
+
+/** The Operator Channel kind the digest's link is sent as (a notice row in its per-kind table). */
+export const DIGEST_NOTICE_KIND = "artifact:ready";
 
 /** File name the uploaded data file carries in the artifact's Sources panel. */
 export const DATA_FILE_NAME = "hydra-digest-data.json";
@@ -247,12 +255,14 @@ const USAGE = [
   "Usage:",
   "  npx tsx scripts/digest-artifact.ts build [--window-hours N] [--count N] [--out <data.json>]",
   "  npx tsx scripts/digest-artifact.ts patch --blob-url </_blob/<id>>",
+  "  npx tsx scripts/digest-artifact.ts notify [--summary <one line>]",
 ].join("\n");
 
-/** The live reads `build` makes; tests pass fakes. */
+/** The live reads `build` makes and the channel `notify` reports to; tests pass fakes. */
 export interface BuildDeps {
   collect: (windowHours: number, count: number) => Promise<OpsCollectOutput>;
   gitLog: (windowHours: number) => Promise<string>;
+  notify: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
 }
 
 export const liveDeps: BuildDeps = {
@@ -266,6 +276,7 @@ export const liveDeps: BuildDeps = {
     process.stderr.write(`digest-artifact: git log failed (${r.code}); merges carry no issue refs\n`);
     return "";
   },
+  notify: (kind, payload) => new OperatorChannel().report(kind, payload),
 };
 
 function positiveInt(raw: string | undefined, flag: string, fallback: number): number {
@@ -280,7 +291,13 @@ export async function main(argv: string[], deps: BuildDeps = liveDeps): Promise<
   const [mode, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
-    options: { "window-hours": { type: "string" }, count: { type: "string" }, out: { type: "string" }, "blob-url": { type: "string" } },
+    options: {
+      "window-hours": { type: "string" },
+      count: { type: "string" },
+      out: { type: "string" },
+      "blob-url": { type: "string" },
+      summary: { type: "string" },
+    },
   });
   if (mode === "build") {
     const cfg = readConfig();
@@ -294,6 +311,12 @@ export async function main(argv: string[], deps: BuildDeps = liveDeps): Promise<
   if (mode === "patch") {
     if (!values["blob-url"]) throw new InvalidArgumentError(`patch needs --blob-url\n${USAGE}`);
     return datasetPatch(values["blob-url"], new Date());
+  }
+  if (mode === "notify") {
+    const cfg = readConfig();
+    const payload: Record<string, unknown> = { name: "Hydra digest", url: cfg.artifactUrl };
+    if (values.summary) payload.summary = values.summary;
+    return { kind: DIGEST_NOTICE_KIND, result: await deps.notify(DIGEST_NOTICE_KIND, payload) };
   }
   throw new InvalidArgumentError(`unknown mode ${JSON.stringify(mode ?? "")}\n${USAGE}`);
 }
