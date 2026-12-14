@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { fenceStep, type OpenFence } from "../scripts/ci/markdown-fence.ts";
 
 const TICKS: OpenFence = { char: "`", len: 3 };
@@ -27,6 +28,15 @@ test("fenceStep treats a backtick fence line containing another backtick as text
 });
 
 test("markdown-fence.ts is a leaf module that imports nothing", () => {
-  const src = readFileSync(new URL("../scripts/ci/markdown-fence.ts", import.meta.url), "utf8");
-  assert.equal(/^\s*import\b/m.test(src), false);
+  // Node's permission model grants read access to this one file only, so loading it
+  // fails with ERR_ACCESS_DENIED the moment it imports any other repo file.
+  const file = fileURLToPath(new URL("../scripts/ci/markdown-fence.ts", import.meta.url));
+  const loader = `import(${JSON.stringify(pathToFileURL(file).href)}).then((m) => console.log(Object.keys(m).join(",")))`;
+  const run = spawnSync(
+    process.execPath,
+    ["--permission", `--allow-fs-read=${file}`, "--experimental-strip-types", "--input-type=module", "-e", loader],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), "fenceStep");
 });
