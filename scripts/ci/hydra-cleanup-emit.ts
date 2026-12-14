@@ -56,7 +56,7 @@ import {
   type OpenIssueRef,
   type PullRequestRef,
 } from "./hydra-cleanup-render.ts";
-import { HydraError, InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
+import { HydraError, NotFoundError } from "../../src/errors.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { runEmitShell, type EmitShellSpec, type EmitShellIo } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
@@ -555,74 +555,96 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
   }
 }
 
-/**
- * Read the open cleanup-scan board (dedup + saturation input). THROWS on
- * failure — the shared emit shell is the one fail-closed site for the board
- * read (issue #4393): it catches, reports, and exits 1.
- */
-function readBoardIssues(): OpenIssueRef[] {
-  try {
-    const out = execFileSync(
-      "gh",
-      ["issue", "list", "--repo", resolveGithubRepo(), "--state", "open", "--label", "cleanup-scan", "--json", "title,body", "--limit", "100"],
-      { encoding: "utf-8" },
-    );
-    const parsed = JSON.parse(out) as Array<{ title?: unknown; body?: unknown }>;
-    return parsed
-      .filter((i) => typeof i.title === "string" && i.title.length > 0)
-      .map((i) => ({
-        title: i.title as string,
-        body: typeof i.body === "string" ? i.body : undefined,
-      }));
-  } catch (err) {
-    throw new Error(
-      `gh issue list --label cleanup-scan failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
+/** `--limit` of the open `cleanup-scan` board read (dedup + saturation input). */
+export const BOARD_READ_LIMIT = 100;
+/** `--limit` of the closed not-planned `cleanup-scan` read (dismissal suppression). */
+export const DISMISSED_READ_LIMIT = 1000;
+/** `--limit` of the open `hitl-grill` inbox read (inbox allowance). */
+export const INBOX_READ_LIMIT = 200;
 
-/** A failed or unparseable `gh` read of the dismissed surface. */
-class DismissedReadError extends HydraError {
-  constructor(code: "gh-failed" | "gh-malformed-json", message: string) {
+/** A failed, unparseable or truncated `gh issue list` read of one of the emit's boards. */
+class GhIssueListError extends HydraError {
+  constructor(code: "gh-failed" | "gh-malformed-json" | "gh-truncated", message: string) {
     super(code, message);
   }
 }
 
 /**
- * Read the closed not-planned `cleanup-scan` issues. THROWS on a failed or
- * unparseable read: an empty fallback would re-file dismissed findings.
- * Completed and duplicate closures are excluded by the search, so they release
- * their identities.
+ * Run one `gh issue list` read and return its rows. THROWS {@link GhIssueListError}
+ * on a failed call, a non-array answer, or an answer with `limit` or more rows:
+ * `gh issue list` has no cursor, so a full page cannot be told from a truncated
+ * one and every under-count here is the fail-open direction (a flood, a
+ * re-filed dismissal, an over-full inbox). The reads do not page — raising the
+ * named limit is the one-line fix when a board ever reaches it.
  */
-export function readDismissedIssues(exec: ExecFn = defaultExec): DismissedIssueRef[] {
+function readIssueList(exec: ExecFn, what: string, args: string[], limit: number): unknown[] {
   let out: string;
   try {
-    out = exec("gh", [
-      "issue", "list", "--repo", resolveGithubRepo(), "--state", "closed", "--label", "cleanup-scan",
-      "--search", 'reason:"not planned"', "--json", "number,title,body", "--limit", "1000",
-    ]);
+    out = exec("gh", ["issue", "list", "--repo", resolveGithubRepo(), ...args, "--limit", String(limit)]);
   } catch (err) {
-    throw new DismissedReadError(
+    throw new GhIssueListError(
       "gh-failed",
-      `gh issue list --state closed --label cleanup-scan failed: ${err instanceof Error ? err.message : String(err)}`,
+      `gh issue list (${what}) failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(out);
   } catch (err) {
-    throw new DismissedReadError(
+    throw new GhIssueListError(
       "gh-malformed-json",
-      `closed cleanup-scan issue list is not JSON: ${err instanceof Error ? err.message : String(err)}`,
+      `${what} issue list is not JSON: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   if (!Array.isArray(parsed)) {
-    throw new DismissedReadError("gh-malformed-json", "closed cleanup-scan issue list is not an array");
+    throw new GhIssueListError("gh-malformed-json", `${what} issue list is not an array`);
   }
-  return parsed.map((entry) => {
+  if (parsed.length >= limit) {
+    throw new GhIssueListError(
+      "gh-truncated",
+      `${what} issue list returned ${parsed.length} rows, at its --limit ${limit} — the answer may be truncated`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Read the open cleanup-scan board (dedup + saturation input). THROWS on
+ * failure — the shared emit shell is the one fail-closed site for the board
+ * read (issue #4393): it catches, reports, and exits 1.
+ */
+function readBoardIssues(exec: ExecFn): OpenIssueRef[] {
+  const rows = readIssueList(
+    exec,
+    "open cleanup-scan",
+    ["--state", "open", "--label", "cleanup-scan", "--json", "title,body"],
+    BOARD_READ_LIMIT,
+  ) as Array<{ title?: unknown; body?: unknown }>;
+  return rows
+    .filter((i) => typeof i?.title === "string" && i.title.length > 0)
+    .map((i) => ({
+      title: i.title as string,
+      body: typeof i.body === "string" ? i.body : undefined,
+    }));
+}
+
+/**
+ * Read the closed not-planned `cleanup-scan` issues. THROWS on a failed,
+ * unparseable or truncated read: an empty or short fallback would re-file
+ * dismissed findings. Completed and duplicate closures are excluded by the
+ * search, so they release their identities.
+ */
+export function readDismissedIssues(exec: ExecFn = defaultExec): DismissedIssueRef[] {
+  const rows = readIssueList(
+    exec,
+    "closed cleanup-scan",
+    ["--state", "closed", "--label", "cleanup-scan", "--search", 'reason:"not planned"', "--json", "number,title,body"],
+    DISMISSED_READ_LIMIT,
+  );
+  return rows.map((entry) => {
     const { number, title, body } = (entry ?? {}) as { number?: unknown; title?: unknown; body?: unknown };
     if (typeof number !== "number" || typeof title !== "string") {
-      throw new DismissedReadError("gh-malformed-json", "closed cleanup-scan issue entry lacks a number or title");
+      throw new GhIssueListError("gh-malformed-json", "closed cleanup-scan issue entry lacks a number or title");
     }
     return { number, title, body: typeof body === "string" ? body : undefined };
   });
@@ -754,12 +776,12 @@ export function fileCleanupIssue(title: string, body: string, lane: CleanupLane,
 
 /** Read the open `hitl-grill` count once. THROWS on failure (caller fails closed). */
 export function readHitlGrillOpenCount(exec: ExecFn = defaultExec): number {
-  const out = exec("gh", [
-    "issue", "list", "--repo", resolveGithubRepo(), "--label", "hitl-grill", "--state", "open", "--limit", "200", "--json", "number",
-  ]);
-  const parsed = JSON.parse(out) as unknown;
-  if (!Array.isArray(parsed)) throw new InvalidArgumentError("gh issue list returned a non-array");
-  return parsed.length;
+  return readIssueList(
+    exec,
+    "open hitl-grill",
+    ["--label", "hitl-grill", "--state", "open", "--json", "number"],
+    INBOX_READ_LIMIT,
+  ).length;
 }
 
 /**
@@ -819,7 +841,7 @@ export function buildCleanupShellSpec(
   missingSourceMessage: (path) =>
     `knip report not found at ${path}. Run \`${knipRerunCommand(path)}\` first.`,
   loadSource: (path) => loadKnipReport(path, { rerunCommand: knipRerunCommand(path) }),
-  readOpenItems: readBoardIssues,
+  readOpenItems: () => readBoardIssues(exec),
   buildPlan: (report, openIssues, isoDate) => {
     const readSource = (p: string): string => {
       try {
@@ -907,16 +929,7 @@ export function runCleanupEmit(argv: string[], exec: ExecFn = defaultExec, io?: 
       return 1;
     }
   }
-  try {
-    return runEmitShell(buildCleanupShellSpec(parsed.lane, parsed.explicit, inboxOpen, exec), argv, io);
-  } catch (err) {
-    // The plan's own reads run before the create loop, so nothing was filed.
-    console.error(
-      "hydra-cleanup-emit: failed to build the plan — aborting, nothing filed:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return 1;
-  }
+  return runEmitShell(buildCleanupShellSpec(parsed.lane, parsed.explicit, inboxOpen, exec), argv, io);
 }
 
 // Only run when executed directly (not when imported by the test).

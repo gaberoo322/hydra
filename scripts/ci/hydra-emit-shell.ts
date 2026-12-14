@@ -106,6 +106,25 @@ function errMessage(err: unknown): string {
 }
 
 /**
+ * Run one pre-create spec callback; a throw is reported on `io.error` (one
+ * line, prefixed with the runner name, naming the stage) and surfaces as
+ * `ok: false` so the caller returns 1 with nothing filed.
+ */
+function guardStage<T>(
+  name: string,
+  stage: string,
+  io: EmitShellIo,
+  run: () => T,
+): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: run() };
+  } catch (err) {
+    io.error(`${name}: ${stage} threw — aborting, nothing filed: ${errMessage(err)}`);
+    return { ok: false };
+  }
+}
+
+/**
  * Group dropped-finding reasons into `dropped N: reason` footer lines, in
  * first-seen order (JS Map iteration is insertion-ordered). Shared by the two
  * Target runners, whose drop reasons repeat; the orch runner does NOT use it —
@@ -126,7 +145,9 @@ export function tallyDropReasons(dropped: ReadonlyArray<{ reason: string }>): st
  *  1. argv — `--apply` anywhere in `argv.slice(2)`; the FIRST token not
  *     starting with `--` is the source path, else `spec.defaultSourcePath`;
  *  2. source-exists guard → stderr + exit 1;
- *  3. `spec.loadSource` — `ok:false` → stderr + exit 1;
+ *  3. `spec.loadSource` — `ok:false` → stderr + exit 1; a throw from it (or
+ *     from `missingSourceMessage` / `buildPlan`) → one stderr line naming the
+ *     stage + exit 1, nothing filed;
  *  4. `spec.readOpenItems` in try/catch — a throw → stderr + exit 1 (fail
  *     closed: emitting without dedup/saturation inputs is how a flood happens);
  *  5. saturation (strict `>`; a board AT the cap proceeds) → the
@@ -138,10 +159,13 @@ export function tallyDropReasons(dropped: ReadonlyArray<{ reason: string }>): st
  *  8. header + blank + summaryLines + blank;
  *  9. per-item loop in plan order — item line; dry-run prints the body
  *     two-space-indented, apply calls `spec.createItem` (`  ✓ <outcome>`, and a
- *     throw logs `  ✗ filing failed: <msg>` to stderr and CONTINUES — #3720
- *     acceptance criterion 2: one filing failure must not abort the rest);
+ *     throw from it or `spec.itemLine` logs `  ✗ filing failed: <msg>` to
+ *     stderr and CONTINUES — #3720 acceptance criterion 2: one filing failure
+ *     must not abort the rest — then the run returns 1 after the footer);
  * 10. footerLines;
  * 11. dry-run only: blank + the fixed footer literal.
+ *
+ * Returns 0 unless a stage above failed or any item failed.
  */
 export function runEmitShell<TSource, TOpenItem, TItem extends EmitItem>(
   spec: EmitShellSpec<TSource, TOpenItem, TItem>,
@@ -153,11 +177,14 @@ export function runEmitShell<TSource, TOpenItem, TItem extends EmitItem>(
   const sourcePath = args.find((a) => !a.startsWith("--")) ?? spec.defaultSourcePath;
 
   if (!io.exists(sourcePath)) {
-    io.error(`${spec.name}: ${spec.missingSourceMessage(sourcePath)}`);
+    const missing = guardStage(spec.name, "missingSourceMessage", io, () => spec.missingSourceMessage(sourcePath));
+    if (missing.ok) io.error(`${spec.name}: ${missing.value}`);
     return 1;
   }
 
-  const loaded = spec.loadSource(sourcePath);
+  const loadedStage = guardStage(spec.name, "loadSource", io, () => spec.loadSource(sourcePath));
+  if (loadedStage.ok === false) return 1;
+  const loaded = loadedStage.value;
   // `=== false`, not `!loaded.ok`: under this repo's strictNullChecks:false
   // setting TS 6 does NOT narrow boolean-discriminated unions through `!`
   // (verified: `!loaded.ok` leaves `loaded` unnarrowed and errors on `.error`).
@@ -184,26 +211,29 @@ export function runEmitShell<TSource, TOpenItem, TItem extends EmitItem>(
   }
 
   const isoDate = io.now().toISOString().slice(0, 10);
-  const plan = spec.buildPlan(loaded.source, openItems, isoDate);
+  const planStage = guardStage(spec.name, "buildPlan", io, () => spec.buildPlan(loaded.source, openItems, isoDate));
+  if (planStage.ok === false) return 1;
+  const plan = planStage.value;
 
   io.log(`${spec.name} — ${spec.banner} — ${io.now().toISOString()} — ${apply ? "apply" : "dry-run"}`);
   io.log("");
   for (const line of plan.summaryLines) io.log(line);
   io.log("");
 
+  let itemFailed = false;
   for (const item of plan.items) {
-    io.log(spec.itemLine(item));
-    if (!apply) {
-      io.log("  --- body ---");
-      io.log(item.body.replace(/^/gm, "  "));
-      io.log("");
-    } else {
-      try {
-        const outcome = spec.createItem(item);
-        io.log(`  ✓ ${outcome}`);
-      } catch (err) {
-        io.error(`  ✗ filing failed: ${errMessage(err)}`);
+    try {
+      io.log(spec.itemLine(item));
+      if (!apply) {
+        io.log("  --- body ---");
+        io.log(item.body.replace(/^/gm, "  "));
+        io.log("");
+      } else {
+        io.log(`  ✓ ${spec.createItem(item)}`);
       }
+    } catch (err) {
+      itemFailed = true;
+      io.error(`  ✗ filing failed: ${errMessage(err)}`);
     }
   }
 
@@ -214,5 +244,5 @@ export function runEmitShell<TSource, TOpenItem, TItem extends EmitItem>(
     io.log("(dry-run; no issues created — pass --apply to file them on GitHub)");
   }
 
-  return 0;
+  return itemFailed ? 1 : 0;
 }

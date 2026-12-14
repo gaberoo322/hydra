@@ -195,7 +195,7 @@ describe("runEmitShell dry-run vs apply", () => {
     assert.ok(!f.log.some((l) => l.includes("dry-run; no issues created")));
   });
 
-  test("a throwing createItem logs a cross line on the error sink, remaining items still file, exit 0", () => {
+  test("a throwing createItem logs a cross line on the error sink, remaining items still file, exit 1", () => {
     const f = makeFixture({
       createItem: (title) => {
         if (title === "item one") throw new Error("rate limited");
@@ -203,11 +203,52 @@ describe("runEmitShell dry-run vs apply", () => {
       },
     });
     const code = runEmitShell(f.spec, ["node", "x.ts", "--apply"], f.io);
-    assert.equal(code, 0);
+    assert.equal(code, 1);
     assert.deepEqual(f.calls.createItem, ["item one", "item two"]);
     assert.deepEqual(f.errSink, ["  ✗ filing failed: rate limited"]);
     assert.ok(f.log.includes("  ✓ filed-ok"));
   });
+});
+
+/**
+ * One row per function-valued key of the fixture spec (derived, not listed),
+ * so a callback added to EmitShellSpec later is covered or fails its row.
+ * `reach` bends the fixture so the throwing callback is actually called.
+ */
+describe("runEmitShell never throws for any spec callback", () => {
+  const reach: Record<string, { exists?: () => boolean; argv?: string[] }> = {
+    missingSourceMessage: { exists: () => false },
+    createItem: { argv: ["node", "x.ts", "--apply"] },
+  };
+  const PER_ITEM = new Set(["itemLine", "createItem"]);
+  const callbackKeys = Object.entries(makeFixture().spec)
+    .filter(([, v]) => typeof v === "function")
+    .map(([k]) => k);
+
+  for (const key of callbackKeys) {
+    test(`a throwing ${key} returns non-zero instead of propagating`, () => {
+      const f = makeFixture({ exists: reach[key]?.exists });
+      let invoked = 0;
+      (f.spec as Record<string, unknown>)[key] = () => {
+        invoked += 1;
+        throw new Error(`${key} boom`);
+      };
+      const code = runEmitShell(f.spec, reach[key]?.argv ?? ["node", "x.ts", "--apply"], f.io);
+      assert.notEqual(code, 0);
+      assert.equal(typeof code, "number");
+      assert.ok(invoked > 0, `${key} was never reached by the fixture`);
+      assert.ok(f.errSink.some((l) => l.includes(`${key} boom`)), "the error message is logged");
+      if (PER_ITEM.has(key)) {
+        assert.equal(invoked, 2, "every item is still attempted after one throws");
+      } else if (key !== "readOpenItems") {
+        assert.equal(f.calls.createItem.length, 0, "a pre-create throw files nothing");
+        assert.ok(
+          f.errSink.some((l) => l.startsWith("test-emit: ") && l.includes(key)),
+          "one line prefixed with the runner name names the failed stage",
+        );
+      }
+    });
+  }
 });
 
 describe("runEmitShell argv and output shape", () => {

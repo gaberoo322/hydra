@@ -29,7 +29,7 @@
  * reader) — so these run in milliseconds with zero setup.
  */
 
-import { test, describe } from "node:test";
+import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyExportFix,
@@ -690,9 +690,17 @@ import {
   fileCleanupIssue,
   runCleanupEmit,
   readDismissedIssues,
+  readHitlGrillOpenCount,
   buildCleanupShellSpec,
+  BOARD_READ_LIMIT,
+  DISMISSED_READ_LIMIT,
+  INBOX_READ_LIMIT,
   type ExecFn,
 } from "../scripts/ci/hydra-cleanup-emit.ts";
+import type { EmitShellIo } from "../scripts/ci/hydra-emit-shell.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const STATE_LABELS = ["ready-for-agent", "hitl-grill", "needs-triage", "in-progress", "needs-qa"];
 
@@ -900,5 +908,61 @@ describe("hydra-cleanup-emit dismissed identities (#5903)", () => {
     });
     assert.throws(() => spec.buildPlan(REPORT, [], ISO), { code: "gh-failed" });
     assert.equal(calls.length, 1, "only the dismissed read ran");
+  });
+});
+
+describe("hydra-cleanup-emit gh issue list reads fail closed at their limit (#6048)", () => {
+  const spec = (exec: ExecFn) => buildCleanupShellSpec("hitl-grill", false, 0, exec);
+  const reads = [
+    { name: "open board", limit: BOARD_READ_LIMIT, read: (exec: ExecFn) => spec(exec).readOpenItems() },
+    { name: "dismissed", limit: DISMISSED_READ_LIMIT, read: (exec: ExecFn) => readDismissedIssues(exec) },
+    { name: "hitl-grill inbox", limit: INBOX_READ_LIMIT, read: (exec: ExecFn) => readHitlGrillOpenCount(exec) },
+  ];
+  const rows = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ number: i + 1, title: `t${i}` })));
+
+  for (const { name, limit, read } of reads) {
+    test(`${name}: --limit argv is the named constant, one row below it is accepted, at it is gh-truncated`, () => {
+      const seen: string[][] = [];
+      read((_file, args) => {
+        seen.push(args);
+        return rows(limit - 1);
+      });
+      assert.deepEqual(flagValues(seen[0], "--limit"), [String(limit)]);
+      assert.throws(() => read(() => rows(limit)), { code: "gh-truncated" });
+      assert.throws(() => read(() => rows(limit + 1)), { code: "gh-truncated" });
+    });
+
+    test(`${name}: a failed or non-array gh answer throws a typed code`, () => {
+      assert.throws(() => read(() => { throw new Error("gh down"); }), { code: "gh-failed" });
+      assert.throws(() => read(() => "not json"), { code: "gh-malformed-json" });
+      assert.throws(() => read(() => "{}"), { code: "gh-malformed-json" });
+    });
+  }
+
+  describe("through runCleanupEmit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hydra-cleanup-emit-6048-"));
+    after(() => rmSync(dir, { recursive: true, force: true }));
+    const report = join(dir, "knip.json");
+    writeFileSync(report, JSON.stringify({ files: [], issues: [{ file: "src/never-there.ts", exports: [{ name: "deadOne" }], types: [] }] }));
+
+    const cases = [
+      { name: "inbox", limit: INBOX_READ_LIMIT, match: (a: string[]) => a.includes("hitl-grill") },
+      { name: "board", limit: BOARD_READ_LIMIT, match: (a: string[]) => a.includes("open") && a.includes("cleanup-scan") },
+      { name: "dismissed", limit: DISMISSED_READ_LIMIT, match: (a: string[]) => a.includes("closed") },
+    ];
+    for (const { name, limit, match } of cases) {
+      test(`an at-limit ${name} answer exits non-zero and files nothing`, () => {
+        const calls: Call[] = [];
+        const exec: ExecFn = (file, args) => {
+          calls.push({ file, args });
+          return args[1] === "list" && match(args) ? rows(limit) : "[]";
+        };
+        const io: EmitShellIo = { log: () => {}, error: () => {}, exists: () => true, now: () => new Date() };
+        const code = quietly(() => runCleanupEmit(["node", "x", report, "--apply"], exec, io));
+        assert.notEqual(code, 0);
+        assert.ok(!calls.some((c) => c.args.includes("scripts/lifecycle.ts")), "no lifecycle file call");
+        assert.ok(calls.some((c) => c.args[1] === "list" && match(c.args)), "the at-limit read was reached");
+      });
+    }
   });
 });
