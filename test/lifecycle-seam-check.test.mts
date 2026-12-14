@@ -630,8 +630,6 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
     inertText: string;
     argvLive: string;
     argvInert: string;
-    /** live => reported (the create predicate counts rather than exempts). */
-    liveReported: boolean;
   }
   const FIXTURES: Record<string, Fixture> = {
     pr: {
@@ -641,7 +639,6 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
       inertText: "gh pr edit 5",
       argvLive: 'run("gh", ["pr", "edit", "5", "--add-label", "needs-qa"]);',
       argvInert: 'run("gh", ["issue", "edit", "5", "--body", "gh pr edit 5", "--add-label", "needs-qa"]);',
-      liveReported: false,
     },
     "target-repo": {
       write: WRITE,
@@ -650,7 +647,6 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
       inertText: `see --repo ${SHELL_OPERAND}`,
       argvLive: `run("gh", ["issue", "edit", "5", "--repo", ${ARGV_OPERAND}, "--add-label", "needs-qa"]);`,
       argvInert: `run("gh", ["issue", "edit", "5", "--body", "see --repo ${ARGV_OPERAND}", "--add-label", "needs-qa"]);`,
-      liveReported: false,
     },
     create: {
       write: "--label needs-qa",
@@ -659,7 +655,6 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
       inertText: "",
       argvLive: 'run("gh", ["issue", "create", "--title", "t", "--label", "needs-qa"]);',
       argvInert: "",
-      liveReported: true,
     },
   };
   interface Shape {
@@ -717,23 +712,26 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
 
   const reported = (text: string) => scanTextSites(text).length > 0;
 
-  for (const name of ["pr", "target-repo"]) {
-    for (const shape of SHAPES) {
-      test(`${name} exemption, ${shape.name}: live is exempt`, () => {
-        assert.equal(reported(shape.live(FIXTURES[name]!)), false);
-      });
-      test(`${name} exemption, ${shape.name}: token in an inert position is reported`, () => {
-        assert.equal(reported(shape.inert(FIXTURES[name]!)), true);
-      });
-    }
-  }
+  /** Names of the shapes whose verdict for `side` disagrees with `wantReported`. */
+  const disagreeing = (fixture: Fixture, side: "live" | "inert", wantReported: boolean): string[] =>
+    SHAPES.filter((shape) => reported(shape[side](fixture)) !== wantReported).map((shape) => shape.name);
 
+  test("pr exemption: live in every shape is exempt", () => {
+    assert.deepEqual(disagreeing(FIXTURES.pr!, "live", false), []);
+  });
+  test("pr exemption: the token in an inert position is reported in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES.pr!, "inert", true), []);
+  });
+  test("target-repo exemption: live in every shape is exempt", () => {
+    assert.deepEqual(disagreeing(FIXTURES["target-repo"]!, "live", false), []);
+  });
+  test("target-repo exemption: the token in an inert position is reported in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES["target-repo"]!, "inert", true), []);
+  });
   // The create predicate counts rather than exempts: a live create reaches the bare flag, so only the live side exists.
-  for (const shape of SHAPES) {
-    test(`create predicate, ${shape.name}: a live create reaches a bare --label`, () => {
-      assert.equal(reported(shape.live(FIXTURES.create!)), true);
-    });
-  }
+  test("create predicate: a live create reaches a bare --label in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES.create!, "live", true), []);
+  });
 
   test("create predicate: a live create reaches a bare --label across every shape, quoted boundaries included", () => {
     assert.deepEqual(scanTextSites('gh issue create --title "a; b" -l needs-qa'), [1]);
@@ -742,7 +740,7 @@ describe("lifecycle-seam-check: context exemptions agree on one command grammar 
   });
 
   test("a live Target --repo does not exempt a concat / trailing-= unresolved operand (those loops take pr + create only)", () => {
-    // red without the fix: isContextExempt ran every exemption there, so target-repo hid these sites.
+    // those loops take only the pr and create exemptions, so a Target --repo never hides these sites.
     assert.deepEqual(scanTextSites(`"gh issue edit 5 --repo ${SHELL_OPERAND} --add-label " + x`), [1]);
     assert.deepEqual(scanTextSites(`gh issue edit 5 --repo ${SHELL_OPERAND} --add-label=`), [1]);
     // sibling shape keeps its verdict: a live gh pr command still exempts the same unresolved operand.
