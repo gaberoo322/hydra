@@ -12,8 +12,7 @@
  * effectiveness math, the post-promotion cooldown, the Redis-side demotion, and
  * the bounded rule-action audit log. `learning.ts` calls one entry point
  * (`consolidatePromotedRuleEffectiveness`) from the daily `consolidate()`;
- * `api/learning.ts` calls `getIneffectivePromotedPatterns` and
- * `getRuleActionLog` for its diagnostic endpoints.
+ * `api/learning.ts` calls `getIneffectivePromotedPatterns` for its diagnostic endpoint.
  *
  * Issue #2962 — the demotion side-effect used to also rewrite the promoted rule
  * out of `config/feedback/to-{agent}.md`. That feedback-file mirror was
@@ -302,7 +301,7 @@ async function recordRuleAction(entry: RuleActionLogEntry): Promise<void> {
 }
 
 /** Fetch the rule-action audit log (newest first), up to `limit` entries. */
-export async function getRuleActionLog(limit = 50): Promise<RuleActionLogEntry[]> {
+async function getRuleActionLog(limit = 50): Promise<RuleActionLogEntry[]> {
   try {
     const raw = await readRecentRuleActions(limit);
     const out: RuleActionLogEntry[] = [];

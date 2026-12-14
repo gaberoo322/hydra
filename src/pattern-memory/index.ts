@@ -56,22 +56,12 @@ export {
 } from "./subagent-capture.ts";
 
 // --- Rule effectiveness (auto-demotion lifecycle) ---------------------------
-// The promoted-rule effectiveness math, thresholds, cooldown, and rule-action audit log.
+// The promoted-rule effectiveness evaluation and consolidation (write-only rule-action audit log).
 export {
   evaluatePromotedPatternEffectiveness,
-  qualifiesForRuleAction,
   getIneffectivePromotedPatterns,
-  getRuleActionLog,
-  isEffectivenessCooldownExpired,
-  isAutoDemoteEnabled,
-  applyDemotionToPattern,
   consolidatePromotedRuleEffectiveness,
-  RATE_RATIO_MULTIPLIER,
-  ABSOLUTE_POSTRATE_THRESHOLD,
-  ABSOLUTE_AGE_DAYS,
-  EFFECTIVENESS_CHECK_COOLDOWN_HOURS,
   MIN_DAYS_POST_PROMOTION,
-  type IneffectivePromotedPattern,
 } from "./rule-effectiveness.ts";
 
 // --- Constants --------------------------------------------------------------
