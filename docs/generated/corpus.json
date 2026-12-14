@@ -364,6 +364,12 @@
       "title": "ADR-0047: Work-item lifecycle is data: one writer seam, record-checked gates, a per-issue journal, durable caps that park"
     },
     {
+      "path": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
+      "tier": "adr",
+      "route": "/docs/adr/0048",
+      "title": "ADR-0048: Multi-Target Hydra: one brain, a Target registry, and operator-set usage allocation"
+    },
+    {
       "path": "docs/agents/domain.md",
       "tier": "living",
       "route": "/docs/ref/agents/domain",

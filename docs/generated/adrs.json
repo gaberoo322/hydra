@@ -63,14 +63,16 @@
       "file": "docs/adr/0002-single-target-per-orchestrator-instance.md",
       "route": "/docs/adr/0002",
       "title": "One target per orchestrator instance; fleet later via systemd",
-      "status": "accepted",
-      "statusLine": "accepted",
+      "status": "superseded",
+      "statusLine": "superseded by ADR-0048",
       "statusDialect": "frontmatter",
       "date": null,
       "supersedes": [],
-      "supersededBy": [],
-      "decision": "One Target per orchestrator instance; multi-target inside one orchestrator is rejected — run a second instance.",
-      "readWhen": "Adding per-target config, or tempted to namespace Redis per target.",
+      "supersededBy": [
+        "0048"
+      ],
+      "decision": "Historical: one Target per orchestrator instance, fleet via a second instance. Superseded by ADR-0048 (one brain, many Targets).",
+      "readWhen": "Historical only — read 0048 for anything multi-Target.",
       "citedBy": [
         "CONTEXT-MAP.md",
         "config/orchestrator/vision.md",
@@ -79,6 +81,7 @@
         "docs/adr/0031-target-tracking-migrates-to-github-issues.md",
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
         "docs/adr/0047-work-item-lifecycle-is-data.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/historical/hydra-betting/direction/goals.md",
         "docs/historical/hydra-betting/direction/roadmap.md",
         "docs/operator-playbooks/hydra-architect.md",
@@ -97,14 +100,16 @@
       "file": "docs/adr/0003-terminal-goal-hierarchy.md",
       "route": "/docs/adr/0003",
       "title": "Target outcomes are terminal; 25% capacity floor for orchestrator self-improvement",
-      "status": "accepted",
-      "statusLine": "accepted",
+      "status": "superseded",
+      "statusLine": "superseded by ADR-0048",
       "statusDialect": "frontmatter",
       "date": null,
       "supersedes": [],
-      "supersededBy": [],
-      "decision": "Target Outcomes are the terminal goal; orchestrator self-improvement is instrumental but holds a 25% capacity floor.",
-      "readWhen": "Prioritising work, or arguing self-improvement vs Target work.",
+      "supersededBy": [
+        "0048"
+      ],
+      "decision": "Historical: Target Outcomes terminal, 25% self-improvement floor. Superseded by ADR-0048 (builder capability terminal; required `orchestrator` allocation line).",
+      "readWhen": "Historical only — read 0048 for self-work share or goal hierarchy.",
       "citedBy": [
         "CONTEXT-MAP.md",
         "CONTEXT.md",
@@ -114,6 +119,7 @@
         "docs/adr/0013-swappable-single-target-builder.md",
         "docs/adr/0026-target-manifest.md",
         "docs/adr/0028-builder-health-measurement-subsystem.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/operator-playbooks/hydra-architecture-scan.md",
         "docs/operator-playbooks/hydra-skill-prune.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
@@ -197,6 +203,7 @@
         "docs/adr/0041-skill-generation-is-a-typed-core-returning-a-write-plan.md",
         "docs/adr/0045-operator-channel.md",
         "docs/adr/0047-work-item-lifecycle-is-data.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/agents/issue-tracker.md",
         "docs/agents/triage-labels.md",
         "docs/evals.md",
@@ -342,6 +349,7 @@
         "docs/adr/0018-design-concept-canonical-ref-at-the-seam.md",
         "docs/adr/0019-tier-policy-predicates.md",
         "docs/adr/0022-query-validation-schemas-seam-for-read-routes.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/agents/domain.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
         "docs/reference.md"
@@ -371,6 +379,7 @@
         "docs/adr/0005-operator-escalation-is-narrow.md",
         "docs/adr/0012-autopilot-is-the-single-brain.md",
         "docs/adr/0036-anchor-selection-retired-candidate-feed.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/historical/README.md",
         "docs/reference.md"
       ],
@@ -443,7 +452,7 @@
       "route": "/docs/adr/0013",
       "title": "Hydra is a swappable single-target builder; generality lives in the swap",
       "status": "accepted",
-      "statusLine": "Accepted (Decision 2 amended 2026-09-02 — hydra-betting retired as the crucible, Claw Street Bets adopted as crucible #2; see the **CSB amendment** at the end)",
+      "statusLine": "Accepted (Decision 2 amended 2026-09-02 — hydra-betting retired as the crucible, Claw Street Bets adopted as crucible #2; see the **CSB amendment** at the end. Decision 3 amended 2026-12-13 by ADR-0048 — see the **multi-Target amendment** at the end)",
       "statusDialect": "inline",
       "date": "2026-05-29",
       "supersedes": [],
@@ -461,6 +470,7 @@
         "docs/adr/0028-builder-health-measurement-subsystem.md",
         "docs/adr/0034-orchestrator-dashboard-page-inventory.md",
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-grill.md",
         "docs/operator-playbooks/hydra-prospect.md",
@@ -584,7 +594,8 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "docs/adr/0009-redis-seam-typed-accessors.md",
-        "docs/adr/0018-design-concept-canonical-ref-at-the-seam.md"
+        "docs/adr/0018-design-concept-canonical-ref-at-the-seam.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md"
       ],
       "source": {
         "path": "docs/adr/0017-redis-seam-sharpened-three-categories.md"
@@ -753,7 +764,7 @@
       "route": "/docs/adr/0025",
       "title": "Target gets its own single-realm incident skill (hydra-target-incident)",
       "status": "accepted",
-      "statusLine": "Accepted (amended 2026-11, #5493)",
+      "statusLine": "Accepted (amended 2026-11, #5493; realm amended 2026-12-13 by ADR-0048 Decision 7)",
       "statusDialect": "inline",
       "date": "2026-06-30",
       "supersedes": [],
@@ -762,6 +773,7 @@
       "readWhen": "Editing `hydra-target-incident`.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/operator-playbooks/hydra-target-incident.md"
       ],
       "source": {
@@ -774,7 +786,7 @@
       "route": "/docs/adr/0026",
       "title": "Target Manifest — per-target build/gate facts live in the target repo, not orchestrator `src/`",
       "status": "accepted",
-      "statusLine": "Accepted",
+      "statusLine": "Accepted (boundary amended 2026-12-13 by ADR-0048 Decision 2)",
       "statusDialect": "inline",
       "date": "2026-07-08",
       "supersedes": [],
@@ -784,6 +796,7 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "docs/adr/0013-swappable-single-target-builder.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/historical/hydra-betting/direction/roadmap.md",
         "docs/operator-playbooks/hydra-target-build.md",
         "docs/operator-playbooks/hydra-target-qa.md",
@@ -832,6 +845,7 @@
         "CONTEXT-MAP.md",
         "docs/adr/0029-autopilot-charts-and-works-wayfinder-maps.md",
         "docs/adr/0047-work-item-lifecycle-is-data.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/operator-playbooks/hydra-wayfinder.md"
       ],
       "source": {
@@ -949,6 +963,7 @@
         "CONTEXT-MAP.md",
         "docs/adr/0040-glm-drainer-typed-tick-and-shared-eligibility.md",
         "docs/adr/0043-turn-snapshot-is-a-typed-ts-module-collect-state-is-strangled.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/agents/triage-labels.md",
         "docs/operations/glm-lane.md",
         "docs/operator-playbooks/hydra-review.md"
@@ -1312,6 +1327,7 @@
         "CONTEXT-MAP.md",
         "CONTEXT.md",
         "docs/adr/0034-orchestrator-dashboard-page-inventory.md",
+        "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/agents/issue-tracker.md",
         "docs/agents/triage-labels.md",
         "docs/operator-playbooks/hydra-autopilot.md",
@@ -1325,6 +1341,34 @@
       ],
       "source": {
         "path": "docs/adr/0047-work-item-lifecycle-is-data.md"
+      }
+    },
+    {
+      "number": "0048",
+      "file": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
+      "route": "/docs/adr/0048",
+      "title": "Multi-Target Hydra: one brain, a Target registry, and operator-set usage allocation",
+      "status": "accepted",
+      "statusLine": "accepted",
+      "statusDialect": "frontmatter",
+      "date": null,
+      "supersedes": [
+        "0002",
+        "0003"
+      ],
+      "supersededBy": [],
+      "decision": "Multi-Target Hydra: one autopilot brain with a Target id on `_target` dispatches; a T3 Target registry (`onboarding`/`active`/`retired`, readiness check, scaffold); a T4 allocation file with a required `orchestrator` line; OTel `cost_usd` as the only usage unit; weighted fair queueing over 7 days, cap 8, fail open; an Allocation panel replacing the capacity floor; Target skills take `--target`; cross-Target lesson promotion. Supersedes 0002 and 0003; amends 0013, 0025, 0026.",
+      "readWhen": "Anything touching Target identity, more than one Target, usage attribution or allocation, the capacity floor, or why self-work has a share.",
+      "citedBy": [
+        "CONTEXT-MAP.md",
+        "docs/adr/0002-single-target-per-orchestrator-instance.md",
+        "docs/adr/0003-terminal-goal-hierarchy.md",
+        "docs/adr/0013-swappable-single-target-builder.md",
+        "docs/adr/0025-target-operate-layer-single-realm-incident-skill.md",
+        "docs/adr/0026-target-manifest.md"
+      ],
+      "source": {
+        "path": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md"
       }
     }
   ]
