@@ -1,0 +1,11 @@
+# Rule tests for src/ast-grep-rules/markdown-fence-regex-copy.yml (issue #6092).
+# Run: npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+id: markdown-fence-regex-copy
+valid:
+  - |
+    const OTHER_RE = /^\s*#{1,6}\s+(.*)$/;
+  - |
+    const text = "`{3,}|~{3,}";
+invalid:
+  - |
+    const RENAMED_FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;

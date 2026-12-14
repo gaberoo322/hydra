@@ -1,0 +1,24 @@
+# ast-grep rule - second copy of the Markdown fence regex (issue #6092, STD-DESIGN-NO-REIMPLEMENT).
+#
+# The playbook ratchets under scripts/ci/ share ONE fence-line decision, `fenceStep` in
+# scripts/ci/markdown-fence.ts. A second regex literal holding the backtick-run / tilde-run
+# alternation is a hand copy that can drift from it. Matches by regex CONTENT, so a renamed
+# copy is flagged and a string literal or comment is not.
+#
+# Enforcement: ADVISORY (advisory-checks.yml whole-repo scan), never in ci.yml.
+# Rule tests: src/ast-grep-rule-tests/markdown-fence-regex-copy-test.yml
+#   npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+
+id: markdown-fence-regex-copy
+language: TypeScript
+severity: warning
+files:
+  - "scripts/ci/**/*.ts"
+ignores:
+  - "scripts/ci/markdown-fence.ts"
+message: >-
+  A second Markdown fence regex under scripts/ci/. Import `fenceStep` from
+  `scripts/ci/markdown-fence.ts` instead of re-declaring the fence pattern.
+rule:
+  kind: regex_pattern
+  regex: '`\{3,\}\|~\{3,\}'

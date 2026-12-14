@@ -40,6 +40,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fenceStep, type OpenFence } from "./markdown-fence.ts";
 import { listPlaybooks } from "./playbook-reference-check.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 import { REPO_ROOT } from "./seam-check-lib.ts";
@@ -64,8 +65,6 @@ export interface Span {
   head: string[];
 }
 
-/** A CommonMark fence line, optionally inside blockquote prefixes. */
-const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 const INCLUDE_RE = /^\s*@include\b/;
 const TOKEN_RE = /[a-z0-9_-]+/g;
 
@@ -82,24 +81,20 @@ export function tokenise(text: string): Token[] {
     const close = lines.findIndex((l, n) => n > 0 && l.trim() === "---");
     if (close !== -1) i = close + 1;
   }
-  let fence: { char: string; len: number } | null = null;
+  let fence: OpenFence | null = null;
   let inComment = false;
   for (; i < lines.length; i++) {
     const line = lines[i];
-    const fm = FENCE_RE.exec(line);
-    if (fm) {
-      const marker = fm[1];
-      const rest = fm[2].trim();
-      if (fence) {
-        if (marker[0] === fence.char && marker.length >= fence.len && rest === "") fence = null;
-        continue;
-      }
-      if (!(marker[0] === "`" && rest.includes("`"))) {
-        fence = { char: marker[0], len: marker.length };
-        continue;
-      }
+    const step = fenceStep(line, fence);
+    if (step.kind === "open") {
+      fence = step.fence;
+      continue;
     }
-    if (fence) continue;
+    if (step.kind === "close") {
+      fence = null;
+      continue;
+    }
+    if (step.kind === "inner" || fence) continue;
     const trimmed = line.trim();
     if (inComment) {
       if (trimmed.includes("-->")) inComment = false;
