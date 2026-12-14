@@ -99,6 +99,7 @@ GATE_DIR_SUFFIX=".hydra-gate"
 #   src/schemas/target-manifest.ts               → zod (resolved via the ancestor node_modules walk — see below)
 #   src/target-config.ts                         → (node: stdlib only)
 #   src/cli-args.ts                              → (node:util only; issue #4565 — MUST stay stdlib-only so this closure does not grow)
+#   scripts/lib/entrypoint.mjs                   → (node:fs + node:url only; issue #6045 — the shared isEntrypoint CLI guard that mutation-check.ts and post-merge-health.ts import)
 # Paths are repo-relative; the layout is preserved inside the gate dir so the
 # scripts' `../../src/...` relative imports resolve unchanged.
 GATE_FILES=(
@@ -115,6 +116,7 @@ GATE_FILES=(
   "src/schemas/target-manifest.ts"
   "src/target-config.ts"
   "src/cli-args.ts"
+  "scripts/lib/entrypoint.mjs"
 )
 
 usage() {
