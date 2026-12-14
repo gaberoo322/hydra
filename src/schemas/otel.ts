@@ -12,6 +12,7 @@
  * must not 400 on a version bump).
  */
 import { z } from "zod";
+import { isAgentIdShaped, parseLabelledAgentIdHex } from "../transcript-store.ts";
 
 /** OTLP AnyValue — only the scalar arms we read are typed; the rest pass as unknown. */
 const AnyValueSchema = z
@@ -58,8 +59,6 @@ export type OtlpTraceExportBody = z.infer<typeof OtlpTraceExportBodySchema>;
 /** The span name Claude Code gives each API request. */
 const LLM_REQUEST_SPAN_NAME = "claude_code.llm_request";
 
-const BARE_AGENT_ID_RE = /^[0-9a-f]{8,40}$/;
-const LABELLED_AGENT_ID_RE = /^a[a-z]+-([0-9a-f]{8,40})$/;
 
 export interface NormalizedAgentId {
   /** Base agent id (bare hex). */
@@ -75,9 +74,9 @@ export interface NormalizedAgentId {
  */
 export function normalizeAgentId(raw: string): NormalizedAgentId | null {
   const v = raw.trim();
-  if (BARE_AGENT_ID_RE.test(v)) return { agentId: v, labelled: false };
-  const m = LABELLED_AGENT_ID_RE.exec(v);
-  if (m) return { agentId: `a${m[1]}`, labelled: true };
+  if (isAgentIdShaped(v)) return { agentId: v, labelled: false };
+  const hex = parseLabelledAgentIdHex(v);
+  if (hex !== null) return { agentId: `a${hex}`, labelled: true };
   return null;
 }
 

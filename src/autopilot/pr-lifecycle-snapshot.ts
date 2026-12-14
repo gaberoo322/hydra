@@ -28,6 +28,7 @@
  */
 
 import type { PrRow } from "../github/issues.ts";
+import { findEmbeddedAgentToken } from "../transcript-store.ts";
 
 export interface PullRequestSnapshot {
   number: number;
@@ -104,8 +105,8 @@ export interface PrLifecycleEvent {
  */
 export function extractTaskId(headBranch: string | undefined | null): string {
   if (!headBranch || typeof headBranch !== "string") return "";
-  const agentMatch = headBranch.match(/agent-[0-9a-f]{8,}/i);
-  if (agentMatch) return agentMatch[0];
+  const agentToken = findEmbeddedAgentToken(headBranch);
+  if (agentToken !== null) return agentToken;
   const issueMatch = headBranch.match(/issue-\d+/);
   if (issueMatch) return issueMatch[0];
   return "";

@@ -17,6 +17,7 @@
 
 import { WATCHDOG_SUBAGENT_SHIELD_CEILING_S } from "../autopilot/stale-thresholds.ts";
 import { readFileSync, statSync } from "node:fs";
+import { isAgentIdShaped } from "../transcript-store.ts";
 import { isLivePid, signalPid } from "../process-probe.ts";
 import { readServiceStatus } from "../host-probe/probe.ts";
 import { readRecentSlotEvents } from "../redis/slot-events.ts";
@@ -292,7 +293,7 @@ export function parseStateSlots(raw: string): WedgeSlotRef[] {
   for (const [cls, slot] of Object.entries(slots as Record<string, unknown>)) {
     if (slot === null || typeof slot !== "object") continue;
     const taskId = (slot as { task_id?: unknown }).task_id;
-    if (typeof taskId === "string" && /^[0-9a-f]+$/.test(taskId)) out.push({ class: cls, taskId });
+    if (typeof taskId === "string" && isAgentIdShaped(taskId)) out.push({ class: cls, taskId });
   }
   return out;
 }
