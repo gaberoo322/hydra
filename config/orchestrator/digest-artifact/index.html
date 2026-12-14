@@ -1,0 +1,437 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.hd { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.hd-head h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.hd-window { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.hd-take { font-size: var(--cds-font-size-heading); line-height: 1.45; max-width: 62ch; margin: var(--cds-gap-md) 0 0; text-wrap: pretty; }
+.hd-take b, .hd-num { font-variant-numeric: tabular-nums; }
+.hd-take b { font-weight: var(--cds-font-weight-medium); }
+.hd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+.hd-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.hd-kpi-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.hd-kpi-value { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: var(--cds-gap-xs); }
+.hd-kpi-sub { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-top: var(--cds-gap-xs); }
+.hd-kpi--warn .hd-kpi-value { color: var(--color-warn); }
+.hd-h { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.hd-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 var(--cds-gap-md); max-width: 70ch; }
+.hd-muted { color: var(--color-fg-muted); }
+
+.hd-flowwrap { container-type: inline-size; display: grid; gap: var(--cds-gap-lg); }
+.hd-flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; }
+.hd-wait { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cds-gap-sm); }
+.hd-stage { position: relative; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); background: var(--color-bg); min-width: 0; }
+.hd-flow .hd-stage + .hd-stage::before { content: "\2192"; position: absolute; left: -18px; top: 50%; transform: translateY(-50%); color: var(--color-fg-muted); }
+.hd-stage-count { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.hd-stage-name { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); margin-top: var(--cds-gap-xs); overflow-wrap: anywhere; }
+.hd-stage-desc { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-top: 2px; }
+.hd-waitbox { border: 1px dashed var(--color-warn); border-radius: var(--cds-radius); padding: var(--cds-pad-md); display: grid; gap: var(--cds-gap-sm); }
+.hd-waitbox .hd-stage-count { color: var(--color-warn); }
+.hd-waitlabel { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+@container (max-width: 640px) {
+  .hd-flow { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .hd-flow .hd-stage + .hd-stage::before { content: "\2193"; left: 50%; top: -19px; transform: translateX(-50%); }
+  .hd-wait { grid-template-columns: minmax(0, 1fr); }
+}
+
+.hd-timeline { position: relative; min-height: 120px; }
+.hd-timeline svg { display: block; max-width: 100%; overflow: visible; }
+.hd-tick { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+.hd-tip { position: absolute; z-index: 2; width: 240px; max-width: 100%; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm); font-size: var(--cds-font-size-caption); pointer-events: none; display: grid; gap: 2px; }
+.hd-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); margin-top: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.hd-chip { display: inline-flex; align-items: center; gap: 6px; font-size: var(--cds-font-size-caption); white-space: nowrap; }
+.hd-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.hd-chip--warn { color: var(--color-warn); }
+.hd-chip--bad { color: var(--color-bad); }
+
+.hd-tablewrap { overflow-x: auto; margin-top: var(--cds-gap-md); }
+.hd-table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-caption); }
+.hd-table th { text-align: left; font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.hd-table td { padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+.hd-table td:nth-child(3) { min-width: 16rem; }
+
+.hd-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--cds-gap-md); }
+.hd-bars { display: grid; gap: var(--cds-gap-sm); }
+.hd-bar-row { display: grid; grid-template-columns: minmax(5.5rem, 8.5rem) minmax(0, 1fr) auto; column-gap: var(--cds-gap-sm); row-gap: 2px; align-items: center; font-size: var(--cds-font-size-caption); }
+.hd-bar-name { overflow-wrap: anywhere; }
+.hd-bar-track { height: 10px; background: var(--cds-chart-grid); border-radius: 5px; overflow: hidden; }
+.hd-bar-fill { height: 100%; border-radius: 5px; }
+.hd-bar-val { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.hd-bar-note { grid-column: 2 / -1; color: var(--color-fg-muted); }
+
+.hd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cds-gap-sm); }
+.hd-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--cds-gap-sm); font-size: var(--cds-font-size-body); line-height: 1.4; }
+.hd-list .hd-item-meta { grid-column: 2; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.hd-sys { margin-top: var(--cds-gap-md); padding-top: var(--cds-gap-md); border-top: 1px solid var(--color-border-line); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.hd-foot { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.hd-foot ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; display: grid; gap: var(--cds-gap-xs); max-width: 70ch; }
+.hd a { color: inherit; text-underline-offset: 2px; }
+</style>
+
+<div class="hd">
+  <header class="hd-head" id="headline">
+    <h1>Hydra digest</h1>
+    <p class="hd-window">Last <span data-draw="v" data-fmt="int" class="dash-skeleton" data-source="summary" data-field="windowHours" data-row="0">—</span> hours · collected <span data-draw="when" class="dash-skeleton" data-source="summary" data-field="generatedAt" data-row="0">—</span></p>
+    <p class="hd-take"><b data-draw="v" class="dash-skeleton" data-source="summary" data-field="merges24h" data-row="0">—</b> pull requests merged in the window, <b data-draw="v" class="dash-skeleton" data-source="top_kind" data-field="count" data-row="0">—</b> of them <b data-draw="v" data-fmt="text" class="dash-skeleton" data-source="top_kind" data-field="kind" data-row="0">—</b> changes. <b data-draw="v" class="dash-skeleton" data-source="summary" data-field="cyclesFailed" data-row="0">—</b> of the last <b data-draw="v" class="dash-skeleton" data-source="summary" data-field="cyclesSampled" data-row="0">—</b> recorded cycles failed, and <b data-draw="v" class="dash-skeleton" data-source="waiting_total">—</b> issues are waiting on you.</p>
+  </header>
+
+  <section class="hd-kpis" id="kpis">
+    <div class="hd-card" id="kpi-merged" data-embeddable>
+      <div class="hd-kpi-label">PRs merged</div>
+      <div class="hd-kpi-value"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="merges24h" data-row="0">—</span></div>
+      <div class="hd-kpi-sub">across <span data-draw="v" class="dash-skeleton" data-source="summary" data-field="runs24h" data-row="0">—</span> autopilot runs</div>
+    </div>
+    <div class="hd-card" id="kpi-issues" data-embeddable>
+      <div class="hd-kpi-label">Issues opened / closed</div>
+      <div class="hd-kpi-value"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="issuesOpened" data-row="0">—</span> / <span data-draw="v" class="dash-skeleton" data-source="summary" data-field="issuesClosed" data-row="0">—</span></div>
+      <div class="hd-kpi-sub"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="openIssues" data-row="0">—</span> open on the board now</div>
+    </div>
+    <div class="hd-card" id="kpi-rate" data-embeddable>
+      <div class="hd-kpi-label">Recorded cycles that merged</div>
+      <div class="hd-kpi-value"><span data-draw="v" data-fmt="pct" class="dash-skeleton" data-source="summary" data-field="mergeRatePct" data-row="0">—</span></div>
+      <div class="hd-kpi-sub"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="cyclesMerged" data-row="0">—</span> of the last <span data-draw="v" class="dash-skeleton" data-source="summary" data-field="cyclesSampled" data-row="0">—</span> · median <span data-draw="v" data-fmt="min" class="dash-skeleton" data-source="summary" data-field="medianCycleMin" data-row="0">—</span></div>
+    </div>
+    <div class="hd-card" id="kpi-tokens" data-embeddable>
+      <div class="hd-kpi-label">Tokens used · last 24h</div>
+      <div class="hd-kpi-value"><span data-draw="v" data-fmt="short" class="dash-skeleton" data-source="summary" data-field="tokens24h" data-row="0">—</span></div>
+      <div class="hd-kpi-sub">every session, read from transcripts</div>
+    </div>
+    <div class="hd-card hd-kpi--warn" id="kpi-waiting" data-embeddable>
+      <div class="hd-kpi-label">Waiting on you</div>
+      <div class="hd-kpi-value"><span data-draw="v" class="dash-skeleton" data-source="waiting_total">—</span></div>
+      <div class="hd-kpi-sub">design talks, blockers, questions</div>
+    </div>
+  </section>
+
+  <section class="hd-card" id="flow" data-embeddable>
+    <h2 class="hd-h">Where open work sits</h2>
+    <p class="hd-sub">An issue moves left to right through these board lanes until its PR merges. The dashed box holds issues that have left the line and need a person.</p>
+    <div class="hd-flowwrap" data-source="lanes">
+      <div class="hd-flow">
+        <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=needs-triage">—</span></div><div class="hd-stage-name">needs-triage</div><div class="hd-stage-desc">New, not yet routed</div></div>
+        <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=ready-for-agent">—</span></div><div class="hd-stage-name">ready-for-agent</div><div class="hd-stage-desc">Specced and queued for a dev agent</div></div>
+        <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=needs-dev-resume">—</span></div><div class="hd-stage-name">needs-dev-resume</div><div class="hd-stage-desc">Has a PR that needs another dev pass</div></div>
+        <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=needs-qa">—</span></div><div class="hd-stage-name">needs-qa</div><div class="hd-stage-desc">PR open, waiting for QA review</div></div>
+        <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=qa-passed">—</span></div><div class="hd-stage-name">qa-passed</div><div class="hd-stage-desc">Reviewed, waiting on CI to merge</div></div>
+      </div>
+      <div class="hd-waitbox">
+        <div class="hd-waitlabel">Off the line, waiting on you</div>
+        <div class="hd-wait">
+          <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=hitl-grill">—</span></div><div class="hd-stage-name">hitl-grill</div><div class="hd-stage-desc">Needs a design conversation with you</div></div>
+          <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=blocked">—</span></div><div class="hd-stage-name">blocked</div><div class="hd-stage-desc">Waiting on another issue or decision</div></div>
+          <div class="hd-stage"><div class="hd-stage-count"><span data-draw="v" class="dash-skeleton" data-source="lanes" data-field="count" data-where="lane=needs-info">—</span></div><div class="hd-stage-name">needs-info</div><div class="hd-stage-desc">Waiting on an answer from you</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hd-card" id="needs-you" data-embeddable>
+    <h2 class="hd-h">Needs you</h2>
+    <p class="hd-sub">Open issues in the three waiting lanes, and alerts the orchestrator still lists as active.</p>
+    <ul class="hd-list" data-draw="attention" data-source="attention"></ul>
+    <ul class="hd-list" data-draw="alerts" data-source="alerts" style="margin-top: var(--cds-gap-md)"></ul>
+    <div class="hd-sys">Scheduler <span data-draw="v" data-fmt="text" class="dash-skeleton" data-source="summary" data-field="schedulerRunning" data-row="0">—</span> · <span data-draw="v" class="dash-skeleton" data-source="summary" data-field="schedulerErrors" data-row="0">—</span> errors in a row</div>
+  </section>
+
+  <section class="hd-card" id="merged" data-embeddable>
+    <h2 class="hd-h">What merged</h2>
+    <p class="hd-sub">Each dot is a merged PR, placed at the time it merged and colored by its commit kind. Point at or tap a dot for its title.</p>
+    <div class="hd-timeline" data-draw="timeline" data-source="merges summary"></div>
+    <div class="hd-tablewrap">
+      <table class="hd-table" data-source="merges" data-row-key="pr">
+        <thead><tr><th data-field="pr">PR</th><th data-field="kind">Kind</th><th data-field="title">Title</th><th data-field="mergedAt">Merged</th></tr></thead>
+        <tbody data-draw="merge-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="hd-two">
+    <section class="hd-card" id="tokens" data-embeddable>
+      <h2 class="hd-h">Where tokens went</h2>
+      <p class="hd-sub">Tokens by dispatch class over the last 24 hours, with the skills that used the most. "other" is mostly the autopilot parent session itself.</p>
+      <div class="hd-bars" data-draw="classes" data-source="classes"></div>
+    </section>
+    <section class="hd-card" id="retries" data-embeddable>
+      <h2 class="hd-h">Issues that took several passes</h2>
+      <p class="hd-sub">Issues dispatched more than once across the last recorded cycles. A high count means rework: QA bounces, CI fixes, or a resumed dev pass.</p>
+      <div class="hd-bars" data-draw="retries" data-source="retries"></div>
+    </section>
+    <section class="hd-card" id="anchors" data-embeddable>
+      <h2 class="hd-h">What started each cycle</h2>
+      <p class="hd-sub">The trigger behind each recorded cycle: the work queue, a QA review, a grill session, and so on.</p>
+      <div class="hd-bars" data-draw="anchors" data-source="anchors"></div>
+    </section>
+    <section class="hd-card" id="target" data-embeddable>
+      <h2 class="hd-h">Target: <span data-draw="v" data-fmt="text" class="dash-skeleton" data-source="summary" data-field="targetName" data-row="0">—</span></h2>
+      <p class="hd-sub"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="targetCommits24h" data-row="0">—</span> commits in the window. The newest ones:</p>
+      <ul class="hd-list" data-draw="target-commits" data-source="target_commits"></ul>
+    </section>
+  </div>
+
+  <details class="hd-foot" id="gaps">
+    <summary>What this digest can't see</summary>
+    <span data-draw="gaps"></span>
+    <ul>
+      <li id="gap-tests">Test counts: cycle records don't carry a test total, so test growth is left out.</li>
+      <li id="gap-cost">Dollar cost: cycle records carry no cost, so this page shows tokens instead.</li>
+      <li id="gap-classes"><span data-draw="v" class="dash-skeleton" data-source="summary" data-field="classesNotRecorded" data-row="0">—</span> dispatch classes (research, sweep, discover, cleanup and others) write no cycle record. Their work is missing from the cycle counts but is included in token use.</li>
+      <li>Cycle figures cover the most recent recorded cycles, which can reach back past 24 hours. PR and issue figures cover the window in the header. Token figures always cover the last 24 hours.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+dash.loader('digest', { description: 'Reads the sections of the digest file as one record.', fn: ({ answer }) => ({ data: answer.sections }) });
+dash.calc('summary', { inputs: ['digest'], title: 'Headline counts', description: 'Headline counts for the digest window.', fn: (digest) => digest.summary });
+dash.calc('merges', { inputs: ['digest'], title: 'PRs merged', description: 'Orchestrator pull requests merged in the window.', fn: (digest) => digest.merges });
+dash.calc('lanes', { inputs: ['digest'], title: 'Open issues by board lane', description: 'Open orchestrator issues counted per workflow label.', fn: (digest) => digest.lanes });
+dash.calc('attention', { inputs: ['digest'], title: 'Issues waiting on you', description: 'Open issues in the hitl-grill, blocked and needs-info lanes.', fn: (digest) => digest.attention });
+dash.calc('classes', { inputs: ['digest'], title: 'Tokens by dispatch class', description: 'Token use per dispatch class, read from session transcripts.', fn: (digest) => digest.classes });
+dash.calc('anchors', { inputs: ['digest'], title: 'What started each cycle', description: 'Recorded cycles counted by the trigger that started them.', fn: (digest) => digest.anchors });
+dash.calc('retries', { inputs: ['digest'], title: 'Issues dispatched more than once', description: 'Issues that appear more than once among the recent recorded cycles.', fn: (digest) => digest.retries });
+dash.calc('target_commits', { inputs: ['digest'], title: 'Target repo commits', description: 'The newest commits on the Target repository in the window.', fn: (digest) => digest.target_commits });
+dash.calc('alerts', { inputs: ['digest'], title: 'Active alerts', description: 'Alerts the orchestrator still lists as active.', fn: (digest) => digest.alerts });
+
+dash.calc('top_kind', {
+  inputs: ['digest'],
+  title: 'Most common kind of merge',
+  description: 'The commit kind that appears most often among the merged PRs, with how many PRs had it.',
+  fn: (digest) => {
+    const counts = {};
+    digest.merges.forEach((m) => { counts[m.kind] = (counts[m.kind] || 0) + 1; });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    return top ? [{ kind: top[0], count: top[1] }] : [];
+  },
+});
+dash.calc('waiting_total', {
+  inputs: ['digest'],
+  title: 'Issues waiting on you',
+  description: 'Open issues in the hitl-grill, blocked and needs-info lanes, added together.',
+  fn: (digest) => digest.lanes.filter((l) => l.stage === 'waiting').reduce((sum, l) => sum + Number(l.count), 0),
+});
+
+const KINDS = ['cleanup', 'refactor', 'fix', 'test', 'chore', 'feat', 'docs', 'other'];
+const kindColor = (k) => {
+  const i = KINDS.indexOf(k);
+  return dash.colors[(i < 0 ? KINDS.length - 1 : i) % dash.colors.length];
+};
+const FMT = {
+  int: (v) => d3.format(',')(+v),
+  short: (v) => d3.format('.4~s')(+v).replace('G', 'B'),
+  pct: (v) => `${+v}%`,
+  min: (v) => `${+v} min`,
+  text: (v) => String(v),
+};
+const when = d3.timeFormat('%a %-d %b, %H:%M');
+const hm = d3.timeFormat('%a %H:%M');
+
+function link(url, text) {
+  if (/^https?:\/\//.test(url || '')) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text;
+    return a;
+  }
+  const s = document.createElement('span'); s.textContent = text; return s;
+}
+function chip(text, color, cls) {
+  const c = document.createElement('span'); c.className = 'hd-chip' + (cls ? ' ' + cls : '');
+  const d = document.createElement('span'); d.className = 'hd-dot'; d.style.background = color;
+  const t = document.createElement('span'); t.textContent = text;
+  c.append(d, t); return c;
+}
+function failed(el, d, what) {
+  el.textContent = d.status === 'error' ? `Couldn't load ${what}.` : '—';
+}
+function cellOf(el) {
+  const d = dash.data(el.dataset.source);
+  if (d.status !== 'ok') return { status: d.status };
+  if (!Array.isArray(d.data)) return { status: 'ok', value: d.data };
+  let row;
+  if (el.dataset.row != null) row = d.data[+el.dataset.row];
+  else if (el.dataset.where) {
+    const [k, v] = el.dataset.where.split('=');
+    row = d.data.find((r) => String(r[k]) === decodeURIComponent(v));
+  }
+  return { status: 'ok', value: row ? row[el.dataset.field] : undefined };
+}
+
+dash.draw('v', (el) => {
+  const r = cellOf(el);
+  el.classList.toggle('dash-skeleton', r.status === 'loading');
+  el.textContent = r.status === 'ok' && r.value != null ? (FMT[el.dataset.fmt || 'int'] || FMT.text)(r.value) : '—';
+});
+
+dash.draw('when', (el) => {
+  const r = cellOf(el);
+  el.classList.toggle('dash-skeleton', r.status === 'loading');
+  el.textContent = r.status === 'ok' && r.value ? when(new Date(r.value)) : '—';
+});
+
+dash.draw('timeline', (el) => {
+  const d = dash.data('merges'), s = dash.data('summary');
+  el.classList.toggle('dash-skeleton', d.status === 'loading' || s.status === 'loading');
+  if (d.status !== 'ok' || s.status !== 'ok') { failed(el, d.status !== 'ok' ? d : s, 'the merges'); return; }
+  el.replaceChildren();
+  const sum = s.data[0];
+  const W = Math.max(el.clientWidth || 600, 240), H = 120, m = { l: 22, r: 22, b: 26 };
+  const end = new Date(sum.generatedAt), start = new Date(end - Number(sum.windowHours) * 3600e3);
+  const x = d3.scaleTime().domain([start, end]).range([m.l, W - m.r]);
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H)
+    .attr('role', 'img').attr('aria-label', `${d.data.length} merged PRs placed by the time they merged over the last ${sum.windowHours} hours`);
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).ticks(d3.timeHour.every(W < 480 ? 6 : 3)).tickFormat(d3.timeFormat('%H:%M')).tickSizeOuter(0))
+    .call((g) => g.selectAll('.domain, line').style('stroke', 'var(--cds-chart-axis)'))
+    .call((g) => g.selectAll('text').attr('class', 'hd-tick'));
+  const R = 7, rowEnds = [];
+  const pts = d.data.map((r) => ({ ...r, t: new Date(r.mergedAt) })).sort((a, b) => a.t - b.t);
+  pts.forEach((p) => {
+    p.x = x(p.t);
+    let lvl = 0;
+    while (rowEnds[lvl] != null && p.x - rowEnds[lvl] < 2 * R + 3) lvl++;
+    rowEnds[lvl] = p.x;
+    p.y = H - m.b - 14 - lvl * (2 * R + 5);
+  });
+  const tip = document.createElement('div'); tip.className = 'hd-tip'; tip.hidden = true;
+  const show = (p) => {
+    const b = document.createElement('b'); b.textContent = `#${p.pr} · ${p.kind}`;
+    const t = document.createElement('div'); t.textContent = p.title;
+    const w = document.createElement('div'); w.className = 'hd-muted'; w.textContent = hm(p.t);
+    tip.replaceChildren(b, t, w);
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(p.x - 120, W - 240)) + 'px';
+    tip.style.top = (p.y - R - 6) + 'px';
+    tip.style.transform = 'translateY(-100%)';
+  };
+  svg.append('g').selectAll('circle').data(pts).join('circle')
+    .attr('cx', (p) => p.x).attr('cy', (p) => p.y).attr('r', R)
+    .attr('tabindex', 0).attr('aria-label', (p) => `PR ${p.pr}: ${p.title}`)
+    .style('fill', (p) => kindColor(p.kind)).style('stroke', 'var(--color-panel)').style('stroke-width', 1.5).style('cursor', 'pointer')
+    .on('pointerenter focus click', (ev, p) => show(p))
+    .on('pointerleave blur', () => { tip.hidden = true; });
+  el.append(tip);
+  const legend = document.createElement('div'); legend.className = 'hd-legend';
+  [...new Set(pts.map((p) => p.kind))].sort((a, b) => KINDS.indexOf(a) - KINDS.indexOf(b))
+    .forEach((k) => legend.append(chip(k, kindColor(k))));
+  el.append(legend);
+});
+
+dash.draw('merge-rows', (tb) => {
+  const d = dash.data('merges');
+  tb.replaceChildren();
+  if (d.status !== 'ok') {
+    const td = tb.insertRow().insertCell(); td.colSpan = 4; failed(td, d, 'the merges'); return;
+  }
+  [...d.data].sort((a, b) => b.mergedAt.localeCompare(a.mergedAt)).forEach((r) => {
+    const tr = tb.insertRow(); tr.dataset.key = String(r.pr);
+    tr.insertCell().append(link(r.url, `#${r.pr}`));
+    tr.insertCell().append(chip(r.kind, kindColor(r.kind)));
+    tr.insertCell().textContent = r.title;
+    const c = tr.insertCell(); c.className = 'hd-num'; c.style.whiteSpace = 'nowrap'; c.textContent = hm(new Date(r.mergedAt));
+  });
+});
+
+function bars(el, source, opt) {
+  const d = dash.data(source);
+  el.classList.toggle('dash-skeleton', d.status === 'loading');
+  el.replaceChildren();
+  if (d.status !== 'ok') { failed(el, d, 'this data'); return; }
+  if (!d.data.length) { el.textContent = opt.empty; return; }
+  const max = d3.max(d.data, (r) => +r[opt.value]) || 1;
+  d.data.forEach((r) => {
+    const where = `${opt.label}=${encodeURIComponent(r[opt.label])}`;
+    const row = document.createElement('div'); row.className = 'hd-bar-row';
+    const name = document.createElement('div'); name.className = 'hd-bar-name';
+    name.append(r.url ? link(r.url, r[opt.label]) : document.createTextNode(r[opt.label]));
+    const track = document.createElement('div'); track.className = 'hd-bar-track';
+    const fill = document.createElement('div'); fill.className = 'hd-bar-fill';
+    fill.style.width = (100 * r[opt.value] / max) + '%'; fill.style.background = dash.colors[0];
+    track.append(fill);
+    const val = document.createElement('div'); val.className = 'hd-bar-val';
+    const v1 = document.createElement('span');
+    v1.dataset.source = source; v1.dataset.field = opt.value; v1.dataset.where = where;
+    v1.textContent = opt.fmt(r[opt.value]);
+    val.append(v1);
+    if (opt.value2) {
+      const v2 = document.createElement('span');
+      v2.dataset.source = source; v2.dataset.field = opt.value2; v2.dataset.where = where;
+      v2.className = 'hd-muted'; v2.textContent = opt.fmt2(r[opt.value2]);
+      val.append(' · ', v2);
+    }
+    row.append(name, track, val);
+    if (opt.note && r[opt.note]) {
+      const n = document.createElement('div'); n.className = 'hd-bar-note'; n.textContent = opt.notePrefix + r[opt.note];
+      row.append(n);
+    }
+    el.append(row);
+  });
+}
+dash.draw('classes', (el) => bars(el, 'classes', {
+  label: 'class', value: 'tokens', fmt: FMT.short, value2: 'sharePct', fmt2: FMT.pct,
+  note: 'topSkills', notePrefix: 'Top: ', empty: 'No token use recorded in this window.',
+}));
+dash.draw('retries', (el) => bars(el, 'retries', {
+  label: 'issue', value: 'dispatches', fmt: (v) => `${v} dispatches`, empty: 'No issue was dispatched twice.',
+}));
+dash.draw('anchors', (el) => bars(el, 'anchors', {
+  label: 'anchor', value: 'cycles', fmt: (v) => `${v} cycles`, empty: 'No cycles recorded.',
+}));
+
+dash.draw('attention', (ul) => {
+  const d = dash.data('attention');
+  ul.replaceChildren();
+  if (d.status !== 'ok') { const li = document.createElement('li'); failed(li, d, 'the waiting issues'); ul.append(li); return; }
+  if (!d.data.length) { const li = document.createElement('li'); li.textContent = 'Nothing is waiting on you.'; ul.append(li); return; }
+  d.data.forEach((r, i) => {
+    const li = document.createElement('li');
+    const num = link(r.url, `#${r.number}`);
+    const title = document.createElement('span');
+    title.dataset.source = 'attention'; title.dataset.field = 'title'; title.dataset.row = String(i);
+    title.textContent = r.title;
+    const meta = document.createElement('div'); meta.className = 'hd-item-meta';
+    meta.append(chip(r.lane, 'var(--color-warn)', 'hd-chip--warn'));
+    li.append(num, title, meta);
+    ul.append(li);
+  });
+});
+
+dash.draw('alerts', (ul) => {
+  const d = dash.data('alerts');
+  ul.replaceChildren();
+  if (d.status !== 'ok') { const li = document.createElement('li'); failed(li, d, 'the alerts'); ul.append(li); return; }
+  d.data.forEach((r, i) => {
+    const li = document.createElement('li');
+    li.append(chip(r.severity, 'var(--color-bad)', 'hd-chip--bad'));
+    const msg = document.createElement('span');
+    msg.dataset.source = 'alerts'; msg.dataset.field = 'message'; msg.dataset.row = String(i);
+    msg.textContent = r.message;
+    const meta = document.createElement('div'); meta.className = 'hd-item-meta';
+    const raised = new Date(r.at);
+    const days = Math.floor((Date.now() - raised) / 864e5);
+    meta.textContent = `${r.type} · raised ${when(raised)}` + (days >= 2 ? ` · ${days} days ago, may be stale` : '');
+    li.append(msg, meta);
+    ul.append(li);
+  });
+});
+
+dash.draw('target-commits', (ul) => {
+  const d = dash.data('target_commits');
+  ul.replaceChildren();
+  if (d.status !== 'ok') { const li = document.createElement('li'); failed(li, d, 'the Target commits'); ul.append(li); return; }
+  d.data.forEach((r) => {
+    const li = document.createElement('li');
+    li.append(chip(r.kind, kindColor(r.kind)));
+    const s = document.createElement('span'); s.textContent = r.subject.replace(/^[a-z]+(\([^)]*\))?!?:\s*/, '');
+    const meta = document.createElement('div'); meta.className = 'hd-item-meta'; meta.textContent = r.sha;
+    li.append(s, meta);
+    ul.append(li);
+  });
+});
+
+dash.draw('gaps', () => {
+  const s = dash.data('summary');
+  const row = s.status === 'ok' ? s.data[0] : null;
+  document.querySelectorAll('#gap-tests').forEach((li) => { li.hidden = !!row && row.testsRecorded === 'yes'; });
+  document.querySelectorAll('#gap-cost').forEach((li) => { li.hidden = !!row && row.costRecorded === 'yes'; });
+  document.querySelectorAll('#gap-classes').forEach((li) => { li.hidden = !!row && Number(row.classesNotRecorded) === 0; });
+});
+</script>

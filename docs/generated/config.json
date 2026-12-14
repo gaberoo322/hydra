@@ -211,6 +211,31 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/digest-artifact/artifact.json",
+      "section": null,
+      "readBy": [
+        "docs/operator-playbooks/hydra-digest.md",
+        "scripts/digest-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/digest-artifact/artifact.json"
+      }
+    },
+    {
+      "kind": "file",
+      "path": "config/orchestrator/digest-artifact/index.html",
+      "section": null,
+      "readBy": [
+        "scripts/digest-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/digest-artifact/index.html"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/qa-rollout.json",
       "section": null,
       "readBy": [

@@ -93,6 +93,18 @@
       "description": null
     },
     {
+      "path": "scripts/digest-artifact.ts",
+      "name": "digest-artifact.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/digest-artifact.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/digest-artifact.ts — the data side of the Hydra Daily Digest page."
+    },
+    {
       "path": "scripts/glm-beachhead-report.sh",
       "name": "glm-beachhead-report.sh",
       "execStart": null,
