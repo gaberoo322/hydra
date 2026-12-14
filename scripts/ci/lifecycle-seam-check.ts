@@ -42,6 +42,9 @@
  *    command whose own `--repo`/`-R` operand is one of a closed Target identifier list (`TARGET_REPO`,
  *    `$TARGET_GH_REPO`, `targetRepo`, ...) is not a site. Identifier-based, so `targetRepo = 'gaberoo322/hydra'`
  *    aliasing is a documented evasion; `gh api repos/$TARGET_REPO/issues/N/labels` writes are not covered;
+ *  - a command start inside a quoted string ahead of a write not spelled `gh issue` (`echo "gh pr edit 7" && foo --add-label x`):
+ *    the walker starts at the quoted `gh pr` and reads the rest as one command; a quoted body that is exactly an =-joined
+ *    Target flag (`--body "--repo=$TARGET_REPO"`) reads as an argv element (#6047);
  *  - PR labels are flags, not state (ADR-0047 D2, #5428): a label flag inside a
  *    `gh pr <subcmd>` command (shell or argv form) and a `gh api` write on an
  *    `issues/<PR identifier>/labels` path (one of 8 exact identifiers, e.g. `$PR`, `${PR_NUMBER}`, `{pr_id}`) are not sites. The latter is identifier-based, so the
