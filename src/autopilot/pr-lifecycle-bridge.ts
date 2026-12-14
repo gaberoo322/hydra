@@ -59,7 +59,7 @@
  * Each `hydra-dev` / `hydra-target-build` dispatch creates a branch named
  * with an embedded task_id (e.g. `issue-673-dev` for `hydra-dev`,
  * `agent-<hex>` for autopilot Agent-tool sessions). We extract the FIRST
- * `agent-[0-9a-f]+` or `issue-\d+` token from the head branch as the
+ * `agent-<8 to 40 lowercase hex>` (`findEmbeddedAgentToken`) or `issue-\d+` token from the head branch as the
  * task_id hint. If neither pattern matches, the event still fires with an
  * empty task_id — the dashboard can still render it as a repo-scoped PR
  * event without subagent attribution.

@@ -183,11 +183,40 @@ export async function resolveTranscriptPath(
   return null;
 }
 
+/**
+ * The ONE written copy of the tolerant harness-agent-id rule (8 to 40 lowercase
+ * hex). Every TypeScript regex for an agent id is built from this source; the
+ * shell hook and `reap.py` keep their own copy in their own language and are
+ * pinned to this string by a drift test (STD-DESIGN-NO-REIMPLEMENT, #6039).
+ */
+export const AGENT_ID_HEX_PATTERN_SOURCE = "[0-9a-f]{8,40}";
+
 /** An Agent-tool child's `agent_id` is a lowercase hex hash (#4965). */
-const AGENT_ID_RE = /^[0-9a-f]{8,40}$/;
+const AGENT_ID_RE = new RegExp(`^${AGENT_ID_HEX_PATTERN_SOURCE}$`);
+const LABELLED_AGENT_ID_RE = new RegExp(`^a[a-z]+-(${AGENT_ID_HEX_PATTERN_SOURCE})$`);
+const BARE_HARNESS_BRANCH_RE = new RegExp(`^worktree-agent-${AGENT_ID_HEX_PATTERN_SOURCE}$`);
+// Right boundary: a 41+ hex run yields no token rather than a truncated join key.
+const EMBEDDED_AGENT_TOKEN_RE = new RegExp(`agent-${AGENT_ID_HEX_PATTERN_SOURCE}(?![0-9a-f])`);
 
 export function isAgentIdShaped(value: string): boolean {
   return typeof value === "string" && AGENT_ID_RE.test(value);
+}
+
+/** The hex of a labelled variant (`acompact-<hex>` gives `<hex>`), else null. */
+export function parseLabelledAgentIdHex(value: string): string | null {
+  const m = LABELLED_AGENT_ID_RE.exec(value);
+  return m ? m[1] : null;
+}
+
+/** True for a whole-string bare `worktree-agent-<hex>` Agent-tool branch. */
+export function isBareHarnessBranch(value: string): boolean {
+  return BARE_HARNESS_BRANCH_RE.test(value);
+}
+
+/** The first `agent-<hex>` token embedded in a branch name, else null. */
+export function findEmbeddedAgentToken(branch: string): string | null {
+  const m = EMBEDDED_AGENT_TOKEN_RE.exec(branch);
+  return m ? m[0] : null;
 }
 
 /**

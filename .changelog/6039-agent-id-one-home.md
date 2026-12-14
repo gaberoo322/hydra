@@ -1,0 +1,1 @@
+- refactor: give the harness agent-id hex rule one home in the transcript store; watchdog slots, bare harness branches and PR lifecycle task ids now share the 8 to 40 hex rule (#6039)

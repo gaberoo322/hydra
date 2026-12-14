@@ -63,6 +63,15 @@ describe("pr-lifecycle-bridge: extractTaskId", () => {
     assert.equal(extractTaskId("hydra/agent-abc123def"), "agent-abc123def");
   });
 
+  test("agent token is 8 to 40 lowercase hex and never truncated", () => {
+    assert.equal(extractTaskId("agent-abc1234"), "");
+    assert.equal(extractTaskId(`agent-${"a".repeat(40)}`), `agent-${"a".repeat(40)}`);
+    // 41+ hex run: no truncated join key; falls through to the issue token.
+    assert.equal(extractTaskId(`agent-${"a".repeat(41)}`), "");
+    assert.equal(extractTaskId(`agent-${"a".repeat(41)}-issue-9`), "issue-9");
+    assert.equal(extractTaskId("agent-ABCDEF1234"), "");
+  });
+
   test("extracts issue-<N> token from issue branch names", () => {
     assert.equal(extractTaskId("issue-673"), "issue-673");
     assert.equal(extractTaskId("issue-673-dev"), "issue-673");

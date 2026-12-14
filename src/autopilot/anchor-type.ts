@@ -36,6 +36,7 @@
 import { DISPATCH_CLASSES } from "../taxonomy/classes.ts";
 import { InvariantViolationError } from "../errors.ts";
 import { logger } from "../logger.ts";
+import { isBareHarnessBranch } from "../transcript-store.ts";
 
 /**
  * Sentinel anchorType for a cycle-record whose caller supplied no explicit,
@@ -552,8 +553,6 @@ export type NoAttributionShape =
   | "bare-uuid"
   | "unknown-shape";
 
-/** A bare `worktree-agent-<longhash>` Agent-tool branch (no `-t{N}-<slot>` fence). */
-const BARE_HARNESS_BRANCH = /^worktree-agent-[0-9a-f]+$/;
 /** The autopilot's own turn-scoped cycleId: `autopilot-<hash>-t{N}` (no slot). */
 const AUTOPILOT_TURN_CYCLE_ID = /^autopilot-[0-9a-z-]+-t\d+$/;
 /** A canonical bare UUID (8-4-4-4-12 hex). */
@@ -583,13 +582,13 @@ export function classifyNoAttributionShape(
 ): NoAttributionShape {
   const branch = typeof branchRef === "string" ? branchRef.trim() : "";
   if (branch.length > 0) {
-    if (BARE_HARNESS_BRANCH.test(branch)) return "harness-branch";
+    if (isBareHarnessBranch(branch)) return "harness-branch";
     // A branch that is neither a decodable fence (the caller already confirmed it
     // is undecodable) nor a bare harness longhash is a descriptive/feature branch.
     return "descriptive-branch";
   }
   const id = cycleId.trim();
-  if (BARE_HARNESS_BRANCH.test(id)) return "harness-branch";
+  if (isBareHarnessBranch(id)) return "harness-branch";
   if (AUTOPILOT_TURN_CYCLE_ID.test(id)) return "autopilot-turn";
   if (BARE_UUID.test(id)) return "bare-uuid";
   return "unknown-shape";
