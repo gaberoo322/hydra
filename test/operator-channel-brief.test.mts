@@ -293,7 +293,9 @@ describe("BRIEF_KINDS and BRIEF_LINE_RENDERERS", () => {
 
   test("every row whose disposition is the literal brief or a function carries a briefLine", () => {
     for (const [kind, row] of Object.entries(KIND_TABLE)) {
-      if (row.disposition !== "page") assert.equal(typeof row.briefLine, "function", `${kind} needs a briefLine`);
+      if (row.disposition !== "page" && row.disposition !== "notice") {
+        assert.equal(typeof row.briefLine, "function", `${kind} needs a briefLine`);
+      }
     }
   });
 
