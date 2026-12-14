@@ -65,7 +65,7 @@ function roundTo(n: number, decimals: number): number {
  * Contract extracted verbatim from the pre-#2613 private `metrics/
  * instrumentation.ts` helper (issue #2353), which sorts once per label ring.
  */
-export function percentileInterpolatedSorted(
+function percentileInterpolatedSorted(
   sorted: number[],
   p: number,
   decimals: number,
