@@ -133,96 +133,127 @@ function isCreateOnlyFlag(matched: string): boolean {
 /** Bare `--label` only writes state on create commands (elsewhere it is a list filter). */
 const CREATE_CMD_RE = /\bcreate\b/;
 /**
- * A `;` / `&&` / `||` / `|` outside quotes in `tail` (which starts at `issue|pr`). `before` is the
- * char ahead of it: a quote there means `tail` opens inside that literal (argv form).
+ * The ONE command walker (#6047). Quote state, bracket depth, command boundaries (`;` `&&` `||` `|`, an
+ * unbracketed newline, a closing bracket below the command's own depth) and heredoc bodies are read here
+ * and nowhere else; the context predicates below consume the result and hold no character loop of their own.
  */
-function hasUnquotedBoundary(tail: string, before: string, startDepth = 0): boolean {
-  let quote = before === '"' || before === "'" ? before : "";
-  let depth = startDepth;
-  for (let i = 0; i < tail.length; i++) {
-    const ch = tail[i]!;
-    if (quote) {
-      if (ch === "\\" && quote === '"') i++;
-      else if (ch === quote) quote = "";
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "[" || ch === "(" || ch === "{") depth++;
-    else if (ch === "]" || ch === ")" || ch === "}") depth--;
-    else if (ch === "\n" && depth <= 0) return true; // unquoted newline outside any bracket ends the command
-    else if (ch === ";" || ch === "|" || (ch === "&" && tail[i + 1] === "&")) return true;
-  }
-  return false;
+interface CommandWalk {
+  /** The command text from its start, backslash-continuations joined. */
+  s: string;
+  /** Index in `s` where the command ends (`s.length` when it runs on). */
+  end: number;
+  /** Bracket depth of the command itself (1 when it sits inside a call or argv list). */
+  base: number;
+  /** Per index of `s`: bracket depth before that char. */
+  depthAt: number[];
+  /** Per index of `s`: the quote char open before that char, `"<<"` inside a heredoc body, else `""`. */
+  quoteAt: string[];
+  /** Index in `s` of the char at absolute `text` offset `idx`. */
+  pos: (idx: number) => number;
 }
 
-/** Net open-bracket count of `s`. */
-function bracketDepth(s: string): number {
-  let depth = 0;
-  for (const ch of s) {
-    if (ch === "[" || ch === "(" || ch === "{") depth++;
-    else if (ch === "]" || ch === ")" || ch === "}") depth--;
-  }
-  return depth;
+function normalizeCommandText(s: string): string {
+  return s.replace(/\\\r?\n/g, " ").replace(/\r/g, "");
 }
 
-/** Index of the first unquoted `<<` heredoc marker (not `<<<`, not an arithmetic shift) in `tail`, or -1. */
-function findHeredocMarker(tail: string, before: string): number {
-  let quote = before === '"' || before === "'" ? before : "";
-  for (let i = 0; i < tail.length; i++) {
-    const ch = tail[i]!;
-    if (quote) {
-      if (ch === "\\" && quote === '"') i++;
-      else if (ch === quote) quote = "";
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "<" && tail[i + 1] === "<") {
-      if (tail[i + 2] === "<") {
-        i += 2; // `<<<` here-string, not a heredoc
-        continue;
-      }
-      if (/^-?\s*(["']?)[A-Za-z_]\w*\1/.test(tail.slice(i + 2))) return i;
-      i++; // `1<<2` arithmetic shift
+/** 1 when the command at `start` sits inside an open bracket (a call or argv list), else 0. */
+function openerBase(text: string, start: number): number {
+  for (let i = start - 1, open = 0; i >= Math.max(0, start - 400); i--) {
+    const ch = text[i]!;
+    if (ch === ")" || ch === "]" || ch === "}") open++;
+    else if (ch === "(" || ch === "[" || ch === "{") {
+      if (open === 0) return 1;
+      open--;
     }
   }
-  return -1;
+  return 0;
 }
 
-/**
- * A heredoc (`<<WORD`) keeps the command open only when its marker sits before the first unquoted
- * command boundary. With `endsAtTerminator` (the PR exemption, which must fail closed) it also
- * requires that nothing after the terminator line can start another command: the rest of the marker
- * line has no boundary, and a flag reached after the terminator belongs to a new command. A flag
- * still inside the heredoc body (terminator not yet seen) is body text of this command.
- */
-function heredocReaches(tail: string, before: string, depth: number, endsAtTerminator = false): boolean {
-  const at = findHeredocMarker(tail, before);
-  if (at < 0 || hasUnquotedBoundary(tail.slice(0, at), before, depth)) return false;
-  const m = /^<<-?\s*(["']?)([A-Za-z_]\w*)\1/.exec(tail.slice(at));
-  if (!m) return false;
-  if (!endsAtTerminator) return true;
-  const afterMarker = tail.slice(at + m[0].length);
-  const eol = afterMarker.indexOf("\n");
-  const markerRest = eol < 0 ? afterMarker : afterMarker.slice(0, eol);
-  if (hasUnquotedBoundary(markerRest, "", depth)) return false;
-  if (eol < 0) return true;
-  const body = afterMarker.slice(eol + 1);
-  const term = new RegExp(`(?:^|\\n)[ \\t]*${m[2]}[ \\t]*(?:\\n|$)`).exec(body);
-  return !term || depth > 0; // terminator seen: whatever follows is a new command (unless inside brackets)
+function walkCommand(text: string, start: number, heredocEndsCommand = true): CommandWalk {
+  const s = normalizeCommandText(text.slice(start));
+  const lead = text[start - 1] ?? "";
+  const base = openerBase(text, start);
+  let quote = lead === '"' || lead === "'" ? lead : "";
+  let depth = base;
+  let end = s.length;
+  let heredocWord = "";
+  const depthAt: number[] = new Array(s.length + 1);
+  const quoteAt: string[] = new Array(s.length + 1);
+  const mark = (i: number): void => {
+    depthAt[i] = depth;
+    quoteAt[i] = quote;
+  };
+  for (let i = 0; i < s.length; i++) {
+    mark(i);
+    const ch = s[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"') mark(++i);
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "[" || ch === "(" || ch === "{") depth++;
+    else if (ch === "]" || ch === ")" || ch === "}") {
+      depth--;
+      if (depth < base) {
+        end = i;
+        break;
+      }
+    } else if (ch === ";" || ch === "|" || (ch === "&" && s[i + 1] === "&")) {
+      end = i;
+      break;
+    } else if (ch === "<" && s[i + 1] === "<") {
+      if (s[i + 2] === "<") {
+        mark(++i); // `<<<` here-string, not a heredoc
+        mark(++i);
+        continue;
+      }
+      const m = /^<<-?\s*(["']?)([A-Za-z_]\w*)\1/.exec(s.slice(i));
+      if (m) {
+        heredocWord = m[2]!;
+        for (let k = 1; k < m[0].length; k++) mark(++i);
+      } else mark(++i); // `1<<2` arithmetic shift
+    } else if (ch === "\n" && (heredocWord || depth <= 0)) {
+      if (!heredocWord) {
+        end = i;
+        break;
+      }
+      const rest = s.slice(i + 1);
+      const term = new RegExp(`^[ \\t]*${heredocWord}[ \\t]*$`, "m").exec(rest);
+      heredocWord = "";
+      const bodyEnd = term ? i + 1 + term.index + term[0].length : s.length;
+      quote = "<<";
+      for (let k = i + 1; k < bodyEnd; k++) mark(k);
+      quote = "";
+      i = bodyEnd - 1;
+      if (!term || depth <= 0) {
+        end = heredocEndsCommand ? bodyEnd : s.length; // create's `-l` keeps its reach past the terminator
+        break;
+      }
+    }
+  }
+  mark(s.length);
+  return { s, end, base, depthAt, quoteAt, pos: (idx) => normalizeCommandText(text.slice(start, idx)).length };
 }
+
+/** Is the char at absolute offset `idx` inside the command that starts at `start`? */
+function commandReaches(text: string, start: number, idx: number, heredocEndsCommand = true): boolean {
+  if (start < 0) return false;
+  const w = walkCommand(text, start, heredocEndsCommand);
+  return w.pos(idx) < w.end;
+}
+
 
 /** A bare `--label` is a create-time write when `create` appears within 300 chars before it (same or earlier line). */
 function inCreateContext(text: string, idx: number, matched = ""): boolean {
   const win = text.slice(Math.max(0, idx - 300), idx);
   // Short `-l` is also `ls -l` / `wc -l` / `grep -l`: demand `issue|pr create` (shell or argv), not a bare `create`.
   if (/^["']?-l(?![\w-])/.test(matched)) {
-    // Same command only, bounded by command boundaries rather than newlines: the last
-    // `issue|pr create` must reach the flag with no unquoted `;` / `&&` / `||` / `|` between. A newline
-    // ends the command only when no bracket is open (multi-line argv list), no `\` continues it
-    // and no heredoc (`<<`) is in play. Gives `-l` the same reach as `--label` (INV-2).
     let create = -1;
     for (const m of win.matchAll(/\b(?:issue|pr)["',\s[]+create\b/g)) create = m.index ?? -1;
     if (create < 0) return false;
-    const tail = win.slice(create).replace(/\\\r?\n/g, " ").replace(/\r/g, "");
-    // Brackets opened just before `issue` (`run("gh", [` then newline-separated items) still count.
-    const depth = bracketDepth(win.slice(Math.max(0, create - 80), create));
-    return heredocReaches(tail, win[create - 1] ?? "", depth) || !hasUnquotedBoundary(tail, win[create - 1] ?? "", depth);
+    // Same command only: the last `issue|pr create` must reach the flag (INV-2).
+    return commandReaches(text, idx - win.length + create, idx, false);
   }
   return CREATE_CMD_RE.test(win);
 }
@@ -258,19 +289,18 @@ const PR_LABEL_PATH_RE = /issues\/(?:\$\{?|\{)(?:PR|PR_NUMBER|PR_NUM|PR_ID|pr|pr
  */
 function inPrContext(text: string, idx: number): boolean {
   // Unbounded walk-back (operator ruling, PR #5431 rounds 2-3): no fixed lookback constant to outgrow.
-  const win = text.slice(0, idx);
-  const { pr, issue } = lastGhCommandStarts(win);
+  const { pr, issue } = lastGhCommandStarts(text.slice(0, idx));
   if (pr < 0 || issue > pr) return false;
   // `gh issue edit $(gh pr view ...) --add-label x`: the `gh pr` is nested in the issue command's args (INV-3).
-  if (issue >= 0 && !hasUnquotedBoundary(win.slice(issue, pr), win[issue - 1] ?? "")) return false;
-  const tail = win.slice(pr).replace(/\\\r?\n/g, " ").replace(/\r/g, "");
-  const depth = bracketDepth(win.slice(Math.max(0, pr - 80), pr));
-  const lead = win[pr - 1] ?? "";
-  return heredocReaches(tail, lead, depth, true) || (findHeredocMarker(tail, lead) < 0 && !hasUnquotedBoundary(tail, lead, depth));
+  if (issue >= 0) {
+    const outer = walkCommand(text, issue);
+    if (outer.end > outer.pos(pr)) return false;
+  }
+  return commandReaches(text, pr, idx);
 }
 
 /** Exact `--repo` / `-R` operands that name the Target board (ADR-0047 scopes the seam to the Orchestrator board). */
-const TARGET_REPO_OPERANDS: ReadonlySet<string> = new Set([
+export const TARGET_REPO_OPERANDS: ReadonlySet<string> = new Set([
   "TARGET_REPO", "$TARGET_REPO", "${TARGET_REPO}",
   "TARGET_GH_REPO", "$TARGET_GH_REPO", "${TARGET_GH_REPO}",
   "targetRepo", "{target_repo}",
@@ -283,61 +313,49 @@ const REPO_FLAG_RE = /(?<![\w-])(?:--repo|-R)(?:["']?\s*,\s*|[ \t=]+)(?:"([^"]*)
  * outside the seam's scope. Identifier-based, so `targetRepo = 'gaberoo322/hydra'` aliasing is a
  * documented evasion, not a soundness claim.
  */
+/** A `--repo` / `-R` match is live when it is the command's own flag: at base depth and either outside every quote, or an argv element. */
+function repoFlagIsLive(w: CommandWalk, at: number, matched: string): boolean {
+  if (w.depthAt[at] !== w.base) return false;
+  const q = w.quoteAt[at]!;
+  if (q === "") return true;
+  if (q === "<<") return false;
+  // Inside a quote: only an argv element counts - the literal opens right here and closes right after the
+  // flag name (`"--repo", x`) or after an =-joined operand (`"--repo=X"`).
+  if (at === 0 || w.s[at - 1] !== q || w.quoteAt[at - 1] !== "") return false;
+  const flagLen = matched.startsWith("--repo") ? 6 : 2;
+  if (w.s[at + flagLen] === q) return true;
+  return matched[flagLen] === "=" && w.s[at + matched.length] === q;
+}
+
 function inTargetRepoContext(text: string, idx: number): boolean {
-  const win = text.slice(0, idx);
-  const { pr, issue } = lastGhCommandStarts(win);
+  const { pr, issue } = lastGhCommandStarts(text.slice(0, idx));
   if (issue < 0 || pr > issue) return false;
-  const lead = text[issue - 1] ?? "";
-  // Is the command inside an open bracket (a call or argv list)? Walk back to the nearest unmatched opener.
-  let base = 0;
-  for (let i = issue - 1, open = 0; i >= Math.max(0, issue - 400); i--) {
-    const ch = win[i]!;
-    if (ch === ")" || ch === "]" || ch === "}") open++;
-    else if (ch === "(" || ch === "[" || ch === "{") {
-      if (open === 0) {
-        base = 1;
-        break;
-      }
-      open--;
-    }
-  }
-  const before = win.slice(issue).replace(/\\\r?\n/g, " ").replace(/\r/g, "");
-  if (hasUnquotedBoundary(before, lead, base)) return false;
-  // Walk forward to the end of this command: unquoted boundary, unbracketed newline, or its closing bracket.
-  const fwd = text.slice(issue).replace(/\\\r?\n/g, " ").replace(/\r/g, "");
-  let quote = lead === '"' || lead === "'" ? lead : "";
-  let depth = base;
-  let end = fwd.length;
-  const depthAt: number[] = new Array(fwd.length + 1);
-  for (let i = 0; i < fwd.length; i++) {
-    depthAt[i] = depth;
-    const ch = fwd[i]!;
-    if (quote) {
-      if (ch === "\\" && quote === '"') i++;
-      else if (ch === quote) quote = "";
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "[" || ch === "(" || ch === "{") depth++;
-    else if (ch === "]" || ch === ")" || ch === "}") {
-      depth--;
-      if (depth < base) {
-        end = i;
-        break;
-      }
-    } else if (ch === ";" || ch === "|" || (ch === "&" && fwd[i + 1] === "&") || (ch === "\n" && depth <= 0)) {
-      end = i;
-      break;
-    }
-  }
-  if (before.length > end) return false; // the flag sits past the end of this command
-  const cmd = fwd.slice(0, end);
-  for (const m of cmd.matchAll(REPO_FLAG_RE)) {
-    if (depthAt[m.index ?? 0] !== base) continue;
+  const w = walkCommand(text, issue);
+  if (w.pos(idx) >= w.end) return false; // the flag sits past the end of this command
+  for (const m of w.s.slice(0, w.end).matchAll(REPO_FLAG_RE)) {
+    if (!repoFlagIsLive(w, m.index ?? 0, m[0])) continue;
     const operand = (m[1] ?? m[2] ?? m[3] ?? "").trim();
     if (TARGET_REPO_OPERANDS.has(operand)) return true;
   }
   return false;
+}
+
+/**
+ * The context exemptions, by name. `scanTextSites` applies context carve-outs only by iterating this list,
+ * so a new exemption is one entry here plus its corpus tokens in the agreement test (#6047). The `create`
+ * entry exempts a bare `--label` / `-l` that is NOT in a create command (there it is a list filter).
+ */
+export const CONTEXT_EXEMPTIONS: ReadonlyArray<{
+  name: string;
+  exempts: (text: string, idx: number, matched: string) => boolean;
+}> = [
+  { name: "pr", exempts: (text, idx) => inPrContext(text, idx) },
+  { name: "create", exempts: (text, idx, matched) => isCreateOnlyFlag(matched) && !inCreateContext(text, idx, matched) },
+  { name: "target-repo", exempts: (text, idx) => inTargetRepoContext(text, idx) },
+];
+
+function isContextExempt(text: string, idx: number, matched: string): boolean {
+  return CONTEXT_EXEMPTIONS.some((e) => e.exempts(text, idx, matched));
 }
 
 /** A bare list-form identifier operand that a module-scope const resolves to a NON-state literal (INV-3). */
@@ -373,9 +391,7 @@ export function scanTextSites(text: string, consts?: Map<string, string>): numbe
   for (const { line: lineNo, text: line, offset } of logicalLines(text)) {
     let hit = false;
     for (const m of line.matchAll(FLAG_RE)) {
-      if (inPrContext(text, offset + (m.index ?? 0))) continue;
-      if (isCreateOnlyFlag(m[0]) && !inCreateContext(text, offset + (m.index ?? 0), m[0])) continue;
-      if (inTargetRepoContext(text, offset + (m.index ?? 0))) continue;
+      if (isContextExempt(text, offset + (m.index ?? 0), m[0])) continue;
       const argList = m[1] !== undefined; // `"--add-label", x` list form
       const quoted = m[2] ?? m[3];
       const operand = quoted ?? m[4] ?? "";
@@ -391,8 +407,7 @@ export function scanTextSites(text: string, consts?: Map<string, string>): numbe
     }
     for (const re of [CONCAT_RE, TRAILING_EQ_RE]) {
       for (const m of line.matchAll(re)) {
-        if (inPrContext(text, offset + (m.index ?? 0))) continue;
-        if (isCreateOnlyFlag(m[0]) && !inCreateContext(text, offset + (m.index ?? 0), m[0])) continue;
+        if (isContextExempt(text, offset + (m.index ?? 0), m[0])) continue;
         hit = true; // operand not inside the literal: unresolvable, fail closed
       }
     }
@@ -418,9 +433,7 @@ export function scanTextSites(text: string, consts?: Map<string, string>): numbe
   const seen = new Set(sites);
   for (const m of text.matchAll(FLAG_RE)) {
     if (m[1] === undefined || !m[0].includes("\n")) continue; // single-line matches handled above
-    if (inPrContext(text, m.index!)) continue;
-    if (isCreateOnlyFlag(m[0]) && !inCreateContext(text, m.index!, m[0])) continue;
-    if (inTargetRepoContext(text, m.index!)) continue;
+    if (isContextExempt(text, m.index!, m[0])) continue;
     const quoted = m[2] ?? m[3];
     const operand = quoted ?? m[4] ?? "";
     const isSite =
