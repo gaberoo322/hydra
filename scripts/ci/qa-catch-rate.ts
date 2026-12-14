@@ -384,7 +384,7 @@ export function computeCatchRate(
 // ---------------------------------------------------------------------------
 
 if (isEntrypoint(import.meta.url)) {
-  const { ghExecSync } = await import("../../src/github/exec.ts");
+  const { ghExecSync, isGhSyncFailure } = await import("../../src/github/exec.ts");
 
   const parseArg = (flag: string, fallback: string): string => {
     const idx = process.argv.indexOf(flag);
@@ -405,7 +405,7 @@ if (isEntrypoint(import.meta.url)) {
 
   const ghJson = <T>(args: string[]): T | undefined => {
     const r = ghExecSync(args);
-    if (!r.ok) {
+    if (isGhSyncFailure(r)) {
       console.error(`[qa-catch-rate] WARN gh-call-failed: ${args.join(" ")} — ${r.code}: ${r.stderr.trim()}`);
       return undefined;
     }

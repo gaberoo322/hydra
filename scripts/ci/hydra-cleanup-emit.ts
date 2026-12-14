@@ -38,7 +38,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { ghExecSync, type GhErrorCode } from "../../src/github/exec.ts";
+import { ghExecSync, isGhSyncFailure, type GhErrorCode } from "../../src/github/exec.ts";
 import { posix as posixPath } from "node:path";
 import {
   parseKnipReport,
@@ -514,7 +514,7 @@ function readCoveringPrs(nowMs: number): PullRequestRef[] {
     // maxBuffer is belt-and-braces on top.
     const fetchJson = (path: string, jq: string): unknown => {
       const r = ghExecSync(["api", path, "--jq", jq]);
-      if (!r.ok) throw new GhIssueListError(r.code, `gh api ${path} failed: ${r.stderr.trim()}`);
+      if (isGhSyncFailure(r)) throw new GhIssueListError(r.code, `gh api ${path} failed: ${r.stderr.trim()}`);
       return JSON.parse(r.data);
     };
 
@@ -666,7 +666,7 @@ export type ExecFn = (file: string, args: string[], opts?: { input?: string }) =
 const defaultExec: ExecFn = (file, args, opts) => {
   if (file === "gh") {
     const r = ghExecSync(args, { stdin: opts?.input });
-    if (!r.ok) throw new GhIssueListError(r.code, r.stderr.trim() || `gh failed (${r.code})`);
+    if (isGhSyncFailure(r)) throw new GhIssueListError(r.code, r.stderr.trim() || `gh failed (${r.code})`);
     return r.data;
   }
   return execFileSync(file, args, {

@@ -25,7 +25,7 @@
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
-import { ghExecSync } from "../../src/github/exec.ts";
+import { ghExecSync, isGhFailure, isGhSyncFailure } from "../../src/github/exec.ts";
 import { isFullCommitSha } from "../../src/github/commit-sha.ts";
 import { getTargetGithubRepo } from "../../src/target-config.ts";
 import {
@@ -203,17 +203,17 @@ export function createGhQaMergeAdapter(repo: string): QaMergeAdapter {
         "{headSha: .head.sha, mergeableState: .mergeable_state} | tojson",
         false,
       );
-      if (!r.ok) {
+      if (isGhFailure(r)) {
         console.error(`[qa-merge] gh api read failed for PR #${pr} in ${repo} (${r.code}):`, r.stderr);
         return null;
       }
-      const row = r.rows[0] as { headSha?: unknown; mergeableState?: unknown } | undefined;
+      const row = r.data[0] as { headSha?: unknown; mergeableState?: unknown } | undefined;
       if (row === undefined) return null;
       return { headSha: String(row.headSha ?? ""), mergeableState: String(row.mergeableState ?? "unknown") };
     },
     merge(pr, args) {
       const r = ghExecSync(["pr", "merge", String(pr), "--repo", repo, ...args]);
-      if (r.ok) return { ok: true, stderr: "" };
+      if (!isGhSyncFailure(r)) return { ok: true, stderr: "" };
       console.error(`[qa-merge] gh pr merge failed for PR #${pr} in ${repo} (${r.code}):`, r.stderr);
       return { ok: false, stderr: r.stderr };
     },

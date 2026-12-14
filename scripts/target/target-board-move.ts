@@ -9,7 +9,7 @@
  * the scripts/lifecycle.ts contract. A refusal is final: never fall back to raw gh.
  */
 
-import { ghExecSync } from "../../src/github/exec.ts";
+import { ghExecSync, isGhSyncFailure } from "../../src/github/exec.ts";
 import {
   moveTargetBoardIssue,
   type GhAdapter,
@@ -24,7 +24,7 @@ export const ghApiAdapter: GhAdapter = {
     const args = ["api", "-X", method, "-H", "Accept: application/vnd.github+json", path];
     if (body !== undefined) args.push("--input", "-");
     const res = ghExecSync(args, { stdin: body !== undefined ? JSON.stringify(body) : undefined });
-    if (!res.ok) return { ok: false, status: res.httpStatus ?? 0, text: res.stderr.trim() };
+    if (isGhSyncFailure(res)) return { ok: false, status: res.httpStatus ?? 0, text: res.stderr.trim() };
     try {
       return { ok: true, status: 200, json: res.data.trim() ? JSON.parse(res.data) : undefined };
     } catch (err) {

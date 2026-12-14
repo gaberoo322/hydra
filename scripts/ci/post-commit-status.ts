@@ -60,7 +60,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
-import { ghExecSync } from "../../src/github/exec.ts";
+import { ghExecSync, isGhSyncFailure } from "../../src/github/exec.ts";
 
 /** One POST attempt, reduced to what the classifier needs. */
 export type Attempt = {
@@ -176,7 +176,7 @@ export function statusPostArgs(
 /** Run one real `gh api` POST through the GitHub CLI Adapter's sync accessor. */
 export function ghPost(args: string[]): Attempt {
   const r = ghExecSync(args);
-  if (r.ok) return { ok: true, httpStatus: 200, stdout: r.data, stderr: r.stderr };
+  if (!isGhSyncFailure(r)) return { ok: true, httpStatus: 200, stdout: r.data, stderr: r.stderr };
   return { ok: false, httpStatus: r.httpStatus, stdout: r.stdout, stderr: r.stderr };
 }
 

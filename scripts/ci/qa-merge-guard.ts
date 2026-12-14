@@ -34,7 +34,7 @@
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
-import { ghExecSync, type GhErrorCode } from "../../src/github/exec.ts";
+import { ghExecSync, isGhFailure, isGhSyncFailure, type GhResult } from "../../src/github/exec.ts";
 import {
   isFailVerdict,
   parseQaFixCommitTrailer,
@@ -278,19 +278,19 @@ export function runQaMergeGuard(
 
 
 /** Result of {@link ghApiLines}: the parsed rows, or the seam's failure code. Never throws. */
-export type GhApiLinesResult = { ok: true; rows: unknown[] } | { ok: false; code: GhErrorCode; stderr: string };
+export type GhApiLinesResult = GhResult<unknown[]>;
 
 /** `gh api` returning newline-delimited JSON values (one per --jq output). */
 export function ghApiLines(path: string, jq: string, paginate: boolean): GhApiLinesResult {
   const args = ["api", ...(paginate ? ["--paginate"] : []), path, "--jq", jq];
   const r = ghExecSync(args);
-  if (!r.ok) return { ok: false, code: r.code, stderr: r.stderr };
+  if (isGhSyncFailure(r)) return { ok: false, code: r.code, stderr: r.stderr };
   try {
     const rows = r.data
       .split("\n")
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as unknown);
-    return { ok: true, rows };
+    return { ok: true, data: rows };
   } catch (err) {
     return {
       ok: false,
@@ -309,7 +309,7 @@ export function createGhQaMergeGuardFetcher(repo: string): QaMergeGuardFetcher {
   return (n) => {
     const read = (path: string, jq: string, paginate: boolean): unknown[] | null => {
       const r = ghApiLines(path, jq, paginate);
-      if (r.ok) return r.rows;
+      if (!isGhFailure(r)) return r.data;
       console.error(`[qa-merge-guard] gh api read failed for PR #${n} in ${repo} (${r.code}):`, r.stderr);
       return null;
     };

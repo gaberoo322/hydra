@@ -303,6 +303,11 @@ export interface GhSyncFailure {
 /** Result of {@link ghExecSync}; `data` is the captured stdout. Never thrown. */
 export type GhSyncResult = { ok: true; data: string; stderr: string } | GhSyncFailure;
 
+/** Type guard for the failure arm of a {@link GhSyncResult} (plain `!r.ok` does not narrow under `strict:false`). */
+export function isGhSyncFailure(result: GhSyncResult): result is GhSyncFailure {
+  return result.ok === false;
+}
+
 /**
  * Recover the HTTP status of a failed `gh` call. The single home for this parse.
  *
