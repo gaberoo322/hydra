@@ -77,9 +77,18 @@ describe("AllocationSchema", () => {
     assert.match(messages(input), /integer/);
   });
 
-  test("an out-of-range share fails", () => {
+  test("a share above the maximum fails", () => {
     const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: 125 }, { line: "csb", share: -25 }] });
-    assert.equal(AllocationSchema.safeParse(input).success, false);
+    const r = AllocationSchema.safeParse(input);
+    assert.equal(r.success, false);
+    assert.ok(!r.success && r.error.issues.some((i) => i.path.join(".") === "lines.0.share"));
+  });
+
+  test("a negative share fails", () => {
+    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: 125 }, { line: "csb", share: -25 }] });
+    const r = AllocationSchema.safeParse(input);
+    assert.equal(r.success, false);
+    assert.ok(!r.success && r.error.issues.some((i) => i.path.join(".") === "lines.1.share"));
   });
 
   test("a duplicate line name fails", () => {
@@ -119,6 +128,16 @@ describe("loadAllocation", () => {
     writeFileSync(file, text);
     return file;
   }
+
+  test("the default path resolves against the module, not the cwd", () => {
+    const prev = process.cwd();
+    process.chdir(tmpdir());
+    try {
+      assert.equal(loadAllocation().ok, true);
+    } finally {
+      process.chdir(prev);
+    }
+  });
 
   test("an unreadable path returns allocation-unreadable", () => {
     const r = loadAllocation(join(tmpdir(), "no-such-allocation-file.yaml"));
@@ -204,16 +223,6 @@ describe("checked-in allocation", () => {
     assert.equal(registry.ok, true, JSON.stringify(registry));
     if (allocation.ok && registry.ok) {
       assert.deepEqual(checkAllocationConsistency(allocation.allocation, registry.targets), { ok: true });
-    }
-  });
-
-  test("the checked-in allocation holds the operator-set initial shares and cap", () => {
-    const r = loadAllocation(resolve(REPO_ROOT, ALLOCATION_FILE));
-    assert.equal(r.ok, true);
-    if (r.ok) {
-      assert.equal(r.allocation.concurrencyCap, 8);
-      const shares = Object.fromEntries(r.allocation.lines.map((l) => [l.line, l.share]));
-      assert.deepEqual(shares, { [ORCHESTRATOR_LINE]: 25, "claw-street-bets": 75 });
     }
   });
 

@@ -15,6 +15,7 @@
  * `src/allocation.ts`.
  */
 import { z } from "zod";
+import { SLUG_PATTERN } from "./target-registry.ts";
 
 /** The required line that funds Hydra's own self-improvement work. */
 export const ORCHESTRATOR_LINE = "orchestrator";
@@ -27,7 +28,7 @@ export const ALLOCATION_SHARE_TOTAL = 100;
 
 export const AllocationLineSchema = z
   .object({
-    line: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "line must be a lowercase slug"),
+    line: z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"),
     share: z.number().int("share must be an integer").min(0).max(ALLOCATION_SHARE_TOTAL),
   })
   .strict();
