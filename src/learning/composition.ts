@@ -204,13 +204,14 @@ async function runSource(
  *
  * Field types mirror the loaders' real signatures so a stub is type-checked:
  *   - loadAgentMemory(agent): Promise<string>            — Pattern Memory raw read
- *   - loadAnchorReflections(anchorRef): Promise<ReflectionBlock> — per-anchor read
- *   - loadAnchorReflectionsByFile(files, excludeAnchorRef?): Promise<ReflectionBlock>
+ *   - loadAnchorReflections(repo, anchorRef): Promise<ReflectionBlock> — per-anchor read
+ *   - loadAnchorReflectionsByFile(repo, files, excludeAnchorRef?): Promise<ReflectionBlock>
  */
 export interface GetContextDeps {
   loadAgentMemory?: (agent: string) => Promise<string>;
-  loadAnchorReflections?: (anchorRef: string) => Promise<ReflectionBlock>;
+  loadAnchorReflections?: (repo: string, anchorRef: string) => Promise<ReflectionBlock>;
   loadAnchorReflectionsByFile?: (
+    repo: string,
     files: string[],
     excludeAnchorRef?: string,
   ) => Promise<ReflectionBlock>;
@@ -247,7 +248,7 @@ export interface GetContextDeps {
  */
 export async function getContext(
   agent: string,
-  anchor: { type: string; reference: string; files?: string[] },
+  anchor: { type: string; reference: string; repo: string; files?: string[] },
   deps?: GetContextDeps,
 ): Promise<LearningContext> {
   // Issue #2141: resolve each primitive source-loader from the optional deps
@@ -282,7 +283,7 @@ export async function getContext(
   // reflection blocks to `error` (invariant #4: getContext never throws) — the
   // same per-block error degradation the prior inline reads produced on a Redis
   // fault, without firing the read twice.
-  const reflectionsPromise = loadReflectionsForAnchor(anchor.reference, {
+  const reflectionsPromise = loadReflectionsForAnchor(anchor.repo, anchor.reference, {
     scopeFiles: anchor.files,
     deps: {
       loadAnchorReflections: loadAnchorReflectionsFn,

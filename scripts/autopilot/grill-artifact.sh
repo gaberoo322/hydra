@@ -37,6 +37,14 @@
 #       script), jq yields null and the check fails closed (exit 1 →
 #       escalate, never a silent auto-approve).
 #
+# Repo qualifier (ADR-0048 Decision 9): artifacts are stored per GitHub
+# `owner/name` repo, so `approve`, `gate` and `content-gate` accept an optional
+# `--repo <owner/name>` AFTER their positional arguments, forwarded as the
+# `?repo=` query parameter. Absent means the Orchestrator repo; a scope=target
+# artifact lives under the Target repo, so its read without `--repo` is a 404
+# (never a guess across repos). `write` takes no flag: the API derives the repo
+# from the body's `scope`.
+#
 # Environment:
 #   HYDRA_API_BASE  defaults to http://localhost:4000
 #
@@ -53,14 +61,22 @@ usage() {
   cat <<'EOF' >&2
 usage:
   grill-artifact.sh write <json-body-path>
-  grill-artifact.sh approve <anchorRef> <by>
-  grill-artifact.sh gate <anchorRef>
-  grill-artifact.sh content-gate <anchorRef>
+  grill-artifact.sh approve <anchorRef> <by> [--repo <owner/name>]
+  grill-artifact.sh gate <anchorRef> [--repo <owner/name>]
+  grill-artifact.sh content-gate <anchorRef> [--repo <owner/name>]
 EOF
   exit 2
 }
 
-# fetch_gate <anchorRef> <fieldName>
+# repo_query <owner/name-or-empty> — the `?repo=` query string for a repo
+# (empty for none), URL-encoded through jq so a stray character cannot break
+# the URL.
+repo_query() {
+  [ -z "$1" ] && return 0
+  printf '?repo=%s' "$(jq -rn --arg r "$1" '$r | @uri')"
+}
+
+# fetch_gate <anchorRef> <fieldName> [<repo>]
 # Shared body of the `gate` and `content-gate` subcommands: GET the
 # artifact, map 404 → exit 2 (no artifact, distinguishable from a gate
 # fail) and any other non-200 → exit 3, then print the named gate
@@ -69,9 +85,10 @@ EOF
 fetch_gate() {
   ref="$1"
   field="$2"
+  repo="${3:-}"
 
   response=$(curl -sS --max-time 10 -w '\n%{http_code}' \
-    "$API/api/design-concepts/$ref")
+    "$API/api/design-concepts/$ref$(repo_query "$repo")")
   http_code=$(printf '%s' "$response" | tail -n1)
   body=$(printf '%s' "$response" | sed '$d')
 
@@ -94,6 +111,25 @@ fetch_gate() {
 
 cmd="${1:-}"
 shift || true
+
+# split_repo_flag <args...> — peel a trailing `--repo <owner/name>` off the
+# positional arguments into REPO_ARG, leaving the rest in POSITIONAL.
+REPO_ARG=""
+POSITIONAL=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo)
+      [ "$#" -ge 2 ] || usage
+      REPO_ARG="$2"
+      shift 2
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
 
 case "$cmd" in
   write)
@@ -123,7 +159,7 @@ case "$cmd" in
 
     payload=$(printf '{"by":%s}' "$(jq -n --arg by "$by" '$by')")
     curl -sS --fail-with-body --max-time 10 \
-      -X POST "$API/api/design-concepts/$ref/approve" \
+      -X POST "$API/api/design-concepts/$ref/approve$(repo_query "$REPO_ARG")" \
       -H 'content-type: application/json' \
       --data "$payload"
     echo
@@ -133,14 +169,14 @@ case "$cmd" in
     ref="${1:-}"
     [ -z "$ref" ] && usage
 
-    fetch_gate "$ref" "gate"
+    fetch_gate "$ref" "gate" "$REPO_ARG"
     ;;
 
   content-gate)
     ref="${1:-}"
     [ -z "$ref" ] && usage
 
-    fetch_gate "$ref" "contentGate"
+    fetch_gate "$ref" "contentGate" "$REPO_ARG"
     ;;
 
   *)

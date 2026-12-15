@@ -120,12 +120,16 @@ The closed list of categories where Hydra escalates to the operator instead of a
 _Avoid_: blocker (overloaded), needs-human (informal), "Tier 0 changes" (retired escalation trigger)
 
 **Operator Channel**:
-The single outbound Hydra→operator Telegram delivery Module ([[ADR-0045]]). TypeScript callers use it in-process; bash and systemd callers use its CLI. Outbound only — nothing reads Telegram updates — and the only code allowed to talk to `api.telegram.org`. Carries two message kinds: a **Page** and the **Morning Brief**; a producer calls `report(kind, payload)` and one per-kind table decides which, and whether a dashboard alert is also written. Not an escalation category: it never widens ADR-0005's list.
+The single outbound Hydra→operator Telegram delivery Module ([[ADR-0045]]). TypeScript callers use it in-process; bash and systemd callers use its CLI. Outbound only — nothing reads Telegram updates — and the only code allowed to talk to `api.telegram.org`. Carries three message kinds: a **Page**, a **Notice** and the **Morning Brief**; a producer calls `report(kind, payload)` and one per-kind table decides which, and whether a dashboard alert is also written. Not an escalation category: it never widens ADR-0005's list.
 _Avoid_: notifier (the retired per-producer senders), alert channel, bot (the credential is an implementation detail)
 
 **Page**:
 An immediate, deduped **Operator Channel** message for an event on the closed page list held in code (infra alarms, notification consumer dead, holdback revert failed, orchestrator/autopilot/tunnel/backup service failures, review-pickup going non-empty). Edge-triggered per `dedupKey`: one send when bad, at most one reminder per 6h, one recovered message on resolve. Severity is decided by the list, never by the producer; every other event is a **Morning Brief** item.
 _Avoid_: alert (overloaded with **Health Diagnostic**), notification (the generic event-bus term), ping
+
+**Notice**:
+An immediate **Operator Channel** message for an event on the closed notice list held in code (a workflow published an artifact page, with its link). Sent once on every report: no dedup state, no reminder, no recovered message, no dashboard alert. A **Page** says something is wrong; a Notice says something is ready to read.
+_Avoid_: page (it means something broke), alert, ping
 
 **Morning Brief**:
 The once-daily 07:30 local-time summary the **Operator Channel** sends, even when empty: overnight merges and QA, waiting-on-you items with recommended action and link, autopilot and quota state, builder-health line, and non-page events; Mondays append the weekly summary. Timed by a Redis last-sent key so it is restart-proof and catches up after downtime. Replaces the 4-hourly digest, heartbeat message and standalone weekly digest.
@@ -144,7 +148,7 @@ The durable *result* of an escalation that actually fired — the `EscalationRes
 _Avoid_: escalation (the seam / act, not the result), escalation intent (`EscalationInput` — the pre-dispatch decision, not the outcome)
 
 **Reflections**:
-The per-anchor and per-file Reflexion-style episodic store (`hydra:reflections:{anchor}`, 7-day TTL by default; extends to 30 days when the reflection has >50% recurrence-success rate). Records *what failed, why, and what to try differently* after a non-merged cycle outcome; loaded into the next attempt at the same anchor (or any anchor touching the same files, post-#326). Distinct from **Pattern Memory** — patterns are durable behaviour rules, reflections are episodic narrative tied to specific cycle attempts. Lives in `src/reflections/`.
+The per-anchor and per-file Reflexion-style episodic store (`hydra:reflections:{repo}#{anchor}`, repo-qualified so two repos never collide, 7-day TTL by default; extends to 30 days when the reflection has >50% recurrence-success rate). Records *what failed, why, and what to try differently* after a non-merged cycle outcome; loaded into the next attempt at the same anchor (or any anchor touching the same files, post-#326). Distinct from **Pattern Memory** — patterns are durable behaviour rules, reflections are episodic narrative tied to specific cycle attempts. Lives in `src/reflections/`.
 _Avoid_: memory (overloaded with Pattern Memory), retrospective (informal)
 
 **Knowledge Base** — **RETIRED** ([[ADR-0033]]):

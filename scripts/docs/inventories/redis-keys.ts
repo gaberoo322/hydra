@@ -58,7 +58,7 @@ export const RETIRED_FAMILIES: readonly string[] = Object.freeze([
 export const ADAPTER_INLINED_FAMILIES: ReadonlyArray<{ pattern: string; file: string; literal: string }> = Object.freeze([
   { pattern: "hydra:autopilot:slot-events", file: "src/autopilot/slot-events-bridge.ts", literal: "hydra:autopilot:slot-events" },
   { pattern: "hydra:autopilot:signal-last-fired", file: "src/redis/autopilot-signals.ts", literal: "hydra:autopilot:signal-last-fired" },
-  { pattern: "hydra:design-concept:{anchorRef}", file: "src/redis/design-concept.ts", literal: "hydra:design-concept:${anchorRef}" },
+  { pattern: "hydra:design-concept:{repo}#{anchorRef}", file: "src/redis/design-concept.ts", literal: "hydra:design-concept:${repo}#${normalizeAnchorRef(anchorRef)}" },
   { pattern: "hydra:design-concept:index", file: "src/redis/design-concept.ts", literal: "hydra:design-concept:index" },
   { pattern: "hydra:dispatches:subagent:{sessionId}", file: "src/redis/dispatches.ts", literal: "hydra:dispatches:subagent:${sessionId}" },
   { pattern: "hydra:dispatches:subagent:index", file: "src/redis/dispatches.ts", literal: "hydra:dispatches:subagent:index" },

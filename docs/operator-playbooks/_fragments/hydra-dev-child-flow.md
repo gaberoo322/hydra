@@ -219,12 +219,13 @@ DC_JSON=$(curl -sf --max-time 5 "http://localhost:4000/api/design-concepts/${ANC
 # non-empty -> you MUST reconcile every .invariants[] entry and cite .artifactHash
 ```
 
-**Endpoint:** `GET /api/design-concepts/<anchor.reference>` — **plural** resource
-name, anchor ref as a **path param** (e.g. `/api/design-concepts/issue-1699`).
-There is no singular design-concept route and no `?anchor=` query form. Response
+**Endpoint:** `GET /api/design-concepts/<anchor.reference>` — **plural**
+name, anchor ref as a **path param**; no singular route, no `?anchor=` form. Response
 (200): the artifact fields at the **top level** plus a `gate` sub-object — there
 is NO `.concept` envelope, read `.invariants` directly. 404 → no artifact; do not
 retry alternate spellings.
+
+Orchestrator anchors only; Target reads need `?repo=`.
 
 **Design-concept reconciliation gate (MANDATORY pre-PR step).** Run it AFTER
 the change is committed and tier-classified, BEFORE `gh pr create`. **Mechanical, not advisory:**

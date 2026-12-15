@@ -59,6 +59,7 @@ export type RecordReflectionOutcomeResult = Ok<{
  * `reaped_task_ids` ledger keyed on `cycleId`.
  */
 export async function recordReflectionOutcome(
+  repo: string,
   body: ReflectionRecordBody,
 ): Promise<RecordReflectionOutcomeResult> {
   try {
@@ -76,6 +77,7 @@ export async function recordReflectionOutcome(
         : `reflection-${anchorRef}-${Date.now()}`;
 
     await recordAnchorReflection({
+      repo,
       cycleId,
       anchorRef,
       taskTitle: body.taskTitle ?? anchorRef,

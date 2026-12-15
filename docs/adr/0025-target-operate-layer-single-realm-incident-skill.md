@@ -1,6 +1,8 @@
 # ADR-0025: Target gets its own single-realm incident skill (hydra-target-incident)
 
-Status: Accepted (amended 2026-11, #5493)
+Status: Accepted (amended 2026-11, #5493; realm amended 2026-12-13 by ADR-0048 Decision 7)
+
+> **Amended by [ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md) Decision 7.** "Single-realm" means **one Target per incident run**: each dispatch carries one Target id and touches only that Target's tree. Read every literal `~/hydra-betting` realm below as "the dispatch's Target, resolved through the Target registry".
 Date: 2026-06-30
 Deciders: Operator + Hydra (via the design-concept artifact for issue #2553)
 Related: ADR-0013 (swappable single-target builder), ADR-0014 (simplicity discipline), hydra-incident playbook, hydra-target-build playbook (Step 8.6 post-merge health watcher)

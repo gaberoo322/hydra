@@ -885,7 +885,7 @@ describe("assembleRetroBundle — composition", () => {
             },
           ],
         }) as any,
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionCalls += 1;
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },
@@ -966,7 +966,7 @@ describe("assembleRetroBundle — composition", () => {
       // undrillable. The empty hash makes the fixture faithful to that intent
       // (baseDeps' default returns a merged hash, which would falsely confirm).
       readCycleHash: async () => ({}),
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionAnchors.push(anchor);
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },
@@ -1080,7 +1080,7 @@ describe("assembleRetroBundle — composition", () => {
           ],
         }) as any,
       readCycleMetrics: async () => ({}), // no cycle ⇒ no status from the sidecar
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionAnchors.push(anchor);
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },
@@ -1157,7 +1157,7 @@ describe("assembleRetroBundle — composition", () => {
           ],
         }) as any,
       readCycleMetrics: async () => ({}),
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionAnchors.push(anchor);
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },
@@ -1231,7 +1231,7 @@ describe("assembleRetroBundle — composition", () => {
       // The cycle hash carries the terminal status for the completed dispatch only.
       readCycleHash: async (cycleId: string) =>
         cycleId === "tid-completed" ? { status: "failed" } : {},
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionAnchors.push(anchor);
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },
@@ -1306,7 +1306,7 @@ describe("assembleRetroBundle — composition", () => {
           : {},
       readCycleHash: async (cycleId: string) =>
         cycleId === "tid-completed" ? { status: "failed" } : {},
-      readAnchorReflections: async (anchor: string) => {
+      readAnchorReflections: async (_repo: string, anchor: string) => {
         reflectionAnchors.push(anchor);
         return { content: `## PRIOR ATTEMPTS for ${anchor}`, count: 1 };
       },

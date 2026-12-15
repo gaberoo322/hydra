@@ -23,7 +23,7 @@ describe("redisKeys naming convention", () => {
     ["depsIndex", redisKeys.depsIndex],
     ["metricsIndex", redisKeys.metricsIndex],
     ["memoryLastConsolidation", redisKeys.memoryLastConsolidation],
-    ["reflectionPrefix", redisKeys.reflectionPrefix],
+    ["reflectionScanPattern", redisKeys.reflectionScanPattern],
     ["backlogItems", redisKeys.backlogItems],
     ["backlogCounter", redisKeys.backlogCounter],
     ["schedulerState", redisKeys.schedulerState],
@@ -54,7 +54,10 @@ describe("redisKeys naming convention", () => {
     ["metrics", redisKeys.metrics("cycle-1")],
     ["summaryReport", redisKeys.summaryReport("manual-planner-abc")],
     ["memoryPatterns", redisKeys.memoryPatterns("planner")],
-    ["reflection", redisKeys.reflection("some-anchor-ref")],
+    ["reflection", redisKeys.reflection("owner/name", "some-anchor-ref")],
+    ["reflectionLegacy", redisKeys.reflectionLegacy("some-anchor-ref")],
+    ["reflectionByFile", redisKeys.reflectionByFile("owner/name", "src/a.ts")],
+    ["reflectionByFileLegacy", redisKeys.reflectionByFileLegacy("src/a.ts")],
     ["backlogLane", redisKeys.backlogLane("queued")],
     ["stream", redisKeys.stream("notifications")],
   ];
@@ -135,7 +138,8 @@ describe("redisKeys snapshot", () => {
     assert.equal(redisKeys.metrics("c1"), "hydra:metrics:c1");
     assert.equal(redisKeys.summaryReport("manual-planner-abc"), "hydra:reports:summary:manual-planner-abc");
     assert.equal(redisKeys.memoryPatterns("planner"), "hydra:memory:planner:patterns");
-    assert.equal(redisKeys.reflection("test-ref"), "hydra:reflections:test-ref");
+    assert.equal(redisKeys.reflection("owner/name", "test-ref"), "hydra:reflections:owner/name#test-ref");
+    assert.equal(redisKeys.reflectionLegacy("test-ref"), "hydra:reflections:test-ref");
     assert.equal(redisKeys.backlogLane("queued"), "hydra:backlog:lane:queued");
     assert.equal(redisKeys.stream("notifications"), "hydra:notifications");
   });

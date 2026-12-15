@@ -229,7 +229,7 @@ Conceptual definitions live in `CONTEXT.md` (**Pattern Memory**, **Reflections**
 > relationship to anything.
 
 1. **Redis patterns:** consolidated patterns in `hydra:memory:{agent}:patterns` with hit counts. At `PROMOTION_THRESHOLD` (3, exported from `src/pattern-memory/constants.ts`) a pattern is promoted — promotion only stamps `promoted` / `promotedAt` on the Redis pattern record (the lesson-file write and the `to-*.md` feedback files were retired with the codex cut-over, ADR-0006) — and a `meta-friction` GitHub issue is opened (issue #512). Stale one-offs pruned after 14 days.
-2. **Episodic reflections:** on subagent failure, a structured reflection is stored in `hydra:reflections:{ref}` (7-day TTL); re-injected when the same anchor/file is retried.
+2. **Episodic reflections:** on subagent failure, a structured reflection is stored in `hydra:reflections:{repo}#{ref}` (7-day TTL; repo-qualified so two repos never collide, a legacy unqualified key stays readable for the Orchestrator repo until it expires); re-injected when the same anchor/file is retried.
 
 **Cue taxonomy (issue #524)** — two QA cues, split because they describe different things. The per-cue threshold table is `CUE_ESCALATION_THRESHOLDS` in `src/pattern-memory/cue-policy.ts`:
 - `acceptance-criterion-unmet` — true defect; escalates to a GitHub issue at its (high) per-cue threshold.

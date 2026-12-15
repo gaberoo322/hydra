@@ -28,11 +28,16 @@ The channel, not the producer, decides severity. A **Page** is an event on one c
 - the `/hydra-review` pickup set going non-empty;
 - no Morning Brief delivered for 26h (the watchdog's delivery-health alarm, Decision 8).
 
-Every other event is a **Morning Brief** item. Target-project service failures and successful holdback reverts go to the brief. Adding a page type is an edit to the list in code plus this ADR's list; producers cannot self-promote.
+A **Notice** is an event on a second closed list: something the operator asked to receive as it happens that reports a thing ready to read, not a thing wrong:
+- a workflow published an artifact page for the operator (`artifact:ready`, carrying the page's link).
+
+A notice is sent once, immediately, on every report. It is never edge-triggered, never reminded, never recovered and never a dashboard alert, so it keeps no dedup state.
+
+Every other event is a **Morning Brief** item. Target-project service failures and successful holdback reverts go to the brief. Adding a page or notice type is an edit to the table in code plus this ADR's list; producers cannot self-promote.
 
 ### Decision 4 — Pages are edge-triggered per dedupKey
 
-Each page carries a `dedupKey`. One message is sent when the condition turns bad. While it stays bad, at most one reminder is sent per 6 hours. One "recovered" message is sent when it resolves. A systemd exit 143 / SIGTERM never pages. Suppressed counts appear in the brief.
+Each page carries a `dedupKey`. Notices do not take part (Decision 3). One message is sent when the condition turns bad. While it stays bad, at most one reminder is sent per 6 hours. One "recovered" message is sent when it resolves. A systemd exit 143 / SIGTERM never pages. Suppressed counts appear in the brief.
 
 ### Decision 5 — Telegram HTML through one escaper, with a plain-text backstop
 

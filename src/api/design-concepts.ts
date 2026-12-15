@@ -23,7 +23,7 @@
  * read-through so callers can preview gate verdicts ahead of the wire-up.
  */
 
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 
 // Persistence + green-light symbols come from the persistence module; the pure
 // gate predicate + domain scope type come from the zero-Redis gate leaf
@@ -72,6 +72,7 @@ import {
   DesignConceptListQuerySchema,
   EXEMPT_LOG_DEFAULT_LIMIT,
 } from "../schemas/design-concept.ts";
+import { RepoQuerySchema } from "../schemas/common.ts";
 import { aggregatorRouteNoQuery } from "./route-helpers.ts";
 import { logger } from "../logger.ts";
 // Issue #4633 — the approve-preconditions read: the registry's grill-handoff
@@ -121,7 +122,7 @@ export type DesignConceptsRouterDeps = {
   /** Index prune run before a list read (default: `pruneDesignConceptIndex`). */
   pruneIndex?: () => Promise<unknown>;
   /** Single-artifact read (default: `getDesignConcept`). */
-  getConcept?: (anchorRef: string) => Promise<DesignConcept | null>;
+  getConcept?: (repo: string, anchorRef: string) => Promise<DesignConcept | null>;
   /** Clock (default: `Date.now`). */
   now?: () => number;
   /**
@@ -190,6 +191,21 @@ function lastHandoffHash(comments: IssueComment[]): { found: boolean; hash: stri
 function issueNumberOf(anchorRef: string): number | null {
   const m = /^(?:issue-|#)?(\d+)$/.exec(anchorRef.trim());
   return m ? Number(m[1]) : null;
+}
+
+/**
+ * Resolve the optional `?repo=` (ADR-0048 Decision 9, #6057) of a request: the
+ * validated `owner/name` handle, else the Orchestrator repo — the backward-
+ * compatible default lives HERE at the HTTP edge, never below it. A malformed
+ * value answers 400 `schema-validation-failed` and returns null.
+ */
+function repoOfRequest(req: Request, res: Response): string | null {
+  const parsed = RepoQuerySchema.safeParse(req.query ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ code: "schema-validation-failed", issues: parsed.error.issues });
+    return null;
+  }
+  return parsed.data.repo ?? resolveGithubRepo();
 }
 
 export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) {
@@ -401,12 +417,14 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
   router.get("/design-concepts/:anchorRef/approve-preconditions", async (req, res) => {
     const anchorRef = req.params.anchorRef;
     const number = issueNumberOf(anchorRef);
+    const keyRepo = repoOfRequest(req, res);
+    if (keyRepo === null) return;
 
     // (1)+(2) — the stored artifact.
     let dc: DesignConcept | null = null;
     let readError: string | null = null;
     try {
-      dc = await getConcept(anchorRef);
+      dc = await getConcept(keyRepo, anchorRef);
     } catch (err: any) {
       readError = err?.message ?? String(err);
       logger.error({ anchorRef, err }, "[api/design-concepts] approve-preconditions: artifact read failed");
@@ -556,7 +574,9 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
    */
   router.get("/design-concepts/:anchorRef/resolve", async (req, res) => {
     try {
-      const resolution = await resolveDesignConceptForQa(req.params.anchorRef);
+      const keyRepo = repoOfRequest(req, res);
+      if (keyRepo === null) return;
+      const resolution = await resolveDesignConceptForQa(keyRepo, req.params.anchorRef);
       if (resolution.found && resolution.concept) {
         const gate = gateCheck(resolution.concept, Date.now());
         res.json({
@@ -601,7 +621,9 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
    */
   router.get("/design-concepts/:anchorRef", async (req, res) => {
     try {
-      const dc = await getDesignConcept(req.params.anchorRef);
+      const keyRepo = repoOfRequest(req, res);
+      if (keyRepo === null) return;
+      const dc = await getDesignConcept(keyRepo, req.params.anchorRef);
       if (!dc) {
         res
           .status(404)
@@ -632,7 +654,10 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
       }
       const body = parsed.data;
 
-      const dc = await saveDesignConcept({
+      // The repo qualifier follows the artifact's scope (the same mapping the
+      // approve-preconditions route uses for its gh repo).
+      const keyRepo = body.scope === "target" ? getTargetGithubRepo() : resolveGithubRepo();
+      const dc = await saveDesignConcept(keyRepo, {
         anchorRef: body.anchorRef,
         scope: body.scope,
         glossaryTerms: body.glossaryTerms ?? [],
@@ -667,8 +692,11 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
         return;
       }
       const by = parsed.data.by ?? "auto-gate";
+      // `repo` rides the body or the query (body wins); absent = the Orchestrator.
+      const keyRepo = parsed.data.repo ?? repoOfRequest(req, res);
+      if (keyRepo === null) return;
 
-      const dc = await approveDesignConcept(req.params.anchorRef, by);
+      const dc = await approveDesignConcept(keyRepo, req.params.anchorRef, by);
       const gate = gateCheck(dc, Date.now());
       res.json({ ...dc, gate });
     } catch (err: any) {

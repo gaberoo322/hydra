@@ -270,7 +270,7 @@ export function defaultSeamDeps(): SeamDeps {
     fetch: {
       designConcept: async (n) => {
         try {
-          const hash = await getDesignConceptHash(`issue-${n}`);
+          const hash = await getDesignConceptHash(repo, `issue-${n}`);
           return {
             ok: true,
             value: {

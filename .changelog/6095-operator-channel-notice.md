@@ -1,0 +1,1 @@
+- feat: the Operator Channel gains Notices, sent once and immediately for things ready to read, starting with artifact page links (#6095)

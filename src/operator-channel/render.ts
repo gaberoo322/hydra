@@ -12,7 +12,7 @@ export const MAX_RENDERED_CHARS = 4000;
 const MAX_TITLE_CHARS = 300;
 const MAX_VALUE_CHARS = 500;
 
-export type RenderVariant = "page" | "reminder" | "recovered";
+export type RenderVariant = "page" | "reminder" | "recovered" | "notice";
 
 /** The single escaper. `&` first so later entities are not double-escaped. */
 export function escapeHtml(s: string): string {
@@ -47,6 +47,7 @@ const PREFIX: Record<RenderVariant, string> = {
   page: "🚨",
   reminder: "🔁 still failing —",
   recovered: "✅ recovered —",
+  notice: "🔔",
 };
 
 /** Render a message as Telegram HTML, never exceeding {@link MAX_RENDERED_CHARS}. */

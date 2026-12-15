@@ -71,6 +71,7 @@ import {
 } from "../redis/dispatch-outcomes.ts";
 import { getAllRecommendations } from "../redis/recommendations.ts";
 import { loadAnchorReflections } from "../reflections/per-anchor.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { listFrictionPatterns } from "../pattern-memory/index.ts";
 import { getAutopilotHealth } from "../aggregators/autopilot-health.ts";
 // Issue #3972: the pure cross-run trend fold — the "which class burns tokens
@@ -420,7 +421,7 @@ export async function assembleRetroBundle(
       "reflections",
       errors,
       { content: "", count: 0 },
-      () => readAnchorReflections(anchor),
+      () => readAnchorReflections(resolveGithubRepo(), anchor),
     );
     reflections.push({
       anchorReference: anchor,

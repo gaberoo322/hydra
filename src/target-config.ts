@@ -133,7 +133,12 @@ export function getTargetWorkspace(): string {
  * e.g. `hydra-betting-web.service`. Derived from `getTargetName()`.
  */
 export function getTargetServiceName(): string {
-  return `${getTargetName()}-web.service`;
+  return targetServiceNameFor(getTargetName());
+}
+
+/** The systemd unit name for a given Target id: the one place the `<id>-web.service` shape lives. */
+export function targetServiceNameFor(id: string): string {
+  return `${id}-web.service`;
 }
 
 /**

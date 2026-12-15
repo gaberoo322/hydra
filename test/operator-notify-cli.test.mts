@@ -307,6 +307,22 @@ describe("operator-notify: report / resolve through runOperatorNotify (INV-2, IN
     assert.equal(mem.dedup.has("launch:fail_safe"), false, "resolve clears the key");
   });
 
+  test("report of a notice kind sends one message with the artifact link and keeps no state", async () => {
+    const mem = memoryStore();
+    const { sent, transport } = fakeTransport();
+    const quiet = { stdout: () => {} };
+    const r = await runOperatorNotify(
+      ["report", "--kind", "artifact:ready", "--fact", "name=Hydra digest", "--fact", "url=https://claude.ai/artifact/abc"],
+      { transport, store: mem.store, host: "h", ...quiet },
+    );
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(outcomeOf(r), { sent: true, kind: "notice" });
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].includes('<a href="https://claude.ai/artifact/abc">Open Hydra digest</a>'), sent[0]);
+    assert.equal(mem.dedup.size, 0);
+    assert.equal(mem.briefs.length, 0);
+  });
+
   test("report of a brief kind appends a Morning Brief item and sends nothing", async () => {
     const mem = memoryStore();
     const { sent, transport } = fakeTransport();

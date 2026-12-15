@@ -93,6 +93,7 @@ import { createQaVerdictRunner, createTurnSnapshotHost } from "../../src/autopil
 import { getTargetGithubRepo, getTargetWebUrl, getTargetWorkspace } from "../../src/target-config.ts";
 import { isTargetCollector, runTargetCollectors, TARGET_COLLECTORS, type TargetCliDeps } from "../../src/autopilot/turn-snapshot/target-cli.ts";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
+import { currentTargetSelector } from "../target/target-risk-surface.ts";
 import { isRemainingCollector, REMAINING_COLLECTORS, runRemainingCollectors } from "../../src/autopilot/turn-snapshot/remaining.ts";
 import { createTurnSnapshotRedis, type TurnSnapshotRedis } from "../../src/autopilot/turn-snapshot/redis-port.ts";
 import { DEGRADE, type Classified, type DegradedMarker } from "../../src/autopilot/turn-snapshot/collector.ts";
@@ -595,7 +596,7 @@ export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: Tu
     }),
     hydra: opts.hydra ?? createTurnSnapshotHydra(),
     workspace: () => process.env.HYDRA_TARGET_REPO || quietTargetConfig(getTargetWorkspace),
-    facts: () => quietTargetConfig(() => collectTargetFacts()),
+    facts: () => quietTargetConfig(() => collectTargetFacts(currentTargetSelector())),
     experimentStatus: () => fetchExperimentStatus(quietTargetConfig(getTargetWebUrl)),
     now: () => Date.now(),
   };
