@@ -11,8 +11,7 @@
  *   extractFilesFromAnchor  — file-path extraction heuristic (by-file keying)
  *   loadAnchorReflectionsByFile / backfillByFileIndex
  *
- * Redis key shape: `hydra:reflections:by-file:{filepath}` (a SET of anchor keys),
- * accessed through the `src/redis/reflections.ts` adapter. The fan-out has its
+ * Redis key shape: a per-(repo, file) SET of anchor refs, accessed through the `src/redis/reflections.ts` adapter. The fan-out has its
  * own cap (`MAX_BY_FILE_REFLECTIONS`) distinct from the per-anchor cap.
  *
  * `learning.ts` consumes this surface as its `by-file-reflections`
@@ -23,11 +22,11 @@
 import {
   getAnchorReflections,
   addReflectionToFileIndex,
-  getReflectionKeysByFile,
+  getReflectionAnchorsByFile,
+  normalizeReflectionRef,
 } from "../redis/reflections.ts";
 import {
   REFLECTION_TTL,
-  reflectionKey,
   type AnchorReflection,
   type ReflectionBlock,
 } from "./per-anchor.ts";
@@ -130,31 +129,33 @@ function normalizeFilePath(raw: unknown): string {
  * Failure-tolerant: any per-file lookup that fails is logged and skipped.
  */
 export async function loadAnchorReflectionsByFile(
+  repo: string,
   files: string[],
   excludeAnchorRef?: string,
 ): Promise<ReflectionBlock> {
   if (!Array.isArray(files) || files.length === 0) return { content: "", count: 0 };
 
-  const excludeKey = excludeAnchorRef ? reflectionKey(excludeAnchorRef) : null;
+  const excludeRef = excludeAnchorRef ? normalizeReflectionRef(excludeAnchorRef) : null;
   const collected: Array<AnchorReflection & { __file: string }> = [];
   const seenAnchorKeys = new Set<string>();
 
   for (const file of files) {
     let anchorKeys: string[] = [];
     try {
-      anchorKeys = await getReflectionKeysByFile(file);
+      anchorKeys = await getReflectionAnchorsByFile(repo, file);
     } catch (err: any) {
       console.error(`[Learning] By-file index read failed for "${file}": ${err.message}`);
       continue;
     }
 
+    // Each member is a normalized anchor ref (the by-file set's member key).
     for (const anchorKey of anchorKeys) {
-      if (excludeKey && anchorKey === excludeKey) continue;
+      if (excludeRef && anchorKey === excludeRef) continue;
       if (seenAnchorKeys.has(anchorKey)) continue;
       seenAnchorKeys.add(anchorKey);
 
       try {
-        const raw = await getAnchorReflections(anchorKey);
+        const raw = await getAnchorReflections(repo, anchorKey);
         for (const entry of raw) {
           try {
             const parsed = JSON.parse(entry) as AnchorReflection;
@@ -219,15 +220,15 @@ export async function loadAnchorReflectionsByFile(
  * detail the former `reflections.ts` emitted). Use `.length` for a count.
  */
 export async function backfillByFileIndex(
+  repo: string,
   anchorRef: string,
   scopeFiles?: string[] | null,
 ): Promise<string[]> {
   try {
     const files = extractFilesFromAnchor(anchorRef, scopeFiles);
     if (files.length === 0) return [];
-    const key = reflectionKey(anchorRef);
     for (const file of files) {
-      await addReflectionToFileIndex(file, key, REFLECTION_TTL);
+      await addReflectionToFileIndex(repo, file, anchorRef, REFLECTION_TTL);
     }
     return files;
   } catch (err: any) {

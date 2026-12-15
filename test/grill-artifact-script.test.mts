@@ -324,6 +324,29 @@ describe("scripts/autopilot/grill-artifact.sh — approve", async () => {
     assert.ok(r.stdout.includes('"approved":true'), "response on stdout");
   });
 
+  test("--repo is forwarded as the ?repo= query parameter on approve, and absent means no query string", async () => {
+    const urls: string[] = [];
+    setHandler((req, res) => {
+      urls.push(req.url ?? "");
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ approved: true }));
+    });
+
+    const withRepo = await runScript(
+      ["approve", "issue-42", "auto-gate", "--repo", "example-org/other-target"],
+      { HYDRA_API_BASE: base },
+    );
+    assert.equal(withRepo.status, 0, `expected exit 0, got ${withRepo.status}: ${withRepo.stderr}`);
+    const without = await runScript(["approve", "issue-42", "auto-gate"], { HYDRA_API_BASE: base });
+    assert.equal(without.status, 0, `expected exit 0, got ${without.status}: ${without.stderr}`);
+
+    assert.deepEqual(urls, [
+      "/api/design-concepts/issue-42/approve?repo=example-org%2Fother-target",
+      "/api/design-concepts/issue-42/approve",
+    ]);
+  });
+
   test("by='operator:gabe' is accepted (prefix match)", async () => {
     let receivedBody = "";
     setHandler((_req, res, body) => {
@@ -401,6 +424,24 @@ describe("scripts/autopilot/grill-artifact.sh — gate", async () => {
       !r.stdout.includes("anchorRef"),
       `gate subcommand must print only .gate sub-object, not whole artifact: ${JSON.stringify(r.stdout)}`,
     );
+  });
+
+  test("--repo is forwarded as the ?repo= query parameter on gate; a --repo with no value is a usage error", async () => {
+    let receivedUrl = "";
+    setHandler((req, res) => {
+      receivedUrl = req.url ?? "";
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ gate: { ok: true, reasons: [] } }));
+    });
+
+    const ok = await runScript(["gate", "issue-77", "--repo", "example-org/other-target"], { HYDRA_API_BASE: base });
+    assert.equal(ok.status, 0, `expected exit 0, got ${ok.status}: ${ok.stderr}`);
+    assert.equal(receivedUrl, "/api/design-concepts/issue-77?repo=example-org%2Fother-target");
+
+    const dangling = await runScript(["gate", "issue-77", "--repo"], { HYDRA_API_BASE: base });
+    assert.equal(dangling.status, 2);
+    assert.ok(dangling.stderr.includes("usage:"));
   });
 
   test("gate ok=false with reasons → exit 1, gate JSON on STDOUT", async () => {

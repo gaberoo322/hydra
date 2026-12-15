@@ -29,6 +29,7 @@ import Redis from "ioredis";
 // `designConceptHandle` is part of the design-concept module (issue #2316
 // consolidated all domain symbols into the single deep module).
 import { designConceptHandle } from "../src/design-concept.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 // Force test DB before any module that reads REDIS_URL is loaded.
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
@@ -39,6 +40,7 @@ const { createDesignConceptsRouter } = await import(
 );
 
 const TEST_NS = "hydra:design-concept:";
+const REPO = resolveGithubRepo();
 
 let testRedis: any;
 let server: any;
@@ -65,7 +67,7 @@ async function stopApi(): Promise<void> {
 
 /** Persist a complete artifact under `anchorRef` and return the saved record. */
 async function persistArtifact(anchorRef: string) {
-  return dc.saveDesignConcept({
+  return dc.saveDesignConcept(REPO, {
     anchorRef,
     scope: "orch",
     glossaryTerms: ["Target", "Orchestrator"],
@@ -107,19 +109,19 @@ describe("design-concept QA retrievability (#1450)", () => {
 
   describe("designConceptHandle", () => {
     test("derives the canonical Redis key + API path from either anchorRef form", () => {
-      const fromBare = designConceptHandle("1450");
-      const fromCanonical = designConceptHandle("issue-1450");
+      const fromBare = designConceptHandle(REPO, "1450");
+      const fromCanonical = designConceptHandle(REPO, "issue-1450");
       // Producer (bare) and consumer (canonical) resolve to the SAME handle.
       assert.deepEqual(fromBare, fromCanonical);
       assert.equal(fromBare.anchorRef, "issue-1450");
-      assert.equal(fromBare.redisKey, "hydra:design-concept:issue-1450");
+      assert.equal(fromBare.redisKey, `hydra:design-concept:${REPO}#issue-1450`);
       assert.equal(fromBare.apiPath, "/api/design-concepts/issue-1450");
     });
 
     test("passes non-issue refs through unchanged", () => {
-      const h = designConceptHandle("test:complete");
+      const h = designConceptHandle(REPO, "test:complete");
       assert.equal(h.anchorRef, "test:complete");
-      assert.equal(h.redisKey, "hydra:design-concept:test:complete");
+      assert.equal(h.redisKey, `hydra:design-concept:${REPO}#test:complete`);
     });
   });
 
@@ -130,18 +132,18 @@ describe("design-concept QA retrievability (#1450)", () => {
   describe("resolveDesignConceptForQa", () => {
     test("found:true with concept + handle for a persisted artifact", async () => {
       const saved = await persistArtifact("issue-145001");
-      const result = await dc.resolveDesignConceptForQa("issue-145001");
+      const result = await dc.resolveDesignConceptForQa(REPO, "issue-145001");
       assert.equal(result.found, true);
       if (result.found) {
         assert.equal(result.concept.anchorRef, saved.anchorRef);
-        assert.equal(result.handle.redisKey, "hydra:design-concept:issue-145001");
+        assert.equal(result.handle.redisKey, `hydra:design-concept:${REPO}#issue-145001`);
       }
     });
 
     test("resolves a persisted artifact via the OTHER anchorRef form (canonicalization)", async () => {
       // Persist under the bare number, resolve via the canonical form.
       await persistArtifact("145002");
-      const result = await dc.resolveDesignConceptForQa("issue-145002");
+      const result = await dc.resolveDesignConceptForQa(REPO, "issue-145002");
       assert.equal(result.found, true);
       if (result.found) {
         assert.equal(result.concept.anchorRef, "issue-145002");
@@ -149,20 +151,20 @@ describe("design-concept QA retrievability (#1450)", () => {
     });
 
     test("found:false with a LOUD handle-named reason for a missing artifact", async () => {
-      const result = await dc.resolveDesignConceptForQa("issue-145099");
+      const result = await dc.resolveDesignConceptForQa(REPO, "issue-145099");
       assert.equal(result.found, false);
       if (!result.found) {
         // Handle is present even on a miss — names exactly where we looked.
-        assert.equal(result.handle.redisKey, "hydra:design-concept:issue-145099");
+        assert.equal(result.handle.redisKey, `hydra:design-concept:${REPO}#issue-145099`);
         // Reason is loud + structured (not a bare null / empty string).
         assert.ok(result.reason.length > 0);
-        assert.match(result.reason, /hydra:design-concept:issue-145099/);
+        assert.ok(result.reason.includes(`hydra:design-concept:${REPO}#issue-145099`));
         assert.match(result.reason, /recordAnchorReflection/);
       }
     });
 
     test("found:false for a blank anchorRef (names the bad input)", async () => {
-      const result = await dc.resolveDesignConceptForQa("");
+      const result = await dc.resolveDesignConceptForQa(REPO, "");
       assert.equal(result.found, false);
       if (!result.found) {
         assert.match(result.reason, /blank\/invalid anchorRef/);
@@ -184,7 +186,7 @@ describe("design-concept QA retrievability (#1450)", () => {
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.equal(body.found, true);
-      assert.equal(body.handle.redisKey, "hydra:design-concept:issue-145010");
+      assert.equal(body.handle.redisKey, `hydra:design-concept:${REPO}#issue-145010`);
       // The inner artifact stays FLAT (ADR-0008) under `.concept`, gate included.
       assert.equal(body.concept.anchorRef, "issue-145010");
       assert.ok(body.concept.gate, ".concept.gate must be present");
@@ -209,8 +211,26 @@ describe("design-concept QA retrievability (#1450)", () => {
       assert.equal(res.status, 404);
       const body = await res.json();
       assert.equal(body.found, false);
-      assert.equal(body.handle.redisKey, "hydra:design-concept:issue-145098");
+      assert.equal(body.handle.redisKey, `hydra:design-concept:${REPO}#issue-145098`);
       assert.match(body.reason, /NOT persisted\/retrievable/);
+    });
+
+    test("?repo= selects the repo: another repo's read 404s where the Orchestrator's 200s, and a malformed handle is a 400", async () => {
+      await startApi();
+      await persistArtifact("issue-145013");
+      const otherRepo = "example-org/other-target";
+
+      const own = await fetch(`${baseUrl}/api/design-concepts/issue-145013`);
+      assert.equal(own.status, 200);
+
+      const other = await fetch(
+        `${baseUrl}/api/design-concepts/issue-145013?repo=${encodeURIComponent(otherRepo)}`,
+      );
+      assert.equal(other.status, 404, "a Target read must never resolve the Orchestrator's artifact");
+
+      const malformed = await fetch(`${baseUrl}/api/design-concepts/issue-145013?repo=not-a-handle`);
+      assert.equal(malformed.status, 400);
+      assert.equal((await malformed.json()).code, "schema-validation-failed");
     });
 
     test("the bare /:anchorRef route is NOT shadowed by /resolve", async () => {

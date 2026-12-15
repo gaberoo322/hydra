@@ -30,23 +30,24 @@ const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
 process.env.REDIS_URL = REDIS_URL;
 
 import { recordDispatchPr } from "../src/autopilot/dispatch-pr-link.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 import { listAutopilotPrLinksSince } from "../src/redis/autopilot-runs.ts";
 
 describe("recordDispatchPr — validation (no Redis)", () => {
   test("rejects a non-integer prNumber with code:invalid", async () => {
-    const r = await recordDispatchPr({ prNumber: 3.5 as any });
+    const r = await recordDispatchPr(resolveGithubRepo(), { prNumber: 3.5 as any });
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.code, "invalid");
   });
 
   test("rejects a non-positive prNumber with code:invalid", async () => {
-    const r = await recordDispatchPr({ prNumber: 0 });
+    const r = await recordDispatchPr(resolveGithubRepo(), { prNumber: 0 });
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.code, "invalid");
   });
 
   test("rejects a NaN prNumber with code:invalid", async () => {
-    const r = await recordDispatchPr({ prNumber: "not-a-number" as any });
+    const r = await recordDispatchPr(resolveGithubRepo(), { prNumber: "not-a-number" as any });
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.code, "invalid");
   });
@@ -73,7 +74,7 @@ describe("recordDispatchPr — round-trip through the reader sibling", () => {
     const openedAt = "2026-07-11T12:00:00.000Z";
     const openedAtMs = Date.parse(openedAt);
 
-    const w = await recordDispatchPr({
+    const w = await recordDispatchPr(resolveGithubRepo(), {
       prNumber,
       runId: "run-3205",
       dispatchId: "dispatch-3205",

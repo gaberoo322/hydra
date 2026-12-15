@@ -12,13 +12,28 @@
  * only existed to explain the retired corpse on the health surface) was buried
  * too — the retired key is DEL'd, so nothing needs to observe it. The per-anchor
  * list and the by-file index survive — they back the live #841 injection path.
+ *
+ * Repo-qualified keys (ADR-0048 Decision 9, #6057): every accessor takes the
+ * GitHub `owner/name` repo handle FIRST and is the only place the key string is
+ * assembled, so two repos' reflections for the same anchor or file never
+ * collide. Writes go to the qualified key only. Reads for the Orchestrator repo
+ * (and ONLY that repo — a Target never sees an Orchestrator reflection) also
+ * consult the legacy unqualified key and return the UNION, legacy entries
+ * first, so the first qualified write does not hide still-live legacy
+ * reflections. The legacy keys are TTL-bound (7 to 30 days) and drain by expiry.
  */
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
+import { isLegacyReadRepo } from "../github/repo-handle.ts";
 
-/** Shared prefix all per-anchor reflection keys live under. */
-export const REFLECTION_PREFIX = redisKeys.reflectionPrefix();
+/**
+ * Normalize an anchor ref into the key suffix: whitespace to dashes, lowercase,
+ * capped at 120 chars. Idempotent, so a normalized ref is safe to pass back in.
+ */
+export function normalizeReflectionRef(anchorRef: string): string {
+  return (anchorRef || "unknown").replace(/\s+/g, "-").toLowerCase().slice(0, 120);
+}
 
 /**
  * Count the per-anchor reflection keys via SCAN. Used by the health probe
@@ -26,7 +41,7 @@ export const REFLECTION_PREFIX = redisKeys.reflectionPrefix();
  */
 export async function countReflectionKeys(): Promise<number> {
   const r = getRedisConnection();
-  const pattern = redisKeys.reflection("*");
+  const pattern = redisKeys.reflectionScanPattern();
   let cursor = "0";
   let count = 0;
   do {
@@ -38,16 +53,18 @@ export async function countReflectionKeys(): Promise<number> {
 }
 
 /**
- * Push a reflection entry for a specific anchor and set TTL.
- * Trims to maxEntries.
+ * Push a reflection entry for a specific anchor in `repo` and set TTL.
+ * Trims to maxEntries. Writes the qualified key only.
  */
 export async function pushAnchorReflection(
-  key: string,
+  repo: string,
+  anchorRef: string,
   json: string,
   ttlSeconds: number,
   maxEntries: number,
 ): Promise<void> {
   const r = getRedisConnection();
+  const key = redisKeys.reflection(repo, normalizeReflectionRef(anchorRef));
   await r.rpush(key, json);
   await r.expire(key, ttlSeconds);
   const len = await r.llen(key);
@@ -57,54 +74,65 @@ export async function pushAnchorReflection(
 }
 
 /**
- * Fetch all entries from a reflection list.
+ * Fetch all entries from an anchor's reflection list in `repo`. For the
+ * Orchestrator repo this is the union of the legacy list (first) and the
+ * qualified list.
  */
-export async function getAnchorReflections(key: string): Promise<string[]> {
+export async function getAnchorReflections(repo: string, anchorRef: string): Promise<string[]> {
   const r = getRedisConnection();
-  return r.lrange(key, 0, -1);
+  const normalized = normalizeReflectionRef(anchorRef);
+  const qualified = await r.lrange(redisKeys.reflection(repo, normalized), 0, -1);
+  if (!isLegacyReadRepo(repo)) return qualified;
+  const legacy = await r.lrange(redisKeys.reflectionLegacy(normalized), 0, -1);
+  return [...legacy, ...qualified];
 }
 
 // ===========================================================================
 // By-file secondary index (issue #326)
 // ===========================================================================
 //
-// Reflections are primarily keyed by `hydra:reflections:<normalized-anchor-ref>`,
-// which is too narrow: 103/127 stored reflection keys are unique within the
-// first 40 chars, so retries with a different anchor string but the same
-// underlying file never re-use the reflection.
+// Reflections are primarily keyed by anchor, which is too narrow: 103/127
+// stored reflection keys are unique within the first 40 chars, so retries with
+// a different anchor string but the same underlying file never re-use the
+// reflection.
 //
-// This secondary index maps `file -> { anchorKey, anchorKey, ... }` via a
-// Redis Set per file, so a new anchor touching `foo.ts` can fan out to
-// every reflection key whose source anchor also touched `foo.ts`.
-
-const BY_FILE_PREFIX = "hydra:reflections:by-file:";
-
-/** Returns the Redis key holding the anchor-key set for `file`. */
-function reflectionByFileKey(file: string): string {
-  return BY_FILE_PREFIX + file;
-}
+// This secondary index maps `file -> { normalizedAnchorRef, ... }` via a
+// Redis Set per (repo, file), so a new anchor touching `foo.ts` can fan out to
+// every reflection whose source anchor also touched `foo.ts`. Members are
+// normalized anchor refs; a legacy member is a whole legacy key and is reduced
+// to its normalized ref on read, so callers never see a key string.
 
 /**
- * Add `anchorKey` to the by-file index for `file` and set TTL.
+ * Add `anchorRef` to the by-file index for `file` in `repo` and set TTL.
  * Idempotent — SADD is a no-op on duplicates.
  */
 export async function addReflectionToFileIndex(
+  repo: string,
   file: string,
-  anchorKey: string,
+  anchorRef: string,
   ttlSeconds: number,
 ): Promise<void> {
-  if (!file || !anchorKey) return;
+  if (!file || !anchorRef) return;
   const r = getRedisConnection();
-  const key = reflectionByFileKey(file);
-  await r.sadd(key, anchorKey);
+  const key = redisKeys.reflectionByFile(repo, file);
+  await r.sadd(key, normalizeReflectionRef(anchorRef));
   await r.expire(key, ttlSeconds);
 }
 
+/** The legacy by-file set stored whole legacy anchor keys, not bare refs. */
+const LEGACY_ANCHOR_KEY_PREFIX = redisKeys.reflectionLegacy("");
+
 /**
- * Return all anchor keys associated with `file`. Empty array if none.
+ * Return the normalized anchor refs associated with `file` in `repo`. Empty
+ * array if none. For the Orchestrator repo this unions the legacy set.
  */
-export async function getReflectionKeysByFile(file: string): Promise<string[]> {
+export async function getReflectionAnchorsByFile(repo: string, file: string): Promise<string[]> {
   if (!file) return [];
   const r = getRedisConnection();
-  return r.smembers(reflectionByFileKey(file));
+  const qualified = await r.smembers(redisKeys.reflectionByFile(repo, file));
+  if (!isLegacyReadRepo(repo)) return qualified;
+  const legacy = (await r.smembers(redisKeys.reflectionByFileLegacy(file))).map((m) =>
+    m.startsWith(LEGACY_ANCHOR_KEY_PREFIX) ? m.slice(LEGACY_ANCHOR_KEY_PREFIX.length) : m,
+  );
+  return [...new Set([...legacy, ...qualified])];
 }

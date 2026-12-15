@@ -473,6 +473,7 @@
       "home": "/api/autopilot/cycle-record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -489,6 +490,7 @@
       "home": "/api/metrics/record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -505,6 +507,7 @@
       "home": "/api/autopilot/reflection-record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -521,6 +524,7 @@
       "home": "/api/autopilot/run-start",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -537,6 +541,7 @@
       "home": "/api/autopilot/run-end",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -553,6 +558,7 @@
       "home": "/api/autopilot/run-tally",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -569,6 +575,7 @@
       "home": "/api/autopilot/turn",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -751,6 +758,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -768,6 +776,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -785,6 +794,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -1435,6 +1445,7 @@
       "consumers": [],
       "home": "/api/learning/context-trace",
       "areas": [
+        "src/github/",
         "src/learning/",
         "src/schemas/"
       ],
@@ -2112,6 +2123,7 @@
       "consumers": [],
       "home": "/api/reflections",
       "areas": [
+        "src/github/",
         "src/reflections/",
         "src/schemas/"
       ],

@@ -22,6 +22,7 @@ import { normalizeAnchorRef } from "../src/redis/design-concept.ts";
 // `computeArtifactHash` is part of the design-concept module (issue #2316
 // consolidated it into the single deep module).
 import { computeArtifactHash } from "../src/design-concept.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 // Force test DB before any module that reads REDIS_URL is loaded.
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
@@ -75,6 +76,8 @@ function buildComplete(overrides: Partial<DesignConcept> = {}): DesignConceptInp
   };
 }
 
+const REPO = resolveGithubRepo();
+
 describe("design-concept Redis store + gate", () => {
   beforeEach(async () => {
     if (!testRedis) testRedis = new Redis(process.env.REDIS_URL);
@@ -94,7 +97,7 @@ describe("design-concept Redis store + gate", () => {
 
   test("saveDesignConcept round-trips through Redis", async () => {
     const input = buildComplete({ anchorRef: "test:rt" } as any);
-    const saved = await dc.saveDesignConcept(input);
+    const saved = await dc.saveDesignConcept(REPO, input);
 
     assert.equal(saved.anchorRef, "test:rt");
     assert.equal(saved.scope, "orch");
@@ -103,7 +106,7 @@ describe("design-concept Redis store + gate", () => {
     assert.equal(saved.status, "draft");
     assert.equal(saved.approvedBy, "");
 
-    const fetched = await dc.getDesignConcept("test:rt");
+    const fetched = await dc.getDesignConcept(REPO, "test:rt");
     assert.ok(fetched, "fetched non-null");
     assert.equal(fetched!.anchorRef, "test:rt");
     assert.equal(fetched!.glossaryTerms.length, 2);
@@ -135,86 +138,86 @@ describe("design-concept Redis store + gate", () => {
     // This is the exact orphaning repro: the grill writes `"736"`, but
     // the Turn Snapshot / decide.py read `"issue-736"`. After normalization
     // both must resolve to the same artifact.
-    const saved = await dc.saveDesignConcept(buildComplete({ anchorRef: "736" } as any));
+    const saved = await dc.saveDesignConcept(REPO, buildComplete({ anchorRef: "736" } as any));
     assert.equal(saved.anchorRef, "issue-736", "persisted ref is canonicalized");
 
     // Read by the dispatched form — the form that used to 404.
-    const byIssueForm = await dc.getDesignConcept("issue-736");
+    const byIssueForm = await dc.getDesignConcept(REPO, "issue-736");
     assert.ok(byIssueForm, "GET .../issue-736 must now resolve (was 404)");
     assert.equal(byIssueForm!.anchorRef, "issue-736");
     assert.equal(byIssueForm!.artifactHash, saved.artifactHash);
 
     // Read by the bare form must resolve to the same artifact.
-    const byBareForm = await dc.getDesignConcept("736");
+    const byBareForm = await dc.getDesignConcept(REPO, "736");
     assert.ok(byBareForm, "GET .../736 still resolves");
     assert.equal(byBareForm!.artifactHash, saved.artifactHash);
 
     // Only one underlying key exists (no orphan under the bare number).
-    const keys = await testRedis.keys(TEST_NS + "736");
+    const keys = await testRedis.keys(`${TEST_NS}${REPO}#736`);
     assert.equal(keys.length, 0, "no orphaned bare-number key");
-    const canonKeys = await testRedis.keys(TEST_NS + "issue-736");
+    const canonKeys = await testRedis.keys(`${TEST_NS}${REPO}#issue-736`);
     assert.equal(canonKeys.length, 1, "exactly one canonical key");
   });
 
   test("#736 approve by either form targets the canonical key", async () => {
-    await dc.saveDesignConcept(buildComplete({ anchorRef: "issue-742" } as any));
+    await dc.saveDesignConcept(REPO, buildComplete({ anchorRef: "issue-742" } as any));
     // Approve using the bare form — must hit the same canonical key.
-    const approved = await dc.approveDesignConcept("742", "auto-gate");
+    const approved = await dc.approveDesignConcept(REPO, "742", "auto-gate");
     assert.equal(approved.status, "approved");
-    const fetched = await dc.getDesignConcept("issue-742");
+    const fetched = await dc.getDesignConcept(REPO, "issue-742");
     assert.equal(fetched!.status, "approved", "approval visible under issue-<N>");
     assert.equal(fetched!.approvedBy, "auto-gate");
   });
 
   test("saveDesignConcept overwrites on second call (idempotent on anchorRef)", async () => {
-    const a = await dc.saveDesignConcept(buildComplete({ anchorRef: "test:idem" } as any));
-    const b = await dc.saveDesignConcept(
+    const a = await dc.saveDesignConcept(REPO, buildComplete({ anchorRef: "test:idem" } as any));
+    const b = await dc.saveDesignConcept(REPO, 
       buildComplete({
         anchorRef: "test:idem",
         invariants: ["different invariant"],
       } as any),
     );
     assert.notEqual(a.artifactHash, b.artifactHash, "content change → new hash");
-    const fetched = await dc.getDesignConcept("test:idem");
+    const fetched = await dc.getDesignConcept(REPO, "test:idem");
     assert.equal(fetched!.invariants[0], "different invariant");
   });
 
   test("approveDesignConcept flips status and records approvedBy", async () => {
-    await dc.saveDesignConcept(buildComplete({ anchorRef: "test:approve" } as any));
-    const approved = await dc.approveDesignConcept("test:approve", "operator:gabe");
+    await dc.saveDesignConcept(REPO, buildComplete({ anchorRef: "test:approve" } as any));
+    const approved = await dc.approveDesignConcept(REPO, "test:approve", "operator:gabe");
     assert.equal(approved.status, "approved");
     assert.equal(approved.approvedBy, "operator:gabe");
-    const fetched = await dc.getDesignConcept("test:approve");
+    const fetched = await dc.getDesignConcept(REPO, "test:approve");
     assert.equal(fetched!.status, "approved");
     assert.equal(fetched!.approvedBy, "operator:gabe");
   });
 
   test("approveDesignConcept rejects malformed 'by'", async () => {
-    await dc.saveDesignConcept(buildComplete({ anchorRef: "test:badby" } as any));
+    await dc.saveDesignConcept(REPO, buildComplete({ anchorRef: "test:badby" } as any));
     await assert.rejects(
-      () => dc.approveDesignConcept("test:badby", "bogus"),
+      () => dc.approveDesignConcept(REPO, "test:badby", "bogus"),
       /auto-gate|operator/,
     );
   });
 
   test("approveDesignConcept throws for unknown anchorRef", async () => {
     await assert.rejects(
-      () => dc.approveDesignConcept("test:does-not-exist", "auto-gate"),
+      () => dc.approveDesignConcept(REPO, "test:does-not-exist", "auto-gate"),
       /no artifact/,
     );
   });
 
   test("listDesignConcepts returns reverse-chronological, scope-filtered", async () => {
     const t0 = Date.now() - 5000;
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:list-1", scope: "orch" } as any),
       t0,
     );
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:list-2", scope: "target" } as any),
       t0 + 1000,
     );
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:list-3", scope: "orch" } as any),
       t0 + 2000,
     );
@@ -231,20 +234,20 @@ describe("design-concept Redis store + gate", () => {
   test("listDesignConcepts is read-only — it does NOT prune the index (#3605)", async () => {
     const now = Date.now();
     const stale = now - DESIGN_CONCEPT_MAX_AGE_MS - 60_000;
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:ro-stale" } as any),
       stale,
     );
     // Clear the hash so the entry is a prune candidate (score older than cutoff
     // AND hash gone). If `listDesignConcepts` still pruned, this member would be
     // evicted from the index.
-    await testRedis.del("hydra:design-concept:test:ro-stale");
+    await testRedis.del(`hydra:design-concept:${REPO}#test:ro-stale`);
 
     // A read must NOT mutate the index — the stale member survives the read.
     await dc.listDesignConcepts({ limit: 200 });
     const afterRead = await testRedis.zrange("hydra:design-concept:index", 0, -1);
     assert.ok(
-      afterRead.includes("test:ro-stale"),
+      afterRead.includes(`${REPO}#test:ro-stale`),
       "listDesignConcepts must be read-only: the stale index member must survive a read",
     );
   });
@@ -252,23 +255,23 @@ describe("design-concept Redis store + gate", () => {
   test("pruneDesignConceptIndex evicts stale (>7d) entries from the index (#3605)", async () => {
     const now = Date.now();
     const stale = now - DESIGN_CONCEPT_MAX_AGE_MS - 60_000;
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:stale" } as any),
       stale,
     );
-    await dc.saveDesignConcept(
+    await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:fresh" } as any),
       now,
     );
     // Manually clear the hash for the stale entry so the prune sees a gap.
-    await testRedis.del("hydra:design-concept:test:stale");
+    await testRedis.del(`hydra:design-concept:${REPO}#test:stale`);
 
     // The prune is now an explicit, separate write operation.
     await dc.pruneDesignConceptIndex(now);
 
     const indexMembers = await testRedis.zrange("hydra:design-concept:index", 0, -1);
-    assert.ok(!indexMembers.includes("test:stale"), "stale removed from index");
-    assert.ok(indexMembers.includes("test:fresh"), "fresh survives the prune");
+    assert.ok(!indexMembers.includes(`${REPO}#test:stale`), "stale removed from index");
+    assert.ok(indexMembers.includes(`${REPO}#test:fresh`), "fresh survives the prune");
 
     // A subsequent list reflects the pruned state.
     const items = await dc.listDesignConcepts({ limit: 10 });
@@ -355,10 +358,10 @@ describe("design-concept Redis store + gate", () => {
   // -------------------------------------------------------------------------
 
   test("gateCheck returns ok for a complete approved artifact", async () => {
-    const saved = await dc.saveDesignConcept(
+    const saved = await dc.saveDesignConcept(REPO, 
       buildComplete({ anchorRef: "test:gate-ok" } as any),
     );
-    const approved = await dc.approveDesignConcept(saved.anchorRef, "auto-gate");
+    const approved = await dc.approveDesignConcept(REPO, saved.anchorRef, "auto-gate");
     const verdict = gate.gateCheck(approved, Date.now());
     assert.equal(verdict.ok, true, `reasons: ${verdict.reasons.join("; ")}`);
     assert.deepEqual(verdict.reasons, []);
@@ -500,7 +503,7 @@ describe("design-concept seam canonicalizes anchorRef at entry (#797)", () => {
   });
 
   test('saveDesignConceptHash("736") + getDesignConceptHash("issue-736") round-trip; index has ONE member', async () => {
-    await dcSeam.saveDesignConceptHash(
+    await dcSeam.saveDesignConceptHash(REPO, 
       "736",
       Date.now(),
       ["anchorRef", "issue-736", "scope", "orch"],
@@ -508,28 +511,28 @@ describe("design-concept seam canonicalizes anchorRef at entry (#797)", () => {
     );
 
     // Read by the dispatched `issue-<N>` form — must resolve to the same hash.
-    const byIssue = await dcSeam.getDesignConceptHash("issue-736");
+    const byIssue = await dcSeam.getDesignConceptHash(REPO, "issue-736");
     assert.equal(byIssue.anchorRef, "issue-736", "read by issue-736 resolves");
     assert.equal(byIssue.scope, "orch");
 
     // Read by the bare form too — same hash.
-    const byBare = await dcSeam.getDesignConceptHash("736");
+    const byBare = await dcSeam.getDesignConceptHash(REPO, "736");
     assert.equal(byBare.anchorRef, "issue-736", "read by 736 resolves to same hash");
 
     // No orphaned bare-number key; exactly one canonical key.
-    const bareKeys = await seamRedis.keys(TEST_NS + "736");
+    const bareKeys = await seamRedis.keys(`${TEST_NS}${REPO}#736`);
     assert.equal(bareKeys.length, 0, "no orphaned bare-number key");
-    const canonKeys = await seamRedis.keys(TEST_NS + "issue-736");
+    const canonKeys = await seamRedis.keys(`${TEST_NS}${REPO}#issue-736`);
     assert.equal(canonKeys.length, 1, "exactly one canonical hash key");
 
     // The index has exactly ONE member, and it is the canonical form.
     const members = await seamRedis.zrange(DC_INDEX_KEY, 0, -1);
-    assert.deepEqual(members, ["issue-736"], "index has one canonical member");
+    assert.deepEqual(members, [`${REPO}#issue-736`], "index has one canonical member");
   });
 
   test("setDesignConceptField + removeDesignConceptFromIndex target the canonical key/member", async () => {
     const now = Date.now();
-    await dcSeam.saveDesignConceptHash(
+    await dcSeam.saveDesignConceptHash(REPO, 
       "issue-736",
       now,
       ["anchorRef", "issue-736", "scope", "orch", "status", "draft"],
@@ -537,15 +540,15 @@ describe("design-concept seam canonicalizes anchorRef at entry (#797)", () => {
     );
 
     // Update a field using the BARE form — must hit the canonical hash.
-    await dcSeam.setDesignConceptField("736", "status", "approved");
-    const after = await dcSeam.getDesignConceptHash("issue-736");
+    await dcSeam.setDesignConceptField(REPO, "736", "status", "approved");
+    const after = await dcSeam.getDesignConceptHash(REPO, "issue-736");
     assert.equal(after.status, "approved", "field update hit the canonical hash");
 
     // Removing by the bare form must drop the canonical index member.
-    await dcSeam.removeDesignConceptFromIndex("736");
+    await dcSeam.removeDesignConceptFromIndex(REPO, "736");
     const members = await seamRedis.zrange(DC_INDEX_KEY, 0, -1);
     assert.equal(
-      members.includes("issue-736"),
+      members.includes(`${REPO}#issue-736`),
       false,
       "canonical member removed via bare ref",
     );

@@ -148,7 +148,7 @@ The durable *result* of an escalation that actually fired — the `EscalationRes
 _Avoid_: escalation (the seam / act, not the result), escalation intent (`EscalationInput` — the pre-dispatch decision, not the outcome)
 
 **Reflections**:
-The per-anchor and per-file Reflexion-style episodic store (`hydra:reflections:{anchor}`, 7-day TTL by default; extends to 30 days when the reflection has >50% recurrence-success rate). Records *what failed, why, and what to try differently* after a non-merged cycle outcome; loaded into the next attempt at the same anchor (or any anchor touching the same files, post-#326). Distinct from **Pattern Memory** — patterns are durable behaviour rules, reflections are episodic narrative tied to specific cycle attempts. Lives in `src/reflections/`.
+The per-anchor and per-file Reflexion-style episodic store (`hydra:reflections:{repo}#{anchor}`, repo-qualified so two repos never collide, 7-day TTL by default; extends to 30 days when the reflection has >50% recurrence-success rate). Records *what failed, why, and what to try differently* after a non-merged cycle outcome; loaded into the next attempt at the same anchor (or any anchor touching the same files, post-#326). Distinct from **Pattern Memory** — patterns are durable behaviour rules, reflections are episodic narrative tied to specific cycle attempts. Lives in `src/reflections/`.
 _Avoid_: memory (overloaded with Pattern Memory), retrospective (informal)
 
 **Knowledge Base** — **RETIRED** ([[ADR-0033]]):

@@ -88,6 +88,7 @@ import { logger } from "../../logger.ts";
 import { recordOrchestratorSideMerge } from "../../capacity-floor.ts";
 import { publishOrchestratorShareMetric } from "../../metrics/publish.ts";
 import { recordDispatchPr } from "../../autopilot/dispatch-pr-link.ts";
+import { resolveGithubRepo } from "../../github/repo-handle.ts";
 
 /**
  * Normalized merge-landing status for one PR. `state` is the `gh pr view` state
@@ -588,7 +589,8 @@ async function processOne(
       dispatchId: entry.cycleId,
     };
     if (status.createdAt) linkBody.openedAt = status.createdAt;
-    const linkRes = await ctx.recordPrLink(linkBody);
+    // The merge-watch only sees orchestrator-repo PRs (see the pending-enroll registry note above).
+    const linkRes = await ctx.recordPrLink(resolveGithubRepo(), linkBody);
     if (linkRes.ok === false) {
       logger.error(
         { prNumber, cycleId: entry.cycleId, err: { message: linkRes.detail, code: linkRes.code } },

@@ -51,6 +51,7 @@ import {
   DispatchPrBodySchema,
 } from "../schemas/builder-health.ts";
 import { isolateAggregator } from "./route-helpers.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 
 export interface BuilderHealthRouterDeps {
   /** Override the scorecard aggregator — tests stub the underlying sources. */
@@ -116,7 +117,9 @@ export function createBuilderHealthRouter(deps: BuilderHealthRouterDeps = {}) {
         issues: parsed.error.issues,
       });
     }
-    const result = await recordPr(parsed.data);
+    // The Orchestrator default is applied HERE at the HTTP edge (ADR-0048 Decision 9).
+    const { repo, ...linkBody } = parsed.data;
+    const result = await recordPr(repo ?? resolveGithubRepo(), linkBody);
     if (!result.ok) {
       const status = result.code === "invalid" ? 400 : 500;
       return res.status(status).json({ error: result.detail, code: result.code });

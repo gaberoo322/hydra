@@ -37,6 +37,7 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
 process.env.REDIS_URL = REDIS_URL;
@@ -81,6 +82,8 @@ function findHandler(router: any, method: string, path: string): Function | null
 // ---------------------------------------------------------------------------
 // Schema (AC2) — pure, no Redis required.
 // ---------------------------------------------------------------------------
+
+const REPO = resolveGithubRepo();
 
 describe("ReflectionRecordBodySchema (issue #1119)", () => {
   test("AC2: rejects an empty anchorRef", async () => {
@@ -188,7 +191,7 @@ describe("POST /api/autopilot/reflection-record (issue #1119)", () => {
 
     // The CONSUMER side — the exact reader anchor-scoring + the #841 API use.
     const { loadAnchorReflectionsRaw } = await import("../src/reflections/per-anchor.ts");
-    const reflections = await loadAnchorReflectionsRaw(anchorRef);
+    const reflections = await loadAnchorReflectionsRaw(REPO, anchorRef);
     assert.equal(reflections.length, 1, "the live consumer must read the just-written reflection");
     const r = reflections[0];
     assert.equal(r.anchorRef, anchorRef);
@@ -209,7 +212,7 @@ describe("POST /api/autopilot/reflection-record (issue #1119)", () => {
     assert.equal(res._status, 200);
 
     const { loadAnchorReflections } = await import("../src/reflections/per-anchor.ts");
-    const block = await loadAnchorReflections(anchorRef);
+    const block = await loadAnchorReflections(REPO, anchorRef);
     assert.ok(block.count > 0, "injection block count must be > 0 after a write");
     assert.match(block.content, /PRIOR ATTEMPTS/, "formatted block carries the PRIOR ATTEMPTS header");
   });
@@ -233,7 +236,7 @@ describe("POST /api/autopilot/reflection-record (issue #1119)", () => {
     assert.equal(res2._status, 200);
 
     const { loadAnchorReflectionsRaw } = await import("../src/reflections/per-anchor.ts");
-    const reflections = await loadAnchorReflectionsRaw(anchorRef);
+    const reflections = await loadAnchorReflectionsRaw(REPO, anchorRef);
     assert.equal(
       reflections.length,
       1,
@@ -252,7 +255,7 @@ describe("recordReflectionOutcome wrapper (issue #1119)", () => {
     // The schema normally blocks this, but the wrapper is the never-throw
     // backstop: a whitespace-only anchorRef must yield an Err result object,
     // not a thrown exception.
-    const result = await recordReflectionOutcome({
+    const result = await recordReflectionOutcome(REPO, {
       anchorRef: "   ",
       outcome: "no-diff",
       reason: "x",
