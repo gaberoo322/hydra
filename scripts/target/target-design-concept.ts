@@ -66,7 +66,7 @@
  */
 
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface } from "./target-risk-surface.ts";
+import { loadRiskSurface, parseTargetFlags, resolveCliTarget, type TargetSelector } from "./target-risk-surface.ts";
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -206,8 +206,9 @@ export function shouldCaptureDesignConcept(
   expectedPaths: readonly string[],
   surface?: RiskSurface,
   appSubdir?: string,
+  target?: TargetSelector,
 ): boolean {
-  const resolved = resolveSurface(surface, appSubdir);
+  const resolved = resolveSurface(surface, appSubdir, target);
   // Fail-closed-conservative: an unresolvable manifest means we cannot rule the
   // build safe, so capture rather than skip.
   if (!resolved) return true;
@@ -225,11 +226,12 @@ export function shouldCaptureDesignConcept(
 function resolveSurface(
   surface: RiskSurface | undefined,
   appSubdir: string | undefined,
+  target?: TargetSelector,
 ): { surface: RiskSurface; appSubdir: string } | null {
   if (surface !== undefined && appSubdir !== undefined) {
     return { surface, appSubdir };
   }
-  const result = loadRiskSurface();
+  const result = loadRiskSurface(target);
   if (!result.ok) return null;
   return { surface: result.surface, appSubdir: result.appSubdir };
 }
@@ -365,6 +367,7 @@ export function buildDesignConcept(
   now: Date = new Date(),
   surface?: RiskSurface,
   appSubdir?: string,
+  target?: TargetSelector,
 ): TargetDesignConcept {
   const modulesTouched = cleanStringList(input.modulesTouched);
   const invariants = cleanStringList(input.invariants);
@@ -375,7 +378,7 @@ export function buildDesignConcept(
   const operatorDecision = isOperatorDecision(input.operatorDecision)
     ? input.operatorDecision
     : undefined;
-  const resolved = resolveSurface(surface, appSubdir);
+  const resolved = resolveSurface(surface, appSubdir, target);
   const { matchedPaths } = resolved
     ? classifyRisk(modulesTouched, resolved.surface, resolved.appSubdir)
     : { matchedPaths: [] as string[] };
@@ -542,6 +545,32 @@ function cleanAlternatives(
  * Every non-zero exit also writes the reason to stderr, so the caller's
  * fail-open arm fires loudly.
  */
+/** Drop `--target <id>` / `--target=<id>` / `--allow-onboarding` so the rest are positional. */
+function stripTargetFlags(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--allow-onboarding" || a.startsWith("--target=")) continue;
+    if (a === "--target") { i++; continue; }
+    out.push(a);
+  }
+  return out;
+}
+
+/** Resolve the CLI Target flags through the seam; a refusal logs and fails the subcommand closed. */
+function resolveTargetFlags(flags: ReturnType<typeof parseTargetFlags>): { ok: true; selector: TargetSelector } | { ok: false } {
+  if (flags.targetId === null) {
+    console.error("target-design-concept: --target needs an id");
+    return { ok: false };
+  }
+  const cli = resolveCliTarget({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+  if (cli.ok === false) {
+    console.error(`target-design-concept: ${cli.code}: ${cli.errors.join("; ")}`);
+    return { ok: false };
+  }
+  return { ok: true, selector: cli.selector };
+}
+
 export function runCli(argv: string[], readStdin: () => string = () => readFileSync(0, "utf8")): { out: string; code: number } {
   const [cmd, ...rest] = argv;
   try {
@@ -552,7 +581,9 @@ export function runCli(argv: string[], readStdin: () => string = () => readFileS
       }
       case "should-capture": {
         const useStdin = rest.includes("--stdin");
-        const paths = rest.filter((a) => a !== "--stdin");
+        const flagged = resolveTargetFlags(parseTargetFlags(rest));
+        if (flagged.ok === false) return { out: "", code: 1 };
+        const paths = stripTargetFlags(rest).filter((a) => a !== "--stdin");
         if (useStdin) {
           paths.unshift(...readStdin().split(/\s+/).filter((t) => t.length > 0));
           if (paths.length === 0) {
@@ -560,7 +591,7 @@ export function runCli(argv: string[], readStdin: () => string = () => readFileS
             return { out: "", code: 1 };
           }
         }
-        return { out: shouldCaptureDesignConcept(paths) ? "yes" : "no", code: 0 };
+        return { out: shouldCaptureDesignConcept(paths, undefined, undefined, flagged.selector) ? "yes" : "no", code: 0 };
       }
       case "parse": {
         const dc = parseDesignConcept(rest[0] ?? "");
@@ -571,8 +602,12 @@ export function runCli(argv: string[], readStdin: () => string = () => readFileS
         const decision = JSON.parse(rest[1]);
         return { out: concept && isStaleAgainstDecision(concept, decision) ? "stale" : "fresh", code: 0 };
       }
-      case "build":
-        return { out: serializeDesignConcept(buildDesignConcept(JSON.parse(rest[0]))), code: 0 };
+      case "build": {
+        const flagged = resolveTargetFlags(parseTargetFlags(rest));
+        if (flagged.ok === false) return { out: "", code: 1 };
+        const input = JSON.parse(stripTargetFlags(rest)[0]);
+        return { out: serializeDesignConcept(buildDesignConcept(input, new Date(), undefined, undefined, flagged.selector)), code: 0 };
+      }
       case "summarize": {
         const d = JSON.parse(readStdin());
         return { out: `  scope: ${d.scope}\n  invariants: ${d.invariants.join("; ")}\n`, code: 0 };

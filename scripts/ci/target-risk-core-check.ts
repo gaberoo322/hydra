@@ -51,7 +51,7 @@
 
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
 import { readChangedFiles } from "../../src/mutation-gate-inputs.ts";
-import { loadRiskSurface } from "../target/target-risk-surface.ts";
+import { loadRiskSurface, parseTargetFlags, resolveCliTarget } from "../target/target-risk-surface.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /**
@@ -133,7 +133,20 @@ function main(): number {
   // "not money-critical" (which would disable the protected-paths gate). The
   // self-hosted runner resolves the Target workspace via getTargetWorkspace();
   // TARGET_MANIFEST_ROOT overrides it when set.
-  const surfaceResult = loadRiskSurface();
+  const targetFlags = parseTargetFlags(process.argv.slice(2));
+  const cliTarget =
+    targetFlags.targetId === null
+      ? ({ ok: false, code: "no-target", errors: ["--target needs an id"] } as const)
+      : resolveCliTarget({ targetId: targetFlags.targetId, allowOnboarding: targetFlags.allowOnboarding });
+  if (cliTarget.ok === false) {
+    const errors = (cliTarget as { ok: false; errors: string[] }).errors;
+    process.stdout.write(
+      JSON.stringify({ status: "error", reason: "target unresolved", errors }) + "\n",
+    );
+    process.stderr.write(`target-risk-core-check: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
+    return 1;
+  }
+  const surfaceResult = loadRiskSurface(cliTarget.selector);
   if (!surfaceResult.ok) {
     // `strict:false` in the base tsconfig disables the discriminated-union
     // narrowing that `!surfaceResult.ok` would give under strictNullChecks, so
