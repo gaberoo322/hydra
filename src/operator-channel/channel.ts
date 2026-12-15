@@ -6,6 +6,7 @@
  *   table decides page vs brief and the dashboard alert; never throws.
  * - page (private): edge-triggered per dedupKey (send once on bad, one reminder
  *   after 6h while still bad, suppressed repeats counted); reached via report().
+ * - notice (private): sent once, immediately, with no dedup state; reached via report().
  * - {@link OperatorChannel.resolve}: one "recovered" message, then clears state.
  * - brief (private): appends a Morning Brief item (Redis list); reached via report().
  * - {@link OperatorChannel.briefOnce}: a brief item once per episode (dedup-keyed).
@@ -122,16 +123,18 @@ export interface ChannelEventInput {
 export function messageFromEvent(event: ChannelEventInput): OperatorMessage {
   const kind = event.type || "unknown";
   const payload = event.payload || {};
-  let title =
-    rowOf(kind)?.title?.(payload) ?? (ALERT_TYPES.has(kind) ? formatAlertMessage({ type: kind, payload }) : kind);
+  const row = rowOf(kind);
+  let title = row?.title?.(payload) ?? (ALERT_TYPES.has(kind) ? formatAlertMessage({ type: kind, payload }) : kind);
+  const links: OperatorMessage["links"] = [...(row?.links?.(payload) ?? [])];
+  // A payload value the row already renders as a link is not repeated as a fact.
+  const linked = new Set(links.map((l) => l.url));
   const facts: OperatorFact[] = [];
   for (const [label, value] of Object.entries(payload)) {
     if (facts.length >= 8) break;
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    if ((typeof value === "string" || typeof value === "number" || typeof value === "boolean") && !linked.has(String(value))) {
       facts.push({ label, value: String(value) });
     }
   }
-  const links: OperatorMessage["links"] = [];
   let action: OperatorMessage["action"];
   const dedupKey = dedupKeyOf(kind, payload);
   if (kind === E.REVIEW_PICKUP_READY) {
@@ -146,7 +149,7 @@ export function messageFromEvent(event: ChannelEventInput): OperatorMessage {
     action = { name: REVIEW_PICKUP_ACTION };
   }
   return {
-    severity: isPageEvent(kind, payload) ? "page" : "brief",
+    severity: row ? resolveDisposition(row, payload) : "brief",
     kind,
     title,
     facts,
@@ -188,8 +191,8 @@ export interface OperatorChannelDeps {
 
 /** What {@link OperatorChannel.report} did with one event. */
 export interface ReportResult {
-  disposition: "page" | "brief";
-  /** A page was actually sent, or a brief item was appended. */
+  disposition: "page" | "notice" | "brief";
+  /** A page or notice was actually sent, or a brief item was appended. */
   delivered: boolean;
   /** The dashboard alert was stored. */
   alertWritten: boolean;
@@ -199,7 +202,7 @@ export interface ReportResult {
 }
 
 export type ChannelResult =
-  | { sent: true; kind: "page" | "reminder" | "recovered" }
+  | { sent: true; kind: "page" | "reminder" | "recovered" | "notice" }
   | {
       sent: false;
       reason: "suppressed" | "no-credentials" | "transport-failed" | "not-bad";
@@ -228,17 +231,17 @@ export class OperatorChannel {
 
   /**
    * The producer entry point (ADR-0045 Decision 3, issue #5389): the per-kind
-   * table decides page vs brief and whether a dashboard alert is also written.
+   * table decides page, notice or brief and whether a dashboard alert is also written.
    * Never throws; an unknown kind is briefed with the generic line and flagged.
    * Routes through the private page()/brief() under the per-dedupKey
-   * {@link serialize}.
+   * {@link serialize}, or the private notice(), which keeps no state.
    */
   async report(
     kind: string,
     payload: Record<string, unknown> = {},
     meta?: { id?: string; timestamp?: string; alert?: boolean },
   ): Promise<ReportResult> {
-    let disposition: "page" | "brief" = "brief";
+    let disposition: "page" | "notice" | "brief" = "brief";
     let unknownKind = false;
     try {
       const row = rowOf(kind);
@@ -270,6 +273,10 @@ export class OperatorChannel {
           const res = await this.serialize(msg.dedupKey, () => this.page(msg));
           outcome = res;
           delivered = res.sent;
+        } else if (disposition === "notice") {
+          const res = await this.notice(msg);
+          outcome = res;
+          delivered = res.sent;
         } else {
           const res = await this.serialize(msg.dedupKey, () => this.brief(msg));
           outcome = res;
@@ -278,7 +285,7 @@ export class OperatorChannel {
       } catch (err) {
         logger.error({ err, kind }, "[OperatorChannel] report() delivery failed (non-fatal)");
         delivered = false;
-        outcome = disposition === "page" ? { sent: false, reason: "transport-failed" } : { appended: false };
+        outcome = disposition === "brief" ? { appended: false } : { sent: false, reason: "transport-failed" };
       }
       const alertWritten = await alertPromise;
       return { disposition, delivered, alertWritten, unknownKind, outcome };
@@ -289,7 +296,7 @@ export class OperatorChannel {
         delivered: false,
         alertWritten: false,
         unknownKind,
-        outcome: disposition === "page" ? { sent: false, reason: "transport-failed" } : { appended: false },
+        outcome: disposition === "brief" ? { appended: false } : { sent: false, reason: "transport-failed" },
       };
     }
   }
@@ -324,7 +331,7 @@ export class OperatorChannel {
 
   private async deliver(
     msg: OperatorMessage,
-    kind: "page" | "reminder" | "recovered",
+    kind: "page" | "reminder" | "recovered" | "notice",
     extraFacts?: OperatorFact[],
   ): Promise<ChannelResult> {
     const text = renderMessage(msg, {
@@ -366,6 +373,14 @@ export class OperatorChannel {
       if (this.inFlight.get(dedupKey) === tail) this.inFlight.delete(dedupKey);
     });
     return next;
+  }
+
+  /**
+   * Send a Notice: once, immediately, reading and writing no dedup state, so a
+   * repeat is sent again (ADR-0045 Decision 3). Private: producers call {@link report}.
+   */
+  private async notice(msg: OperatorMessage): Promise<ChannelResult> {
+    return this.deliver(msg, "notice");
   }
 
   /** Send (or suppress) a Page: edge-triggered per dedupKey. Private: producers call {@link report}. */

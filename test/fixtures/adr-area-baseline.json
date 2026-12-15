@@ -28,5 +28,5 @@
   "test/, scripts/test/ (the suite itself)": 9986,
   "src/glm/, scripts/glm/": 43911,
   "scripts/sync-skills.sh, src/skills/ (skill generation)": 7008,
-  "src/notification/, src/operator-channel/": 8166
+  "src/notification/, src/operator-channel/": 8650
 }

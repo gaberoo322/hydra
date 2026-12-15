@@ -25,7 +25,7 @@ import {
   type OperatorMessage,
 } from "../src/operator-channel/index.ts";
 import { priv } from "./_helpers/operator-channel-priv.mts";
-import { ALERT_TYPES, KIND_TABLE, PAGE_KINDS, renderBriefLine, type BriefItem } from "../src/operator-channel/index.ts";
+import { ALERT_TYPES, KIND_TABLE, NOTICE_KINDS, PAGE_KINDS, renderBriefLine, type BriefItem } from "../src/operator-channel/index.ts";
 import { REPO_ROOT, listTrackedFiles, stripComments } from "../scripts/ci/seam-check-lib.ts";
 import type { DashboardAlert } from "../src/redis/alerts.ts";
 import type { DedupState, DeliveryLogEntry } from "../src/redis/operator-channel.ts";
@@ -230,6 +230,104 @@ describe("severity is decided by the page list, never the producer", () => {
 // ---------------------------------------------------------------------------
 // Dedup reducer
 // ---------------------------------------------------------------------------
+
+describe("notices: sent once, immediately, with no dedup state (ADR-0045 Decision 3)", () => {
+  const ARTIFACT = { name: "Hydra digest", url: "https://claude.ai/artifact/abc" };
+
+  test("report() sends a notice kind at once and appends no brief item", async () => {
+    const m = memoryStore();
+    const t = fakeTransport();
+    const ch = new OperatorChannel({ store: m.store, transport: t.transport, alerts: async () => true });
+    const r = await ch.report("artifact:ready", ARTIFACT);
+    assert.equal(r.disposition, "notice");
+    assert.deepEqual(r.outcome, { sent: true, kind: "notice" });
+    assert.equal(t.sent.length, 1);
+    assert.equal(m.briefs.length, 0);
+  });
+
+  test("a notice writes no dedup state, so a repeat is sent again", async () => {
+    const m = memoryStore();
+    const t = fakeTransport();
+    const ch = new OperatorChannel({ store: m.store, transport: t.transport, alerts: async () => true });
+    await ch.report("artifact:ready", ARTIFACT);
+    const second = await ch.report("artifact:ready", ARTIFACT);
+    assert.equal(second.delivered, true);
+    assert.equal(t.sent.length, 2);
+    assert.equal(m.dedup.size, 0);
+  });
+
+  test("a notice never writes a dashboard alert", async () => {
+    const alertCalls: unknown[] = [];
+    const ch = new OperatorChannel({
+      store: memoryStore().store,
+      transport: fakeTransport().transport,
+      alerts: async (a) => {
+        alertCalls.push(a);
+        return true;
+      },
+    });
+    const r = await ch.report(NOTICE_KINDS[0], ARTIFACT);
+    assert.equal(r.disposition, "notice");
+    assert.equal(r.alertWritten, false);
+    assert.equal(alertCalls.length, 0);
+  });
+
+  test("sibling shape: an alert-flagged page kind still writes its dashboard alert", async () => {
+    const alertCalls: unknown[] = [];
+    const ch = new OperatorChannel({
+      store: memoryStore().store,
+      transport: fakeTransport().transport,
+      alerts: async (a) => {
+        alertCalls.push(a);
+        return true;
+      },
+    });
+    const kind = PAGE_KINDS.find((k) => ALERT_TYPES.has(k));
+    assert.ok(kind, "the table has at least one alert-flagged page kind");
+    const r = await ch.report(kind, { reason: "stale" });
+    assert.equal(r.disposition, "page");
+    assert.equal(r.alertWritten, true);
+    assert.equal(alertCalls.length, 1);
+  });
+
+  test("a notice is logged under its own delivery kind", async () => {
+    const m = memoryStore();
+    const ch = new OperatorChannel({ store: m.store, transport: fakeTransport().transport, alerts: async () => true });
+    await ch.report("artifact:ready", ARTIFACT);
+    assert.deepEqual(m.log.map((e) => [e.kind, e.outcome]), [["notice", "sent-html"]]);
+  });
+
+  test("a notice that cannot be sent reports undelivered without throwing", async () => {
+    const m = memoryStore();
+    const t = fakeTransport({ ok: false, reason: "no-credentials" } as TelegramTransportResult);
+    const ch = new OperatorChannel({ store: m.store, transport: t.transport, alerts: async () => true });
+    const r = await ch.report("artifact:ready", ARTIFACT);
+    assert.equal(r.delivered, false);
+    assert.deepEqual(r.outcome, { sent: false, reason: "no-credentials" });
+  });
+
+  test("a notice renders the row link, and its url is not repeated as a fact", () => {
+    const msg = messageFromEvent({ type: "artifact:ready", payload: { ...ARTIFACT, summary: "10 merged" } });
+    assert.equal(msg.severity, "notice");
+    assert.equal(msg.title, "Hydra digest is ready");
+    assert.deepEqual(msg.links, [{ label: "Open Hydra digest", url: ARTIFACT.url }]);
+    assert.deepEqual(msg.facts.map((f) => f.label), ["name", "summary"]);
+    const text = renderMessage(msg, { variant: "notice" });
+    assert.ok(text.startsWith("🔔 <b>Hydra digest is ready</b>"), text);
+    assert.ok(text.includes(`<a href="${ARTIFACT.url}">Open Hydra digest</a>`), text);
+  });
+
+  test("a notice without a url carries no link", () => {
+    assert.deepEqual(messageFromEvent({ type: "artifact:ready", payload: { name: "x" } }).links, []);
+  });
+
+  test("notice kinds are never page kinds", () => {
+    assert.ok(NOTICE_KINDS.includes("artifact:ready"));
+    assert.equal(isPageKind("artifact:ready"), false);
+    assert.equal(isPageEvent("artifact:ready", {}), false);
+    assert.equal(PAGE_KINDS.some((k) => NOTICE_KINDS.includes(k)), false);
+  });
+});
 
 describe("nextDedupState (pure)", () => {
   const bad = (lastSentAt: number, suppressed = 0): DedupState => ({ state: "bad", firstAt: 0, lastSentAt, suppressed });
@@ -564,7 +662,7 @@ describe("KIND_TABLE — the one per-kind table", () => {
     ]);
     const missing = [...expected].filter((k) => !Object.hasOwn(KIND_TABLE, k));
     assert.deepEqual(missing, [], `kinds with no KIND_TABLE row: ${missing.join(", ")}`);
-    assert.equal(Object.keys(KIND_TABLE).length, 30);
+    assert.equal(Object.keys(KIND_TABLE).length, 31);
   });
 
   test("PAGE_KINDS, BRIEF_KINDS and ALERT_TYPES are derived from the table", () => {

@@ -2,12 +2,13 @@
  * The Operator Channel's one per-kind table (ADR-0045 Decision 3, issues #5045 /
  * #5389; epic #5388).
  *
- * `KIND_TABLE` is the ONLY place a kind's disposition (page or brief, possibly a
- * function of the payload), dashboard-alert flag and severity, dedupKey
- * derivation and Morning Brief line renderer are declared. `PAGE_KINDS`,
+ * `KIND_TABLE` is the ONLY place a kind's disposition (page, notice or brief; a
+ * function of the payload may pick page or brief), dashboard-alert flag and
+ * severity, dedupKey derivation, links and Morning Brief line renderer are
+ * declared. `PAGE_KINDS`,
  * `ALERT_TYPES` and `BRIEF_KINDS` are DERIVED from it at module load. The
  * channel — never the producer — decides severity: a Page is an event whose
- * row says so; everything else is a Morning Brief item. Adding a kind is one
+ * row says so; a Notice is sent once, immediately; everything else is a Morning Brief item. Adding a kind is one
  * row here. Bus-backed rows reference `NOTIFICATION_EVENT_TYPES` so a typo is a
  * compile error; the rest are string literals the operator-notify CLI emits.
  * (The file name is historical; it holds the whole table.)
@@ -24,7 +25,7 @@ import {
   type NotificationEventType,
 } from "../event-bus-vocabulary.ts";
 import type { AlertSeverity } from "../notification/alert-grammar.ts";
-import type { OperatorMessage } from "./message.ts";
+import type { OperatorLink, OperatorMessage } from "./message.ts";
 
 type Payload = Record<string, unknown>;
 
@@ -61,8 +62,12 @@ export function genericBriefLine(item: BriefItem): string {
 
 /** One kind's routing + presentation row. */
 export interface KindRow {
-  /** Page or Morning Brief item; a function decides from the payload. */
-  disposition: "page" | "brief" | ((payload: Payload) => "page" | "brief");
+  /**
+   * Page, Notice or Morning Brief item; a function decides page vs brief from
+   * the payload. A notice is sent once, immediately, with no dedup state
+   * (ADR-0045 Decision 3).
+   */
+  disposition: "page" | "notice" | "brief" | ((payload: Payload) => "page" | "brief");
   /** Whether the event also raises a dashboard alert (payload-aware when a function). */
   alert: boolean | ((payload: Payload) => boolean);
   /** Dashboard alert severity override; default is error for a page, info for a brief. */
@@ -75,6 +80,8 @@ export interface KindRow {
    * an empty payload. Default: `formatAlertMessage` for an alert kind, else the kind.
    */
   title?: (payload: Payload) => string;
+  /** Links rendered under the message, derived from the payload. Must not throw on an empty payload. */
+  links?: (payload: Payload) => OperatorLink[];
   /** Morning Brief line. Required when the disposition is the literal "brief" or a function. */
   briefLine?: BriefLineRenderer;
 }
@@ -168,6 +175,16 @@ const ROWS = {
   // scheduler's running state — a silent channel must itself be noticeable.
   "brief:missing": { ...PAGE, title: (p: Payload): string => `No Morning Brief delivered for ${str(p.ageH, "?")}h` },
 
+  // ---- Notices -------------------------------------------------------------
+  // A workflow published a page for the operator to read (an artifact link).
+  // Raised through `operator-notify report --kind artifact:ready`.
+  "artifact:ready": {
+    disposition: "notice",
+    alert: false,
+    title: (p: Payload): string => `${str(p.name, "An artifact")} is ready`,
+    links: (p: Payload): OperatorLink[] =>
+      typeof p.url === "string" && p.url !== "" ? [{ label: `Open ${str(p.name, "it")}`, url: p.url }] : [],
+  },
   // ---- Morning Brief kinds -------------------------------------------------
   [E.CYCLE_COMPLETED]: {
     disposition: "brief",
@@ -258,8 +275,13 @@ type LiteralBriefKey = {
   [K in keyof Rows]: Rows[K]["disposition"] extends "brief" ? K : never;
 }[keyof Rows];
 
+/** Kinds whose disposition is the literal "notice". */
+type LiteralNoticeKey = {
+  [K in keyof Rows]: Rows[K]["disposition"] extends "notice" ? K : never;
+}[keyof Rows];
+
 /** A kind that can page (literal "page" or payload-aware). */
-export type PageKind = Exclude<keyof Rows, LiteralBriefKey>;
+export type PageKind = Exclude<keyof Rows, LiteralBriefKey | LiteralNoticeKey>;
 
 /** A brief-severity vocabulary member. */
 export type BriefKind = Extract<NotificationEventType, LiteralBriefKey>;
@@ -270,7 +292,7 @@ export function rowOf(kind: string): KindRow | undefined {
 }
 
 /** Resolve a row's disposition for a payload. */
-export function resolveDisposition(row: KindRow, payload?: Payload | null): "page" | "brief" {
+export function resolveDisposition(row: KindRow, payload?: Payload | null): "page" | "notice" | "brief" {
   return typeof row.disposition === "function" ? row.disposition(payload ?? {}) : row.disposition;
 }
 
@@ -285,10 +307,20 @@ export function dedupKeyOf(kind: string, payload?: Payload | null): string {
   return row?.dedupKey ? row.dedupKey(payload ?? {}) : kind;
 }
 
+/** Whether a row can page: a literal "page" or a payload-aware disposition. */
+function canPage(row: KindRow): boolean {
+  return row.disposition !== "brief" && row.disposition !== "notice";
+}
+
 /** Every kind that can page (literal "page" or payload-aware disposition). */
 export const PAGE_KINDS: readonly PageKind[] = Object.entries(KIND_TABLE)
-  .filter(([, row]) => row.disposition !== "brief")
+  .filter(([, row]) => canPage(row))
   .map(([kind]) => kind as PageKind);
+
+/** Every kind whose disposition is the literal "notice". */
+export const NOTICE_KINDS: readonly string[] = Object.entries(KIND_TABLE)
+  .filter(([, row]) => row.disposition === "notice")
+  .map(([kind]) => kind);
 
 /** Every vocabulary member whose disposition is the literal "brief". */
 export const BRIEF_KINDS: readonly BriefKind[] = (Object.values(E) as NotificationEventType[]).filter(
@@ -304,7 +336,7 @@ export const ALERT_TYPES: ReadonlySet<string> = new Set<string>(
 
 export function isPageKind(kind: string): kind is PageKind {
   const row = rowOf(kind);
-  return !!row && row.disposition !== "brief";
+  return !!row && canPage(row);
 }
 
 /**
