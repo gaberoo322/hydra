@@ -36,7 +36,7 @@
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait enrichDispatchesWithCycleData(projected, { readCycleMetrics, readCycleHash, outcomeByCycleId, termReason, safeSource: (source, fallback, fn) => safeSource(source, errors, fallback, fn), })": 1,
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource( \"prior-retro\", errors, [] as Awaited<ReturnType<typeof listRecentRetroArtifacts>>, () => readRecentRetroArtifacts(PRIOR_RETRO_LOOKBACK), )": 1,
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource( \"recommendations\", errors, {} as Record<string, string>, () => readRecommendations(runId), )": 1,
-  "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource( \"reflections\", errors, { content: \"\", count: 0 }, () => readAnchorReflections(anchor), )": 1,
+  "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource( \"reflections\", errors, { content: \"\", count: 0 }, () => readAnchorReflections(resolveGithubRepo(), anchor), )": 1,
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource( \"run-record\", errors, null as Awaited<ReturnType<typeof getRun>> | null, () => readRun(runId), )": 1,
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource<DispatchOutcomeListResult>( \"cross-run-trend\", errors, { ok: true as const, records: [] }, () => readCrossRunTrend({ sinceMs: crossRunWindow.windowStartMs }), )": 1,
   "unguarded-await\tsrc/autopilot/retro-bundle.ts\tassembleRetroBundle\tawait safeSource<DispatchOutcomeListResult>( \"dispatch-outcomes\", errors, { ok: true, records: [] }, () => readDispatchOutcomes(runId), )": 1,
