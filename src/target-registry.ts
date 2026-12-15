@@ -169,6 +169,71 @@ export function resolveCurrentTarget(path?: string): CurrentTargetResult {
   return { ok: true, target: active[0] };
 }
 
+/** One Target's host resources, exactly as {@link resolveEntry} resolved them. */
+export interface TargetRoot {
+  id: string;
+  repo: string;
+  workspace: string;
+  worktreeRoot: string;
+  baseBranch: string;
+}
+
+export type ListTargetRootsResult =
+  | { ok: true; roots: TargetRoot[] }
+  | RegistryFailure<RegistryLoadFailureCode>;
+
+/**
+ * The one source of Target host roots (ADR-0048 D2): every NON-retired entry
+ * (onboarding included, it already holds host resources), in registry order, or
+ * the loader's failure unchanged. Synchronous, never throws, never falls back
+ * to env or target-config.
+ */
+export function listTargetRoots(path?: string): ListTargetRootsResult {
+  const loaded = loadTargetRegistry(path);
+  if (loaded.ok === false) return loaded;
+  return {
+    ok: true,
+    roots: loaded.targets
+      .filter((t) => t.lifecycle !== "retired")
+      .map((t) => ({
+        id: t.id,
+        repo: t.repo,
+        workspace: t.workspace,
+        worktreeRoot: t.worktreeRoot,
+        baseBranch: t.baseBranch,
+      })),
+  };
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Pure: does `path` belong to a Target repo rather than this orchestrator?
+ * True when a path segment equals an entry's id, its repo name or its workspace
+ * basename (optionally preceded by the repo owner segment). Boundary-anchored,
+ * so an orchestrator file merely containing the name stays false. Single home
+ * of the Target-path regex.
+ */
+export function isTargetRepoPath(path: string, roots: readonly TargetRoot[]): boolean {
+  const p = path.replace(/^\.\//, "");
+  for (const r of roots) {
+    const owner = r.repo.includes("/") ? r.repo.slice(0, r.repo.indexOf("/")) : "";
+    const names = new Set<string>([
+      r.id,
+      r.repo.slice(r.repo.lastIndexOf("/") + 1),
+      r.workspace.slice(r.workspace.lastIndexOf("/") + 1),
+    ]);
+    const ownerPart = owner ? `(${escapeRegExp(owner)}\\/)?` : "";
+    for (const name of names) {
+      if (!name) continue;
+      if (new RegExp(`(^|\\/)${ownerPart}${escapeRegExp(name)}(\\/|$)`).test(p)) return true;
+    }
+  }
+  return false;
+}
+
 /** Test-only: drop the memoized registry parses. */
 export function __resetTargetRegistryForTests(): void {
   cache.clear();

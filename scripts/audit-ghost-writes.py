@@ -9,7 +9,8 @@ problem) and AFTER (to confirm the rate goes to zero).
 Transcript layout (per the hydra-dev hook + research in issue #549):
 
     ~/.claude/projects/-home-gabe-hydra/<session-uuid>/subagents/agent-<task-id>.jsonl
-    ~/.claude/projects/-home-gabe-hydra-betting/<session-uuid>/subagents/agent-<task-id>.jsonl
+    ~/.claude/projects/<workspace path, '/' -> '-'>/<session-uuid>/subagents/agent-<task-id>.jsonl
+        (one per non-retired Target in the Target Registry)
 
 Each line is a JSON object representing a turn or tool event. Format
 observed:
@@ -22,8 +23,8 @@ observed:
         input.file_path (absolute string)
 
 A ghost-write is any tool_use whose file_path is under the "main tree" for
-the project (/home/gabe/hydra/ or /home/gabe/hydra-betting/) but NOT under
-the dispatch cwd, where cwd itself is a recognised worktree namespace.
+the project (/home/gabe/hydra/ or a Target workspace from the Target Registry)
+but NOT under the dispatch cwd, where cwd itself is a recognised worktree namespace.
 
 Output: a JSON report on stdout summarising rate and per-dispatch detail.
 Exit 0 always — this is a probe, not a gate. The CI gate is the
@@ -40,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -49,33 +51,63 @@ WORKTREE_PREFIXES = (
     "/home/gabe/hydra/.claude/worktrees/",
     "/dev/shm/hydra-worktrees/",
     "/home/gabe/hydra-worktrees/",
-    # hydra-betting (Target) worktrees, relocated off /dev/shm in issue #4177
-    # to eliminate the reach-back node_modules symlink hazard (#4175).
-    "/home/gabe/hydra-betting/web/.worktrees/",
 )
 
 MAIN_TREE_PREFIXES = (
     "/home/gabe/hydra/",
-    "/home/gabe/hydra-betting/",
 )
+
+# Target roots come from the Target Registry through the one TS CLI (ADR-0048
+# D2, issue #6062); this script never parses the registry itself.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TARGET_ROOTS_CMD = ["npx", "tsx", "scripts/target/print-target-roots.ts", "--json"]
 
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit"}
 
 DEFAULT_PROJECT_ROOTS = (
     Path.home() / ".claude" / "projects" / "-home-gabe-hydra",
-    Path.home() / ".claude" / "projects" / "-home-gabe-hydra-betting",
 )
 
 
-def is_worktree(path: str) -> bool:
+def load_target_roots() -> tuple[list[dict], str]:
+    """Return (roots, error). On any failure roots is [] and error is non-empty."""
+    try:
+        r = subprocess.run(TARGET_ROOTS_CMD, cwd=REPO_ROOT, capture_output=True,
+                           text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [], f"print-target-roots failed to run: {e}"
+    if r.returncode != 0:
+        return [], f"print-target-roots exited {r.returncode}: {(r.stdout + r.stderr).strip()[:500]}"
+    try:
+        data = json.loads(r.stdout)
+        roots = data["roots"]
+        if data.get("ok") is not True or not isinstance(roots, list):
+            raise ValueError("unexpected shape")
+        return [{"workspace": x["workspace"], "worktreeRoot": x["worktreeRoot"]} for x in roots], ""
+    except (ValueError, KeyError, TypeError) as e:
+        return [], f"print-target-roots output unparseable: {e}"
+
+
+def target_prefixes(roots: list[dict]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[Path, ...]]:
+    """(worktree prefixes, main-tree prefixes, transcript dirs) for the Target roots."""
+    worktrees = tuple(r["worktreeRoot"].rstrip("/") + "/" for r in roots)
+    mains = tuple(r["workspace"].rstrip("/") + "/" for r in roots)
+    transcripts = tuple(
+        Path.home() / ".claude" / "projects" / r["workspace"].rstrip("/").replace("/", "-")
+        for r in roots
+    )
+    return worktrees, mains, transcripts
+
+
+def is_worktree(path: str, prefixes: tuple[str, ...] = WORKTREE_PREFIXES) -> bool:
     if not path:
         return False
-    return any(path.startswith(p) for p in WORKTREE_PREFIXES)
+    return any(path.startswith(p) for p in prefixes)
 
 
-def under_main_tree(path: str) -> str | None:
+def under_main_tree(path: str, prefixes: tuple[str, ...] = MAIN_TREE_PREFIXES) -> str | None:
     """Return the matching main-tree prefix if path is under one."""
-    for p in MAIN_TREE_PREFIXES:
+    for p in prefixes:
         if path.startswith(p):
             return p
     return None
@@ -164,7 +196,12 @@ def parse_timestamp(s: str | None) -> datetime | None:
         return None
 
 
-def audit(roots: list[Path], since: datetime | None) -> dict:
+def audit(
+    roots: list[Path],
+    since: datetime | None,
+    worktree_prefixes: tuple[str, ...] = WORKTREE_PREFIXES,
+    main_tree_prefixes: tuple[str, ...] = MAIN_TREE_PREFIXES,
+) -> dict:
     total_dispatches = 0
     worktree_dispatches = 0
     ghost_dispatches = 0
@@ -175,7 +212,7 @@ def audit(roots: list[Path], since: datetime | None) -> dict:
     for transcript in iter_transcripts(roots):
         total_dispatches += 1
         cwd = extract_cwd(transcript)
-        if not is_worktree(cwd or ""):
+        if not is_worktree(cwd or "", worktree_prefixes):
             continue
         worktree_dispatches += 1
         writes = extract_writes(transcript)
@@ -187,7 +224,7 @@ def audit(roots: list[Path], since: datetime | None) -> dict:
             if since and ts and ts < since:
                 continue
             total_writes_in_worktree_dispatches += 1
-            mt = under_main_tree(w["file_path"])
+            mt = under_main_tree(w["file_path"], main_tree_prefixes)
             if not mt:
                 continue
             # If file_path is under cwd, it's expected. Otherwise it's a ghost.
@@ -227,13 +264,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     parser.add_argument("--root", action="append", default=None,
                         help="JSONL transcript root (repeatable). "
-                             "Defaults to the standard hydra + hydra-betting roots.")
+                             "Defaults to the hydra root plus each Target's transcript dir.")
     parser.add_argument("--since", default=None,
                         help="Filter writes to those at or after this ISO-8601 date.")
     parser.add_argument("--indent", type=int, default=2)
     args = parser.parse_args()
 
-    roots = [Path(r).expanduser() for r in args.root] if args.root else list(DEFAULT_PROJECT_ROOTS)
+    target_roots, target_roots_error = load_target_roots()
+    if target_roots_error:
+        print(f"audit-ghost-writes: Target roots unavailable, auditing orchestrator only: {target_roots_error}",
+              file=sys.stderr)
+    t_worktrees, t_mains, t_transcripts = target_prefixes(target_roots)
+    roots = [Path(r).expanduser() for r in args.root] if args.root else [*DEFAULT_PROJECT_ROOTS, *t_transcripts]
     since = None
     if args.since:
         try:
@@ -242,7 +284,8 @@ def main() -> int:
             print(f"audit-ghost-writes: bad --since value '{args.since}'", file=sys.stderr)
             return 1
 
-    report = audit(roots, since)
+    report = audit(roots, since, (*WORKTREE_PREFIXES, *t_worktrees), (*MAIN_TREE_PREFIXES, *t_mains))
+    report["target_roots_error"] = target_roots_error
     json.dump(report, sys.stdout, indent=args.indent, sort_keys=True)
     sys.stdout.write("\n")
     return 0

@@ -89,8 +89,8 @@ const STRICT_BLOCKER_PATTERNS: RegExp[] = STRICT_BLOCKER_PATTERN_SOURCES.map(
  *       level) followed — after optional blank lines and an optional `-` / `*`
  *       bullet — by `#N` (the hydra-prd `renderChildBody` shape);
  *   (b) inline `Parent: #N` / `Parent epic: #N`;
- *   (c) `Child of #N` (the Target child-issue shape, e.g. claw-street-bets
- *       #200-#205 `Child of #194`).
+ *   (c) `Child of #N` (the Target child-issue shape, e.g. Target issues
+ *       #200-#205 each carrying `Child of #194`).
  *
  * An Epic stays open until its children close, so an Epic ref can never be a
  * satisfiable dispatch blocker: gating a child on it is a logical cycle that
