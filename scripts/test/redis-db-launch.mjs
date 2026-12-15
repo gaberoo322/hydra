@@ -267,9 +267,20 @@ export function parseOwnedDbIndex(url) {
  */
 export const TEST_GLM_DISABLED_FILE = "/nonexistent/hydra-test/glm-disabled";
 
+/**
+ * The Target Registry is isolated the same way: a checked-in empty (valid)
+ * registry, so no test resolves the real Target checkout through
+ * config/fleet/targets.yaml and the env-redirecting tests keep their env chain.
+ */
+export const TEST_TARGET_REGISTRY_PATH = fileURLToPath(
+  new URL("../../test/fixtures/target-registry-empty.yaml", import.meta.url),
+);
+
 export function hermeticChildEnv(env) {
-  if (env.HYDRA_GLM_DISABLED_FILE) return env;
-  return { ...env, HYDRA_GLM_DISABLED_FILE: TEST_GLM_DISABLED_FILE };
+  const out = { ...env };
+  if (!out.HYDRA_GLM_DISABLED_FILE) out.HYDRA_GLM_DISABLED_FILE = TEST_GLM_DISABLED_FILE;
+  if (!out.HYDRA_TARGET_REGISTRY_PATH) out.HYDRA_TARGET_REGISTRY_PATH = TEST_TARGET_REGISTRY_PATH;
+  return out;
 }
 
 export function redisChildEnv(baseEnv, url, db) {

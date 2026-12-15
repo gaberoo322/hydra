@@ -1079,6 +1079,15 @@
       }
     },
     {
+      "name": "TARGET_LIFECYCLES",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
       "name": "TURN_SNAPSHOT_SCHEMA_VERSION",
       "file": "src/schemas/turn-snapshot.ts",
       "importedBy": [
@@ -1090,6 +1099,15 @@
       }
     },
     {
+      "name": "TargetEntrySchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
       "name": "TargetManifestSchema",
       "file": "src/schemas/target-manifest.ts",
       "importedBy": [
@@ -1098,6 +1116,17 @@
       "routes": [],
       "source": {
         "path": "src/schemas/target-manifest.ts"
+      }
+    },
+    {
+      "name": "TargetRegistrySchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/target-registry.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
       }
     },
     {

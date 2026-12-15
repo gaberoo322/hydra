@@ -13,13 +13,21 @@
  * env-var contract and `docs/adr/0002-single-target-per-orchestrator-instance.md`
  * for the architectural rationale.
  *
- * This module is leaf-level: it imports only from `node:` and must not import from
- * anywhere in `src/`. It memoizes the deprecation warnings so each one fires at
- * most once per process.
+ * Identity resolution: when the Target Registry (`config/fleet/targets.yaml`,
+ * read by `src/target-registry.ts`) holds exactly one `active` entry, that entry
+ * wins over the env vars above. A registry that is missing, unparseable,
+ * schema-invalid, or holds zero or several active entries falls back to the env
+ * chain exactly as before (the env reads are retired in a later slice).
+ *
+ * Import rule: `node:` plus `src/target-registry.ts` (whose own imports are
+ * `src/config-yaml.ts` and the registry schema); nothing in that chain imports
+ * this module. It memoizes the deprecation warnings so each one fires at most
+ * once per process.
  */
 
 import path from "node:path";
 import os from "node:os";
+import { resolveCurrentTarget, __resetTargetRegistryForTests, type ResolvedTarget } from "./target-registry.ts";
 
 // Defaults name the CURRENT Target (Claw Street Bets, the ADR-0013 successor
 // crucible — map #4313, swap checklist Phase A3). They are the fallback for any
@@ -37,7 +45,29 @@ let warned = {
   legacy: false,
   githubRepo: false,
   webUrlLegacy: false,
+  registry: false,
 };
+
+/**
+ * The registry's single active Target, or null when the env chain applies.
+ * A registry that fails to load warns once per process with the errors; a valid
+ * registry with zero or several active entries falls back silently.
+ */
+function registryTarget(): ResolvedTarget | null {
+  const current = resolveCurrentTarget();
+  if (current.ok === true) return current.target;
+  const loadFailed =
+    current.code === "registry-unreadable" ||
+    current.code === "registry-unparseable" ||
+    current.code === "registry-invalid";
+  if (loadFailed && !warned.registry) {
+    warned.registry = true;
+    console.warn(
+      `[target-config] Target Registry failed to load (${current.code}); falling back to env: ${current.errors.join("; ")}`,
+    );
+  }
+  return null;
+}
 
 /**
  * Returns the target name slug (see `DEFAULT_TARGET_NAME` for the current
@@ -48,6 +78,8 @@ let warned = {
  * the env var keep running while the operator migrates.
  */
 export function getTargetName(): string {
+  const fromRegistry = registryTarget();
+  if (fromRegistry) return fromRegistry.id;
   const raw = process.env.HYDRA_TARGET_NAME;
   if (raw && raw.trim()) return raw.trim();
   if (!warned.name) {
@@ -70,6 +102,9 @@ export function getTargetName(): string {
  * Empty string env values are treated as unset.
  */
 export function getTargetWorkspace(): string {
+  const fromRegistry = registryTarget();
+  if (fromRegistry) return fromRegistry.workspace;
+
   const canonical = process.env.HYDRA_PROJECT_WORKSPACE;
   if (canonical && canonical.trim()) return canonical.trim();
 
@@ -120,6 +155,8 @@ export function getTargetWorktreePrefix(): string {
  * abstractions are out of scope.
  */
 export function getTargetGithubRepo(): string {
+  const fromRegistry = registryTarget();
+  if (fromRegistry) return fromRegistry.repo;
   const raw = process.env.HYDRA_TARGET_GITHUB_REPO;
   if (raw && raw.trim()) return raw.trim();
   if (!warned.githubRepo) {
@@ -160,6 +197,9 @@ export function getTargetCommitUrl(sha: string): string {
  * not a migration hazard.
  */
 export function getTargetWebUrl(): string {
+  const fromRegistry = registryTarget()?.webUrl;
+  if (fromRegistry) return fromRegistry;
+
   const canonical = process.env.HYDRA_TARGET_WEB_URL;
   if (canonical && canonical.trim()) return canonical.trim();
 
@@ -182,11 +222,13 @@ export function getTargetWebUrl(): string {
  * warning behavior in isolation. Not for production use.
  */
 export function __resetForTests(): void {
+  __resetTargetRegistryForTests();
   warned = {
     name: false,
     workspace: false,
     legacy: false,
     githubRepo: false,
     webUrlLegacy: false,
+    registry: false,
   };
 }

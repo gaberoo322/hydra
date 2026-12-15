@@ -2450,6 +2450,18 @@
       }
     },
     {
+      "name": "HYDRA_TARGET_REGISTRY_PATH",
+      "readSites": [
+        {
+          "path": "src/target-registry.ts"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "src/target-registry.ts"
+      }
+    },
+    {
       "name": "HYDRA_TARGET_REPO",
       "readSites": [
         {

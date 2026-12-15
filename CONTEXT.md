@@ -7,8 +7,21 @@ The codebase that runs the control loop, manages agents, and holds state. Distin
 _Avoid_: Hydra (ambiguous — could mean orchestrator or the whole system), "the system"
 
 **Target**:
-The software product the orchestrator is currently building.
+A software product Hydra builds. There are several; each has its own repo, workspace, **Target Vision**, **Target Outcomes** and **Target Manifest**.
 _Avoid_: project, app, product (each ambiguous in this codebase)
+
+**Target id**:
+The short lowercase slug that names one **Target** in the **Target Registry**, and the key every per-Target lookup is made by.
+_Avoid_: target name (the retired env-var spelling), project slug
+
+**Target Registry**:
+The git-tracked config (`config/fleet/targets.yaml`) that is the single source of **Target** identity: where each Target lives, its repo, base branch, CI runner and web URL, and its **Target lifecycle**. Distinct from the **Target Manifest**, which says how the machinery runs inside one Target's workspace; the registry says which Targets exist and what host resources each gets.
+
+**Target lifecycle**:
+The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
+
+**Lean Target / Full Target**:
+A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
 **Target Vision**:
 The prose document declaring what the target product is for and how it wins.
@@ -23,7 +36,7 @@ The structured config declaring the named metrics the orchestrator optimizes the
 _Avoid_: metrics, KPIs, success criteria
 
 **Target Manifest**:
-The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the identity + runtime-infra env vars (`HYDRA_TARGET_NAME`, `HYDRA_PROJECT_WORKSPACE`, `HYDRA_TARGET_GITHUB_REPO`, `HYDRA_TARGET_WEB_URL`), which bootstrap *where the target is* and *where its web service listens* — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; env = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
+The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
 _Avoid_: config (unqualified), target config, settings
 
 **Risk-Critical Surface**:
@@ -275,7 +288,7 @@ The operator-only, durable switch that pauses `hydra-autopilot` with a **drain**
 
 ## Relationships
 
-- An **Orchestrator** builds one **Target** at a time; running a second target means a second orchestrator instance, not multi-tenant inside one
+- An **Orchestrator** builds the **Target**s listed in its **Target Registry**; each Target has one **Target id** and one **Target lifecycle**
 - A **Target** has one **Target Vision** (prose) and one **Target Outcomes** (config)
 - The **Orchestrator** has its own **Orchestrator Vision**
 - The **Pre-merge Gate** is the only path to merge; the **Verifier Core** is the gate's own source, guarded by the **Live-Gate Invariant** so a change to it is judged by the live gate, not itself
