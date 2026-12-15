@@ -1364,7 +1364,8 @@
         "docs/operator-playbooks/hydra-prospect.md",
         "docs/operator-playbooks/hydra-skill-prune.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
-        "docs/operator-playbooks/thermo-nuclear-code-quality-review.md"
+        "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
+        "docs/reference.md"
       ],
       "source": {
         "path": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md"

@@ -73,6 +73,7 @@ import {
 } from "./hydra-emit-shell.ts";
 import { loadKnipReport } from "./hydra-knip-source.ts";
 import { collectTargetFacts, toRepoRelative } from "../target/print-target-facts.ts";
+import { currentTargetSelector } from "../target/target-risk-surface.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 // Re-exported so the test file references exactly one scripts/ path: the
@@ -589,7 +590,7 @@ function knipRerunCommand(appDir: string, path: string): string {
  * a guessed path or repo.
  */
 export function resolveTargetCleanupInputs(): TargetCleanupFacts {
-  const facts = collectTargetFacts();
+  const facts = collectTargetFacts(currentTargetSelector());
   const ws = facts.workspace.replace(/\/+$/, "");
   const appSubdir = facts.manifest.ok ? facts.manifest.appSubdir.replace(/\/+$/, "") : "";
   return {

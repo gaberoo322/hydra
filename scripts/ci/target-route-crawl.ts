@@ -63,6 +63,7 @@ import type { Dirent } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
+import { currentTargetSelector } from "../target/target-risk-surface.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /**
@@ -617,7 +618,7 @@ function main(): void {
   const args = process.argv.slice(2);
   const apply = args.includes("--apply");
 
-  const facts = collectTargetFacts();
+  const facts = collectTargetFacts(currentTargetSelector());
   // Only appSubdir is needed from the manifest: an unrelated manifest error
   // degrades to the workspace root (loudly) instead of killing the heartbeat.
   let appDir = facts.workspace;

@@ -101,7 +101,7 @@ import {
   type MutationTestReport,
 } from "../../src/mutation.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface } from "./target-risk-surface.ts";
+import { loadRiskSurface, parseTargetFlags, resolveCliTarget } from "./target-risk-surface.ts";
 import {
   classifyTimedOut,
   isQuickFix,
@@ -303,7 +303,20 @@ async function main(): Promise<number> {
   // money-critical diff — the exact silent-bypass the risk gate must never
   // allow). The runner runs in the Target worktree; TARGET_MANIFEST_ROOT points
   // at the worktree root (parent of the web/ appDir).
-  const surfaceResult = loadRiskSurface();
+  const targetFlags = parseTargetFlags(process.argv.slice(2));
+  const cliTarget =
+    targetFlags.targetId === null
+      ? ({ ok: false, code: "no-target", errors: ["--target needs an id"] } as const)
+      : resolveCliTarget({ targetId: targetFlags.targetId, allowOnboarding: targetFlags.allowOnboarding, acceptEnvRoot: true });
+  if (cliTarget.ok === false) {
+    const errors = (cliTarget as { ok: false; errors: string[] }).errors;
+    process.stdout.write(
+      JSON.stringify({ status: "error", reason: "target unresolved", errors }) + "\n",
+    );
+    process.stderr.write(`target-mutation-gate: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
+    return 1;
+  }
+  const surfaceResult = loadRiskSurface(cliTarget.selector);
   if (!surfaceResult.ok) {
     // `strict:false` in the base tsconfig disables the discriminated-union
     // narrowing that `!surfaceResult.ok` would give under strictNullChecks, so

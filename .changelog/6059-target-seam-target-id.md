@@ -1,0 +1,1 @@
+- feat: print-target-facts takes --target <id>, exports the base branch, and the manifest-root resolver fails closed without an ambient workspace (#6059)
