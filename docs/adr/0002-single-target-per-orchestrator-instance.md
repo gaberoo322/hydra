@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded by ADR-0048
 ---
 
 # One target per orchestrator instance; fleet later via systemd
+
+> **Superseded by [ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md) (map #5965).** One orchestrator and one autopilot brain now serve many Targets, with the Target id as a dispatch parameter; a per-Target fleet was considered and rejected again, for the reasons in ADR-0048 Decision 1. Kept for history.
 
 The orchestrator builds one **Target** at a time. To build another target, run a second orchestrator instance (eventually as a systemd unit per target). Multi-target inside one orchestrator — Redis namespacing per target, shared scheduler, per-target budgets — is rejected.
 
