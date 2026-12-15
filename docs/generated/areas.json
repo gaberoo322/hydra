@@ -481,6 +481,7 @@
           "ReviewRetroQuerySchema",
           "RouteResultSchema",
           "SERVER_EVALUATED_CHECKS",
+          "SLUG_PATTERN",
           "SchedulerStartBodySchema",
           "ScopeViolationBodySchema",
           "ScoutDispatchesQuerySchema",

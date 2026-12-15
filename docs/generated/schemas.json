@@ -971,6 +971,17 @@
       }
     },
     {
+      "name": "SLUG_PATTERN",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/schemas/allocation.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
       "name": "SchedulerStartBodySchema",
       "file": "src/schemas/scheduler.ts",
       "importedBy": [
