@@ -43,7 +43,7 @@ function apiRequest(opts: {
   ts?: number;
   eventName?: string;
   counts?: [number, number, number, number];
-  extra?: unknown[];
+  extra?: Array<{ key: string; value: object }>;
 }) {
   const [i, o, cr, cc] = opts.counts ?? [10, 20, 300, 40];
   const attributes = [
