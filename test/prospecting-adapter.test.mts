@@ -2,6 +2,7 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
+import { NO_EVIDENCED_REVENUE_REASON } from "../src/prospecting/fold.ts";
 import { MAX_OPERATOR_HOURS_PER_WEEK } from "../src/prospecting/lenses.ts";
 import {
   createClaudeResearcher,
@@ -83,7 +84,7 @@ describe("claude researcher adapter", () => {
       const slate = await scout({}, researcher, { now: NOW });
       assert.equal(slate.full.length, 0);
       assert.equal(slate.rows.length, 1);
-      assert.equal(slate.rows[0].killedBy, null);
+      assert.deepEqual(slate.rows[0].killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
       assert.ok(researcher.diagnostics.length >= 1);
       assert.equal(researcher.diagnostics[0].call, "investigate:fragility:P");
     }

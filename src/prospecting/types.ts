@@ -128,7 +128,7 @@ export interface Assessment {
   prospect: Prospect;
   /** All seven Lenses in funnel order; unreached ones are `not-run`. */
   lenses: LensResult[];
-  killedBy: { lens: Lens; reason: string } | null;
+  killedBy: { lens: Lens | "profit"; reason: string } | null;
   evidenceGaps: EvidenceGap[];
   /** Month-6 monthly profit range in $/month. */
   profit: Range;
@@ -154,7 +154,7 @@ export interface SlateRow {
   revenueModel: string;
   /** Rank for a ranked Prospect that did not earn a full entry, else null. */
   rank: number | null;
-  killedBy: { lens: Lens; reason: string } | null;
+  killedBy: { lens: Lens | "profit"; reason: string } | null;
   note: string;
 }
 
