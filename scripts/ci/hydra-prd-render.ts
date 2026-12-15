@@ -31,6 +31,7 @@
  * Expand step: the existing hydra-prd playbook path stays alive beside the
  * new class until the delta #3423 / epsilon #3424 contract phases retire it.
  */
+import { isTargetRepoPath as registryIsTargetRepoPath, type TargetRoot } from "../../src/target-registry.ts";
 
 /**
  * A single tracer-bullet vertical slice in the PRD.
@@ -196,21 +197,23 @@ export function validatePrdInput(input: PrdInput): PrdValidationError[] {
 export function isTargetRepoPath(path: string, targetName?: string): boolean {
   const p = (path || "").trim();
   if (!p) return false;
-  // Boundary-anchored: the Target name must be a path segment, not a substring
-  // of some other identifier (e.g. it must be `a/hydra-betting/b`, the start
-  // `hydra-betting/…`, or the bare `hydra-betting`), so an orchestrator file
-  // like `src/hydra-betting-adapter.ts` is NOT mis-classified as Target.
-  // `hydra-betting` (the retired Target) always counts; issue #5168 adds the
-  // configured Target's name when the caller passes it (the renderer is pure,
-  // so the playbook resolves it through the target seam).
+  // Delegates to the registry predicate (single home of the Target-path rule):
+  // the renderer is registry-free, so the names it knows (the retired Target
+  // plus the configured one the caller passes, issue #5168) become synthetic
+  // roots under the conventional owner.
   const names = [LEGACY_TARGET_NAME, ...(targetName ? [targetName] : [])];
-  return names.some((n) => new RegExp(`(^|/)(gaberoo322/)?${escapeRegExp(n)}(/|$)`).test(p));
+  const roots: TargetRoot[] = names.map((n) => ({
+    id: n,
+    repo: `gaberoo322/${n}`,
+    workspace: n,
+    worktreeRoot: n,
+    baseBranch: "",
+  }));
+  return registryIsTargetRepoPath(p, roots);
 }
 
 /** The retired Target the #2175 partition was written against; still a Target path. */
 const LEGACY_TARGET_NAME = "hydra-betting";
-
-const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Issue #2175: partition a slice's declared in-scope files by repo. Returns

@@ -1,7 +1,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -442,4 +442,34 @@ test("no workflow file is created for the coupling check (advisory-checks.yml is
   const advisory = readFileSync(join(REPO_ROOT, ".github/workflows/advisory-checks.yml"), "utf8");
   assert.ok(advisory.includes("npx tsx scripts/ci/target-coupling-check.ts"));
   assert.ok(advisory.includes("npx tsx scripts/ci/target-coupling-check.ts --self-test"));
+});
+
+// INV-9 (issue #6062): a registry load failure crashes the measure, and the
+// literals are derived lazily, never at import.
+const MISSING_REGISTRY = join(FIXTURE_DIR, "no-such-registry.yaml");
+const COUPLING_SCRIPT = join(REPO_ROOT, "scripts/ci/target-coupling-check.ts");
+
+test("INV-9: the measure CLI exits 2 when the registry file is missing", () => {
+  const r = spawnSync(process.execPath, ["--experimental-strip-types", COUPLING_SCRIPT], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: MISSING_REGISTRY },
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 2, `stderr: ${r.stderr}`);
+});
+
+test("INV-9: importing the module with a bad registry path succeeds; only deriveHardLiterals() throws", () => {
+  const code = [
+    "const m = await import(process.env.COUPLING_SCRIPT);",
+    "let threw = false;",
+    "try { m.deriveHardLiterals(); } catch { threw = true; }",
+    'process.stdout.write(threw ? "THREW" : "NO-THROW");',
+  ].join("\n");
+  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: MISSING_REGISTRY, COUPLING_SCRIPT },
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 0, `import must not throw: ${r.stderr}`);
+  assert.equal(r.stdout, "THREW");
 });
