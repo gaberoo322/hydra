@@ -75,7 +75,9 @@ def load_target_roots() -> tuple[list[dict], str]:
         r = subprocess.run(TARGET_ROOTS_CMD, cwd=REPO_ROOT, capture_output=True,
                            text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
-        return [], f"print-target-roots failed to run: {e}"
+        msg = f"print-target-roots failed to run: {e}"
+        print(f"audit-ghost-writes: {msg}", file=sys.stderr)
+        return [], msg
     if r.returncode != 0:
         return [], f"print-target-roots exited {r.returncode}: {(r.stdout + r.stderr).strip()[:500]}"
     try:
@@ -85,7 +87,9 @@ def load_target_roots() -> tuple[list[dict], str]:
             raise ValueError("unexpected shape")
         return [{"workspace": x["workspace"], "worktreeRoot": x["worktreeRoot"]} for x in roots], ""
     except (ValueError, KeyError, TypeError) as e:
-        return [], f"print-target-roots output unparseable: {e}"
+        msg = f"print-target-roots output unparseable: {e}"
+        print(f"audit-ghost-writes: {msg}", file=sys.stderr)
+        return [], msg
 
 
 def target_prefixes(roots: list[dict]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[Path, ...]]:
