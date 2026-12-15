@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   classifyFile,
+  deriveHardLiterals,
   isCommentLine,
   laneFor,
   violationKey,
@@ -19,6 +20,61 @@ import {
 } from "../scripts/ci/target-coupling-check.ts";
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "../..");
+
+// Issue #6062: the HARD literals are derived from the Target Registry, so this
+// file plants its tokens from a fixture registry (one active entry named like
+// the retired Target the classifier cases below were written against, one
+// retired entry) through HYDRA_TARGET_REGISTRY_PATH, never the live host registry.
+const FIXTURE_DIR = mkdtempSync(join(tmpdir(), "coupling-registry-"));
+const FIXTURE_REGISTRY = join(FIXTURE_DIR, "targets.yaml");
+writeFileSync(
+  FIXTURE_REGISTRY,
+  [
+    "targets:",
+    "  - id: hydra-betting",
+    "    repo: gaberoo322/hydra-betting",
+    "    workspace: /srv/hydra-betting",
+    "    baseBranch: main",
+    "    ciRunner: runner-a",
+    "    lifecycle: active",
+    "  - id: old-venture",
+    "    repo: acme/old-venture-app",
+    "    workspace: /srv/old-venture",
+    "    baseBranch: main",
+    "    ciRunner: runner-b",
+    "    lifecycle: retired",
+    "",
+  ].join("\n"),
+);
+process.env.HYDRA_TARGET_REGISTRY_PATH = FIXTURE_REGISTRY;
+after(() => rmSync(FIXTURE_DIR, { recursive: true, force: true }));
+
+test("INV-8: literals derive from EVERY registry entry (retired included): slug, id and repo name, longest first", () => {
+  assert.deepEqual(deriveHardLiterals(), [
+    "gaberoo322/hydra-betting",
+    "old-venture-app",
+    "acme/old-venture-app",
+    "old-venture",
+    "hydra-betting",
+  ].sort((a, b) => b.length - a.length));
+});
+
+test("INV-8: a retired Target's name is still flagged as a hard literal", () => {
+  const vs = classifyFile("src/fake.ts", 'const n = "old-venture-app";');
+  assert.ok(vs.some(v => v.severity === "name" && v.token === "old-venture-app"), names(vs).join(","));
+});
+
+test("INV-8: a registry load failure throws NotFoundError, so the measure crashes instead of running with no literals", () => {
+  assert.throws(
+    () => deriveHardLiterals(join(FIXTURE_DIR, "no-such-registry.yaml")),
+    (err: any) => err.code === "not-found",
+  );
+});
+
+test("INV-9: the committed baseline carries no row for the retired literal", () => {
+  const baseline = JSON.parse(readFileSync(join(REPO_ROOT, "scripts/ci/target-coupling-baseline.json"), "utf8")) as string[];
+  assert.deepEqual(baseline.filter(k => k.includes(["hydra", "betting"].join("-"))), []);
+});
 
 // Acceptance criterion (issue #731): the check FAILS on a newly-introduced
 // hardcoded `hydra-betting` reference in src/. The fatal-vs-advisory split keys
