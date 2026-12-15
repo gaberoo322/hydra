@@ -23,6 +23,7 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
@@ -40,6 +41,8 @@ async function cleanReflectionKeys() {
 function requireRedis(t: any) {
   if (!redisAvailable) t.skip("Redis unavailable");
 }
+
+const REPO = resolveGithubRepo();
 
 describe("issue #326: reflection by-file index", () => {
   beforeEach(async () => {
@@ -120,6 +123,7 @@ describe("issue #326: reflection by-file index", () => {
   test("recordAnchorReflection writes to the by-file index when scopeFiles given", async (t) => {
     requireRedis(t);
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-A",
       anchorRef: "Fix bug in calibration/sync-forecast-outcomes.ts deriveSport",
       taskTitle: "Fix deriveSport mapping",
@@ -128,14 +132,19 @@ describe("issue #326: reflection by-file index", () => {
       scopeFiles: ["src/calibration/sync-forecast-outcomes.ts"],
     });
 
-    const members = await redis.smembers("hydra:reflections:by-file:src/calibration/sync-forecast-outcomes.ts");
+    const members = await redis.smembers(`hydra:reflections:by-file:${REPO}#src/calibration/sync-forecast-outcomes.ts`);
     assert.equal(members.length, 1);
-    assert.ok(members[0].startsWith("hydra:reflections:"));
+    // Members are normalized anchor refs, never key strings (ADR-0048 Decision 9).
+    assert.equal(
+      members[0],
+      "fix-bug-in-calibration/sync-forecast-outcomes.ts-derivesport",
+    );
   });
 
   test("recordAnchorReflection auto-derives files from anchor.reference when scopeFiles missing", async (t) => {
     requireRedis(t);
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-B",
       anchorRef: "Fix issue in web/src/lib/foo.ts: helper",
       taskTitle: "Fix helper",
@@ -143,7 +152,7 @@ describe("issue #326: reflection by-file index", () => {
       reason: "executor produced no changes",
     });
 
-    const members = await redis.smembers("hydra:reflections:by-file:web/src/lib/foo.ts");
+    const members = await redis.smembers(`hydra:reflections:by-file:${REPO}#web/src/lib/foo.ts`);
     assert.equal(members.length, 1);
   });
 
@@ -151,6 +160,7 @@ describe("issue #326: reflection by-file index", () => {
     requireRedis(t);
     // First anchor records a failure on foo.ts.
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-original",
       anchorRef: "Fix deep-review finding in src/foo.ts: deriveSport mismatch",
       taskTitle: "Fix deriveSport",
@@ -161,7 +171,7 @@ describe("issue #326: reflection by-file index", () => {
 
     // Second anchor — completely different reference string — touches the same file.
     const newAnchorRef = "Codebase health: split src/foo.ts module into helpers";
-    const block = await reflections.loadAnchorReflectionsByFile(
+    const block = await reflections.loadAnchorReflectionsByFile(REPO, 
       ["src/foo.ts"],
       newAnchorRef,
     );
@@ -176,6 +186,7 @@ describe("issue #326: reflection by-file index", () => {
     requireRedis(t);
     const anchorRef = "Refactor src/foo.ts helpers";
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-1",
       anchorRef,
       taskTitle: "Refactor",
@@ -184,7 +195,7 @@ describe("issue #326: reflection by-file index", () => {
       scopeFiles: ["src/foo.ts"],
     });
 
-    const block = await reflections.loadAnchorReflectionsByFile(["src/foo.ts"], anchorRef);
+    const block = await reflections.loadAnchorReflectionsByFile(REPO, ["src/foo.ts"], anchorRef);
     // The exact-same anchor would already be loaded via the legacy key, so we
     // skip it here to avoid duplicate injection.
     assert.equal(block.content, "");
@@ -194,6 +205,7 @@ describe("issue #326: reflection by-file index", () => {
   test("loadAnchorReflectionsByFile dedupes the same reflection seen via multiple files", async (t) => {
     requireRedis(t);
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-multi",
       anchorRef: "Cross-file fix touching foo.ts and bar.ts",
       taskTitle: "Cross-file",
@@ -202,7 +214,7 @@ describe("issue #326: reflection by-file index", () => {
       scopeFiles: ["src/foo.ts", "src/bar.ts"],
     });
 
-    const block = await reflections.loadAnchorReflectionsByFile(
+    const block = await reflections.loadAnchorReflectionsByFile(REPO, 
       ["src/foo.ts", "src/bar.ts"],
       "unrelated-anchor",
     );
@@ -219,6 +231,7 @@ describe("issue #326: reflection by-file index", () => {
     // backfill rewrites it correctly even after SREM).
     const anchorRef = "Fix something in src/legacy/thing.ts: someSymbol";
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-legacy",
       anchorRef,
       taskTitle: "Legacy task",
@@ -226,19 +239,19 @@ describe("issue #326: reflection by-file index", () => {
       reason: "tests broke",
     });
     // Wipe the by-file index to simulate the pre-fix state.
-    await redis.del("hydra:reflections:by-file:src/legacy/thing.ts");
+    await redis.del(`hydra:reflections:by-file:${REPO}#src/legacy/thing.ts`);
 
-    const indexed = await reflections.backfillByFileIndex(anchorRef);
+    const indexed = await reflections.backfillByFileIndex(REPO, anchorRef);
     assert.equal(indexed.length, 1, "returns the list of indexed files (issue #1938)");
     assert.deepEqual(indexed, ["src/legacy/thing.ts"]);
 
-    const members = await redis.smembers("hydra:reflections:by-file:src/legacy/thing.ts");
+    const members = await redis.smembers(`hydra:reflections:by-file:${REPO}#src/legacy/thing.ts`);
     assert.equal(members.length, 1);
 
     // Idempotent: a second call should not duplicate.
-    const indexedAgain = await reflections.backfillByFileIndex(anchorRef);
+    const indexedAgain = await reflections.backfillByFileIndex(REPO, anchorRef);
     assert.equal(indexedAgain.length, 1);
-    const membersAgain = await redis.smembers("hydra:reflections:by-file:src/legacy/thing.ts");
+    const membersAgain = await redis.smembers(`hydra:reflections:by-file:${REPO}#src/legacy/thing.ts`);
     assert.equal(membersAgain.length, 1);
   });
 
@@ -247,6 +260,7 @@ describe("issue #326: reflection by-file index", () => {
     // Record reflection under a verbose, one-off anchor reference (the actual
     // production failure mode that motivated this issue).
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-prev",
       anchorRef: "Fix deep-review finding in src/reflections/reflections.ts: extractFilesFromAnchor edge case",
       taskTitle: "Fix extractFilesFromAnchor edge case",
@@ -259,6 +273,7 @@ describe("issue #326: reflection by-file index", () => {
     // touches the same file.
     const ctx = (await learning.getContext("planner", {
       type: "codebase-health",
+      repo: REPO,
       reference: "Codebase health: consolidate small helpers in src/reflections/reflections.ts",
     })).toPrompt();
 

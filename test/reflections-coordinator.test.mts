@@ -18,10 +18,13 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
 const { loadReflectionsForAnchor } = await import("../src/reflections/index.ts");
+
+const REPO = resolveGithubRepo();
 
 describe("issue #2232: loadReflectionsForAnchor coordinator (deps-injected, no Redis)", () => {
   test("merges both axes — content \\n\\n-joined, count summed, per-axis blocks surfaced", async () => {
@@ -31,12 +34,13 @@ describe("issue #2232: loadReflectionsForAnchor coordinator (deps-injected, no R
     let byFileArgs: { files: string[]; exclude?: string } | null = null;
 
     const result = await loadReflectionsForAnchor(
+      REPO,
       "src/foo/bar.ts — fix the thing",
       {
         scopeFiles: ["src/foo/bar.ts"],
         deps: {
           loadAnchorReflections: async () => perAnchorBlock,
-          loadAnchorReflectionsByFile: async (files, exclude) => {
+          loadAnchorReflectionsByFile: async (_repo, files, exclude) => {
             byFileArgs = { files, exclude };
             return byFileBlock;
           },
@@ -58,7 +62,7 @@ describe("issue #2232: loadReflectionsForAnchor coordinator (deps-injected, no R
 
   test("total miss yields an empty combined block (skill no-ops)", async () => {
     const empty = { content: "", count: 0 };
-    const result = await loadReflectionsForAnchor("issue-9999", {
+    const result = await loadReflectionsForAnchor(REPO, "issue-9999", {
       deps: {
         loadAnchorReflections: async () => empty,
         loadAnchorReflectionsByFile: async () => empty,
@@ -76,7 +80,7 @@ describe("issue #2232: loadReflectionsForAnchor coordinator (deps-injected, no R
 
     // "issue-841" has no path-shaped token and no scopeFiles → extractFilesFromAnchor
     // returns [] → the by-file branch is never invoked.
-    const result = await loadReflectionsForAnchor("issue-841", {
+    const result = await loadReflectionsForAnchor(REPO, "issue-841", {
       deps: {
         loadAnchorReflections: async () => perAnchorBlock,
         loadAnchorReflectionsByFile: async () => {
@@ -93,7 +97,7 @@ describe("issue #2232: loadReflectionsForAnchor coordinator (deps-injected, no R
   });
 
   test("only-per-anchor hit drops the empty by-file section from the join", async () => {
-    const result = await loadReflectionsForAnchor("src/x/y.ts", {
+    const result = await loadReflectionsForAnchor(REPO, "src/x/y.ts", {
       scopeFiles: ["src/x/y.ts"],
       deps: {
         loadAnchorReflections: async () => ({ content: "PA", count: 1 }),
@@ -145,6 +149,7 @@ describe("issue #2232: loadReflectionsForAnchor default path (Redis-backed)", ()
     requireRedis(t);
     const anchorRef = "issue-2232-coordinator-test";
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-2232-001",
       anchorRef,
       taskTitle: "coordinator wiring",
@@ -152,7 +157,7 @@ describe("issue #2232: loadReflectionsForAnchor default path (Redis-backed)", ()
       reason: "prior attempt left a dangling import",
     });
 
-    const result = await loadReflectionsForAnchor(anchorRef);
+    const result = await loadReflectionsForAnchor(REPO, anchorRef);
     assert.ok(result.combined.count >= 1, "per-anchor reflection surfaced through the coordinator");
     assert.ok(result.combined.content.includes("PRIOR ATTEMPTS"), "formatted narrative present");
     assert.ok(result.perAnchor.count >= 1);
@@ -160,7 +165,7 @@ describe("issue #2232: loadReflectionsForAnchor default path (Redis-backed)", ()
 
   test("a clean anchor with no reflections is a combined miss", async (t) => {
     requireRedis(t);
-    const result = await loadReflectionsForAnchor("issue-2232-never-failed");
+    const result = await loadReflectionsForAnchor(REPO, "issue-2232-never-failed");
     assert.equal(result.combined.content, "");
     assert.equal(result.combined.count, 0);
   });

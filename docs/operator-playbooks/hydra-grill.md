@@ -400,17 +400,23 @@ gate-then-approve sequence is structurally dead. The reachable sequence
 checks the CONTENT rules (ADR-0008 rules 1-6) first, approves, then
 CONFIRMS with the full gate (rules 1-7):
 
+Artifacts are stored per repo, so the read, approve and gate calls name the
+artifact's repo: re-run the `REPO` snippet from the load-context step in this
+Bash call first (it resolves the Target repo for scope=target), and every
+`grill-artifact.sh` call below passes `--repo "$REPO"`. A scope=target read
+without it returns 404 rather than guessing across repos.
+
 ```bash
 GATE_CONFIRMED=false
-if bash scripts/autopilot/grill-artifact.sh content-gate "$ANCHOR"; then
+if bash scripts/autopilot/grill-artifact.sh content-gate "$ANCHOR" --repo "$REPO"; then
   # Content rules 1-6 pass → auto-approve. approveDesignConcept is
   # unconditional at the persistence layer (it does not re-check the
   # rules), so the content-gate verdict above is the ONLY thing standing
   # between a draft and 'approved' — never call approve without a
   # content-gate pass (Safety rule 3).
-  bash scripts/autopilot/grill-artifact.sh approve "$ANCHOR" "auto-gate"
+  bash scripts/autopilot/grill-artifact.sh approve "$ANCHOR" "auto-gate" --repo "$REPO"
   # Full-gate confirm: rule 7 can only pass now that status is approved.
-  bash scripts/autopilot/grill-artifact.sh gate "$ANCHOR" && GATE_CONFIRMED=true
+  bash scripts/autopilot/grill-artifact.sh gate "$ANCHOR" --repo "$REPO" && GATE_CONFIRMED=true
 fi
 
 if [ "$GATE_CONFIRMED" != "true" ]; then
@@ -419,7 +425,7 @@ if [ "$GATE_CONFIRMED" != "true" ]; then
   # passed but the full-gate confirm failed — only the freshness race is
   # plausible), the handoff MUST note the artifact is
   # approved-but-unconfirmed.
-  GATE_REASONS=$(bash scripts/autopilot/grill-artifact.sh gate "$ANCHOR" 2>/dev/null || true)
+  GATE_REASONS=$(bash scripts/autopilot/grill-artifact.sh gate "$ANCHOR" --repo "$REPO" 2>/dev/null || true)
   # Compose and post the "## hydra-grill handoff" comment — see below.
 fi
 ```

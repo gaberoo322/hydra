@@ -697,8 +697,9 @@
     },
     {
       "builder": null,
-      "pattern": "hydra:design-concept:{anchorRef}",
+      "pattern": "hydra:design-concept:{repo}#{anchorRef}",
       "params": [
+        "repo",
         "anchorRef"
       ],
       "callSites": 1,
@@ -1032,9 +1033,45 @@
     },
     {
       "builder": "reflection",
-      "pattern": "hydra:reflections:{normalizedRef}",
+      "pattern": "hydra:reflections:{repo}#{normalizedRef}",
       "params": [
+        "repo",
         "normalizedRef"
+      ],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/reflections.ts"
+      ],
+      "servedBy": [],
+      "home": null,
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
+      "builder": "reflectionByFile",
+      "pattern": "hydra:reflections:by-file:{repo}#{file}",
+      "params": [
+        "repo",
+        "file"
+      ],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/reflections.ts"
+      ],
+      "servedBy": [],
+      "home": null,
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
+      "builder": "reflectionByFileLegacy",
+      "pattern": "hydra:reflections:by-file:{file}",
+      "params": [
+        "file"
       ],
       "callSites": 1,
       "accessors": [
@@ -1048,8 +1085,25 @@
       }
     },
     {
-      "builder": "reflectionPrefix",
-      "pattern": "hydra:reflections:",
+      "builder": "reflectionLegacy",
+      "pattern": "hydra:reflections:{normalizedRef}",
+      "params": [
+        "normalizedRef"
+      ],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/reflections.ts"
+      ],
+      "servedBy": [],
+      "home": null,
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
+      "builder": "reflectionScanPattern",
+      "pattern": "hydra:reflections:*",
       "params": [],
       "callSites": 1,
       "accessors": [

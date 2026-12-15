@@ -858,6 +858,31 @@
       }
     },
     {
+      "name": "RepoHandleSchema",
+      "file": "src/schemas/common.ts",
+      "importedBy": [
+        "src/autopilot/schemas.ts",
+        "src/schemas/builder-health.ts",
+        "src/schemas/design-concept.ts",
+        "src/schemas/reflections.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/common.ts"
+      }
+    },
+    {
+      "name": "RepoQuerySchema",
+      "file": "src/schemas/common.ts",
+      "importedBy": [
+        "src/api/design-concepts.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/common.ts"
+      }
+    },
+    {
       "name": "RetroArtifactSchema",
       "file": "src/schemas/retro.ts",
       "importedBy": [],

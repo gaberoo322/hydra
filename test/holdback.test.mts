@@ -28,6 +28,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Redis from "ioredis";
+import { resolveGithubRepo as resolveRepoHandle } from "../src/github/repo-handle.ts";
 
 import {
   isOutcomeRegressed,
@@ -893,6 +894,7 @@ function makeWatchHarness(
   // for the link assertions. `opts.prLinkOk === false` makes the fake return
   // the hard-failure arm so a test can prove the write is non-blocking.
   const prLinkCalls: Array<{ prNumber: number; openedAt?: string; dispatchId?: string }> = [];
+  const prLinkRepos: string[] = [];
   const removeCalls: number[] = [];
   const healthWrites: any[] = [];
   // Issue #4632 INV-7: the enrol-state outcome/attempt-failure writers the
@@ -927,7 +929,8 @@ function makeWatchHarness(
       sharePublishCalls.push({ ok: true, value: 0.5, windowCount: 4, path: "/tmp/x" });
       return sharePublishCalls[sharePublishCalls.length - 1];
     },
-    recordPrLink: async (body: any) => {
+    recordPrLink: async (repo: string, body: any) => {
+      prLinkRepos.push(repo);
       prLinkCalls.push(body);
       if (opts.prLinkOk === false) {
         return { ok: false as const, code: "redis" as const, detail: "boom" };
@@ -953,6 +956,7 @@ function makeWatchHarness(
     capacityCalls,
     sharePublishCalls,
     prLinkCalls,
+    prLinkRepos,
     removeCalls,
     healthWrites,
     enrolOutcomeCalls,
@@ -1076,6 +1080,8 @@ describe("Merge-completion watcher chore (#2623) — decision logic (no Redis)",
     assert.deepEqual(h.prLinkCalls, [
       { prNumber: 601, dispatchId: "cyc-601", openedAt: "2026-09-10T08:00:00Z" },
     ]);
+    // The merge-watch only sees orchestrator-repo PRs, so it stamps under that repo.
+    assert.deepEqual(h.prLinkRepos, [resolveRepoHandle()]);
   });
 
   test("#4405: a landed T1/unknown-tier (droppedExempt) PR ALSO stamps the dispatch->PR link — autonomy accounting is tier-independent", async () => {

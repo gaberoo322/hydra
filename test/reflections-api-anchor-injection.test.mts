@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import Redis from "ioredis";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
@@ -57,6 +58,8 @@ async function cleanReflectionKeys() {
   if (keys.length > 0) await testRedis.del(...keys);
 }
 
+const REPO = resolveGithubRepo();
+
 describe("GET /api/reflections?anchor= (#841 live injection)", () => {
   beforeEach(async () => {
     if (!testRedis) {
@@ -90,6 +93,7 @@ describe("GET /api/reflections?anchor= (#841 live injection)", () => {
 
     // Simulate a prior FAILED attempt recording a reflection for this anchor.
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-prior-fail-001",
       anchorRef,
       taskTitle: "Re-home reflection injection",
@@ -133,6 +137,7 @@ describe("GET /api/reflections?anchor= (#841 live injection)", () => {
 
     // A DIFFERENT anchor failed while touching the shared file.
     await reflections.recordAnchorReflection({
+      repo: REPO,
       cycleId: "cycle-other-anchor-002",
       anchorRef: `unrelated work touching ${sharedFile}`,
       taskTitle: "Some other change",

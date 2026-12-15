@@ -34,6 +34,7 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 
 // Force test DB before any module that reads REDIS_URL is loaded.
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
@@ -42,10 +43,11 @@ const dc = await import("../src/design-concept.ts");
 const dcSeam = await import("../src/redis/design-concept.ts");
 
 const INDEX_KEY = "hydra:design-concept:index";
+const REPO = resolveGithubRepo();
 
 // Unique namespace so this suite never collides with sibling DC suites that
 // share DB 1 + the index ZSET. All refs live under `test:idx-hygiene:*`.
-const HASH_PREFIX = "hydra:design-concept:test:idx-hygiene:";
+const HASH_PREFIX = `hydra:design-concept:${REPO}#test:idx-hygiene:`;
 // The legacy non-canonical member the prune must be able to evict. It is a
 // bare number so `normalizeAnchorRef` maps it to `issue-<N>` — the exact
 // asymmetry that made it un-prunable before #3236. We use a high, unlikely
@@ -62,6 +64,7 @@ async function cleanOwnState() {
   await redis.del("hydra:design-concept:issue-" + LEGACY_MEMBER);
 }
 
+
 describe("design-concept index hygiene (#3236)", () => {
   beforeEach(async () => {
     if (!redis) redis = new Redis(process.env.REDIS_URL);
@@ -74,7 +77,7 @@ describe("design-concept index hygiene (#3236)", () => {
   });
 
   test("write→read round-trips via the canonical handle (control)", async () => {
-    const saved = await dc.saveDesignConcept({
+    const saved = await dc.saveDesignConcept(REPO, {
       anchorRef: "test:idx-hygiene:rt",
       scope: "orch",
       invariants: ["round-trips"],
@@ -82,12 +85,12 @@ describe("design-concept index hygiene (#3236)", () => {
     assert.equal(saved.anchorRef, "test:idx-hygiene:rt");
 
     // Read path resolves the same persisted artifact.
-    const got = await dc.getDesignConcept("test:idx-hygiene:rt");
+    const got = await dc.getDesignConcept(REPO, "test:idx-hygiene:rt");
     assert.ok(got, "artifact must resolve after write");
     assert.equal(got!.anchorRef, "test:idx-hygiene:rt");
 
     // And the QA-time resolver finds it (found:true, never a bare null).
-    const resolved = await dc.resolveDesignConceptForQa("test:idx-hygiene:rt");
+    const resolved = await dc.resolveDesignConceptForQa(REPO, "test:idx-hygiene:rt");
     assert.equal(resolved.found, true);
   });
 
@@ -127,7 +130,7 @@ describe("design-concept index hygiene (#3236)", () => {
     // The canonicalizing accessor targets `issue-990001` — a NO-OP here,
     // because the stored member is the bare form. This pins WHY the old prune
     // silently missed.
-    await dcSeam.removeDesignConceptFromIndex(LEGACY_MEMBER);
+    await dcSeam.removeDesignConceptFromIndex(REPO, LEGACY_MEMBER);
     let members = await redis.zrange(INDEX_KEY, 0, -1);
     assert.ok(
       members.includes(LEGACY_MEMBER),

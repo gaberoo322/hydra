@@ -26,6 +26,7 @@ process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 // symbols for back-compat, but the domain module is the canonical test surface.
 const learning = await import("../src/learning/composition.ts");
 const { closeRedisConnections } = await import("../src/redis/connection.ts");
+const { resolveGithubRepo } = await import("../src/github/repo-handle.ts");
 
 describe("getContext returns a structured LearningContext", () => {
   test("three blocks in canonical order, every block has a status", async (t) => {
@@ -33,6 +34,7 @@ describe("getContext returns a structured LearningContext", () => {
     try {
       ctx = await learning.getContext("planner", {
         type: "codebase-health",
+        repo: resolveGithubRepo(),
         reference: "context-trace test — should never match a real anchor",
       });
     } catch (err: any) {
@@ -85,6 +87,7 @@ describe("getContext returns a structured LearningContext", () => {
     try {
       ctx = await learning.getContext("planner", {
         type: "codebase-health",
+        repo: resolveGithubRepo(),
         reference: "context-trace test — should never match a real anchor",
       });
     } catch (err: any) {
@@ -121,6 +124,7 @@ describe("getContext returns a structured LearningContext", () => {
     try {
       ctx = await learning.getContext("", {
         type: "codebase-health",
+        repo: resolveGithubRepo(),
         reference: "context-trace test — empty agent",
       });
     } catch (err: any) {
@@ -146,13 +150,13 @@ describe("getContext returns a structured LearningContext", () => {
   test("injected stubs drive a Redis-free hit scenario through the composition seam", async () => {
     const ctx = await learning.getContext(
       "planner",
-      { type: "codebase-health", reference: "issue-2141-stub", files: ["src/learning.ts"] },
+      { type: "codebase-health", repo: resolveGithubRepo(), reference: "issue-2141-stub", files: ["src/learning.ts"] },
       {
         // Non-empty raw memory → formatMemoryForPrompt's line-fallback yields a
         // real agent-memory HIT (itemCount = number of "- " lines kept).
         loadAgentMemory: async () => "- prefer the deps-bag idiom\n- never inject the whole thunk",
         // per-anchor HIT: non-empty content, count 1.
-        loadAnchorReflections: async () => ({ content: "PRIOR ATTEMPT: stubbed reflection", count: 1 }),
+        loadAnchorReflections: async (_repo: string) => ({ content: "PRIOR ATTEMPT: stubbed reflection", count: 1 }),
         // by-file MISSes (empty content).
         loadAnchorReflectionsByFile: async () => ({ content: "", count: 0 }),
       },
@@ -191,7 +195,7 @@ describe("getContext returns a structured LearningContext", () => {
     try {
       ctx = await learning.getContext(
         "planner",
-        { type: "codebase-health", reference: "issue-2141-partial — should never match a real anchor" },
+        { type: "codebase-health", repo: resolveGithubRepo(), reference: "issue-2141-partial — should never match a real anchor" },
         { loadAgentMemory: async () => "- only this loader is injected" },
       );
     } catch (err: any) {

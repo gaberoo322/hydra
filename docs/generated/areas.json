@@ -200,7 +200,7 @@
           "frictionPatterns",
           "inlined hydra:autopilot:signal-last-fired",
           "inlined hydra:design-concept:index",
-          "inlined hydra:design-concept:{anchorRef}",
+          "inlined hydra:design-concept:{repo}#{anchorRef}",
           "inlined hydra:dispatches:subagent:index",
           "inlined hydra:dispatches:subagent:{sessionId}",
           "inlined hydra:holdback:baseline:{commitSha}",
@@ -219,7 +219,10 @@
           "ratchetTightenLastRun",
           "reconcilerHealth",
           "reflection",
-          "reflectionPrefix",
+          "reflectionByFile",
+          "reflectionByFileLegacy",
+          "reflectionLegacy",
+          "reflectionScanPattern",
           "regressionHuntLast",
           "retroRecurrence",
           "retroSeen",
@@ -470,6 +473,8 @@
           "RecentMergesQuerySchema",
           "RecentRetrosQuerySchema",
           "ReflectionsQuerySchema",
+          "RepoHandleSchema",
+          "RepoQuerySchema",
           "RetroArtifactSchema",
           "RetroBundleParamsSchema",
           "ReviewRetroQuerySchema",
@@ -1498,7 +1503,7 @@
         ],
         "redis-keys": [
           "inlined hydra:design-concept:index",
-          "inlined hydra:design-concept:{anchorRef}"
+          "inlined hydra:design-concept:{repo}#{anchorRef}"
         ]
       },
       "homes": [
