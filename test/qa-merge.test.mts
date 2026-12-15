@@ -3,13 +3,16 @@
  * Fake adapter + fake guard fetcher; no network.
  */
 
-import test, { describe } from "node:test";
+import test, { describe, before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 import {
   buildMergeArgs,
+  createGhQaMergeAdapter,
   runQaMerge,
   type QaMergeAdapter,
   type QaMergeGuardFetcher,
@@ -241,5 +244,66 @@ describe("qa-merge effector (#5785)", () => {
     const r = cli(["--pr", "1", "--repo", "acme/target"]);
     assert.equal(r.status, 1);
     assert.equal(refusalOf(r), "judged-sha-required");
+  });
+});
+
+describe("qa-merge — createGhQaMergeAdapter over the sync gh seam (#6042)", () => {
+  const FAKE = `#!/usr/bin/env bash
+case "$*" in
+  "api "*) [ -n "$FAKE_READ_FAIL" ] && { echo "read boom" >&2; exit 1; }; printf '%s' "$FAKE_READ_OUT" ;;
+  "pr merge "*) [ -n "$FAKE_MERGE_FAIL" ] && { echo "merge boom" >&2; exit 1; }; exit 0 ;;
+esac
+`;
+  let dir = "";
+  const saved: Record<string, string | undefined> = {};
+  const KEYS = ["HYDRA_GH_BIN", "FAKE_READ_FAIL", "FAKE_READ_OUT", "FAKE_MERGE_FAIL"];
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "qm-gh-"));
+    const bin = join(dir, "gh");
+    writeFileSync(bin, FAKE);
+    chmodSync(bin, 0o755);
+    for (const k of KEYS) saved[k] = process.env[k];
+  });
+  beforeEach(() => {
+    for (const k of KEYS) delete process.env[k];
+    process.env.HYDRA_GH_BIN = join(dir, "gh");
+  });
+  after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("readPr yields null when the gh read fails", () => {
+    process.env.FAKE_READ_FAIL = "1";
+    assert.equal(createGhQaMergeAdapter("o/r").readPr(5), null);
+  });
+
+  test("readPr yields null when gh prints no row", () => {
+    process.env.FAKE_READ_OUT = "";
+    assert.equal(createGhQaMergeAdapter("o/r").readPr(5), null);
+  });
+
+  test("readPr yields null when gh prints a non-JSON line", () => {
+    process.env.FAKE_READ_OUT = "not json {";
+    assert.equal(createGhQaMergeAdapter("o/r").readPr(5), null);
+  });
+
+  test("sibling: readPr maps a healthy row to head sha and mergeable state", () => {
+    process.env.FAKE_READ_OUT = JSON.stringify({ headSha: HEAD, mergeableState: "clean" });
+    assert.deepEqual(createGhQaMergeAdapter("o/r").readPr(5), { headSha: HEAD, mergeableState: "clean" });
+  });
+
+  test("merge reports ok:false with the gh stderr when gh pr merge fails", () => {
+    process.env.FAKE_MERGE_FAIL = "1";
+    const r = createGhQaMergeAdapter("o/r").merge(5, ["--squash"]);
+    assert.equal(r.ok, false);
+    assert.match(r.stderr, /merge boom/);
+  });
+
+  test("sibling: merge reports ok:true with empty stderr when gh pr merge succeeds", () => {
+    assert.deepEqual(createGhQaMergeAdapter("o/r").merge(5, ["--squash"]), { ok: true, stderr: "" });
   });
 });

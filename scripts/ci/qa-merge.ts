@@ -23,10 +23,9 @@
  * Prints the result JSON. Exit 0 = merged|armed, 1 = refused, 2 = usage error.
  */
 
-import { execFileSync } from "node:child_process";
-
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
+import { ghExecSync, isGhFailure, isGhSyncFailure } from "../../src/github/exec.ts";
 import { isFullCommitSha } from "../../src/github/commit-sha.ts";
 import { getTargetGithubRepo } from "../../src/target-config.ts";
 import {
@@ -195,36 +194,28 @@ export function runQaMerge(pr: number, opts: RunQaMergeOptions): QaMergeResult {
   }
 }
 
-/** Production adapter: `gh api` read, `gh pr merge` write (execFileSync, no Redis or logger deps). */
+/** Production adapter: `gh api` read, `gh pr merge` write (the GitHub CLI Adapter sync accessor, no Redis or logger deps). */
 export function createGhQaMergeAdapter(repo: string): QaMergeAdapter {
   return {
     readPr(pr) {
-      try {
-        const rows = ghApiLines(
-          `repos/${repo}/pulls/${pr}`,
-          "{headSha: .head.sha, mergeableState: .mergeable_state} | tojson",
-          false,
-        );
-        const row = rows[0] as { headSha?: unknown; mergeableState?: unknown } | undefined;
-        if (row === undefined) return null;
-        return { headSha: String(row.headSha ?? ""), mergeableState: String(row.mergeableState ?? "unknown") };
-      } catch (err) {
-        console.error(`[qa-merge] gh api read failed for PR #${pr} in ${repo}:`, err);
+      const r = ghApiLines(
+        `repos/${repo}/pulls/${pr}`,
+        "{headSha: .head.sha, mergeableState: .mergeable_state} | tojson",
+        false,
+      );
+      if (isGhFailure(r)) {
+        console.error(`[qa-merge] gh api read failed for PR #${pr} in ${repo} (${r.code}):`, r.stderr);
         return null;
       }
+      const row = r.data[0] as { headSha?: unknown; mergeableState?: unknown } | undefined;
+      if (row === undefined) return null;
+      return { headSha: String(row.headSha ?? ""), mergeableState: String(row.mergeableState ?? "unknown") };
     },
     merge(pr, args) {
-      try {
-        execFileSync("gh", ["pr", "merge", String(pr), "--repo", repo, ...args], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        return { ok: true, stderr: "" };
-      } catch (err) {
-        const stderr = String((err as { stderr?: unknown }).stderr ?? err);
-        console.error(`[qa-merge] gh pr merge failed for PR #${pr} in ${repo}:`, stderr);
-        return { ok: false, stderr };
-      }
+      const r = ghExecSync(["pr", "merge", String(pr), "--repo", repo, ...args]);
+      if (!isGhSyncFailure(r)) return { ok: true, stderr: "" };
+      console.error(`[qa-merge] gh pr merge failed for PR #${pr} in ${repo} (${r.code}):`, r.stderr);
+      return { ok: false, stderr: r.stderr };
     },
   };
 }

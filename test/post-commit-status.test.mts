@@ -18,8 +18,8 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { parseGhHttpStatus } from "../src/github/exec.ts";
 import {
-  parseHttpStatus,
   classifyAttempt,
   postWithRetry,
   statusPostArgs,
@@ -31,7 +31,7 @@ function attempt(over: Partial<Attempt> = {}): Attempt {
   return { ok: false, httpStatus: null, stdout: "", stderr: "", ...over };
 }
 
-describe("post-commit-status — parseHttpStatus (#4117)", () => {
+describe("post-commit-status — the shared HTTP-status parse (#4117)", () => {
   test("reads the status out of a REAL gh error body", () => {
     // Measured verbatim against gh 2.96.0. Note `"status"` is a STRING here,
     // which a naive /"status":\s*(\d+)/ would miss.
@@ -39,24 +39,24 @@ describe("post-commit-status — parseHttpStatus (#4117)", () => {
       '{"message":"No commit found for SHA: 0000000000000000000000000000000000000000",' +
       '"documentation_url":"https://docs.github.com/rest/commits/statuses#create-a-commit-status",' +
       '"status":"422"}';
-    assert.equal(parseHttpStatus(stdout, ""), 422);
+    assert.equal(parseGhHttpStatus(stdout, ""), 422);
   });
 
   test("falls back to stderr when the body carries no status", () => {
-    assert.equal(parseHttpStatus("", "gh: Something broke (HTTP 503)"), 503);
+    assert.equal(parseGhHttpStatus("", "gh: Something broke (HTTP 503)"), 503);
   });
 
   test("prefers the body over stderr", () => {
-    assert.equal(parseHttpStatus('{"status":"500"}', "gh: x (HTTP 422)"), 500);
+    assert.equal(parseGhHttpStatus('{"status":"500"}', "gh: x (HTTP 422)"), 500);
   });
 
   test("returns null when NEITHER names a status — the no-response case", () => {
     // This is the shape gh produces on DNS/TLS/connection failure, and the
     // one a status-code-only rule would silently misread as terminal.
-    assert.equal(parseHttpStatus("", "dial tcp: lookup api.github.com: no such host"), null);
+    assert.equal(parseGhHttpStatus("", "dial tcp: lookup api.github.com: no such host"), null);
     // The second measured stderr form names no HTTP code either.
     assert.equal(
-      parseHttpStatus("", "gh: Validation failed: State is not included in the list (Validation Failed)"),
+      parseGhHttpStatus("", "gh: Validation failed: State is not included in the list (Validation Failed)"),
       null,
     );
   });

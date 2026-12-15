@@ -60,7 +60,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
-import { spawnSync } from "node:child_process";
+import { ghExecSync, isGhSyncFailure } from "../../src/github/exec.ts";
 
 /** One POST attempt, reduced to what the classifier needs. */
 export type Attempt = {
@@ -82,16 +82,6 @@ export type Verdict = "posted" | "retry" | "fatal";
  * must fail fast rather than wait it out.
  */
 export const RETRY_DELAYS_MS = [2_000, 5_000, 12_000];
-
-/** Recover the HTTP status from a gh api failure. Body first, stderr second. */
-export function parseHttpStatus(stdout: string, stderr: string): number | null {
-  // The JSON error body carries `"status":"422"` (a STRING, not a number).
-  const fromBody = /"status"\s*:\s*"?(\d{3})"?/.exec(stdout);
-  if (fromBody) return Number(fromBody[1]);
-  const fromErr = /\(HTTP (\d{3})\)/.exec(stderr);
-  if (fromErr) return Number(fromErr[1]);
-  return null;
-}
 
 /**
  * Retryable vs terminal.
@@ -183,19 +173,12 @@ export function statusPostArgs(
   ];
 }
 
-/** Run one real `gh api` POST. */
+/** Run one real `gh api` POST through the GitHub CLI Adapter's sync accessor. */
 export function ghPost(args: string[]): Attempt {
-  const r = spawnSync("gh", args, { encoding: "utf-8" });
-  const stdout = r.stdout ?? "";
-  const stderr = r.stderr ?? (r.error ? String(r.error.message) : "");
-  return {
-    ok: r.status === 0,
-    httpStatus: r.status === 0 ? 200 : parseHttpStatus(stdout, stderr),
-    stdout,
-    stderr,
-  };
+  const r = ghExecSync(args);
+  if (!isGhSyncFailure(r)) return { ok: true, httpStatus: 200, stdout: r.data, stderr: r.stderr };
+  return { ok: false, httpStatus: r.httpStatus, stdout: r.stdout, stderr: r.stderr };
 }
-
 
 if (isEntrypoint(import.meta.url)) {
   const [sha, state, context, description] = process.argv.slice(2);
