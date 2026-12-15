@@ -348,3 +348,48 @@ describe("config-yaml parseConfigYaml — nested mode (nestedMappings:true)", ()
     assert.equal(r.value.entries![0].b, 2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// parseConfigYaml — opt-in top-level scalar keys (`scalarKeys`)
+// ---------------------------------------------------------------------------
+
+describe("config-yaml parseConfigYaml — scalarKeys", () => {
+  const withScalar = (raw: string) => parseConfigYaml(raw, { topKey: "lines", scalarKeys: ["cap"] });
+
+  test("a listed scalar key lands in value.scalars, coerced, beside the list", () => {
+    const r = withScalar("cap: 8\nlines:\n  - line: a-b\n    share: 5\n");
+    assert.equal(r.ok, true, r.errors.join("; "));
+    assert.equal(r.value.scalars!.cap, 8);
+    assert.equal(r.value.entries![0].line, "a-b");
+  });
+
+  test("an empty inline value on a listed scalar key is an error", () => {
+    const r = withScalar("cap:\nlines:\n  - line: a\n");
+    assert.equal(r.ok, false);
+    assert.match(r.errors.join(";"), /scalar key 'cap' needs an inline value/);
+  });
+
+  test("a duplicate scalar key is an error", () => {
+    const r = withScalar("cap: 1\ncap: 2\nlines:\n  - line: a\n");
+    assert.equal(r.ok, false);
+    assert.match(r.errors.join(";"), /duplicate scalar key 'cap'/);
+  });
+
+  test("indented content after a scalar key is an error", () => {
+    const r = withScalar("cap: 1\n  - line: a\n");
+    assert.equal(r.ok, false);
+    assert.match(r.errors.join(";"), /indented content without enclosing/);
+  });
+
+  test("a top-level key neither topKey nor listed still errors", () => {
+    const r = withScalar("other: 1\nlines:\n  - line: a\n");
+    assert.equal(r.ok, false);
+    assert.match(r.errors.join(";"), /unknown top-level key 'other'/);
+  });
+
+  test("with scalarKeys omitted a scalar top-level key is still rejected and no scalars are recorded", () => {
+    const r = parseConfigYaml("cap: 8\nlines:\n  - line: a\n", { topKey: "lines" });
+    assert.equal(r.ok, false);
+    assert.equal(r.value.scalars, undefined);
+  });
+});

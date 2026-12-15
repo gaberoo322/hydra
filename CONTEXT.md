@@ -20,6 +20,9 @@ The git-tracked config (`config/fleet/targets.yaml`) that is the single source o
 **Target lifecycle**:
 The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
 
+**Mothballed**:
+An `active` **Target** whose share in the allocation file (`config/fleet/allocation.yaml`) is 0 or which has no line there. It stays registered and is resumable by setting a share above 0. Distinct from `retired` (see **Target lifecycle**) and from an emergency runtime pause.
+
 **Lean Target / Full Target**:
 A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
@@ -68,7 +71,7 @@ The headline **Builder Health** metric: the share of dispatches reaching a merge
 _Avoid_: merge rate (whole-system, not zero-intervention — distinct metric in the scorecard), success rate (overloaded), hands-off rate (informal)
 
 **Verifier Core**:
-The six self-referential files where a bad merge would disable *future* verification: `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`. Still auto-mergeable (T4), but guarded by the **Live-Gate Invariant** and the deepest **Modification Tier** verification. Defined by ADR-0015; the sixth entry (`deep-qa-gate.yml`) was added by ADR-0020. (No file exists at .github/workflows/deploy.yml on master — deploy is the deploy job of the ci.yml workflow. The entry stays so this list mirrors VERIFIER_CORE_PATHS exactly; dropping it is a T4 change tracked by #4538 finding CTX-01, outside this docs fix.)
+The six self-referential files where a bad merge would disable *future* verification: `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`; plus a seventh, `config/fleet/allocation.yaml`, listed for authority rather than verification (the operator-set usage shares, so no agent merges a change to its own share). Still auto-mergeable (T4), but guarded by the **Live-Gate Invariant** and the deepest **Modification Tier** verification. Defined by ADR-0015; the sixth entry (`deep-qa-gate.yml`) was added by ADR-0020. (No file exists at .github/workflows/deploy.yml on master — deploy is the deploy job of the ci.yml workflow. The entry stays so this list mirrors VERIFIER_CORE_PATHS exactly; dropping it is a T4 change tracked by #4538 finding CTX-01, outside this docs fix.)
 _Avoid_: Untouchable Core (retired by ADR-0015 — nothing is untouchable; T4 is touchable with the deepest verification), protected paths, frozen code, Tier 0
 
 **Pre-merge Gate**:

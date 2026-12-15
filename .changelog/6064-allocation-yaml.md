@@ -1,0 +1,1 @@
+- feat: add the operator-set usage allocation file (config/fleet/allocation.yaml) with schema, reader and registry-consistency check, on the Verifier Core list (#6064)

@@ -37,7 +37,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const WRAPPER = resolve(REPO_ROOT, "scripts/tier-classify.ts");
 
 describe("tier classifier — T4 (Verifier Core, deepest)", () => {
-  test("the 6 Verifier Core paths classify as T4", () => {
+  test("the 7 Verifier Core paths classify as T4", () => {
     const expected = [
       ".github/workflows/ci.yml",
       ".github/workflows/deploy.yml",
@@ -45,6 +45,7 @@ describe("tier classifier — T4 (Verifier Core, deepest)", () => {
       "scripts/tier-classify.ts",
       "src/tier-classifier.ts",
       "src/untouchable.ts",
+      "config/fleet/allocation.yaml",
     ];
     assert.deepEqual([...VERIFIER_CORE_PATHS].sort(), [...expected].sort());
     for (const p of VERIFIER_CORE_PATHS) {
@@ -54,7 +55,7 @@ describe("tier classifier — T4 (Verifier Core, deepest)", () => {
     }
   });
 
-  test("isVerifierCore returns true for the 6 protected paths, false otherwise", () => {
+  test("isVerifierCore returns true for the 7 protected paths, false otherwise", () => {
     assert.equal(isVerifierCore(".github/workflows/ci.yml"), true);
     assert.equal(isVerifierCore(".github/workflows/deploy.yml"), true);
     // ADR-0020 (#847): the deep-qa-gate workflow is the 6th Verifier Core path.
