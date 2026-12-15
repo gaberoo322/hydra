@@ -226,6 +226,12 @@ There is no singular design-concept route and no `?anchor=` query form. Response
 is NO `.concept` envelope, read `.invariants` directly. 404 → no artifact; do not
 retry alternate spellings.
 
+**Orchestrator anchors only.** This fetch carries no `?repo=` on purpose: `dev_orch`
+works Orchestrator issues, and a read without `?repo=` resolves to the Orchestrator
+repo. Artifacts are stored per repo, so a Target-anchor artifact is never served here
+(a 404 for a Target anchor is not a clean no-op); a Target read must pass an explicit
+`?repo=`, as `hydra-grill` does.
+
 **Design-concept reconciliation gate (MANDATORY pre-PR step).** Run it AFTER
 the change is committed and tier-classified, BEFORE `gh pr create`. **Mechanical, not advisory:**
 `test/design-concept-reconcile-check.test.mts` runs in the REQUIRED `test`
