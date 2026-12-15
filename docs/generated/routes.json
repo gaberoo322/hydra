@@ -1904,11 +1904,11 @@
     },
     {
       "method": "POST",
-      "path": "/api/otel/v1/traces",
+      "path": "/api/otel/v1/logs",
       "stability": "stable",
       "stabilityNote": null,
       "consumers": [],
-      "home": "/api/otel/v1/traces",
+      "home": "/api/otel/v1/logs",
       "areas": [
         "src/redis/",
         "src/schemas/"

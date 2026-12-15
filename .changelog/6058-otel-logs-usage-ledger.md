@@ -1,0 +1,1 @@
+- feat: ingest Claude Code api_request log events at POST /api/otel/v1/logs as the per-request usage ledger; retire the beta trace-span route (#6058)
