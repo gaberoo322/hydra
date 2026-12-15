@@ -124,7 +124,7 @@ CI-blocking. Omit this section entirely when `kill-chain` is skipped.>
 
 ### 4. Output
 
-Print to conversation. Don't write to files unless operator asks.
+Print the text digest to conversation. Don't write the text digest to a file unless operator asks; the visual digest's data file in step 5 is separate.
 
 ### 5. Publish the visual digest
 

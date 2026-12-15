@@ -206,7 +206,9 @@ dash.calc('waiting_total', {
   inputs: ['digest'],
   title: 'Issues waiting on you',
   description: 'Open issues in the hitl-grill, blocked and needs-info lanes, added together.',
-  fn: (digest) => digest.sections.lanes.filter((l) => l.stage === 'waiting').reduce((sum, l) => sum + Number(l.count), 0),
+  fn: (digest) => digest.sections.lanes.length
+    ? digest.sections.lanes.filter((l) => l.stage === 'waiting').reduce((sum, l) => sum + Number(l.count), 0)
+    : null,
 });
 
 const KINDS = ['cleanup', 'refactor', 'fix', 'test', 'chore', 'feat', 'docs', 'other'];
@@ -379,6 +381,7 @@ dash.draw('attention', (ul) => {
   const d = dash.data('attention');
   ul.replaceChildren();
   if (d.status !== 'ok') { const li = document.createElement('li'); failed(li, d, 'the waiting issues'); ul.append(li); return; }
+  if (!dash.data('lanes').data.length) { const li = document.createElement('li'); li.textContent = 'The board could not be read, so what is waiting on you is unknown.'; ul.append(li); return; }
   if (!d.data.length) { const li = document.createElement('li'); li.textContent = 'Nothing is waiting on you.'; ul.append(li); return; }
   d.data.forEach((r, i) => {
     const li = document.createElement('li');

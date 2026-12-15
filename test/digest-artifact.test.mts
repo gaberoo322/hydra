@@ -204,6 +204,26 @@ describe("page source", () => {
     assert.deepEqual(calcs.map((m) => m[1]).sort(), sections);
   });
 
+  describe("waiting_total calc", () => {
+    // Pull the calc's own fn out of the page source and run it, so the test exercises the shipped code.
+    const body = page.match(/dash\.calc\('waiting_total', \{[\s\S]*?\n  fn: ([\s\S]*?),\n\}\);/);
+    assert.ok(body, "the page declares the waiting_total calc");
+    const fn = new Function(`return (${body[1]});`)() as (d: unknown) => number | null;
+
+    test("a failed board collector (no lanes) yields no total rather than a false zero", () => {
+      assert.equal(fn({ sections: { lanes: [] } }), null);
+    });
+
+    test("with lanes present it sums only the waiting-stage lanes", () => {
+      const lanes = [
+        { lane: "needs-qa", count: 4, stage: "flow" },
+        { lane: "blocked", count: 2, stage: "waiting" },
+        { lane: "needs-info", count: 0, stage: "waiting" },
+      ];
+      assert.equal(fn({ sections: { lanes } }), 2);
+    });
+  });
+
   test("every section is read from the dataset id the config names", () => {
     const { datasetId } = readConfig(DIGEST_ARTIFACT_CONFIG);
     const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
