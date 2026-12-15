@@ -1342,11 +1342,12 @@
       ],
       "moduleMap": null,
       "adrs": [
-        "0002",
-        "0026"
+        "0026",
+        "0048"
       ],
       "adrsCited": [
         "0001",
+        "0002",
         "0003",
         "0004",
         "0005",
@@ -2019,12 +2020,13 @@
       "terms": [],
       "moduleMap": null,
       "adrs": [
-        "0003",
-        "0005"
+        "0005",
+        "0048"
       ],
       "adrsCited": [
         "0001",
         "0002",
+        "0003",
         "0004",
         "0006",
         "0009",
@@ -2171,12 +2173,13 @@
           "docs/adr/0044-operator-attended-epic-sprint-lane.md [adr]",
           "docs/adr/0045-operator-channel.md [adr]",
           "docs/adr/0046-two-pass-code-factory-implement-works-reviewer-makes-good.md [adr]",
-          "docs/adr/0047-work-item-lifecycle-is-data.md [adr]"
+          "docs/adr/0047-work-item-lifecycle-is-data.md [adr]",
+          "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md [adr]"
         ],
         "adrs": [
           "ADR-0001 [superseded-in-part]",
-          "ADR-0002 [accepted]",
-          "ADR-0003 [accepted]",
+          "ADR-0002 [superseded]",
+          "ADR-0003 [superseded]",
           "ADR-0004 [superseded]",
           "ADR-0005 [accepted]",
           "ADR-0006 [accepted]",
@@ -2220,7 +2223,8 @@
           "ADR-0044 [accepted]",
           "ADR-0045 [accepted]",
           "ADR-0046 [accepted]",
-          "ADR-0047 [accepted]"
+          "ADR-0047 [accepted]",
+          "ADR-0048 [accepted]"
         ]
       },
       "homes": [],

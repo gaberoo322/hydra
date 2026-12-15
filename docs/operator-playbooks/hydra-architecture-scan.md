@@ -19,7 +19,7 @@ supersedes:
 
 `hydra-architecture-scan` is the **non-interactive** twin of the upstream `improve-codebase-architecture` skill. It **composes on** that skill's Explore phase — inherited above from the vendored base, not re-described — scopes it to the **Orchestrator** (`~/hydra`), and emits the surfaced deepening candidates as GitHub issues on `gaberoo322/hydra` instead of dropping into the interactive grilling loop. The installed interactive skill is left **completely untouched**: it cannot be dispatched unattended (its grilling loop and its inline `CONTEXT.md`/ADR side-effects both require an operator), so this wrapper exists to give the autopilot a headless entry point that produces tracked work rather than asking questions.
 
-It is the skill the `architecture_orch` class dispatches: an issue-producing idle fallback that turns idle autopilot capacity into self-improvement, in line with the 25% self-improvement floor (ADR-0003) and the operator's stated preference for maintainability over throughput.
+It is the skill the `architecture_orch` class dispatches: an issue-producing idle fallback that turns idle autopilot capacity into self-improvement, in line with the orchestrator line (ADR-0048) and the operator's stated preference for maintainability over throughput.
 
 ## The confidence gate (shared with `hydra-cleanup`)
 

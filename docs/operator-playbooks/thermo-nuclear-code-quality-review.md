@@ -193,7 +193,7 @@ These are local CLI invocations with no standing service behind them, so there i
 Phase 1 includes a drift-detection pass against the repo's ADRs. Each ADR gets classified:
 
 - **Mechanically checkable** — the decision can be verified via grep / file scan / CI check pattern. Example: ADR-0009 "no `new Redis()` outside `src/redis/`" → grep with a path filter.
-- **Manual-only** — the decision is philosophical or cross-cutting and can't be mechanically verified. Example: ADR-0003 "terminal goal hierarchy."
+- **Manual-only** — the decision is philosophical or cross-cutting and can't be mechanically verified. Example: ADR-0048 "builder capability terminal."
 
 For mechanically-checkable ADRs, codify the check (grep pattern, file scan, etc.) in the map under `## ADR Drift`, run it, and report `clean` / `drift detected — <count> violations at <file:lines>`.
 
