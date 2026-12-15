@@ -285,6 +285,28 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
     assert.deepEqual(removed.map((c) => c.at(-1)), [nestedOrphan]);
   });
 
+  test("a worktree in a sibling directory sharing the root's string prefix is out of scope (no trailing-slash loosening)", async () => {
+    const root = `${WORKSPACE}-trees`; // no trailing slash
+    const inRoot = `${root}/job-1`;
+    const sibling = `${root}-old/job-2`;
+    const git = makeGit({
+      "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
+      "worktree list --porcelain": [
+        `worktree ${WORKSPACE}`, "HEAD 0091486", "branch refs/heads/main", "",
+        `worktree ${inRoot}`, "HEAD 8b923c2", "branch refs/heads/feature/a", "",
+        `worktree ${sibling}`, "HEAD 8b923c3", "branch refs/heads/feature/b", "",
+      ].join("\n"),
+    });
+    const reclaimed = await pruneOrphanedTargetWorktrees(
+      { ...TARGET, worktreeRoot: root },
+      gitOpts,
+      baseDeps({ gitExec: git.gitExec }),
+    );
+    assert.equal(reclaimed, 1);
+    const removed = git.calls.filter((c) => c[0] === "worktree" && c[1] === "remove");
+    assert.deepEqual(removed.map((c) => c.at(-1)), [inRoot]);
+  });
+
   test("INV-6: the Target's base branch (not a hardcoded main) is the never-reap-current-branch rail", async () => {
     const git = makeGit({
       "rev-parse --git-common-dir": `${WORKSPACE}/.git`,

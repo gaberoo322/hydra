@@ -186,15 +186,19 @@ export type ListTargetRootsResult =
  * The one source of Target host roots (ADR-0048 D2): every NON-retired entry
  * (onboarding included, it already holds host resources), in registry order, or
  * the loader's failure unchanged. Synchronous, never throws, never falls back
- * to env or target-config.
+ * to env or target-config. `includeRetired` widens the list to every entry,
+ * for path *recognition* (scope-check) as opposed to host-resource scans.
  */
-export function listTargetRoots(path?: string): ListTargetRootsResult {
+export function listTargetRoots(
+  path?: string,
+  opts: { includeRetired?: boolean } = {},
+): ListTargetRootsResult {
   const loaded = loadTargetRegistry(path);
   if (loaded.ok === false) return loaded;
   return {
     ok: true,
     roots: loaded.targets
-      .filter((t) => t.lifecycle !== "retired")
+      .filter((t) => opts.includeRetired === true || t.lifecycle !== "retired")
       .map((t) => ({
         id: t.id,
         repo: t.repo,

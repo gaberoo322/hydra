@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -97,7 +98,7 @@ def target_prefixes(roots: list[dict]) -> tuple[tuple[str, ...], tuple[str, ...]
     worktrees = tuple(r["worktreeRoot"].rstrip("/") + "/" for r in roots)
     mains = tuple(r["workspace"].rstrip("/") + "/" for r in roots)
     transcripts = tuple(
-        Path.home() / ".claude" / "projects" / r["workspace"].rstrip("/").replace("/", "-")
+        Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", r["workspace"].rstrip("/"))
         for r in roots
     )
     return worktrees, mains, transcripts

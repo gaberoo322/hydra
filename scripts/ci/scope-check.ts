@@ -376,9 +376,9 @@ function main(): number {
   // them, so they only ever add noise (and an out-of-scope leak could mislead
   // the report). Filtering here is the gate-side backstop for already-filed
   // issues; hydra-prd-render.ts now partitions them at generation time.
-  // On a registry failure nothing is filtered (the safe direction: in-scope
+  // Retired Targets still count (legacy issue bodies name them). On a registry failure nothing is filtered (the safe direction: in-scope
   // noise cannot match CHANGED_FILES) and one stderr warning names the cause.
-  const targetRoots = listTargetRoots();
+  const targetRoots = listTargetRoots(undefined, { includeRetired: true });
   if (targetRoots.ok === false) {
     process.stderr.write(
       `Scope gate: Target registry unreadable (${targetRoots.code}) — Target paths are not filtered.\n`,

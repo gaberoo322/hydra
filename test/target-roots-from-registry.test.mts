@@ -89,6 +89,17 @@ describe("listTargetRoots", () => {
   });
 });
 
+describe("listTargetRoots includeRetired", () => {
+  test("includeRetired widens the list to the retired entry; the default still omits it", () => {
+    const all = listTargetRoots(TWO_LIVE, { includeRetired: true });
+    assert.equal(all.ok, true);
+    if (all.ok === true) assert.deepEqual(all.roots.map((r) => r.id), ["alpha", "beta", "gamma"]);
+    const live = listTargetRoots(TWO_LIVE);
+    assert.equal(live.ok, true);
+    if (live.ok === true) assert.deepEqual(live.roots.map((r) => r.id), ["alpha", "beta"]);
+  });
+});
+
 describe("isTargetRepoPath", () => {
   const roots = (() => {
     const l = listTargetRoots(TWO_LIVE);
@@ -282,7 +293,7 @@ describe("orphan prune over the registry (acceptance 2)", () => {
 
 describe("ghost-write audit over the registry (acceptance 3)", () => {
   function transcript(home: string, workspace: string, cwd: string, written: string): void {
-    const dir = join(home, ".claude", "projects", workspace.replace(/\//g, "-"), "sess-1", "subagents");
+    const dir = join(home, ".claude", "projects", workspace.replace(/[^A-Za-z0-9]/g, "-"), "sess-1", "subagents");
     mkdirSync(dir, { recursive: true });
     const lines = [
       { cwd, message: { role: "user", content: "go" } },
@@ -319,6 +330,15 @@ describe("ghost-write audit over the registry (acceptance 3)", () => {
     assert.equal(audit(home, TWO_LIVE).ghost_writes, 0);
   });
 
+  test("a workspace whose path carries dots or underscores still finds its transcripts (Claude maps every non-alphanumeric to '-')", () => {
+    const home = mkdtempSync(join(DIR, "home-"));
+    const registry = registryFile("dotted", [entry("dot", "acme/dot-app", "/srv/my.app_x", "active")]);
+    transcript(home, "/srv/my.app_x", "/srv/my.app_x/.worktrees/job-1", "/srv/my.app_x/src/x.ts");
+    const report = audit(home, registry);
+    assert.equal(report.worktree_dispatches, 1);
+    assert.equal(report.ghost_writes, 1);
+  });
+
   test("INV-6: a CLI failure audits orchestrator-only and reports a non-empty target_roots_error", () => {
     const home = mkdtempSync(join(DIR, "home-"));
     transcript(home, "/srv/beta", "/srv/beta-trees/job-1", "/srv/beta/src/x.ts");
@@ -349,6 +369,22 @@ describe("scope-check over the registry (acceptance 3)", () => {
     const { report } = scopeCheck(TWO_LIVE);
     assert.deepEqual(report.inScope, ["src/a.ts"]);
     assert.deepEqual(report.outOfScopeDeclared, []);
+  });
+
+  test("INV-7: a RETIRED Target's paths are still dropped (legacy issue bodies name them, #2175)", () => {
+    const r = spawnSync(process.execPath, ["--experimental-strip-types", SCOPE_CHECK], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [TARGET_REGISTRY_PATH_ENV]: TWO_LIVE,
+        CHANGED_FILES: "src/a.ts",
+        HYDRA_API_BASE: "",
+        ISSUE_BODY: "",
+        PR_BODY: "## Files in scope\n\n- `src/a.ts`\n- `gamma/web/x.ts`\n",
+      },
+    });
+    assert.deepEqual(JSON.parse(r.stdout).inScope, ["src/a.ts"]);
   });
 
   test("INV-7: a registry failure filters nothing and writes one stderr warning", () => {

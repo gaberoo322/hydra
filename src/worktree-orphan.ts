@@ -363,7 +363,9 @@ export async function pruneOrphanedTargetWorktrees(
       // reclaim exists for (the recurrence #2115 -> #2465), as named by the
       // registry (issue #6062). A worktree elsewhere is left for the
       // hydra-branch-prune skill's broader sweep.
-      scopePrefix: target.worktreeRoot,
+      // Trailing-slash-normalised: the classifier matches by startsWith, so a
+      // bare root would also admit a sibling like `<root>-old/`.
+      scopePrefix: `${target.worktreeRoot.replace(/\/+$/, "")}/`,
     });
     if (result.action !== "delete-orphan-worktree") continue;
     const removed = await gitExec(["worktree", "remove", "--force", wt.path], gitOpts);
