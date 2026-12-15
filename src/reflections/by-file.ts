@@ -137,24 +137,25 @@ export async function loadAnchorReflectionsByFile(
 
   const excludeRef = excludeAnchorRef ? normalizeReflectionRef(excludeAnchorRef) : null;
   const collected: Array<AnchorReflection & { __file: string }> = [];
-  const seenAnchorRefs = new Set<string>();
+  const seenAnchorKeys = new Set<string>();
 
   for (const file of files) {
-    let anchorRefs: string[] = [];
+    let anchorKeys: string[] = [];
     try {
-      anchorRefs = await getReflectionAnchorsByFile(repo, file);
+      anchorKeys = await getReflectionAnchorsByFile(repo, file);
     } catch (err: any) {
       console.error(`[Learning] By-file index read failed for "${file}": ${err.message}`);
       continue;
     }
 
-    for (const anchorRef of anchorRefs) {
-      if (excludeRef && anchorRef === excludeRef) continue;
-      if (seenAnchorRefs.has(anchorRef)) continue;
-      seenAnchorRefs.add(anchorRef);
+    // Each member is a normalized anchor ref (the by-file set's member key).
+    for (const anchorKey of anchorKeys) {
+      if (excludeRef && anchorKey === excludeRef) continue;
+      if (seenAnchorKeys.has(anchorKey)) continue;
+      seenAnchorKeys.add(anchorKey);
 
       try {
-        const raw = await getAnchorReflections(repo, anchorRef);
+        const raw = await getAnchorReflections(repo, anchorKey);
         for (const entry of raw) {
           try {
             const parsed = JSON.parse(entry) as AnchorReflection;
@@ -162,7 +163,7 @@ export async function loadAnchorReflectionsByFile(
           } catch { /* intentional: skip unparseable entries */ }
         }
       } catch (err: any) {
-        console.error(`[Learning] By-file reflection load failed for "${anchorRef}": ${err.message}`);
+        console.error(`[Learning] By-file reflection load failed for "${anchorKey}": ${err.message}`);
       }
     }
   }

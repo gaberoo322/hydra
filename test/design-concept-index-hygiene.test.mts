@@ -34,7 +34,7 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
-import { resolveGithubRepo } from "../src/github/repo-handle.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 // Force test DB before any module that reads REDIS_URL is loaded.
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";

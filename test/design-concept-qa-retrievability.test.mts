@@ -29,7 +29,7 @@ import Redis from "ioredis";
 // `designConceptHandle` is part of the design-concept module (issue #2316
 // consolidated all domain symbols into the single deep module).
 import { designConceptHandle } from "../src/design-concept.ts";
-import { resolveGithubRepo } from "../src/github/repo-handle.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 // Force test DB before any module that reads REDIS_URL is loaded.
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";

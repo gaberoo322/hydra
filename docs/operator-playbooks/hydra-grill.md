@@ -400,13 +400,11 @@ gate-then-approve sequence is structurally dead. The reachable sequence
 checks the CONTENT rules (ADR-0008 rules 1-6) first, approves, then
 CONFIRMS with the full gate (rules 1-7):
 
-Artifacts are stored per repo, so the read, approve and gate calls name the
-artifact's repo: re-run the `REPO` snippet from the load-context step in this
-Bash call first (it resolves the Target repo for scope=target), and every
-`grill-artifact.sh` call below passes `--repo "$REPO"`. A scope=target read
-without it returns 404 rather than guessing across repos.
+Artifacts are stored per repo, so each call below passes `--repo "$REPO"`; a
+scope=target read without it is a 404, never a guess across repos.
 
 ```bash
+REPO="${REPO:?unset - re-run the REPO snippet from the load-context step first}"
 GATE_CONFIRMED=false
 if bash scripts/autopilot/grill-artifact.sh content-gate "$ANCHOR" --repo "$REPO"; then
   # Content rules 1-6 pass → auto-approve. approveDesignConcept is

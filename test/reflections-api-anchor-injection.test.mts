@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import Redis from "ioredis";
-import { resolveGithubRepo } from "../src/github/repo-handle.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 

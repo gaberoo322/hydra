@@ -26,7 +26,7 @@ process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 // symbols for back-compat, but the domain module is the canonical test surface.
 const learning = await import("../src/learning/composition.ts");
 const { closeRedisConnections } = await import("../src/redis/connection.ts");
-const { resolveGithubRepo } = await import("../src/github/repo-handle.ts");
+const { resolveGithubRepo } = await import("./_helpers/orchestrator-repo.mts");
 
 describe("getContext returns a structured LearningContext", () => {
   test("three blocks in canonical order, every block has a status", async (t) => {

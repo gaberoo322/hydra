@@ -28,7 +28,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Redis from "ioredis";
-import { resolveGithubRepo as resolveRepoHandle } from "../src/github/repo-handle.ts";
+import { resolveGithubRepo as resolveRepoHandle } from "./_helpers/orchestrator-repo.mts";
 
 import {
   isOutcomeRegressed,

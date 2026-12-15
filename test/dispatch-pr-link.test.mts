@@ -30,7 +30,7 @@ const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
 process.env.REDIS_URL = REDIS_URL;
 
 import { recordDispatchPr } from "../src/autopilot/dispatch-pr-link.ts";
-import { resolveGithubRepo } from "../src/github/repo-handle.ts";
+import { resolveGithubRepo } from "./_helpers/orchestrator-repo.mts";
 import { listAutopilotPrLinksSince } from "../src/redis/autopilot-runs.ts";
 
 describe("recordDispatchPr — validation (no Redis)", () => {
