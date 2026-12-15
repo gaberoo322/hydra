@@ -290,7 +290,7 @@ export const duplicateRatchet = defineRatchet({
   help: [
     `Move the passage into a _fragments/ file and @include it from every holder (${STANDARD_REL} STD-PLAYBOOK-ONE-HOME).`,
     "A `<file>` + TAB + `intra` row: a passage the file states twice; delete the later copy and point at the first (STD-PLAYBOOK-ONE-HOME).",
-    "A removed copy also lowers its partner playbook's row; tighten that row too.",
+    "A removed copy also lowers its partner playbook's row; leave that row unless the partner is in your diff - the ratchet-tighten chore lowers it (STD-BASELINE-EDIT-ROWS).",
     "To find the span, diff the named playbook against master; scanTexts(texts) lists every span with its line and partners.",
   ],
 });
