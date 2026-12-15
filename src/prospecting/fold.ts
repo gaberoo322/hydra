@@ -55,9 +55,14 @@ function inputs(results: ResultMap, now: Date): Inputs {
   };
 }
 
+/** True when both revenue-side numbers are evidenced; the one predicate revenue() and the profit-kill reason share. */
+function revenueEvidenced(i: Inputs): i is Inputs & { yieldPerUnit: Measure; reach: Measure } {
+  return i.yieldPerUnit !== null && i.reach !== null;
+}
+
 /** Month-6 monthly revenue range; unevidenced revenue-side numbers count as 0. */
 function revenue(i: Inputs): Range {
-  if (!i.yieldPerUnit || !i.reach) return { low: 0, high: 0 };
+  if (!revenueEvidenced(i)) return { low: 0, high: 0 };
   const y = i.yieldPerUnit;
   const r = i.reach;
   // Reach is non-negative, so a negative yield bound pairs with the opposite reach bound.
@@ -139,7 +144,7 @@ export function foldAssessment(
   let killedBy: Assessment["killedBy"] = null;
   if (fatal) killedBy = { lens: fatal.lens, reason: fatal.reason };
   else if (revenueLensesRun && profitHigh <= 0) {
-    const reason = i.yieldPerUnit && i.reach ? EVIDENCED_LOSS_REASON : NO_EVIDENCED_REVENUE_REASON;
+    const reason = revenueEvidenced(i) ? EVIDENCED_LOSS_REASON : NO_EVIDENCED_REVENUE_REASON;
     killedBy = { lens: "profit", reason };
   }
 
