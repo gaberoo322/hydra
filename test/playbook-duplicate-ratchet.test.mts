@@ -9,8 +9,9 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 const {
   MIN_SPAN_TOKENS,
@@ -175,5 +176,27 @@ describe("playbook-duplicate-ratchet: the real playbooks", () => {
   test("a bare cross-file key never carries the intra suffix (sibling shape)", () => {
     const rows = measureTexts({ "a.md": words("x", 20), "b.md": words("x", 20) });
     assert.deepEqual(Object.keys(rows).sort(), ["a.md", "b.md"]);
+  });
+  test("a tree whose only difference is a stale partner row still passes, with the row reported stale", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dup-ratchet-"));
+    try {
+      const dir = join(root, "docs/operator-playbooks");
+      mkdirSync(join(dir, "_fragments"), { recursive: true });
+      writeFileSync(join(dir, "a.md"), words("alpha", 40));
+      writeFileSync(join(dir, "b.md"), words("beta", 40));
+      const partner = "docs/operator-playbooks/b.md";
+      const baselinePath = join(root, duplicateRatchet.policy.baseline);
+      mkdirSync(dirname(baselinePath), { recursive: true });
+      writeFileSync(baselinePath, JSON.stringify({ [partner]: 1 }));
+      const v = await duplicateRatchet.verdict(root);
+      assert.deepEqual(v.added, []);
+      assert.deepEqual(v.stale, [partner]);
+      assert.equal(v.ok, true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("the remedy points an out-of-diff partner row at the tighten chore and STD-BASELINE-EDIT-ROWS", () => {
+    assert.match(duplicateRatchet.policy.help.join("\n"), /STD-BASELINE-EDIT-ROWS/);
   });
 });
