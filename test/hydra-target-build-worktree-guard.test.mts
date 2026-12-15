@@ -389,7 +389,7 @@ describe("issue #4608 — operator tooling resolves the Target through the seam,
       assert.doesNotMatch(block, /(?<!\|)\|(?!\|)/, `pipeline in:\n${block}`);
       assert.doesNotMatch(block, /\bcurl\b|\bgh /, `a read that bypasses the collector CLI in:\n${block}`);
       for (const line of block.split("\n").filter((l) => l.trim() !== "")) {
-        assert.match(line, /^(cd ~\/hydra && npx tsx scripts\/ops-collect\.ts |git -C ~\/hydra log )/, `only the collector call and the orchestrator git log are allowed, found: ${line}`);
+        assert.match(line, /^(cd ~\/hydra && npx tsx scripts\/(ops-collect|digest-artifact)\.ts |git -C ~\/hydra log )/, `only the collector call, the digest-page script and the orchestrator git log are allowed, found: ${line}`);
       }
       assert.doesNotMatch(block, /^\s*[A-Za-z_]+=/m, `variable assignment in:\n${block}`);
       assert.doesNotMatch(block, /<<|\b(awk|sed|cut|xargs|date)\b/, `heredoc or text reshaping in:\n${block}`);
