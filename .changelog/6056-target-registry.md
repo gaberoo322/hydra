@@ -1,0 +1,1 @@
+- feat: add the Target Registry (config/fleet/targets.yaml) as the single source of Target identity (#6056)

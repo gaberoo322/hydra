@@ -9,7 +9,7 @@
  * the scripts/lifecycle.ts contract. A refusal is final: never fall back to raw gh.
  */
 
-import { spawnSync } from "node:child_process";
+import { ghExecSync, isGhSyncFailure } from "../../src/github/exec.ts";
 import {
   moveTargetBoardIssue,
   type GhAdapter,
@@ -23,20 +23,13 @@ export const ghApiAdapter: GhAdapter = {
   api(method: string, path: string, body?: unknown): GhResponse {
     const args = ["api", "-X", method, "-H", "Accept: application/vnd.github+json", path];
     if (body !== undefined) args.push("--input", "-");
-    const res = spawnSync("gh", args, {
-      encoding: "utf8",
-      input: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    if (res.error) return { ok: false, status: 0, text: res.error.message };
-    if (res.status !== 0) {
-      const statusMatch = /HTTP (\d{3})/.exec(res.stderr ?? "");
-      return { ok: false, status: statusMatch ? Number(statusMatch[1]) : 0, text: (res.stderr ?? "").trim() };
-    }
+    const res = ghExecSync(args, { stdin: body !== undefined ? JSON.stringify(body) : undefined });
+    if (isGhSyncFailure(res)) return { ok: false, status: res.httpStatus ?? 0, text: res.stderr.trim() };
     try {
-      return { ok: true, status: 200, json: res.stdout.trim() ? JSON.parse(res.stdout) : undefined };
+      return { ok: true, status: 200, json: res.data.trim() ? JSON.parse(res.data) : undefined };
     } catch (err) {
       console.error("[target-board-move] gh api returned non-JSON:", err);
-      return { ok: false, status: 200, text: res.stdout };
+      return { ok: false, status: 200, text: res.data };
     }
   },
 };

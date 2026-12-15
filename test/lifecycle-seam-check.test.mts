@@ -14,13 +14,16 @@ import { dirname, join } from "node:path";
 
 const { OPEN_STATES } = await import("../src/lifecycle/index.ts");
 const {
+  CONTEXT_EXEMPTIONS,
   LIFECYCLE_STATE_NAMES,
   REPO_ROOT,
+  TARGET_REPO_OPERANDS,
   isExemptPath,
   isSurface,
   lifecycleSeamRatchet,
   scanFileSites,
   scanLifecycleSeam,
+  scanTextSites,
 } = await import("../scripts/ci/lifecycle-seam-check.ts");
 
 describe("lifecycle-seam-check: scanner vocabulary", () => {
@@ -581,6 +584,178 @@ describe("lifecycle-seam-check: Target-repo carve-out (#5673)", () => {
   test("documented evasion: a variable aliased to the orchestrator repo is exempt by name", () => {
     assert.deepEqual(ts('const targetRepo = "gaberoo322/hydra";\nrun("gh issue edit 5 --repo " + targetRepo);'), []);
     assert.deepEqual(md("gh issue edit 5 --repo targetRepo --add-label ready-for-agent"), []);
+  });
+
+  test("a Target --repo operand inside a quoted --body does not exempt a state-label write", () => {
+    const operand = [...TARGET_REPO_OPERANDS][0]!;
+    assert.deepEqual(md(`gh issue edit 5 --body "see --repo ${operand}" --add-label needs-qa`), [1]);
+    assert.deepEqual(md(`gh issue edit 5 --body '--repo ${operand}' --add-label needs-qa`), [1]);
+    assert.deepEqual(md(`gh issue edit 5 --body "--repo ${operand} is the flag" --add-label needs-qa`), [1]);
+    assert.deepEqual(md(`gh issue edit 5 --body "see --repo ${operand}" \\\n  --add-label needs-qa`), [1]);
+    assert.deepEqual(
+      ts(`run("gh", ["issue", "edit", "5", "--body", "see --repo ${operand}", "--add-label", "needs-qa"]);`),
+      [1],
+    );
+  });
+
+  test("a Target --repo that is a live argv element or a quoted shell operand stays exempt", () => {
+    const operand = [...TARGET_REPO_OPERANDS].find((o) => /^[A-Za-z_]+$/.test(o))!;
+    assert.deepEqual(ts(`run("gh", ["issue", "edit", "5", "--repo", ${operand}, "--add-label", "needs-qa"]);`), []);
+    assert.deepEqual(ts(`run("gh", ["issue", "edit", "5", "--repo=${operand}", "--add-label", "needs-qa"]);`), []);
+    assert.deepEqual(md(`gh issue edit 5 --body "a; b" --repo "${operand}" --add-label needs-qa`), []);
+    assert.deepEqual(ts(`execSync("gh issue edit 5 --add-label needs-qa --repo ${operand}");`), []);
+  });
+
+  test("documented evasion: a command start inside a quoted string ahead of a non-gh-issue write is uncounted", () => {
+    assert.deepEqual(md('echo "gh pr edit 7" && foo --add-label needs-qa'), []);
+  });
+
+  test("documented evasion: a quoted body that is exactly an =-joined Target flag is uncounted", () => {
+    const operand = [...TARGET_REPO_OPERANDS][0]!;
+    assert.deepEqual(md(`gh issue edit 5 --body "--repo=${operand}" --add-label needs-qa`), []);
+  });
+});
+
+describe("lifecycle-seam-check: context exemptions agree on one command grammar (#6047)", () => {
+  const WRITE = "--add-label needs-qa";
+  const SHELL_OPERAND = [...TARGET_REPO_OPERANDS].find((o) => o.startsWith("$"))!;
+  const ARGV_OPERAND = [...TARGET_REPO_OPERANDS].find((o) => /^[A-Za-z_]+$/.test(o))!;
+  interface Fixture {
+    write: string;
+    /** The command carrying this exemption's token live; `extra` is spliced in before the token. */
+    liveCmd: (extra: string) => string;
+    /** A neutral command with no token. */
+    other: string;
+    /** Token text placed where it must be inert. */
+    inertText: string;
+    argvLive: string;
+    argvInert: string;
+  }
+  const FIXTURES: Record<string, Fixture> = {
+    pr: {
+      write: WRITE,
+      liveCmd: (extra) => `gh pr edit 5 ${extra}`,
+      other: "gh issue edit 5",
+      inertText: "gh pr edit 5",
+      argvLive: 'run("gh", ["pr", "edit", "5", "--add-label", "needs-qa"]);',
+      argvInert: 'run("gh", ["issue", "edit", "5", "--body", "gh pr edit 5", "--add-label", "needs-qa"]);',
+    },
+    "target-repo": {
+      write: WRITE,
+      liveCmd: (extra) => `gh issue edit 5 ${extra} --repo ${SHELL_OPERAND}`,
+      other: "gh issue edit 5",
+      inertText: `see --repo ${SHELL_OPERAND}`,
+      argvLive: `run("gh", ["issue", "edit", "5", "--repo", ${ARGV_OPERAND}, "--add-label", "needs-qa"]);`,
+      argvInert: `run("gh", ["issue", "edit", "5", "--body", "see --repo ${ARGV_OPERAND}", "--add-label", "needs-qa"]);`,
+    },
+    create: {
+      write: "--label needs-qa",
+      liveCmd: (extra) => `gh issue create --title t ${extra}`,
+      other: "gh issue edit 5",
+      inertText: "",
+      argvLive: 'run("gh", ["issue", "create", "--title", "t", "--label", "needs-qa"]);',
+      argvInert: "",
+    },
+  };
+  interface Shape {
+    name: string;
+    live: (f: Fixture) => string;
+    inert: (f: Fixture) => string;
+  }
+  const SHAPES: Shape[] = [
+    {
+      name: "double-quoted body",
+      live: (f) => `${f.liveCmd('--body "x; y && z | w"')} ${f.write}`,
+      inert: (f) => `${f.other} --body "${f.inertText}" ${f.write}`,
+    },
+    {
+      name: "single-quoted body",
+      live: (f) => `${f.liveCmd("--body 'x; y && z | w'")} ${f.write}`,
+      inert: (f) => `${f.other} --body '${f.inertText}' ${f.write}`,
+    },
+    {
+      name: "heredoc body",
+      live: (f) => `${f.liveCmd(f.write)} --body-file - <<'EOF'\nbody; x && y\nEOF`,
+      inert: (f) => `${f.other} <<'EOF'\n${f.inertText}\nEOF\n${f.write}`,
+    },
+    {
+      name: "line continuation",
+      live: (f) => f.liveCmd(`\\\n  ${f.write}`),
+      inert: (f) => `${f.other} --body "${f.inertText}" \\\n  ${f.write}`,
+    },
+    {
+      name: "nested $(...)",
+      live: (f) => f.liveCmd(`${f.write} --title $(echo hi)`),
+      inert: (f) => `${f.other} --title $(echo ${f.inertText}) ${f.write}`,
+    },
+    {
+      name: "previous command chained by &&",
+      live: (f) => `echo hi && ${f.liveCmd(f.write)}`,
+      inert: (f) => `${f.liveCmd("")} && ${f.other} ${f.write}`,
+    },
+    {
+      name: "previous command chained by ;",
+      live: (f) => `echo hi; ${f.liveCmd(f.write)}`,
+      inert: (f) => `${f.liveCmd("")}; ${f.other} ${f.write}`,
+    },
+    {
+      name: "previous command piped by |",
+      live: (f) => `echo hi | ${f.liveCmd(f.write)}`,
+      inert: (f) => `${f.liveCmd("")} | ${f.other} ${f.write}`,
+    },
+    {
+      name: "TS argv list",
+      live: (f) => f.argvLive,
+      inert: (f) => f.argvInert,
+    },
+  ];
+
+  const reported = (text: string) => scanTextSites(text).length > 0;
+
+  /** Names of the shapes whose verdict for `side` disagrees with `wantReported`. */
+  const disagreeing = (fixture: Fixture, side: "live" | "inert", wantReported: boolean): string[] =>
+    SHAPES.filter((shape) => reported(shape[side](fixture)) !== wantReported).map((shape) => shape.name);
+
+  test("pr exemption: live in every shape is exempt", () => {
+    assert.deepEqual(disagreeing(FIXTURES.pr!, "live", false), []);
+  });
+  test("pr exemption: the token in an inert position is reported in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES.pr!, "inert", true), []);
+  });
+  test("target-repo exemption: live in every shape is exempt", () => {
+    assert.deepEqual(disagreeing(FIXTURES["target-repo"]!, "live", false), []);
+  });
+  test("target-repo exemption: the token in an inert position is reported in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES["target-repo"]!, "inert", true), []);
+  });
+  // The create predicate counts rather than exempts: a live create reaches the bare flag, so only the live side exists.
+  test("create predicate: a live create reaches a bare --label in every shape", () => {
+    assert.deepEqual(disagreeing(FIXTURES.create!, "live", true), []);
+  });
+
+  test("create predicate: a live create reaches a bare --label across every shape, quoted boundaries included", () => {
+    assert.deepEqual(scanTextSites('gh issue create --title "a; b" -l needs-qa'), [1]);
+    assert.deepEqual(scanTextSites('gh issue create --title "a && b | c" -l needs-qa'), [1]);
+    assert.deepEqual(scanTextSites('gh issue create --title "a\nb" -l needs-qa'), [2]); // the flag sits on physical line 2
+  });
+
+  test("a live Target --repo does not exempt a concat / trailing-= unresolved operand (those loops take pr + create only)", () => {
+    // those loops take only the pr and create exemptions, so a Target --repo never hides these sites.
+    assert.deepEqual(scanTextSites(`"gh issue edit 5 --repo ${SHELL_OPERAND} --add-label " + x`), [1]);
+    assert.deepEqual(scanTextSites(`gh issue edit 5 --repo ${SHELL_OPERAND} --add-label=`), [1]);
+    // sibling shape keeps its verdict: a live gh pr command still exempts the same unresolved operand.
+    assert.deepEqual(scanTextSites('"gh pr edit 5 --add-label " + x'), []);
+    assert.deepEqual(scanTextSites("gh pr edit 5 --add-label="), []);
+  });
+
+  test("a whole gh command inside one string literal keeps its Target exemption", () => {
+    assert.deepEqual(scanTextSites(`execSync("gh issue edit 5 --add-label needs-qa --repo ${SHELL_OPERAND}");`), []);
+  });
+
+  test("every exported context exemption has corpus tokens", () => {
+    const names = CONTEXT_EXEMPTIONS.map((e) => e.name);
+    assert.deepEqual(names.filter((n) => !(n in FIXTURES)), []);
+    assert.deepEqual(Object.keys(FIXTURES).filter((n) => !names.includes(n)), []);
   });
 });
 

@@ -19,6 +19,7 @@ import {
 } from "../scripts/ci/baseline-raise-check.ts";
 import { toRows } from "../scripts/ci/zizmor-ratchet.ts";
 import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts";
+import { duplicateRatchet } from "../scripts/ci/playbook-duplicate-ratchet.ts";
 import { listBaselineFixtures, registryRowFor, rowEnforcement, rowPolarity } from "../scripts/ci/ratchets.ts";
 
 const FX = "scripts/ci/skill-size-baseline.json";
@@ -245,6 +246,21 @@ describe("polarity-aware guard", () => {
     const r = runFloor({ "test/a.test.mts": 4 }, { "test/a.test.mts": 5 }, ["src/other.ts"]);
     assert.equal(r.ok, false);
     assert.equal(r.findings[0].outOfDiff, true);
+  });
+
+  test("a duplicate-baseline partner row tightened outside the diff is reported; the in-diff row is silent", () => {
+    const a = "docs/operator-playbooks/a.md";
+    const b = "docs/operator-playbooks/b.md";
+    const fixture = withRegistryPolarity({
+      path: duplicateRatchet.policy.baseline,
+      base: JSON.stringify({ [a]: 2, [b]: 3, [`${b}\tintra`]: 2 }),
+      head: JSON.stringify({ [a]: 1, [b]: 2, [`${b}\tintra`]: 1 }),
+    });
+    const r = evaluateBaselineRaise({ fixtures: [fixture], changedFiles: [a], prBody: "" });
+    assert.equal(r.ok, false);
+    assert.equal(r.findings.length, 2);
+    assert.ok(r.findings.every((f) => f.outOfDiff === true && f.kind === "lowered"));
+    assert.ok(r.findings.every((f) => !f.key.includes("a.md")));
   });
 
   test("a shape change is a finding under either polarity", () => {

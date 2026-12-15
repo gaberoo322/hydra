@@ -10,7 +10,7 @@ These five terms are module-local, not in the root glossary, by operator decisio
 
 - Prospect — a candidate business: a name plus a free-text revenue model. Never an enum, never defaulted.
 - Lens — one of seven ordered questions asked of a Prospect (Fragility, Hydra-fit, Demand, Reach, Yield, Run cost, Time-to-first-dollar). The core computes the verdict; the researcher only supplies typed, cited fields.
-- Assessment — one Prospect's seven lens results folded with its evidence gaps, month-6 profit range and score.
+- Assessment — one Prospect's seven lens results folded with its evidence gaps, month-6 profit range and score. The fold kills a Prospect whose profit high bound is <= 0 and no Lens is fatal, attributed to the source `profit` with one of two reasons: evidenced loss (yield and reach both evidenced) or no evidenced revenue (either unevidenced, so revenue folded to $0). Reach and yield must both have run.
 - Slate — the ranked output of `scout()`: at most three full entries plus one row for every other Prospect.
 - Validation experiment — a designed, never-run test: hypothesis, method, at most $100, at most 14 days, success metric and a kill criterion written in advance.
 
@@ -36,7 +36,7 @@ These five terms are module-local, not in the root glossary, by operator decisio
 ## Traps
 
 - **Pure core.** No fs, network, Redis, logger or child process under this directory, except `claude-researcher.ts`, the single I/O file; the clock enters only as `opts.now`. That adapter owns all I/O and the quota budget.
-- **Missing evidence is a gap, never a kill and never a pass.** An unsourced number counts as 0 for the revenue low bound and clamps profit at or below 0 when it is a cost.
+- **Missing evidence is a gap, never a Lens kill and never a Lens pass.** An unsourced number counts as 0 for the revenue low bound and clamps profit at or below 0 when it is a cost. The fold, not a Lens, kills a Prospect whose month-6 profit high bound is <= 0 (reach and yield both run), so a revenue gap stays visible as the `no evidenced revenue` reason.
 - **`scout()` never calls `assess()`.** `assess()` ignores the funnel; both share the one runner in `engine.ts`.
 - **Rendering lives here, posting does not.** `render.ts` is pure; filing the `prospect-slate` issue belongs to `scripts/prospect.ts`.
 - **Adapter failure is `unknown`, never `pass`.** Any spawn, envelope, JSON or schema failure becomes `emptyEvidence(lens)` (owned by `lenses.ts`) plus a diagnostic, and the seam is unchanged.

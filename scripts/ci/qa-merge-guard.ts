@@ -32,10 +32,9 @@
  * Prints the result JSON on stdout. Exit 0 = allowed, 1 = denied, 2 = usage error.
  */
 
-import { execFileSync } from "node:child_process";
-
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
+import { ghExecSync, isGhFailure, isGhSyncFailure, type GhResult } from "../../src/github/exec.ts";
 import {
   isFailVerdict,
   parseQaFixCommitTrailer,
@@ -278,17 +277,28 @@ export function runQaMergeGuard(
 // ---------------------------------------------------------------------------
 
 
+/** Result of {@link ghApiLines}: the parsed rows, or the seam's failure code. Never throws. */
+export type GhApiLinesResult = GhResult<unknown[]>;
+
 /** `gh api` returning newline-delimited JSON values (one per --jq output). */
-export function ghApiLines(path: string, jq: string, paginate: boolean): unknown[] {
+export function ghApiLines(path: string, jq: string, paginate: boolean): GhApiLinesResult {
   const args = ["api", ...(paginate ? ["--paginate"] : []), path, "--jq", jq];
-  const out = execFileSync("gh", args, {
-    encoding: "utf8",
-    maxBuffer: 1024 * 1024 * 64,
-  });
-  return out
-    .split("\n")
-    .filter((l) => l.trim().length > 0)
-    .map((l) => JSON.parse(l) as unknown);
+  const r = ghExecSync(args);
+  if (isGhSyncFailure(r)) return { ok: false, code: r.code, stderr: r.stderr };
+  try {
+    const rows = r.data
+      .split("\n")
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as unknown);
+    return { ok: true, data: rows };
+  } catch (err) {
+    /* intentional: the parse error is carried in the returned failure's stderr; callers log it */
+    return {
+      ok: false,
+      code: "gh-malformed-json",
+      stderr: `gh api ${path} printed a non-JSON line: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 /**
@@ -298,50 +308,53 @@ export function ghApiLines(path: string, jq: string, paginate: boolean): unknown
  */
 export function createGhQaMergeGuardFetcher(repo: string): QaMergeGuardFetcher {
   return (n) => {
-    try {
-      const head = ghApiLines(`repos/${repo}/pulls/${n}`, ".head.sha | tojson", false);
-      const files = ghApiLines(
-        `repos/${repo}/pulls/${n}/files?per_page=100`,
-        ".[].filename | tojson",
-        true,
-      );
-      const comments = ghApiLines(
-        `repos/${repo}/issues/${n}/comments?per_page=100`,
-        ".[] | {body, at: .created_at} | tojson",
-        true,
-      );
-      const reviews = ghApiLines(
-        `repos/${repo}/pulls/${n}/reviews?per_page=100`,
-        ".[] | {body, at: .submitted_at} | tojson",
-        true,
-      );
-      const headSha = String(head[0] ?? "");
-      const proofRows = ghApiLines(
-        `repos/${repo}/commits/${headSha}/check-runs?check_name=qa-fix-proof&per_page=100`,
-        '[.check_runs[]] | sort_by(.started_at // .created_at // "") | if length == 0 then "absent" else (last | if .status != "completed" then "pending" elif .conclusion == "success" then "success" else "failure" end) end | tojson',
-        false,
-      );
-      const commitMessages = ghApiLines(
-        `repos/${repo}/pulls/${n}/commits?per_page=100`,
-        "(.[] | {sha, message: .commit.message}) | tojson",
-        true,
-      );
-      const prCommits = (commitMessages as Array<{ sha?: unknown; message?: unknown }>).map((c) => ({
-        sha: String(c.sha ?? ""),
-        qaFix: parseQaFixCommitTrailer(String(c.message ?? "")).present,
-      }));
-      return {
-        headSha,
-        qaFixProof: String(proofRows[0] ?? "absent") as QaFixProofState,
-        qaFixCommitPresent: prCommits.some((c) => c.qaFix),
-        prCommits,
-        changedFiles: files.map((f) => String(f)),
-        entries: [...comments, ...reviews] as QaMergeGuardFetched["entries"],
-      };
-    } catch (err) {
-      console.error(`[qa-merge-guard] gh api read failed for PR #${n} in ${repo}:`, err);
+    const read = (path: string, jq: string, paginate: boolean): unknown[] | null => {
+      const r = ghApiLines(path, jq, paginate);
+      if (!isGhFailure(r)) return r.data;
+      console.error(`[qa-merge-guard] gh api read failed for PR #${n} in ${repo} (${r.code}):`, r.stderr);
       return null;
-    }
+    };
+    const head = read(`repos/${repo}/pulls/${n}`, ".head.sha | tojson", false);
+    if (head === null) return null;
+    const files = read(`repos/${repo}/pulls/${n}/files?per_page=100`, ".[].filename | tojson", true);
+    if (files === null) return null;
+    const comments = read(
+      `repos/${repo}/issues/${n}/comments?per_page=100`,
+      ".[] | {body, at: .created_at} | tojson",
+      true,
+    );
+    if (comments === null) return null;
+    const reviews = read(
+      `repos/${repo}/pulls/${n}/reviews?per_page=100`,
+      ".[] | {body, at: .submitted_at} | tojson",
+      true,
+    );
+    if (reviews === null) return null;
+    const headSha = String(head[0] ?? "");
+    const proofRows = read(
+      `repos/${repo}/commits/${headSha}/check-runs?check_name=qa-fix-proof&per_page=100`,
+      '[.check_runs[]] | sort_by(.started_at // .created_at // "") | if length == 0 then "absent" else (last | if .status != "completed" then "pending" elif .conclusion == "success" then "success" else "failure" end) end | tojson',
+      false,
+    );
+    if (proofRows === null) return null;
+    const commitMessages = read(
+      `repos/${repo}/pulls/${n}/commits?per_page=100`,
+      "(.[] | {sha, message: .commit.message}) | tojson",
+      true,
+    );
+    if (commitMessages === null) return null;
+    const prCommits = (commitMessages as Array<{ sha?: unknown; message?: unknown }>).map((c) => ({
+      sha: String(c.sha ?? ""),
+      qaFix: parseQaFixCommitTrailer(String(c.message ?? "")).present,
+    }));
+    return {
+      headSha,
+      qaFixProof: String(proofRows[0] ?? "absent") as QaFixProofState,
+      qaFixCommitPresent: prCommits.some((c) => c.qaFix),
+      prCommits,
+      changedFiles: files.map((f) => String(f)),
+      entries: [...comments, ...reviews] as QaMergeGuardFetched["entries"],
+    };
   };
 }
 

@@ -54,7 +54,7 @@ It leads with a `target:` line. Field meanings for every collector: `npx tsx scr
 ```bash
 echo "=== Orchestrator ==="; ls ~/hydra/src/*.ts ~/hydra/src/*.mjs 2>/dev/null | wc -l; npm test 2>&1 | tail -3  # runs against $WT (your worktree cwd), never ~/hydra directly -- see Worktree Setup above
 echo "=== Target ==="
-# Target seam (scripts/target/print-target-facts.ts, ADR-0002 / ADR-0013): never a
+# Target seam (scripts/target/print-target-facts.ts, ADR-0013 / ADR-0048): never a
 # literal checkout path. On failure --sh prints nothing, TARGET_WS stays empty and
 # every Target collector below is skipped, never substituted with a default path.
 unset TARGET_WS TARGET_APP_DIR

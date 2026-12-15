@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded by ADR-0048
 ---
 
 # Target outcomes are terminal; 25% capacity floor for orchestrator self-improvement
+
+> **Superseded by [ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md) (map #5965).** The hierarchy is reversed: builder capability is terminal, and outcomes across Targets are its fitness signal (ADR-0048 Decision 3). The 25% floor is replaced by a required `orchestrator` allocation line with a minimum of 10 and a starting value of 25. A share is a target under contention, never a floor or a ceiling. Kept for history.
 
 The orchestrator's terminal goal is to move the **Target Outcomes** (declared in `config/direction/outcomes.yaml`). Improving the orchestrator's own architecture is instrumental — justified primarily when it compounds into better target outcomes.
 

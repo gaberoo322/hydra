@@ -1,0 +1,1 @@
+- refactor: lifecycle-seam scanner reads quotes, heredocs and command ends with one walker; a Target --repo inside a quoted body no longer exempts a state-label write (#6047)

@@ -1,0 +1,1 @@
+- refactor: one shared Markdown fence-line decision for the playbook ratchets, plus an advisory guard against a second copy (#6092)

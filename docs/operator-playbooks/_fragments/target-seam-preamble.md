@@ -2,7 +2,7 @@
 Target identity fact and the Target Manifest's risk surface through the ONE
 seam (`scripts/target/print-target-facts.ts`, issue #4411) instead of a
 hardcoded Target-identity literal. `src/target-config.ts` is the only owner of
-defaults (ADR-0002) — this playbook never restates one. The autopilot session
+defaults (ADR-0048) — this playbook never restates one. The autopilot session
 env carries NO `HYDRA_TARGET_*` vars (`pace-gate.service` sets only
 `HOME`/`PATH`), so a bare `$HYDRA_TARGET_*` read in prose would be empty; every
 literal below is composed through this preamble instead.

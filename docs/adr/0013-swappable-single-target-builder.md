@@ -1,6 +1,6 @@
 # ADR-0013: Hydra is a swappable single-target builder; generality lives in the swap
 
-Status: Accepted (Decision 2 amended 2026-09-02 — hydra-betting retired as the crucible, Claw Street Bets adopted as crucible #2; see the **CSB amendment** at the end)
+Status: Accepted (Decision 2 amended 2026-09-02 — hydra-betting retired as the crucible, Claw Street Bets adopted as crucible #2; see the **CSB amendment** at the end. Decision 3 amended 2026-12-13 by ADR-0048 — see the **multi-Target amendment** at the end)
 Date: 2026-05-29
 Deciders: Operator + Hydra (via a comparative analysis against OpenHarness, deepagents, and oh-my-openagent)
 Related: ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0026; CSB founding map #4313 (decision record #4314, amendment ticket #4315, betting mothball #4325)
@@ -83,3 +83,9 @@ An audit of `src/` confirmed the architecture already reaches for (B) but does n
 - The swap is executed through `docs/target-swap-runbook.md` (ADR-0002) against the Target Manifest (ADR-0026). It is the first swap that exercises the seam for real rather than on the target that shaped it, so any hydra-betting assumption it surfaces — in `src/`, prompts, playbooks, or CI — is a defect to fix at the seam, not a reason to special-case CSB. Repo creation and the swap itself are the first act *after* map #4313 closes; this amendment records the decision, it does not perform the swap.
 
 **Why an amendment and not a superseding ADR.** Decisions 1, 3 and 4 stand verbatim and are cited by number across `src/`, `scripts/ci/`, playbooks and later ADRs (0025, 0026, 0028, 0039). Per ADR-0037 Decision 2 the numbering is stable and a decision is amended in place; only Decision 2's *instance* (which Target is the crucible) changed, so the struck text stays legible above and the rationale lives here.
+
+## Amendment — several swaps run at once (2026-12-13, [ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md), map #5965)
+
+[ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md) supersedes ADR-0002 and ADR-0003, so **Decision 3 no longer holds**: there is no longer one Target per instance, and Target Outcomes are no longer the terminal goal. Builder capability is terminal; outcomes across several Targets are the fitness signal. The 25% floor survives only as the starting value of the required `orchestrator` allocation line.
+
+**Decisions 1, 2 and 4 stand.** Generality still lives in the swap, never in the session: each Target is a specialised swap, and several now run at once under one brain. Target-agnosticism in `src/` matters more, not less, with more than one Target. Where this ADR says "single-target", read "specialised per Target".

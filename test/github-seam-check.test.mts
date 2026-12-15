@@ -21,7 +21,8 @@ import {
   type IssueLabelTransport,
 } from "../src/github/issues.ts";
 
-const { fileViolatesGithubSeam } = await import("../scripts/ci/github-seam-check.ts");
+import path from "node:path";
+const { fileViolatesGithubSeam, SEAM_SCAN_GLOBS } = await import("../scripts/ci/github-seam-check.ts");
 
 describe("github-seam-check: child_process import grammar", () => {
   test("flags a static `from 'node:child_process'` import", () => {
@@ -256,5 +257,93 @@ describe("addIssueLabel: label-write transport seam (#3755)", () => {
       assert.equal(res.code, "gh-failed");
       assert.equal(res.stderr, "could not add label: HTTP 403");
     }
+  });
+});
+
+describe("github-seam-check: scripts/ scan surface (issue #6042)", () => {
+  test("flags a scripts/ file that spawns a literal gh binary", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/foo.ts",
+        `import { spawnSync } from "node:child_process";\nspawnSync("gh", ["api", "x"]);`,
+      ),
+      true,
+    );
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/foo.ts",
+        `const { execFileSync } = await import("node:child_process");\nexecFileSync('gh', args);`,
+      ),
+      true,
+    );
+  });
+
+  test("flags a scripts/ file that spawns gh through a shell string", () => {
+    assert.equal(
+      fileViolatesGithubSeam("scripts/ci/sh.ts", 'import { execSync } from "node:child_process";\nexecSync("gh pr list");'),
+      true,
+    );
+    assert.equal(
+      fileViolatesGithubSeam("scripts/ci/sh2.ts", "import { execSync } from 'node:child_process';\nexecSync(`gh api ${p}`);"),
+      true,
+    );
+  });
+
+  test("flags a scripts/ file that spawns a name bound to the literal gh binary", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/var.ts",
+        `import { spawnSync } from "node:child_process";\nconst GH = "gh";\nspawnSync(GH, ["api", "x"]);`,
+      ),
+      true,
+    );
+  });
+
+  test("a name bound to gh but never spawned, or a shell string for another binary, is not flagged", () => {
+    assert.equal(
+      fileViolatesGithubSeam("scripts/ci/b1.ts", `import { spawnSync } from "node:child_process";\nconst GH = "gh";\nspawnSync("git", [GH]);`),
+      false,
+    );
+    assert.equal(
+      fileViolatesGithubSeam("scripts/ci/b2.ts", 'import { execSync } from "node:child_process";\nexecSync("ghost --version");'),
+      false,
+    );
+  });
+
+  test("the measured globs cover .mjs scripts", () => {
+    for (const p of ["scripts/x.mjs", "scripts/test/y.mjs"]) {
+      assert.ok(SEAM_SCAN_GLOBS.some((g) => path.matchesGlob(p, g)), p);
+    }
+    assert.ok(!SEAM_SCAN_GLOBS.some((g) => path.matchesGlob("scripts/x.py", g)));
+  });
+
+  test("does NOT flag a scripts/ file that only spawns git, npm or node", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/bar.ts",
+        `import { spawnSync, execFileSync } from "node:child_process";\nspawnSync("git", ["status"]);\nexecFileSync("npm", ["test"]);`,
+      ),
+      false,
+    );
+  });
+
+  test("does NOT flag a scripts/ file that only names gh in a comment or an injected exec seam", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/baz.ts",
+        `import { execFileSync } from "node:child_process";\n// spawnSync("gh", x) was removed\nexec("gh", ["issue", "list"]);\nexecFileSync("npx", []);`,
+      ),
+      false,
+    );
+  });
+
+  test("a scripts/ file that routes through ghExecSync is clean", () => {
+    assert.equal(
+      fileViolatesGithubSeam(
+        "scripts/ci/ok.ts",
+        `import { ghExecSync } from "../../src/github/exec.ts";\nghExecSync(["api", "x"]);`,
+      ),
+      false,
+    );
   });
 });

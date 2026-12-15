@@ -846,6 +846,18 @@ describe("scripts/test/redis-db-launch.mjs — hermeticChildEnv (GLM off-switch 
     assert.equal(existsSync(TEST_GLM_DISABLED_FILE), false);
   });
 
+  test("points HYDRA_TARGET_REGISTRY_PATH at the checked-in empty registry when unset", async () => {
+    const { hermeticChildEnv, TEST_TARGET_REGISTRY_PATH } = await import("../scripts/test/redis-db-launch.mjs");
+    const env = hermeticChildEnv({ FOO: "bar" });
+    assert.equal(env.HYDRA_TARGET_REGISTRY_PATH, TEST_TARGET_REGISTRY_PATH);
+    assert.equal(existsSync(TEST_TARGET_REGISTRY_PATH), true);
+  });
+
+  test("a caller-set HYDRA_TARGET_REGISTRY_PATH is kept verbatim", async () => {
+    const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(hermeticChildEnv({ HYDRA_TARGET_REGISTRY_PATH: "/y" }).HYDRA_TARGET_REGISTRY_PATH, "/y");
+  });
+
   test("a caller-set HYDRA_GLM_DISABLED_FILE is kept verbatim", async () => {
     const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
     assert.equal(hermeticChildEnv({ HYDRA_GLM_DISABLED_FILE: "/x" }).HYDRA_GLM_DISABLED_FILE, "/x");

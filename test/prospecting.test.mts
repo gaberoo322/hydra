@@ -1,8 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
+import { renderAssessment } from "../src/prospecting/render.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
-import { labourCost, provisionalScore } from "../src/prospecting/fold.ts";
+import {
+  EVIDENCED_LOSS_REASON,
+  labourCost,
+  NO_EVIDENCED_REVENUE_REASON,
+  provisionalScore,
+} from "../src/prospecting/fold.ts";
 import { evaluateLens, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "../src/prospecting/lenses.ts";
 import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
 import type {
@@ -154,7 +160,8 @@ describe("assess", () => {
       },
     });
     const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.killedBy, null);
+    // The unsourced flag is not a lens kill; only the missing revenue evidence kills, via the profit rule.
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
     assert.equal(a.lenses[0].verdict, "unknown");
     assert.equal(r.calls.length, 7);
   });
@@ -218,7 +225,8 @@ describe("assess", () => {
     };
     // reach.high = 2000, floor.low = 10: 0.004 * 2000 = 8 < 10 kills; 0.005 * 2000 = 10 survives.
     assert.equal(await withYield(0.004), "yield");
-    assert.equal(await withYield(0.005), null);
+    // At the floor the yield Lens survives; revenue high (10) then sits under run cost, so profit kills.
+    assert.equal(await withYield(0.005), "profit");
   });
 
   describe("signed yieldPerUnit", () => {
@@ -476,7 +484,7 @@ describe("assess", () => {
     const reach = a.lenses.find((l) => l.lens === "reach");
     assert.equal(reach?.verdict, "unknown");
     assert.ok(reach?.gaps.some((g) => g.field === "reach"));
-    assert.equal(a.killedBy, null);
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("reach: incumbents plus AI answers absorbing the query is still killed", async () => {
@@ -537,7 +545,7 @@ describe("assess", () => {
     const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
     const a = await assess(prospect("P"), r, opts);
     assert.equal(a.lenses.find((l) => l.lens === "reach")?.verdict, "unknown");
-    assert.equal(a.killedBy, null);
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("a venue-restricted own-capital prospect is killed on fragility, before reach is researched", async () => {
@@ -698,5 +706,77 @@ describe("scout", () => {
     assert.equal(slate.full.length, 3);
     assert.equal(slate.rows.length, 1);
     assert.equal(slate.rows[0].rank, 4);
+  });
+});
+
+describe("profit kill (month-6 profit high bound <= 0)", () => {
+  const lensOf = (a: Awaited<ReturnType<typeof assess>>, lens: Lens) => a.lenses.find((l) => l.lens === lens);
+  const run = async (table: Partial<Table>) =>
+    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(table) } }), opts);
+
+  it("kills with the evidenced-loss reason when yield and reach are evidenced and profit.high <= 0", async () => {
+    // revenue high = 0.001 * 2000 = 2, below the run cost low: profit.high < 0 with both inputs evidenced.
+    const a = await run({
+      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
+    });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
+    assert.ok(a.profit.high <= 0);
+  });
+
+  it("kills with the no-evidenced-revenue reason when yield is unevidenced", async () => {
+    const a = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+  });
+
+  it("kills with the no-evidenced-revenue reason when reach is unevidenced", async () => {
+    const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
+    const a = await run({ reach });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+  });
+
+  it("does not kill a Prospect whose profit.high is above zero", async () => {
+    const a = await run({});
+    assert.ok(a.profit.high > 0);
+    assert.equal(a.killedBy, null);
+  });
+
+  it("keeps a fatal Lens as the killer even when profit.high <= 0", async () => {
+    const a = await run({
+      demand: { lens: "demand", evidence: [], demandSignal: meas(0) },
+      yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null },
+    });
+    assert.equal(a.killedBy?.lens, "demand");
+  });
+
+  it("does not kill when reach or yield was never reached", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() }, callBudget: 3 });
+    const a = await assess(prospect("P"), r, opts);
+    assert.equal(lensOf(a, "yield")?.verdict, "not-run");
+    assert.ok(a.profit.high <= 0);
+    assert.equal(a.killedBy, null);
+  });
+
+  it("renders the two reasons differently on the Slate row and in the Assessment", async () => {
+    const loss = await run({
+      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
+    });
+    const gap = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    assert.notEqual(renderAssessment(loss), renderAssessment(gap));
+    assert.match(renderAssessment(loss), new RegExp(EVIDENCED_LOSS_REASON.slice(0, 20)));
+    const slate = await scout(
+      {},
+      createFixtureResearcher({
+        prospects: [prospect("P"), prospect("Q")],
+        lenses: {
+          P: good({ yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) } }),
+          Q: good({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } }),
+        },
+      }),
+      opts,
+    );
+    assert.equal(slate.full.length, 0);
+    const notes = slate.rows.map((x) => x.note);
+    assert.ok(notes.includes(`killed by profit: ${EVIDENCED_LOSS_REASON}`));
+    assert.ok(notes.includes(`killed by profit: ${NO_EVIDENCED_REVENUE_REASON}`));
   });
 });
