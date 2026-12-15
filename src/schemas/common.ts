@@ -26,6 +26,7 @@
  */
 
 import { z } from "zod";
+import { REPO_HANDLE_PATTERN } from "../github/repo-handle.ts";
 
 /**
  * Factory for the `?count=N` query idiom (`parseInt(req.query.count) || N`).
@@ -99,7 +100,7 @@ export function booleanFlag(defaultValue = false) {
 export const RepoHandleSchema = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, { message: "repo must be an owner/name GitHub handle" });
+  .regex(new RegExp(`^${REPO_HANDLE_PATTERN}$`), { message: "repo must be an owner/name GitHub handle" });
 
 /** Query schema for a route whose only parameter is an optional `?repo=`. */
 export const RepoQuerySchema = z.object({ repo: RepoHandleSchema.optional() });

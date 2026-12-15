@@ -20,7 +20,7 @@
  */
 
 import { getRedisConnection } from "./connection.ts";
-import { isLegacyReadRepo, resolveGithubRepo } from "../github/repo-handle.ts";
+import { isLegacyReadRepo, REPO_HANDLE_PATTERN, resolveGithubRepo } from "../github/repo-handle.ts";
 
 /**
  * Redis LIST holding `design-concept-exempt` audit entries. Newest-first
@@ -62,7 +62,7 @@ function indexMember(repo: string, anchorRef: string): string {
   return `${repo}#${normalizeAnchorRef(anchorRef)}`;
 }
 
-const QUALIFIED_MEMBER = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([\s\S]+)$/;
+const QUALIFIED_MEMBER = new RegExp(`^(${REPO_HANDLE_PATTERN})#([\\s\\S]+)$`);
 
 /**
  * Parse an index member into `{repo, anchorRef}`. A member without a

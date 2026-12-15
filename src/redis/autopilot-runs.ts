@@ -17,7 +17,7 @@
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
-import { isLegacyReadRepo, resolveGithubRepo } from "../github/repo-handle.ts";
+import { isLegacyReadRepo, REPO_HANDLE_PATTERN, resolveGithubRepo } from "../github/repo-handle.ts";
 
 // ---------------------------------------------------------------------------
 // Dispatch -> PR link (issue #732)
@@ -53,7 +53,7 @@ function autopilotPrIndexMember(repo: string, prNumber: number): string {
   return `${repo}#${prNumber}`;
 }
 
-const PR_QUALIFIED_MEMBER = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/;
+const PR_QUALIFIED_MEMBER = new RegExp(`^(${REPO_HANDLE_PATTERN})#(\\d+)$`);
 
 /**
  * Parse a PR-link index member into `{repo, prNumber}`. A member with no

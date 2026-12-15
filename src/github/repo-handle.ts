@@ -21,6 +21,14 @@
 /** The default GitHub repo handle (`owner/name`) for the orchestrator's own issues. */
 export const DEFAULT_GITHUB_REPO = "gaberoo322/hydra";
 
+/**
+ * The one `owner/name` repo-handle character class (ADR-0048 Decision 9). The
+ * HTTP `RepoHandleSchema` and both Redis index-member parsers build from it, so
+ * tightening it moves them together (a handle the schema accepts can never
+ * parse as a legacy bare ref).
+ */
+export const REPO_HANDLE_PATTERN = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
+
 /** The env value trimmed, or `undefined` when unset or blank. */
 function nonBlank(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
