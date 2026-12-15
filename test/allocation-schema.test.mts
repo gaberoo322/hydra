@@ -147,7 +147,7 @@ describe("loadAllocation", () => {
 
 describe("checkAllocationConsistency", () => {
   const allocation = (lines: Array<{ line: string; share: number }>) => ({ concurrencyCap: 8, lines });
-  const codes = (r: ReturnType<typeof checkAllocationConsistency>) => (r.ok ? [] : r.issues.map((i) => i.code));
+  const codes = (r: ReturnType<typeof checkAllocationConsistency>) => (r.ok === false ? r.issues.map((i) => i.code) : []);
 
   test("a line naming no registry Target is unknown-target-line", () => {
     const r = checkAllocationConsistency(
@@ -204,6 +204,16 @@ describe("checked-in allocation", () => {
     assert.equal(registry.ok, true, JSON.stringify(registry));
     if (allocation.ok && registry.ok) {
       assert.deepEqual(checkAllocationConsistency(allocation.allocation, registry.targets), { ok: true });
+    }
+  });
+
+  test("the checked-in allocation holds the operator-set initial shares and cap", () => {
+    const r = loadAllocation(resolve(REPO_ROOT, ALLOCATION_FILE));
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.allocation.concurrencyCap, 8);
+      const shares = Object.fromEntries(r.allocation.lines.map((l) => [l.line, l.share]));
+      assert.deepEqual(shares, { [ORCHESTRATOR_LINE]: 25, "claw-street-bets": 75 });
     }
   });
 
