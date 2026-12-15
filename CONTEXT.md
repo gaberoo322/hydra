@@ -21,7 +21,7 @@ The git-tracked config (`config/fleet/targets.yaml`) that is the single source o
 The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
 
 **Lean Target / Full Target**:
-Two classes of **Target**, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
+A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
 **Target Vision**:
 The prose document declaring what the target product is for and how it wins.

@@ -97,7 +97,10 @@ GATE_DIR_SUFFIX=".hydra-gate"
 #   src/target/risk-critical.ts                  → (no imports)
 #   src/target/manifest.ts                       → src/schemas/target-manifest.ts
 #   src/schemas/target-manifest.ts               → zod (resolved via the ancestor node_modules walk — see below)
-#   src/target-config.ts                         → (node: stdlib only)
+#   src/target-config.ts                         → src/target-registry.ts (Target Registry reader; registry wins over env)
+#   src/target-registry.ts                       → src/config-yaml.ts, src/schemas/target-registry.ts, config/fleet/targets.yaml (read module-relative, so the file is mirrored too)
+#   src/schemas/target-registry.ts               → zod (resolved via the ancestor node_modules walk — see below)
+#   src/config-yaml.ts                           → (no imports)
 #   src/cli-args.ts                              → (node:util only; issue #4565 — MUST stay stdlib-only so this closure does not grow)
 #   scripts/lib/entrypoint.mjs                   → (node:fs + node:url only; issue #6045 — the shared isEntrypoint CLI guard that mutation-check.ts and post-merge-health.ts import)
 # Paths are repo-relative; the layout is preserved inside the gate dir so the
@@ -115,6 +118,10 @@ GATE_FILES=(
   "src/target/manifest.ts"
   "src/schemas/target-manifest.ts"
   "src/target-config.ts"
+  "src/target-registry.ts"
+  "src/schemas/target-registry.ts"
+  "src/config-yaml.ts"
+  "config/fleet/targets.yaml"
   "src/cli-args.ts"
   "scripts/lib/entrypoint.mjs"
 )

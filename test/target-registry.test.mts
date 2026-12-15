@@ -21,7 +21,7 @@ import {
   getTargetWebUrl,
   __resetForTests,
 } from "../src/target-config.ts";
-import { TEST_TARGET_REGISTRY_PATH } from "../scripts/test/redis-db-launch.mjs";
+const TEST_TARGET_REGISTRY_PATH = fileURLToPath(new URL("./fixtures/target-registry-empty.yaml", import.meta.url));
 import { TARGET_WORKTREES_DIRNAME as WORKTREE_ROOT_DIRNAME } from "../src/target/worktree-root.ts";
 
 const REAL_REGISTRY = fileURLToPath(new URL("../config/fleet/targets.yaml", import.meta.url));

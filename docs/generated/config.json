@@ -150,6 +150,22 @@
     },
     {
       "kind": "file",
+      "path": "config/fleet/targets.yaml",
+      "section": null,
+      "readBy": [
+        "scripts/sync-target-gate.sh",
+        "scripts/test/redis-db-launch.mjs",
+        "src/schemas/target-registry.ts",
+        "src/target-config.ts",
+        "src/target-registry.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/fleet/targets.yaml"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/glm/drainer-settings.json",
       "section": null,
       "readBy": [
