@@ -187,7 +187,7 @@ Applying the block below is an operator step on the host; the repo never writes 
 }
 ```
 
-Leave `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` and `OTEL_LOG_RAW_API_BODIES` unset, and configure no metrics or traces exporter.
+Leave every `OTEL_LOG_*` content switch unset (user prompts, tool details, tool content and raw API bodies stay off), and configure no metrics or traces exporter.
 
 ## GitHub API rate-limit handling (issue #3137)
 

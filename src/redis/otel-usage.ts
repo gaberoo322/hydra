@@ -14,6 +14,7 @@
  */
 import { getRedisConnection } from "./connection.ts";
 import { InvalidArgumentError } from "../errors.ts";
+import { logger } from "../logger.ts";
 import { OTEL_RETENTION_DAYS, type ApiRequestRow } from "../schemas/otel.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -101,7 +102,7 @@ export async function listOtelUsage(sinceMs: number, untilMs: number): Promise<A
         const row = JSON.parse(json) as ApiRequestRow;
         if (row.tsMs >= sinceMs && row.tsMs < untilMs) out.push(row);
       } catch (err) {
-        console.error(`[otel-usage] skipping undecodable row ${requestId}:`, err);
+        logger.error({ err, requestId }, "[otel-usage] skipping undecodable stored row");
       }
     }
   }
