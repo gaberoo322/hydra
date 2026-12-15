@@ -7,8 +7,21 @@ The codebase that runs the control loop, manages agents, and holds state. Distin
 _Avoid_: Hydra (ambiguous — could mean orchestrator or the whole system), "the system"
 
 **Target**:
-The software product the orchestrator is currently building.
+A software product Hydra builds. There are several; each has its own repo, workspace, **Target Vision**, **Target Outcomes** and **Target Manifest**.
 _Avoid_: project, app, product (each ambiguous in this codebase)
+
+**Target id**:
+The short lowercase slug that names one **Target** in the **Target Registry**, and the key every per-Target lookup is made by.
+_Avoid_: target name (the retired env-var spelling), project slug
+
+**Target Registry**:
+The git-tracked config (`config/fleet/targets.yaml`) that is the single source of **Target** identity: where each Target lives, its repo, base branch, CI runner and web URL, and its **Target lifecycle**. Distinct from the **Target Manifest**, which says how the machinery runs inside one Target's workspace; the registry says which Targets exist and what host resources each gets.
+
+**Target lifecycle**:
+The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
+
+**Lean Target / Full Target**:
+A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
 **Target Vision**:
 The prose document declaring what the target product is for and how it wins.
@@ -23,7 +36,7 @@ The structured config declaring the named metrics the orchestrator optimizes the
 _Avoid_: metrics, KPIs, success criteria
 
 **Target Manifest**:
-The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the identity + runtime-infra env vars (`HYDRA_TARGET_NAME`, `HYDRA_PROJECT_WORKSPACE`, `HYDRA_TARGET_GITHUB_REPO`, `HYDRA_TARGET_WEB_URL`), which bootstrap *where the target is* and *where its web service listens* — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; env = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
+The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
 _Avoid_: config (unqualified), target config, settings
 
 **Risk-Critical Surface**:
@@ -203,7 +216,7 @@ A GitHub issue label of the form `focus-<theme>` (e.g. `focus-observability`) th
 _Avoid_: "tag" (overloaded), "category" (already used for triage roles `bug` vs `enhancement`), "focus area" (informal)
 
 **GitHub CLI Adapter**:
-The `src/github/*` Module family that owns the `gh`/`git` external-process boundary — the third boundary Seam, sibling to **Redis Adapters** (storage) and **Schemas** (HTTP input). A single private spawn primitive (`src/github/exec.ts` — `runExec`, `classifyFailure`, `ghBin`/`gitBin`) concentrates the binary resolution (`HYDRA_GH_BIN`/`HYDRA_GIT_BIN` overrides), the timeout discipline, and the four external-process error modes (binary-not-installed, auth failure, empty stdout, malformed JSON); the typed accessors `ghExec`/`ghJson<T>` (`src/github/gh.ts`) and `gitExec` (`src/github/git.ts`) are its only callers and expose a discriminated `GhResult<T>` (`{ok:true; data} | {ok:false; code; stderr}`) to the rest of `src/`. The `gh-*` failure codes are result-object literals on the `HydraErrorCode` union — the Seam returns, it never throws (CLAUDE.md). The advisory github-seam check step in `.github/workflows/advisory-checks.yml` (never a required check) forbids `node:child_process` imports from any file outside `src/github/`, enforced via a shrink-only baseline ratchet (`scripts/ci/github-seam-baseline.json`) mirroring the **Redis Adapters** / **Schemas** closure mechanic. Excludes `src/exec-with-timeout.ts` (a separate process-group-aware primitive for test-runner subprocesses, not a `gh`/`git` caller). Tracer-bullet caller `src/pattern-memory/escalation.ts` (#896/#897); remaining direct-`child_process` callers fold on slice by slice (#899).
+The `src/github/*` Module family that owns the `gh`/`git` external-process boundary — the third boundary Seam, sibling to **Redis Adapters** (storage) and **Schemas** (HTTP input). A single private spawn primitive (`src/github/exec.ts` — `runExec`, `classifyFailure`, `ghBin`/`gitBin`) concentrates the binary resolution (`HYDRA_GH_BIN`/`HYDRA_GIT_BIN` overrides), the timeout discipline, and the four external-process error modes (binary-not-installed, auth failure, empty stdout, malformed JSON); the typed accessors `ghExec`/`ghJson<T>` (`src/github/gh.ts`) and `gitExec` (`src/github/git.ts`) are its only callers and expose a discriminated `GhResult<T>` (`{ok:true; data} | {ok:false; code; stderr}`) to the rest of `src/`. Scripts under `scripts/` (CI and operator tooling, which stay free of Redis and pino) use the synchronous `ghExecSync` accessor in the same `exec.ts` (#6042): it shares `ghBin()` and `classifyFailure`, owns the one HTTP-status parse (`parseGhHttpStatus`), takes an optional stdin, reports a timeout or over-cap output as a failure (never truncated `ok:true`), and never arms the Redis backoff gate. The `gh-*` failure codes are result-object literals on the `HydraErrorCode` union — the Seam returns, it never throws (CLAUDE.md). The advisory github-seam check step in `.github/workflows/advisory-checks.yml` (never a required check) forbids `node:child_process` imports from any `src/` file outside `src/github/` and a literal `gh` spawn from any `scripts/` file, enforced via a shrink-only baseline ratchet (`scripts/ci/github-seam-baseline.json`) mirroring the **Redis Adapters** / **Schemas** closure mechanic. Excludes `src/exec-with-timeout.ts` (a separate process-group-aware primitive for test-runner subprocesses, not a `gh`/`git` caller). Tracer-bullet caller `src/pattern-memory/escalation.ts` (#896/#897); remaining direct-`child_process` callers fold on slice by slice (#899).
 _Avoid_: "gh wrapper" (too narrow — it owns `git` too), "github adapter" (singular — there are two adapters, `gh` and `git`, on one primitive), "exec layer" (too generic — `src/exec-with-timeout.ts` is a different exec primitive outside this Seam), `child_process` calls (the thing the Seam exists to forbid at call sites)
 
 **GitHub Issue/PR Read**:
@@ -275,7 +288,7 @@ The operator-only, durable switch that pauses `hydra-autopilot` with a **drain**
 
 ## Relationships
 
-- An **Orchestrator** builds one **Target** at a time; running a second target means a second orchestrator instance, not multi-tenant inside one
+- An **Orchestrator** builds the **Target**s listed in its **Target Registry**; each Target has one **Target id** and one **Target lifecycle**
 - A **Target** has one **Target Vision** (prose) and one **Target Outcomes** (config)
 - The **Orchestrator** has its own **Orchestrator Vision**
 - The **Pre-merge Gate** is the only path to merge; the **Verifier Core** is the gate's own source, guarded by the **Live-Gate Invariant** so a change to it is judged by the live gate, not itself

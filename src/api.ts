@@ -238,9 +238,9 @@ function createApi(eventBus: EventBus) {
   // #4619 slice 1) — the typed recommended+alternatives per attention-feed
   // admission line. Pure read of the import-validated registry; no eventBus.
   api.use(createOperatorActionsRouter());
-  // OTLP trace ingest (issue #5177, epic #5171) — shadow per-agent token ledger
-  // from Claude Code's claude_code.llm_request spans. Fail-closed on
-  // HYDRA_OTEL_INGEST_KEY; no cost consumer reads the store.
+  // OTLP logs ingest (issue #6058, epic #6055) — per-request usage ledger
+  // from Claude Code api_request log events. Fail-closed on
+  // HYDRA_OTEL_INGEST_KEY.
   api.use(createOtelRouter());
 
   // Sentry error handler — must be after all routes, before other error handlers

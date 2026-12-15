@@ -23,7 +23,14 @@ import {
   resolveTranscriptPath,
   resolveSubagentTranscriptPath,
   listTranscriptFiles,
+  AGENT_ID_HEX_PATTERN_SOURCE,
+  isAgentIdShaped,
+  isHarnessAgentId,
+  parseLabelledAgentIdHex,
+  isBareHarnessBranch,
+  findEmbeddedAgentToken,
 } from "../src/transcript-store.ts";
+import { readFileSync } from "node:fs";
 
 const UUID = "38c78e5c-884f-47ae-acb4-5d48286776b3";
 
@@ -251,5 +258,70 @@ describe("resolveSubagentTranscriptPath", () => {
       stat: async () => false,
     });
     assert.equal(out, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// harness agent id — one home for the tolerant 8-to-40 rule (#6039)
+// ---------------------------------------------------------------------------
+
+describe("harness agent id shapes", () => {
+  const hex = (n: number) => "a".repeat(n);
+
+  test("isAgentIdShaped accepts 8 to 40 lowercase hex only", () => {
+    assert.equal(isAgentIdShaped(hex(7)), false);
+    assert.equal(isAgentIdShaped(hex(8)), true);
+    assert.equal(isAgentIdShaped(hex(40)), true);
+    assert.equal(isAgentIdShaped(hex(41)), false);
+    assert.equal(isAgentIdShaped("A".repeat(8)), false);
+  });
+
+  test("isHarnessAgentId stays exactly 17 hex", () => {
+    assert.equal(isHarnessAgentId(hex(16)), false);
+    assert.equal(isHarnessAgentId(hex(17)), true);
+    assert.equal(isHarnessAgentId(hex(18)), false);
+  });
+
+  test("parseLabelledAgentIdHex folds acompact-<hex> and rejects other shapes", () => {
+    assert.equal(parseLabelledAgentIdHex(`acompact-${hex(16)}`), hex(16));
+    assert.equal(parseLabelledAgentIdHex(`acompact-${hex(7)}`), null);
+    assert.equal(parseLabelledAgentIdHex(`acompact-${hex(41)}`), null);
+    assert.equal(parseLabelledAgentIdHex(hex(16)), null);
+    assert.equal(parseLabelledAgentIdHex("main-session"), null);
+  });
+
+  test("isBareHarnessBranch is whole-string worktree-agent-<8..40 hex>", () => {
+    assert.equal(isBareHarnessBranch(`worktree-agent-${hex(8)}`), true);
+    assert.equal(isBareHarnessBranch(`worktree-agent-${hex(7)}`), false);
+    assert.equal(isBareHarnessBranch(`worktree-agent-${hex(41)}`), false);
+    assert.equal(isBareHarnessBranch(`worktree-agent-${hex(17)}-t1-dev_orch`), false);
+  });
+
+  test("findEmbeddedAgentToken returns the first bounded token, never a truncated one", () => {
+    assert.equal(findEmbeddedAgentToken(`hydra/agent-${hex(17)}`), `agent-${hex(17)}`);
+    assert.equal(findEmbeddedAgentToken(`agent-${hex(8)}-issue-1`), `agent-${hex(8)}`);
+    assert.equal(findEmbeddedAgentToken(`agent-${hex(7)}`), null);
+    assert.equal(findEmbeddedAgentToken(`agent-${hex(41)}`), null);
+  });
+});
+
+describe("agent-id rule copies in other languages are pinned to the home (#6039)", () => {
+  test("the shell hook's agent_id test is built from the home's pattern source", () => {
+    const hook = readFileSync(
+      new URL("../scripts/autopilot/hooks/on-subagent-tool-call.sh", import.meta.url),
+      "utf8",
+    );
+    assert.ok(
+      hook.includes(`[[ "$agent_id" =~ ^${AGENT_ID_HEX_PATTERN_SOURCE}$ ]]`),
+      "hook agent_id regex drifted from AGENT_ID_HEX_PATTERN_SOURCE",
+    );
+  });
+
+  test("reap.py _BARE_HASH_RE is built from the home's pattern source", () => {
+    const reap = readFileSync(new URL("../scripts/autopilot/reap.py", import.meta.url), "utf8");
+    assert.ok(
+      reap.includes(`_BARE_HASH_RE = re.compile(r"${AGENT_ID_HEX_PATTERN_SOURCE}")`),
+      "reap.py _BARE_HASH_RE drifted from AGENT_ID_HEX_PATTERN_SOURCE",
+    );
   });
 });

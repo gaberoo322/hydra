@@ -1,6 +1,8 @@
 # ADR-0026: Target Manifest — per-target build/gate facts live in the target repo, not orchestrator `src/`
 
-Status: Accepted
+Status: Accepted (boundary amended 2026-12-13 by ADR-0048 Decision 2)
+
+> **Amended by [ADR-0048](./0048-multi-target-fleet-with-operator-set-usage-allocation.md) Decision 2.** The identity and infra side of this ADR's boundary moves from env vars to the Target registry (`config/fleet/targets.yaml`): registry = where the Target is and what host resources it gets; manifest = how its build and gates run. The manifest itself is unchanged.
 Date: 2026-07-08
 Deciders: Operator + Hydra (grill-with-docs design session)
 Related: ADR-0002, ADR-0013, ADR-0003, ADR-0005

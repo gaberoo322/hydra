@@ -1,0 +1,1 @@
+- feat: kill a Prospecting Prospect whose month-6 profit range is entirely <= 0, with distinct evidenced-loss and no-evidenced-revenue reasons (#6050)

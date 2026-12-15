@@ -1,0 +1,1 @@
+- refactor: scripts share one synchronous gh accessor (ghExecSync) and the github-seam ratchet now scans scripts/ (#6042)

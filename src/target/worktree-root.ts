@@ -19,10 +19,11 @@
  * decision 7).
  */
 import { getTargetWorkspace } from "../target-config.ts";
+import { TARGET_WORKTREES_DIRNAME } from "../target-registry.ts";
 import { loadManifest, type LoadManifestResult } from "./manifest.ts";
 
-/** Directory name, under the app dir, that holds Target build worktrees. */
-export const TARGET_WORKTREES_DIRNAME = ".worktrees";
+// The worktrees dirname has one home: the Target Registry module.
+export { TARGET_WORKTREES_DIRNAME };
 
 export type TargetWorktreeRootResult =
   | { ok: true; root: string }

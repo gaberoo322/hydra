@@ -85,8 +85,8 @@ and shape, not the line: diff the playbook against master to find the hit.
 with another playbook source. `scripts/ci/playbook-duplicate-baseline.json` is a
 sorted `{playbook: spans}` object. A row above its baseline fails: move the passage
 into a `_fragments/` file and `@include` it from every holder. A removed copy also
-lowers its partner playbook's row, so tighten that row in the same PR
-(`--write-baseline`).
+lowers its partner playbook's row; leave that row unless the partner is in your
+diff, because the ratchet-tighten chore lowers it (`STD-BASELINE-EDIT-ROWS`).
 
 ## Reference check (issue #5499)
 

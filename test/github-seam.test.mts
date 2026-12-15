@@ -33,6 +33,10 @@ import { gitExec, worktreeRemove, pushBranchUpstream, deleteRemoteBranch } from 
 import {
   ghBin,
   gitBin,
+  ghExecSync,
+  parseGhHttpStatus,
+  DEFAULT_GH_SYNC_MAX_BUFFER,
+  DEFAULT_GH_SYNC_TIMEOUT_MS,
   classifyFailure,
   isGhOk,
   isGhFailure,
@@ -370,6 +374,125 @@ describe("GitHub CLI Adapter seam (issue #896)", () => {
     assert.equal(isGhFailure(bad), true);
     if (isGhOk(ok)) assert.equal(ok.data, 7);
     if (isGhFailure(bad)) assert.equal(bad.code, "gh-failed");
+  });
+});
+
+describe("GitHub CLI Adapter sync accessor — ghExecSync (issue #6042)", () => {
+  let dir: string;
+  let bin: string;
+  let savedBin: string | undefined;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "hydra-ghsync-"));
+    bin = join(dir, "fake-gh");
+    const body = `#!/usr/bin/env bash
+case "\${FAKE_SYNC:-ok}" in
+  ok)        echo "fine"; exit 0 ;;
+  body422)   echo '{"message":"bad","status":"422"}'; echo "gh: bad (Validation Failed)" >&2; exit 1 ;;
+  stderr404) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  nostatus)  echo "dial tcp: no such host" >&2; exit 1 ;;
+  big)       head -c 2048 /dev/zero | tr '\\0' 'x'; exit 0 ;;
+  slow)      sleep 5; echo late; exit 0 ;;
+  stdin)     cat; exit 0 ;;
+esac
+`;
+    await writeFile(bin, body, "utf-8");
+    await chmod(bin, 0o755);
+    savedBin = process.env.HYDRA_GH_BIN;
+    process.env.HYDRA_GH_BIN = bin;
+  });
+
+  after(async () => {
+    if (savedBin === undefined) delete process.env.HYDRA_GH_BIN;
+    else process.env.HYDRA_GH_BIN = savedBin;
+    delete process.env.FAKE_SYNC;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("success returns the captured stdout as data", () => {
+    process.env.FAKE_SYNC = "ok";
+    const r = ghExecSync(["api", "x"]);
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.data.trim(), "fine");
+  });
+
+  test("a missing binary is gh-not-installed, not a throw", () => {
+    process.env.HYDRA_GH_BIN = join(dir, "no-such-binary");
+    try {
+      const r = ghExecSync(["api", "x"]);
+      assert.equal(r.ok, false);
+      if (!r.ok) {
+        assert.equal(r.code, "gh-not-installed");
+        assert.equal(r.httpStatus, null);
+      }
+    } finally {
+      process.env.HYDRA_GH_BIN = bin;
+    }
+  });
+
+  test("a timeout is gh-timeout and ok:false", () => {
+    process.env.FAKE_SYNC = "slow";
+    const r = ghExecSync(["api", "x"], { timeout: 150 });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "gh-timeout");
+  });
+
+  test("the default timeout is a named constant that a per-call override undercuts", () => {
+    assert.ok(DEFAULT_GH_SYNC_TIMEOUT_MS > 150);
+  });
+
+  test("output over the buffer cap is a failure, never ok:true with truncated stdout", () => {
+    process.env.FAKE_SYNC = "big";
+    const capped = ghExecSync(["api", "x"], { maxBuffer: 256 });
+    assert.equal(capped.ok, false);
+    assert.ok(DEFAULT_GH_SYNC_MAX_BUFFER >= 64 * 1024 * 1024);
+    assert.equal(ghExecSync(["api", "x"]).ok, true);
+  });
+
+  test("non-zero exit with the status in the JSON body yields httpStatus from the body", () => {
+    process.env.FAKE_SYNC = "body422";
+    const r = ghExecSync(["api", "x"]);
+    assert.equal(r.ok, false);
+    if (!r.ok) {
+      assert.equal(r.code, "gh-failed");
+      assert.equal(r.httpStatus, 422);
+      assert.match(r.stdout, /"status":"422"/);
+    }
+  });
+
+  test("non-zero exit with the status only on stderr yields httpStatus from stderr", () => {
+    process.env.FAKE_SYNC = "stderr404";
+    const r = ghExecSync(["api", "x"]);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.httpStatus, 404);
+  });
+
+  test("a failure with no recoverable status has httpStatus null", () => {
+    process.env.FAKE_SYNC = "nostatus";
+    const r = ghExecSync(["api", "x"]);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.httpStatus, null);
+  });
+
+  test("stdin is passed through to the child", () => {
+    process.env.FAKE_SYNC = "stdin";
+    const r = ghExecSync(["api", "--input", "-"], { stdin: '{"a":1}' });
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.data, '{"a":1}');
+  });
+
+  test("the failure arm narrows through isGhFailure like an async GhResult", () => {
+    process.env.FAKE_SYNC = "nostatus";
+    const r = ghExecSync(["api", "x"]);
+    assert.equal(isGhFailure(r), true);
+    assert.equal(isGhOk(r), false);
+  });
+
+  test("parseGhHttpStatus reads both the 'HTTP nnn:' and '(HTTP nnn)' stderr shapes, body first", () => {
+    assert.equal(parseGhHttpStatus("", "HTTP 410: Gone"), 410);
+    assert.equal(parseGhHttpStatus("", "gh: x (HTTP 503)"), 503);
+    assert.equal(parseGhHttpStatus('{"status":"500"}', "gh: x (HTTP 422)"), 500);
+    assert.equal(parseGhHttpStatus("", "nothing here"), null);
   });
 });
 

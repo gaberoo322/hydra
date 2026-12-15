@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Hydra Prospect: rank candidate next Targets
 
-Prospecting asks which product would make money, and how fast we would know, before any quota is committed. It only produces swap candidates: one Target per instance (ADR-0002, ADR-0013) is unchanged. Vocabulary (Prospect, Lens, Assessment, Slate, Validation experiment) lives in `src/prospecting/CONTEXT.md`.
+Prospecting asks which product would make money, and how fast we would know, before any quota is committed. It only produces candidates; promotion to a Lean Target follows ADR-0048. Vocabulary (Prospect, Lens, Assessment, Slate, Validation experiment) lives in `src/prospecting/CONTEXT.md`.
 
 ## Cadence
 

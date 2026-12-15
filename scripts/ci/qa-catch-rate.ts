@@ -384,7 +384,7 @@ export function computeCatchRate(
 // ---------------------------------------------------------------------------
 
 if (isEntrypoint(import.meta.url)) {
-  const { execFileSync } = await import("node:child_process");
+  const { ghExecSync, isGhSyncFailure } = await import("../../src/github/exec.ts");
 
   const parseArg = (flag: string, fallback: string): string => {
     const idx = process.argv.indexOf(flag);
@@ -404,17 +404,16 @@ if (isEntrypoint(import.meta.url)) {
   };
 
   const ghJson = <T>(args: string[]): T | undefined => {
+    const r = ghExecSync(args);
+    if (isGhSyncFailure(r)) {
+      console.error(`[qa-catch-rate] WARN gh-call-failed: ${args.join(" ")} — ${r.code}: ${r.stderr.trim()}`);
+      return undefined;
+    }
     try {
-      const out = execFileSync("gh", args, {
-        encoding: "utf8",
-        maxBuffer: 1024 * 1024 * 32,
-      });
-      return JSON.parse(out) as T;
+      return JSON.parse(r.data) as T;
     } catch (e) {
       console.error(
-        `[qa-catch-rate] WARN gh-call-failed: ${args.join(" ")} — ${
-          e instanceof Error ? e.message : String(e)
-        }`,
+        `[qa-catch-rate] WARN gh-call-failed: ${args.join(" ")} — ${e instanceof Error ? e.message : String(e)}`,
       );
       return undefined;
     }

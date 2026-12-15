@@ -208,9 +208,15 @@ describe("wedge subagent-activity shield (issue #5349)", () => {
 
   test("newestSlotActivity and parseStateSlots apply the join policy", () => {
     assert.deepEqual(
-      parseStateSlots('{"slots":{"dev_orch":{"task_id":"abc123"},"qa_orch":null,"x":{"task_id":"worktree-agent-1"},"y":{}}}'),
-      [{ class: "dev_orch", taskId: "abc123" }],
+      parseStateSlots('{"slots":{"dev_orch":{"task_id":"abc12345"},"qa_orch":null,"x":{"task_id":"worktree-agent-1"},"y":{}}}'),
+      [{ class: "dev_orch", taskId: "abc12345" }],
     );
+    // Tolerant 8-to-40 rule: a 7-hex and a 41-hex task_id are not slots.
+    assert.deepEqual(parseStateSlots('{"slots":{"a":{"task_id":"abc1234"}}}'), []);
+    assert.deepEqual(parseStateSlots(`{"slots":{"a":{"task_id":"${"a".repeat(41)}"}}}`), []);
+    assert.deepEqual(parseStateSlots(`{"slots":{"a":{"task_id":"${"a".repeat(40)}"}}}`), [
+      { class: "a", taskId: "a".repeat(40) },
+    ]);
     assert.deepEqual(parseStateSlots("garbage"), []);
     const a = newestSlotActivity([{ class: "dev_orch", taskId: "abc" }], [
       { id: `${(NOW_S - 400) * 1000}-0`, fields: { event: "subagent_tool_call", task_id: "abc" } }, // stream-id fallback

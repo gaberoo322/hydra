@@ -1008,6 +1008,29 @@ describe("classifyNoAttributionShape — names the undecodable structural shape 
     );
   });
 
+  test("a `worktree-agent-` suffix outside 8 to 40 hex is not a harness branch", () => {
+    assert.equal(
+      classifyNoAttributionShape("72d9770f-40b9-41b9-bea4-59c93f1e2ebe", "worktree-agent-abc1234"),
+      "descriptive-branch",
+    );
+    assert.equal(
+      classifyNoAttributionShape("worktree-agent-abc1234", undefined),
+      "unknown-shape",
+    );
+    assert.equal(
+      classifyNoAttributionShape(`worktree-agent-${"a".repeat(41)}`, undefined),
+      "unknown-shape",
+    );
+    assert.equal(
+      classifyNoAttributionShape(`worktree-agent-${"a".repeat(8)}`, undefined),
+      "harness-branch",
+    );
+    assert.equal(
+      classifyNoAttributionShape(`worktree-agent-${"a".repeat(40)}`, undefined),
+      "harness-branch",
+    );
+  });
+
   test("a descriptive branch (no class token) is `descriptive-branch`", () => {
     // A human/feature branch like `feat/3605-...` or `vlm-claude-cli-shim-3542`
     // carries an issue number but no dispatch-class token — undecodable.

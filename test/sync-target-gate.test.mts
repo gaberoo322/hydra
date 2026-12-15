@@ -142,6 +142,10 @@ const EXPECTED_MIRROR_FILES = [
   "src/target/manifest.ts",
   "src/schemas/target-manifest.ts",
   "src/target-config.ts",
+  "src/target-registry.ts",
+  "src/schemas/target-registry.ts",
+  "src/config-yaml.ts",
+  "config/fleet/targets.yaml",
   "src/cli-args.ts",
   "scripts/lib/entrypoint.mjs",
 ];

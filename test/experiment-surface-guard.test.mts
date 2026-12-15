@@ -101,7 +101,7 @@ describe("guardOperatorSurface", () => {
 describe("experiment-surface-guard CLI", () => {
   const run = (workspace: string, ...args: string[]) =>
     spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
-      env: { ...gitEnv, HYDRA_PROJECT_WORKSPACE: workspace },
+      env: { ...gitEnv, HYDRA_PROJECT_WORKSPACE: workspace, HYDRA_TARGET_REGISTRY_PATH: process.env.HYDRA_TARGET_REGISTRY_PATH },
       encoding: "utf8",
     });
   const workspaceWithSurface = () => {

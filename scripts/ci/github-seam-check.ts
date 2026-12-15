@@ -9,8 +9,10 @@
  * `ghExec`/`ghJson`/`gitExec` are its only callers. CONTEXT.md predicted —
  * exactly as ADR-0009 (Redis) and ADR-0011 (Schemas) did before it — that prose
  * discipline alone keeps the Seam from closing. This is the CI backstop that
- * freezes the drift: it forbids a raw `node:child_process` import from any file
- * outside `src/github/`.
+ * freezes the drift: it forbids a raw `node:child_process` import from any `src/` file
+ * outside `src/github/`, and (issue #6042) a literal `gh` spawn from any file
+ * under `scripts/` — scripts use the synchronous `ghExecSync` accessor in
+ * `src/github/exec.ts` instead.
  *
  * This is a thin Adapter over the Ratchet module (`ratchet.ts`, issue #5651) and the shared primitives in
  * `seam-check-lib.ts` (issue #950): a pure, unit-testable predicate plus the
@@ -40,7 +42,7 @@
  *   3. Commit the smaller baseline alongside the migration.
  */
 
-import { seamMeasure } from "./seam-check-lib.ts";
+import { seamMeasure, stripComments } from "./seam-check-lib.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 
 /** Any import of `node:child_process` (static `from`, or a `require`/dynamic-import form). */
@@ -52,6 +54,31 @@ const CHILD_PROCESS_PATTERNS = [
   /import\(\s*['"]node:child_process['"]\s*\)/,
   /import\(\s*['"]child_process['"]\s*\)/,
 ];
+
+/**
+ * `scripts/` scan (issue #6042): a script is a violation only when it spawns a
+ * literal `gh` binary through a `node:child_process` function. Scripts that
+ * spawn git, npm, curl, journalctl or node are NOT gh callers and are not
+ * flagged. Bare `exec(` is deliberately not matched: it is the name of the
+ * injectable process seam in several scripts, not the Node primitive.
+ */
+const SCRIPTS_DIR_PREFIX = "scripts/";
+const SPAWN_FNS = "spawn|spawnSync|execFile|execFileSync|execFileAsync";
+const SCRIPT_GH_SPAWN = new RegExp(`\\b(?:${SPAWN_FNS})\\(\\s*['"]gh['"]`);
+/** Shell-string forms: `execSync("gh pr list")`, `execSync(\`gh api ${x}\`)`. */
+const SCRIPT_GH_SHELL = /\bexecSync\(\s*['"`]gh(?:\s|['"`])/;
+/** A binding of the literal `gh` binary to a name (`const GH = "gh"`), for variable-binary spawns. */
+const GH_BINDING = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w.]+\s*)?=\s*['"]gh['"]/g;
+
+/** Does a comment-stripped `scripts/` body spawn the `gh` binary (literal, shell string, or a name bound to "gh")? */
+function scriptSpawnsGh(body: string): boolean {
+  if (SCRIPT_GH_SPAWN.test(body) || SCRIPT_GH_SHELL.test(body)) return true;
+  for (const m of body.matchAll(GH_BINDING)) {
+    const name = (m[1] as string).replace(/\$/g, "\\$");
+    if (new RegExp(`\\b(?:${SPAWN_FNS})\\(\\s*${name}\\s*[,)]`).test(body)) return true;
+  }
+  return false;
+}
 
 /** The GitHub CLI Adapter family prefix. Files inside `src/github/` ARE the seam (exempt). */
 const GITHUB_DIR_PREFIX = "src/github/";
@@ -132,6 +159,8 @@ export function fileViolatesGithubSeam(relPath: string, body: string): boolean {
   // The GitHub CLI Adapter family itself is the seam — never a violation
   // (folds in the old loop-level isInsideGithubDir skip, issue #950).
   if (relPath.startsWith(GITHUB_DIR_PREFIX)) return false;
+  // Issue #6042: under scripts/ only a literal-`gh` spawn is a violation.
+  if (relPath.startsWith(SCRIPTS_DIR_PREFIX)) return scriptSpawnsGh(stripComments(body));
   if (NON_GITHUB_SPAWNERS.has(relPath)) return false;
   // Issue #939: the Host-Probe Adapter family owns its own host-info spawn —
   // a sibling Seam, not a gh/git caller — so it is carved out of this scan.
@@ -148,6 +177,12 @@ export function fileViolatesGithubSeam(relPath: string, body: string): boolean {
   return false;
 }
 
+/** Files the seam ratchet scans (issue #6042 widened it to `scripts/`, `.ts`/`.mts`/`.mjs`). */
+export const SEAM_SCAN_GLOBS = [
+  "src/*.ts", "src/**/*.ts",
+  "scripts/*.ts", "scripts/**/*.ts", "scripts/*.mts", "scripts/**/*.mts", "scripts/*.mjs", "scripts/**/*.mjs",
+];
+
 /**
  * This Seam's Ratchet: a `set` baseline of caller paths (ceiling, stale rows
  * fail). `enforcement` records today's wiring — `advisory` (an advisory-checks.yml step).
@@ -160,7 +195,7 @@ export const githubSeamRatchet = defineRatchet({
   enforcement: "advisory",
   measure: (root) =>
     seamMeasure(root, {
-      globs: ["src/*.ts", "src/**/*.ts"],
+      globs: SEAM_SCAN_GLOBS,
       predicate: fileViolatesGithubSeam,
     }),
   help: [

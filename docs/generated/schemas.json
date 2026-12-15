@@ -671,6 +671,17 @@
       }
     },
     {
+      "name": "OTEL_RETENTION_DAYS",
+      "file": "src/schemas/otel.ts",
+      "importedBy": [
+        "src/redis/otel-usage.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/otel.ts"
+      }
+    },
+    {
       "name": "OperatorActionEntrySchema",
       "file": "src/schemas/operator-actions.ts",
       "importedBy": [
@@ -702,13 +713,13 @@
       }
     },
     {
-      "name": "OtlpTraceExportBodySchema",
+      "name": "OtlpLogsExportBodySchema",
       "file": "src/schemas/otel.ts",
       "importedBy": [
         "src/api/otel.ts"
       ],
       "routes": [
-        "POST /api/otel/v1/traces"
+        "POST /api/otel/v1/logs"
       ],
       "source": {
         "path": "src/schemas/otel.ts"
@@ -1068,6 +1079,15 @@
       }
     },
     {
+      "name": "TARGET_LIFECYCLES",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
       "name": "TURN_SNAPSHOT_SCHEMA_VERSION",
       "file": "src/schemas/turn-snapshot.ts",
       "importedBy": [
@@ -1079,6 +1099,15 @@
       }
     },
     {
+      "name": "TargetEntrySchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
       "name": "TargetManifestSchema",
       "file": "src/schemas/target-manifest.ts",
       "importedBy": [
@@ -1087,6 +1116,17 @@
       "routes": [],
       "source": {
         "path": "src/schemas/target-manifest.ts"
+      }
+    },
+    {
+      "name": "TargetRegistrySchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/target-registry.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
       }
     },
     {

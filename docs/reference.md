@@ -169,6 +169,26 @@ T1 (prompt-shaped) merges are never enrolled; T2, T3 and T4 always are, with the
 
 `GET /api/builder-health` carries three flat `Metric|null` slots from `src/aggregators/lifecycle-health.ts`, each degrading to `null` independently (a dark tile, never a fabricated 0): `parentExceptionRate` (exception turns / turns, by cause — read from the `parent_exceptions` mirror `heartbeat.py` posts on each `POST /api/autopilot/turn` for turn_n and turn_n-1, de-duplicated on `(run_id, turn, cause, ts_epoch)`; live window bounded by the 7d run TTL), `firstPassQaYield` (from `QA-Verdict:` trailers only, one paginated `repos/<repo>/issues/comments?since=` read), and `parkRatePerArm` (parks / claims opened per cap arm). Park rate reads one write-time per-repo cap-events index (a ZSET scored by ts with a 30d trim; key builder `capEventsIndexKey` in `src/redis/lifecycle-journal.ts`), written in the same `MULTI` as the journal append it mirrors (the `hold-exits` mechanism: `appendLifecycleEntry` indexes every cap park / claim-opened unconditionally; its selector now carries only `holdExit`). Recorded baselines live in `config/orchestrator/builder-health-baselines.json`; the parent-exception baseline is accumulated by the re-runnable `npx tsx scripts/lifecycle-parent-exception-baseline.ts [--ledger /tmp/hydra-autopilot-state.json]`, which merges per-run rows keyed by `run_id` and records the real covered span.
 
+## Claude Code telemetry ingest (issue #6058, ADR-0048 Decision 4)
+
+`POST /api/otel/v1/logs` (`src/api/otel.ts`) is the only OTel ingest route. It is fail-closed: unset `HYDRA_OTEL_INGEST_KEY` answers 503 and a missing or wrong `x-hydra-otel-key` header answers 401, both before the body is parsed. It keeps only `api_request` log events and stores an allow-listed row (request id, event time, model, the four token counts, cost in USD micros, agent id, parent agent id) through `src/redis/otel-usage.ts`. Rows are deduped on request id and expire 30 days after their event day; identity attributes (email, user, account, organization, session ids) are never read.
+
+Applying the block below is an operator step on the host; the repo never writes it. Put it in the host-wide user settings (`~/.claude/settings.json`) so every dispatch session exports:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://localhost:4000/api/otel/v1/logs",
+    "OTEL_EXPORTER_OTLP_LOGS_HEADERS": "x-hydra-otel-key=<ingest-key-placeholder>"
+  }
+}
+```
+
+Leave every `OTEL_LOG_*` content switch unset (user prompts, tool details, tool content and raw API bodies stay off), and configure no metrics or traces exporter.
+
 ## GitHub API rate-limit handling (issue #3137)
 
 All `gh`/`git` invocations funnel through the **GitHub CLI Adapter** (`src/github/exec.ts` + `gh.ts`). Rate-limit handling lives on that seam.
