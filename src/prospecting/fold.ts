@@ -16,6 +16,12 @@ const BUILD_COST_FLOOR_PCT = 1;
 const OPERATOR_HOUR_COST_USD = 50;
 const WEEKS_PER_MONTH = 52 / 12;
 
+/** Profit-kill reason: yield and reach are both evidenced and the month-6 profit high bound is <= 0. */
+export const EVIDENCED_LOSS_REASON = "evidenced loss: month-6 profit range is entirely <= 0";
+/** Profit-kill reason: yield or reach is unevidenced, so revenue folded to $0 and profit high is <= 0. */
+export const NO_EVIDENCED_REVENUE_REASON =
+  "no evidenced revenue: yield or reach is unevidenced, so month-6 profit range is entirely <= 0";
+
 interface Inputs {
   yieldPerUnit: Measure | null;
   reach: Measure | null;
@@ -128,10 +134,19 @@ export function foldAssessment(
   if (costGap) profitLow = Math.min(profitLow, 0);
   const profitHigh = rev.high - (i.runCost?.low ?? 0) - labourCost(i.operatorHoursPerWeek?.low ?? 0);
 
+  // A Lens never asked (budget ran out first) is not a kill: only a run reach and yield can be judged.
+  const revenueLensesRun = [results.reach, results.yield].every((r) => r && r.verdict !== "not-run");
+  let killedBy: Assessment["killedBy"] = null;
+  if (fatal) killedBy = { lens: fatal.lens, reason: fatal.reason };
+  else if (revenueLensesRun && profitHigh <= 0) {
+    const reason = i.yieldPerUnit && i.reach ? EVIDENCED_LOSS_REASON : NO_EVIDENCED_REVENUE_REASON;
+    killedBy = { lens: "profit", reason };
+  }
+
   return {
     prospect,
     lenses,
-    killedBy: fatal ? { lens: fatal.lens, reason: fatal.reason } : null,
+    killedBy,
     evidenceGaps: lenses.flatMap((r): EvidenceGap[] => r.gaps),
     profit: { low: profitLow, high: profitHigh },
     buildCostPct: i.buildCostPct?.low ?? null,

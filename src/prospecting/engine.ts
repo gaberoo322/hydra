@@ -137,7 +137,7 @@ export async function scout(
     assessment: foldAssessment(w.prospect, w.results, w.depth, run.exhausted, run.now),
   }));
   const ranked = assessments
-    .filter((x) => !x.w.killed)
+    .filter((x) => !x.w.killed && !x.assessment.killedBy)
     .map((x) => ({ assessment: x.assessment, order: x.w.order }))
     .sort(compareRanked);
   const rankOf = new Map(ranked.map((r, i) => [r.order, i + 1]));
