@@ -96,11 +96,17 @@ export async function listOtelUsage(sinceMs: number, untilMs: number): Promise<A
   const out: ApiRequestRow[] = [];
   const firstDay = Math.floor(sinceMs / DAY_MS) * DAY_MS;
   for (let d = firstDay; d < untilMs; d += DAY_MS) {
-    const raw = await r.hgetall(otelUsageDayKey(d));
+    let raw: Record<string, string>;
+    try {
+      raw = await r.hgetall(otelUsageDayKey(d));
+    } catch (err) {
+      logger.error({ err, dayMs: d }, "[otel-usage] day read failed; skipping day");
+      continue;
+    }
     for (const [requestId, json] of Object.entries(raw)) {
       try {
-        const row = JSON.parse(json) as ApiRequestRow;
-        if (row.tsMs >= sinceMs && row.tsMs < untilMs) out.push(row);
+        const row = JSON.parse(json) as ApiRequestRow | null;
+        if (row && typeof row.tsMs === "number" && row.tsMs >= sinceMs && row.tsMs < untilMs) out.push(row);
       } catch (err) {
         logger.error({ err, requestId }, "[otel-usage] skipping undecodable stored row");
       }
