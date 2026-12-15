@@ -137,7 +137,12 @@ export function resolveCliTarget(
   if (current.ok === true) {
     return { ok: true, selector: { targetId: current.target.id }, workspace: current.target.workspace };
   }
-  if (current.code === "ambiguous-active-target") return current as TargetSeamFailure;
+  if (current.code === "ambiguous-active-target") {
+    // An explicit manifest root names the Target on its own, so it satisfies the gate without the registry.
+    const envRoot = process.env.TARGET_MANIFEST_ROOT?.trim();
+    if (envRoot) return { ok: true, selector: { envFallback: true }, workspace: envRoot };
+    return current as TargetSeamFailure;
+  }
   return { ok: true, selector: { envFallback: true }, workspace: getTargetWorkspace() };
 }
 
@@ -174,6 +179,21 @@ export function parseTargetFlags(argv: readonly string[]): {
     return { targetId: null, allowOnboarding };
   }
   return { targetId: value, allowOnboarding };
+}
+
+/** Drop `--target <id>` / `--target=<id>` / `--allow-onboarding` so the rest are positional (the one stripper for {@link parseTargetFlags}'s grammar). */
+export function stripTargetFlags(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--allow-onboarding" || a.startsWith("--target=")) continue;
+    if (a === "--target") {
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
 }
 
 /**

@@ -191,7 +191,7 @@ export const liveAdapters: Adapters = {
     );
     return isJournalSliceFailure(r) ? { error: r.code } : r.data;
   },
-  targetFacts: () => collectTargetFacts(),
+  targetFacts: () => collectTargetFacts(currentTargetSelector()),
   targetCapabilities: (workspace, appDir) => {
     const out: Record<string, string | null> = {};
     for (const [key, cap] of Object.entries(probeTargetCapabilities({ workspace, appDir }))) {

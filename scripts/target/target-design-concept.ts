@@ -66,7 +66,7 @@
  */
 
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface, parseTargetFlags, resolveCliTarget, type TargetSelector } from "./target-risk-surface.ts";
+import { loadRiskSurface, parseTargetFlags, resolveCliTarget, stripTargetFlags, type TargetSelector } from "./target-risk-surface.ts";
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -545,18 +545,6 @@ function cleanAlternatives(
  * Every non-zero exit also writes the reason to stderr, so the caller's
  * fail-open arm fires loudly.
  */
-/** Drop `--target <id>` / `--target=<id>` / `--allow-onboarding` so the rest are positional. */
-function stripTargetFlags(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--allow-onboarding" || a.startsWith("--target=")) continue;
-    if (a === "--target") { i++; continue; }
-    out.push(a);
-  }
-  return out;
-}
-
 /** Resolve the CLI Target flags through the seam; a refusal logs and fails the subcommand closed. */
 function resolveTargetFlags(flags: ReturnType<typeof parseTargetFlags>): { ok: true; selector: TargetSelector } | { ok: false } {
   if (flags.targetId === null) {
@@ -582,7 +570,11 @@ export function runCli(argv: string[], readStdin: () => string = () => readFileS
       case "should-capture": {
         const useStdin = rest.includes("--stdin");
         const flagged = resolveTargetFlags(parseTargetFlags(rest));
-        if (flagged.ok === false) return { out: "", code: 1 };
+        // Fail-closed for capture: an unresolvable Target takes the conservative "yes" (ADR-0048 INV-7).
+        if (flagged.ok === false) {
+          console.error("target-design-concept should-capture: Target unresolved; capturing conservatively");
+          return { out: "yes", code: 0 };
+        }
         const paths = stripTargetFlags(rest).filter((a) => a !== "--stdin");
         if (useStdin) {
           paths.unshift(...readStdin().split(/\s+/).filter((t) => t.length > 0));

@@ -19,7 +19,7 @@
 import { gitExec } from "../../src/github/git.ts";
 import { classifyRisk } from "../../src/target/risk-critical.ts";
 import { collectTargetFacts } from "./print-target-facts.ts";
-import { parseTargetFlags, resolveCliTarget, type TargetSelector } from "./target-risk-surface.ts";
+import { parseTargetFlags, resolveCliTarget, stripTargetFlags, type TargetSelector } from "./target-risk-surface.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** The range a push of HEAD adds on top of the Target's main branch. */
@@ -71,8 +71,7 @@ if (isEntrypoint(import.meta.url)) {
   const flags = parseTargetFlags(argv);
   const repoAt = argv.indexOf("--repo");
   const repoDir = repoAt === -1 ? undefined : argv[repoAt + 1];
-  const known = 2 + (argv.includes("--allow-onboarding") ? 1 : 0) + (argv.some((a) => a.startsWith("--target=")) ? 1 : argv.includes("--target") ? 2 : 0);
-  if (!repoDir || repoDir.startsWith("--") || flags.targetId === null || argv.length !== known) {
+  if (!repoDir || repoDir.startsWith("--") || flags.targetId === null || stripTargetFlags(argv).length !== 2) {
     console.log(JSON.stringify({ ok: false, code: "usage", usage: "experiment-surface-guard.ts --repo <target worktree> [--target <id>] [--allow-onboarding]" }));
     process.exit(2);
   }

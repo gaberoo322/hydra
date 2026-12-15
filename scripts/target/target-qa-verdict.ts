@@ -209,17 +209,20 @@ function resolveQaSurface(
  * @param verdicts the reviewer verdicts the playbook collected.
  * @param surface   the target risk surface; defaults to the manifest-sourced value.
  * @param appSubdir the target app subdir; defaults to the manifest-sourced value.
+ * @param target    the Target (id or root) whose manifest sources the surface.
  */
 export function classifyTargetQaVerdict(
   changedPaths: readonly string[],
   verdicts: TargetReviewVerdicts,
   surface?: RiskSurface,
   appSubdir?: string,
+  target?: TargetSelector,
 ): TargetQaVerdict {
   const { path, moneyCritical, matchedPaths } = classifyTargetQaPath(
     changedPaths,
     surface,
     appSubdir,
+    target,
   );
 
   // Standards runs on every path.
