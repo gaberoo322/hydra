@@ -404,7 +404,7 @@ async function main(): Promise<number> {
   // changed money-critical files clear this bar or the build fails. The default
   // is higher than the Orchestrator base floor because every file we reach here
   // handles real money.
-  const killFloor = resolveTargetKillFloor(manifestFloor);
+  const killFloor = resolveTargetKillFloor(manifestFloor as number | undefined);
   const timeBudgetMs = parseIntEnv("MUTATION_TIME_BUDGET_MS", DEFAULT_TIME_BUDGET_MS);
   const maxMutantsRaw = process.env.MUTATION_MAX_MUTANTS;
   const maxMutants = maxMutantsRaw ? parseInt(maxMutantsRaw, 10) : undefined;
