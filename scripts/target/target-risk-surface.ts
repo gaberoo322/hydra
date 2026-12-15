@@ -134,10 +134,10 @@ export function resolveCliTarget(
     return { ok: true, selector, workspace: picked.target.workspace };
   }
   const current = resolveCurrentTarget();
-  if (current.ok) {
+  if (current.ok === true) {
     return { ok: true, selector: { targetId: current.target.id }, workspace: current.target.workspace };
   }
-  if (current.code === "ambiguous-active-target") return current;
+  if (current.code === "ambiguous-active-target") return current as TargetSeamFailure;
   return { ok: true, selector: { envFallback: true }, workspace: getTargetWorkspace() };
 }
 
