@@ -84,6 +84,7 @@ async function cleanOwnState() {
     `${OTHER}#${PR_NUMBER}`,
     String(PR_LEGACY_NUMBER),
     `${ORCH}#${PR_LEGACY_NUMBER}`,
+    `${OTHER}#${PR_LEGACY_NUMBER}`,
   );
 }
 
@@ -221,7 +222,7 @@ describe("repo-qualified Redis keys (#6057)", () => {
       assert.deepEqual(await refl.getReflectionAnchorsByFile(OTHER, LEGACY_FILE), []);
     });
 
-    test("PR link: a legacy unqualified link and index member are read as the Orchestrator repo, and another repo never sees them", async () => {
+    test("PR link: a legacy unqualified link and index member are read as the Orchestrator repo, and the legacy record is listed once", async () => {
       await redis.hset(`hydra:autopilot:pr:${PR_LEGACY_NUMBER}`, "skill", "legacy-skill", "openedAtMs", "2000");
       await redis.zadd(PR_INDEX_KEY, 2000, String(PR_LEGACY_NUMBER));
 
@@ -231,6 +232,23 @@ describe("repo-qualified Redis keys (#6057)", () => {
       assert.equal(rows.length, 1);
       assert.equal(rows[0].repo, ORCH);
       assert.equal(rows[0].skill, "legacy-skill");
+    });
+
+    test("PR link: another repo's link with the same PR number never inherits the legacy record", async () => {
+      await prLinks.putAutopilotPrLink(OTHER, PR_LEGACY_NUMBER, { skill: "other-skill" }, 5000);
+      try {
+        const rows = (await prLinks.listAutopilotPrLinksSince(0)).filter(
+          (l: Record<string, string>) => l.prNumber === String(PR_LEGACY_NUMBER),
+        );
+        const other = rows.find((l: Record<string, string>) => l.repo === OTHER);
+        const orch = rows.find((l: Record<string, string>) => l.repo === ORCH);
+        assert.equal(other?.skill, "other-skill");
+        assert.equal(other?.openedAtMs, "5000", "the legacy open time (2000) is not inherited");
+        assert.equal(orch?.skill, "legacy-skill", "the Orchestrator row still reads the legacy record");
+      } finally {
+        await redis.del(`hydra:autopilot:pr:${OTHER}#${PR_LEGACY_NUMBER}`);
+        await redis.zrem(PR_INDEX_KEY, `${OTHER}#${PR_LEGACY_NUMBER}`);
+      }
     });
 
     test("PR link: re-stamping a legacy-linked PR keeps its first-seen openedAtMs and supersedes the legacy index member", async () => {

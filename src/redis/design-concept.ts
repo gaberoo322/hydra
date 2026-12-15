@@ -20,7 +20,7 @@
  */
 
 import { getRedisConnection } from "./connection.ts";
-import { resolveGithubRepo } from "../github/repo-handle.ts";
+import { isLegacyReadRepo, resolveGithubRepo } from "../github/repo-handle.ts";
 
 /**
  * Redis LIST holding `design-concept-exempt` audit entries. Newest-first
@@ -74,17 +74,6 @@ export function parseDesignConceptIndexMember(member: string): { repo: string; a
   const m = QUALIFIED_MEMBER.exec(member);
   if (m) return { repo: m[1], anchorRef: m[2] };
   return { repo: resolveGithubRepo(), anchorRef: member };
-}
-
-/**
- * Legacy dual-read gate: only the Orchestrator repo's reads consult a legacy
- * unqualified key. Fail closed for every other repo.
- *
- * REMOVAL CONDITION: delete the `isLegacyReadRepo` branches in this file 30
- * days after the repo-qualified keys deploy (the artifact TTL is 7 days).
- */
-function isLegacyReadRepo(repo: string): boolean {
-  return repo === resolveGithubRepo();
 }
 
 /** Read a hash: the qualified key first, else (Orchestrator repo only) the legacy key. */

@@ -17,7 +17,7 @@
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
-import { resolveGithubRepo } from "../github/repo-handle.ts";
+import { isLegacyReadRepo, resolveGithubRepo } from "../github/repo-handle.ts";
 
 // ---------------------------------------------------------------------------
 // Dispatch -> PR link (issue #732)
@@ -74,7 +74,7 @@ export function parseAutopilotPrIndexMember(member: string): { repo: string; prN
 async function readPrLinkNewElseLegacy(repo: string, prNumber: number): Promise<Record<string, string>> {
   const r = getRedisConnection();
   const qualified = await r.hgetall(autopilotPrKey(repo, prNumber));
-  if (Object.keys(qualified).length > 0 || repo !== resolveGithubRepo()) return qualified;
+  if (Object.keys(qualified).length > 0 || !isLegacyReadRepo(repo)) return qualified;
   return r.hgetall(legacyAutopilotPrKey(prNumber));
 }
 
@@ -103,7 +103,7 @@ export async function putAutopilotPrLink(
   const score = existing ? Number(existing) || openedAtMs : openedAtMs;
   await r.zadd(autopilotPrsIndexKey(), score, autopilotPrIndexMember(repo, prNumber));
   // The qualified member supersedes a legacy bare one for the same PR.
-  if (repo === resolveGithubRepo()) await r.zrem(autopilotPrsIndexKey(), String(prNumber));
+  if (isLegacyReadRepo(repo)) await r.zrem(autopilotPrsIndexKey(), String(prNumber));
   await r.expire(autopilotPrsIndexKey(), PR_LINK_TTL_SECONDS);
 }
 

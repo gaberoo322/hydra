@@ -199,3 +199,26 @@ describe("percentile — pure helper (re-exported from autonomy-rate)", () => {
     assert.equal(percentile([10, NaN, 20, Infinity], 50), 15);
   });
 });
+
+describe("computeAutonomyRate — per-link repo (ADR-0048 Decision 9)", () => {
+  test("each PR is viewed in the repo its link was stamped under", async () => {
+    const calls: Array<[number, string | undefined]> = [];
+    await computeAutonomyRate(
+      50,
+      deps({
+        listPrLinksSince: async () => [
+          { prNumber: "100", repo: "owner-a/repo-a", openedAtMs: "1" },
+          { prNumber: "100", repo: "owner-b/repo-b", openedAtMs: "1" },
+        ],
+        fetchPrView: async (n, repo) => {
+          calls.push([n, repo]);
+          return null;
+        },
+      }),
+    );
+    assert.deepEqual(calls, [
+      [100, "owner-a/repo-a"],
+      [100, "owner-b/repo-b"],
+    ]);
+  });
+});

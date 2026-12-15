@@ -25,7 +25,7 @@
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
-import { resolveGithubRepo } from "../github/repo-handle.ts";
+import { isLegacyReadRepo } from "../github/repo-handle.ts";
 
 /**
  * Normalize an anchor ref into the key suffix: whitespace to dashes, lowercase,
@@ -33,17 +33,6 @@ import { resolveGithubRepo } from "../github/repo-handle.ts";
  */
 export function normalizeReflectionRef(anchorRef: string): string {
   return (anchorRef || "unknown").replace(/\s+/g, "-").toLowerCase().slice(0, 120);
-}
-
-/**
- * Legacy dual-read gate: only the Orchestrator repo's reads consult a legacy
- * unqualified key. Fail closed for every other repo.
- *
- * REMOVAL CONDITION: delete every `isLegacyReadRepo` branch in this file 30
- * days after the repo-qualified keys deploy (the longest TTL is 30 days).
- */
-function isLegacyReadRepo(repo: string): boolean {
-  return repo === resolveGithubRepo();
 }
 
 /**

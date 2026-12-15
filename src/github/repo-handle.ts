@@ -39,6 +39,16 @@ export function resolveGithubRepo(override?: string): string {
 }
 
 /**
+ * Legacy dual-read gate (repo-qualified Redis keys): only the Orchestrator
+ * repo's reads consult a legacy unqualified key. Fails closed for every other
+ * repo. REMOVAL CONDITION: delete this and every caller's legacy branch 30
+ * days after the repo-qualified keys deploy (the longest TTL is 30 days).
+ */
+export function isLegacyReadRepo(repo: string): boolean {
+  return repo === resolveGithubRepo();
+}
+
+/**
  * Resolve the `gh`-facing repo for the autopilot/drainer scripts from the env
  * handed in: `HYDRA_AUTOPILOT_REPO`, else `HYDRA_GITHUB_REPO`, else
  * {@link DEFAULT_GITHUB_REPO}. Never use it to build a Redis key.
