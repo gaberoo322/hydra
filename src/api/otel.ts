@@ -1,11 +1,10 @@
 /**
- * OTLP trace ingest sub-router (issue #5177, epic #5171).
+ * OTLP logs ingest sub-router (issues #5177, #6058, epic #6055).
  *
- *   POST /api/otel/v1/traces
+ *   POST /api/otel/v1/logs
  *
- * Receives Claude Code's enhanced-telemetry `claude_code.llm_request` spans and
- * records per-agent token totals through `src/redis/otel-spans.ts`. Shadow only:
- * no cost consumer reads the store.
+ * Receives Claude Code `api_request` log events and records one allow-listed
+ * row per request through `src/redis/otel-usage.ts` (ADR-0048 Decision 4).
  *
  * Fail-closed access: the orchestrator API is public + unauthenticated via the
  * admin tunnel, so this write route requires `HYDRA_OTEL_INGEST_KEY` to be set
@@ -14,8 +13,8 @@
  */
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { OtlpTraceExportBodySchema, extractLlmRequests } from "../schemas/otel.ts";
-import { recordOtelRequest } from "../redis/otel-spans.ts";
+import { OtlpLogsExportBodySchema, extractApiRequests } from "../schemas/otel.ts";
+import { recordOtelUsage } from "../redis/otel-usage.ts";
 import { isolateAggregator, schemaValidationError } from "./route-helpers.ts";
 
 function sha256(s: string): Buffer {
@@ -49,19 +48,19 @@ export function otelKeyGuard(req: Request, res: Response, next: NextFunction) {
 export function createOtelRouter() {
   const router = Router();
 
-  router.post("/otel/v1/traces", async (req, res) => {
+  router.post("/otel/v1/logs", async (req, res) => {
     // Auth already enforced by otelKeyGuard (mounted ahead of the body parser).
-    const parsed = OtlpTraceExportBodySchema.safeParse(req.body ?? {});
+    const parsed = OtlpLogsExportBodySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return res.status(400).json(schemaValidationError(parsed.error));
     }
-    const { samples, ignored } = extractLlmRequests(parsed.data);
+    const { rows, ignored } = extractApiRequests(parsed.data, Date.now());
 
-    return isolateAggregator(res, "api/otel/v1/traces", async () => {
+    return isolateAggregator(res, "api/otel/v1/logs", async () => {
       let accepted = 0;
       let deduped = 0;
-      for (const sample of samples) {
-        const outcome = await recordOtelRequest(sample);
+      for (const row of rows) {
+        const outcome = await recordOtelUsage(row);
         if (outcome === "accepted") accepted++;
         else deduped++;
       }

@@ -671,6 +671,17 @@
       }
     },
     {
+      "name": "OTEL_RETENTION_DAYS",
+      "file": "src/schemas/otel.ts",
+      "importedBy": [
+        "src/redis/otel-usage.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/otel.ts"
+      }
+    },
+    {
       "name": "OperatorActionEntrySchema",
       "file": "src/schemas/operator-actions.ts",
       "importedBy": [
@@ -702,13 +713,13 @@
       }
     },
     {
-      "name": "OtlpTraceExportBodySchema",
+      "name": "OtlpLogsExportBodySchema",
       "file": "src/schemas/otel.ts",
       "importedBy": [
         "src/api/otel.ts"
       ],
       "routes": [
-        "POST /api/otel/v1/traces"
+        "POST /api/otel/v1/logs"
       ],
       "source": {
         "path": "src/schemas/otel.ts"
