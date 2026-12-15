@@ -8,7 +8,7 @@
  * declared. `PAGE_KINDS`,
  * `ALERT_TYPES` and `BRIEF_KINDS` are DERIVED from it at module load. The
  * channel — never the producer — decides severity: a Page is an event whose
- * row says so; everything else is a Morning Brief item. Adding a kind is one
+ * row says so; a Notice is sent once, immediately; everything else is a Morning Brief item. Adding a kind is one
  * row here. Bus-backed rows reference `NOTIFICATION_EVENT_TYPES` so a typo is a
  * compile error; the rest are string literals the operator-notify CLI emits.
  * (The file name is historical; it holds the whole table.)

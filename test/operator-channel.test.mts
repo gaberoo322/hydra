@@ -256,6 +256,40 @@ describe("notices: sent once, immediately, with no dedup state (ADR-0045 Decisio
     assert.equal(m.dedup.size, 0);
   });
 
+  test("a notice never writes a dashboard alert", async () => {
+    const alertCalls: unknown[] = [];
+    const ch = new OperatorChannel({
+      store: memoryStore().store,
+      transport: fakeTransport().transport,
+      alerts: async (a) => {
+        alertCalls.push(a);
+        return true;
+      },
+    });
+    const r = await ch.report(NOTICE_KINDS[0], ARTIFACT);
+    assert.equal(r.disposition, "notice");
+    assert.equal(r.alertWritten, false);
+    assert.equal(alertCalls.length, 0);
+  });
+
+  test("sibling shape: an alert-flagged page kind still writes its dashboard alert", async () => {
+    const alertCalls: unknown[] = [];
+    const ch = new OperatorChannel({
+      store: memoryStore().store,
+      transport: fakeTransport().transport,
+      alerts: async (a) => {
+        alertCalls.push(a);
+        return true;
+      },
+    });
+    const kind = PAGE_KINDS.find((k) => ALERT_TYPES.has(k));
+    assert.ok(kind, "the table has at least one alert-flagged page kind");
+    const r = await ch.report(kind, { reason: "stale" });
+    assert.equal(r.disposition, "page");
+    assert.equal(r.alertWritten, true);
+    assert.equal(alertCalls.length, 1);
+  });
+
   test("a notice is logged under its own delivery kind", async () => {
     const m = memoryStore();
     const ch = new OperatorChannel({ store: m.store, transport: fakeTransport().transport, alerts: async () => true });
