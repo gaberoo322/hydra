@@ -61,6 +61,7 @@ import { recordReflectionOutcome } from "../reflections/outcome-record.ts";
 import { recordCycle } from "../autopilot/cycle-close.ts";
 import { schemaValidationError } from "./route-helpers.ts";
 import { logger } from "../logger.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 
 export function createAutopilotLifecycleRouter() {
   const router = Router();
@@ -171,7 +172,9 @@ export function createAutopilotLifecycleRouter() {
         issues: parsed.error.issues,
       });
     }
-    const result = await recordReflectionOutcome(parsed.data);
+    // The Orchestrator default is applied HERE at the HTTP edge (ADR-0048 Decision 9).
+    const { repo, ...reflection } = parsed.data;
+    const result = await recordReflectionOutcome(repo ?? resolveGithubRepo(), reflection);
     if (!result.ok) {
       const status = result.code === "redis" ? 500 : 400;
       return res.status(status).json({ error: result.detail || result.code });

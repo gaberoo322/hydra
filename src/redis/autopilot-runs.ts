@@ -11,12 +11,13 @@
  *   hydra:autopilot:run:{runId}            — hash, 7d TTL
  *   hydra:autopilot:runs:index             — sorted set, 7d TTL refresh
  *   hydra:autopilot:run:{runId}:turns      — sorted set scored by turn_n, 7d TTL
- *   hydra:autopilot:pr:{prNumber}          — dispatch->PR link hash, 14d TTL (issue #732)
- *   hydra:autopilot:prs:index              — sorted set of PR numbers scored by openedAt (issue #732)
+ *   hydra:autopilot:pr:{repo}#{prNumber}   — dispatch->PR link hash, 14d TTL (issue #732; repo-qualified, #6057)
+ *   hydra:autopilot:prs:index              — sorted set of `{repo}#{prNumber}` members scored by openedAt (issue #732)
  */
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 
 // ---------------------------------------------------------------------------
 // Dispatch -> PR link (issue #732)
@@ -33,27 +34,66 @@ import { getRedisConnection } from "./connection.ts";
 /** 14 days — covers any scorecard window plus merge latency tail. */
 const PR_LINK_TTL_SECONDS = 14 * 24 * 60 * 60;
 
-function autopilotPrKey(prNumber: number): string {
+/**
+ * The repo-qualified link-hash key (ADR-0048 Decision 9, #6057): `repo` is the
+ * GitHub `owner/name` handle, so two repos' PR #N never collide. The only place
+ * the key is assembled.
+ */
+function autopilotPrKey(repo: string, prNumber: number): string {
+  return `hydra:autopilot:pr:${repo}#${prNumber}`;
+}
+/** The pre-qualification link key — READ for the Orchestrator repo only, never written. */
+function legacyAutopilotPrKey(prNumber: number): string {
   return `hydra:autopilot:pr:${prNumber}`;
 }
 function autopilotPrsIndexKey(): string {
   return "hydra:autopilot:prs:index";
 }
+function autopilotPrIndexMember(repo: string, prNumber: number): string {
+  return `${repo}#${prNumber}`;
+}
+
+const PR_QUALIFIED_MEMBER = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/;
 
 /**
- * Record a dispatch->PR link. Idempotent on `prNumber` — a second call for the
- * same PR refreshes the TTL and keeps the first `openedAtMs` (PR-open time is
- * immutable). `fields` carries the dispatch provenance (runId, dispatchId,
- * skill, issueRef) plus `openedAtMs` as a string.
+ * Parse a PR-link index member into `{repo, prNumber}`. A member with no
+ * `<owner>/<name>#` prefix (a bare PR number) is a LEGACY member and parses as
+ * the Orchestrator repo.
+ */
+export function parseAutopilotPrIndexMember(member: string): { repo: string; prNumber: string } {
+  const m = PR_QUALIFIED_MEMBER.exec(member);
+  if (m) return { repo: m[1], prNumber: m[2] };
+  return { repo: resolveGithubRepo(), prNumber: member };
+}
+
+/**
+ * Read a link hash: the qualified key first, else (Orchestrator repo ONLY) the
+ * legacy key. REMOVAL CONDITION: delete the legacy branch 30 days after the
+ * repo-qualified keys deploy (the link TTL is 14 days).
+ */
+async function readPrLinkNewElseLegacy(repo: string, prNumber: number): Promise<Record<string, string>> {
+  const r = getRedisConnection();
+  const qualified = await r.hgetall(autopilotPrKey(repo, prNumber));
+  if (Object.keys(qualified).length > 0 || repo !== resolveGithubRepo()) return qualified;
+  return r.hgetall(legacyAutopilotPrKey(prNumber));
+}
+
+/**
+ * Record a dispatch->PR link. Idempotent on `(repo, prNumber)` — a second call
+ * for the same PR refreshes the TTL and keeps the first `openedAtMs` (PR-open
+ * time is immutable, read through the same new-else-legacy path as every read).
+ * `fields` carries the dispatch provenance (runId, dispatchId, skill, issueRef)
+ * plus `openedAtMs` as a string. Writes the qualified key only.
  */
 export async function putAutopilotPrLink(
+  repo: string,
   prNumber: number,
   fields: Record<string, string>,
   openedAtMs: number,
 ): Promise<void> {
   const r = getRedisConnection();
-  const key = autopilotPrKey(prNumber);
-  const existing = await r.hget(key, "openedAtMs");
+  const key = autopilotPrKey(repo, prNumber);
+  const existing = (await readPrLinkNewElseLegacy(repo, prNumber)).openedAtMs;
   // Preserve the first-seen open time across retries.
   const toWrite = existing
     ? { ...fields, openedAtMs: existing }
@@ -61,25 +101,36 @@ export async function putAutopilotPrLink(
   await r.hset(key, ...Object.entries(toWrite).flat());
   await r.expire(key, PR_LINK_TTL_SECONDS);
   const score = existing ? Number(existing) || openedAtMs : openedAtMs;
-  await r.zadd(autopilotPrsIndexKey(), score, String(prNumber));
+  await r.zadd(autopilotPrsIndexKey(), score, autopilotPrIndexMember(repo, prNumber));
+  // The qualified member supersedes a legacy bare one for the same PR.
+  if (repo === resolveGithubRepo()) await r.zrem(autopilotPrsIndexKey(), String(prNumber));
   await r.expire(autopilotPrsIndexKey(), PR_LINK_TTL_SECONDS);
 }
 
-/** List PR-link hashes opened in `[sinceMs, +inf)`, newest-first. */
+/**
+ * List PR-link hashes opened in `[sinceMs, +inf)`, newest-first. Each row
+ * carries its `repo` so a reader views the PR in the repo it belongs to; a
+ * legacy bare member and its qualified successor list the PR once.
+ */
 export async function listAutopilotPrLinksSince(
   sinceMs: number,
 ): Promise<Array<Record<string, string>>> {
   const r = getRedisConnection();
-  const prNumbers: string[] = await r.zrevrangebyscore(
+  const members: string[] = await r.zrevrangebyscore(
     autopilotPrsIndexKey(),
     "+inf",
     sinceMs,
   );
   const out: Array<Record<string, string>> = [];
-  for (const pr of prNumbers) {
-    const hash = await r.hgetall(autopilotPrKey(Number(pr)));
+  const seen = new Set<string>();
+  for (const member of members) {
+    const { repo, prNumber } = parseAutopilotPrIndexMember(member);
+    const identity = `${repo}#${prNumber}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const hash = await readPrLinkNewElseLegacy(repo, Number(prNumber));
     if (hash && Object.keys(hash).length > 0) {
-      out.push({ prNumber: pr, ...hash });
+      out.push({ prNumber, ...hash, repo });
     }
   }
   return out;

@@ -52,9 +52,12 @@ export type RecordDispatchPrResult =
  * now). The Builder-Health Scorecard derives Autonomy Rate + time-to-merge
  * from this link (the open timestamp + PR number) joined against GitHub on
  * read; no per-dispatch intervention flag is stored. Idempotent on
- * `prNumber` (a re-stamp keeps the first `openedAtMs`).
+ * `(repo, prNumber)` (a re-stamp keeps the first `openedAtMs`). `repo` is the
+ * GitHub `owner/name` handle the PR lives in (ADR-0048 Decision 9); it is
+ * required here and defaulted only at the HTTP edge.
  */
 export async function recordDispatchPr(
+  repo: string,
   body: RecordDispatchPrBody,
 ): Promise<RecordDispatchPrResult> {
   try {
@@ -69,7 +72,7 @@ export async function recordDispatchPr(
     if (body.dispatchId) fields.dispatchId = String(body.dispatchId);
     if (body.skill) fields.skill = String(body.skill);
     if (body.issueRef) fields.issueRef = String(body.issueRef);
-    await putAutopilotPrLink(prNumber, fields, resolvedMs);
+    await putAutopilotPrLink(repo, prNumber, fields, resolvedMs);
     return { ok: true, prNumber, openedAtMs: resolvedMs };
   } catch (err: any) {
     return errRedis(err);

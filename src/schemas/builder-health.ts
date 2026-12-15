@@ -12,6 +12,7 @@
  *   - POST /api/builder-health/dispatch-pr      — `DispatchPrBodySchema`
  */
 import { z } from "zod";
+import { RepoHandleSchema } from "./common.ts";
 
 /**
  * Query for GET /api/builder-health. Two independent windows: `prWindow`
@@ -72,5 +73,7 @@ export const DispatchPrBodySchema = z
     skill: z.string().trim().min(1).optional(),
     issueRef: z.string().trim().min(1).optional(),
     openedAt: z.string().trim().min(1).optional(),
+    /** Optional `owner/name` repo handle (ADR-0048 Decision 9); absent = the Orchestrator repo. */
+    repo: RepoHandleSchema.optional(),
   })
   .strict();

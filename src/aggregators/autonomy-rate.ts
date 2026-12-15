@@ -61,7 +61,7 @@ export interface AutonomyRateDeps {
   /** Override the PR-link reader. Tests pass a stub so no Redis is needed. */
   listPrLinksSince?: (sinceMs: number) => Promise<Array<Record<string, string>>>;
   /** Override the GitHub PR-view reader (one call per PR). Tests pass a stub. */
-  fetchPrView?: (prNumber: number) => Promise<GhPrView | null>;
+  fetchPrView?: (prNumber: number, repo?: string) => Promise<GhPrView | null>;
   /** GitHub repo handle (`owner/name`) for the per-PR view. Defaults to `gaberoo322/hydra`. */
   githubRepo?: string;
 }
@@ -95,7 +95,10 @@ export async function computeAutonomyRate(
   for (const link of links) {
     const prNumber = Number(link.prNumber);
     if (!Number.isInteger(prNumber) || prNumber <= 0) continue;
-    const view = await (deps.fetchPrView ?? makeDefaultFetchPrView(deps))(prNumber);
+    // View the PR in the repo its link was stamped under (ADR-0048 Decision 9),
+    // never one global repo — a Target PR number must not be looked up on the
+    // Orchestrator repo.
+    const view = await (deps.fetchPrView ?? makeDefaultFetchPrView(deps))(prNumber, link.repo);
     if (!view) {
       // No view — count as non-autonomous-unknown rather than dropping, so
       // the rate doesn't silently inflate on transient GitHub failures.
@@ -135,14 +138,14 @@ export async function computeAutonomyRate(
 
 function makeDefaultFetchPrView(
   deps: AutonomyRateDeps,
-): (prNumber: number) => Promise<GhPrView | null> {
-  return (prNumber: number) =>
+): (prNumber: number, repo?: string) => Promise<GhPrView | null> {
+  return (prNumber: number, repo?: string) =>
     // viewPr reads through the Issue/PR Read seam (issue #908/#915): it owns
     // the `gh pr view` argv + repo handle and returns the raw parsed object
     // (typed `GhPrView` here, the caller's responsibility) or null on any
     // failure (never throws).
     viewPr<GhPrView>(prNumber, "number,mergedAt,mergedBy,labels,reviews,commits", {
-      repo: deps.githubRepo,
+      repo: repo ?? deps.githubRepo,
     });
 }
 

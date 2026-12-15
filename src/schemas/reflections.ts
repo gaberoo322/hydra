@@ -17,9 +17,12 @@
 
  */
 import { z } from "zod";
+import { RepoHandleSchema } from "./common.ts";
 
 /** `GET /reflections?anchor=&files=` — `anchor` required non-empty; `files` optional. */
 export const ReflectionsQuerySchema = z.object({
   anchor: z.string().trim().min(1, "anchor is required"),
   files: z.string().optional(),
+  /** Optional `owner/name` repo handle (ADR-0048 Decision 9); absent = the Orchestrator repo. */
+  repo: RepoHandleSchema.optional(),
 });
