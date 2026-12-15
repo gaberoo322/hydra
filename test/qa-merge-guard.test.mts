@@ -347,6 +347,19 @@ describe("qa-merge-guard — gh reads over the sync seam (#6042)", () => {
     assert.equal(createGhQaMergeGuardFetcher("o/r")(7), null);
   });
 
+  for (const [name, needle] of [
+    ["files", "/files"],
+    ["comments", "/comments"],
+    ["check-runs", "check-runs"],
+    ["pr commits", "/commits?"],
+  ] as const) {
+    test(`fetcher fails closed (null) when the ${name} read fails`, () => {
+      reset();
+      process.env.FAKE_FAIL = needle;
+      assert.equal(createGhQaMergeGuardFetcher("o/r")(7), null);
+    });
+  }
+
   test("sibling: every read healthy yields the fetched head sha and files", () => {
     reset();
     const f = createGhQaMergeGuardFetcher("o/r")(7);

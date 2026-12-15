@@ -63,7 +63,22 @@ const CHILD_PROCESS_PATTERNS = [
  * injectable process seam in several scripts, not the Node primitive.
  */
 const SCRIPTS_DIR_PREFIX = "scripts/";
-const SCRIPT_GH_SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync)\(\s*['"]gh['"]/;
+const SPAWN_FNS = "spawn|spawnSync|execFile|execFileSync|execFileAsync";
+const SCRIPT_GH_SPAWN = new RegExp(`\\b(?:${SPAWN_FNS})\\(\\s*['"]gh['"]`);
+/** Shell-string forms: `execSync("gh pr list")`, `execSync(\`gh api ${x}\`)`. */
+const SCRIPT_GH_SHELL = /\bexecSync\(\s*['"`]gh(?:\s|['"`])/;
+/** A binding of the literal `gh` binary to a name (`const GH = "gh"`), for variable-binary spawns. */
+const GH_BINDING = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w.]+\s*)?=\s*['"]gh['"]/g;
+
+/** Does a comment-stripped `scripts/` body spawn the `gh` binary (literal, shell string, or a name bound to "gh")? */
+function scriptSpawnsGh(body: string): boolean {
+  if (SCRIPT_GH_SPAWN.test(body) || SCRIPT_GH_SHELL.test(body)) return true;
+  for (const m of body.matchAll(GH_BINDING)) {
+    const name = (m[1] as string).replace(/\$/g, "\\$");
+    if (new RegExp(`\\b(?:${SPAWN_FNS})\\(\\s*${name}\\s*[,)]`).test(body)) return true;
+  }
+  return false;
+}
 
 /** The GitHub CLI Adapter family prefix. Files inside `src/github/` ARE the seam (exempt). */
 const GITHUB_DIR_PREFIX = "src/github/";
@@ -145,7 +160,7 @@ export function fileViolatesGithubSeam(relPath: string, body: string): boolean {
   // (folds in the old loop-level isInsideGithubDir skip, issue #950).
   if (relPath.startsWith(GITHUB_DIR_PREFIX)) return false;
   // Issue #6042: under scripts/ only a literal-`gh` spawn is a violation.
-  if (relPath.startsWith(SCRIPTS_DIR_PREFIX)) return SCRIPT_GH_SPAWN.test(stripComments(body));
+  if (relPath.startsWith(SCRIPTS_DIR_PREFIX)) return scriptSpawnsGh(stripComments(body));
   if (NON_GITHUB_SPAWNERS.has(relPath)) return false;
   // Issue #939: the Host-Probe Adapter family owns its own host-info spawn —
   // a sibling Seam, not a gh/git caller — so it is carved out of this scan.
@@ -162,6 +177,12 @@ export function fileViolatesGithubSeam(relPath: string, body: string): boolean {
   return false;
 }
 
+/** Files the seam ratchet scans (issue #6042 widened it to `scripts/`, `.ts`/`.mts`/`.mjs`). */
+export const SEAM_SCAN_GLOBS = [
+  "src/*.ts", "src/**/*.ts",
+  "scripts/*.ts", "scripts/**/*.ts", "scripts/*.mts", "scripts/**/*.mts", "scripts/*.mjs", "scripts/**/*.mjs",
+];
+
 /**
  * This Seam's Ratchet: a `set` baseline of caller paths (ceiling, stale rows
  * fail). `enforcement` records today's wiring — `advisory` (an advisory-checks.yml step).
@@ -174,7 +195,7 @@ export const githubSeamRatchet = defineRatchet({
   enforcement: "advisory",
   measure: (root) =>
     seamMeasure(root, {
-      globs: ["src/*.ts", "src/**/*.ts", "scripts/*.ts", "scripts/**/*.ts", "scripts/*.mts", "scripts/**/*.mts"],
+      globs: SEAM_SCAN_GLOBS,
       predicate: fileViolatesGithubSeam,
     }),
   help: [
