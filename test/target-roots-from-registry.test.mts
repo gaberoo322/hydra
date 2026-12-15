@@ -66,11 +66,9 @@ function runCli(args: string[], registry: string): { status: number | null; stdo
 describe("listTargetRoots", () => {
   test("INV-1: returns every non-retired entry (onboarding included) in registry order, as resolveEntry resolved them", () => {
     const listed = listTargetRoots(TWO_LIVE);
-    assert.equal(listed.ok, true);
-    if (listed.ok === false) return;
+    if (listed.ok === false) return assert.fail("fixture registry must load");
     const loaded = loadTargetRegistry(TWO_LIVE);
-    assert.equal(loaded.ok, true);
-    if (loaded.ok === false) return;
+    if (loaded.ok === false) return assert.fail("fixture registry must load");
     const [alpha, beta] = loaded.targets;
     assert.deepEqual(listed.roots, [
       { id: alpha.id, repo: alpha.repo, workspace: alpha.workspace, worktreeRoot: alpha.worktreeRoot, baseBranch: alpha.baseBranch },
