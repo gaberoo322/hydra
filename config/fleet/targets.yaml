@@ -1,0 +1,23 @@
+# Target Registry — the single source of Target identity.
+#
+# One entry per Target (a product Hydra builds). Read by src/target-registry.ts
+# and validated by src/schemas/target-registry.ts; a registry edit takes effect
+# on service restart (deploy does it).
+#
+# Fields:
+#   id          lowercase slug, unique
+#   repo        GitHub repo, owner/name
+#   workspace   absolute path, or ~/-prefixed (expanded against the home dir)
+#   baseBranch  the Target repo's default branch
+#   worktreeRoot  optional; defaults to <workspace>/.worktrees/
+#   webUrl      optional; the Target web service base URL (ports must be unique)
+#   ciRunner    the registered GitHub name of the Target's CI runner
+#   lifecycle   onboarding | active | retired
+targets:
+  - id: claw-street-bets
+    repo: gaberoo322/claw-street-bets
+    workspace: ~/claw-street-bets
+    baseBranch: main
+    webUrl: http://localhost:3334
+    ciRunner: hydra-server-csb
+    lifecycle: active
