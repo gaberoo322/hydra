@@ -37,10 +37,11 @@
  *                                   value by hand naturally writes it
  *                                   space-separated — BOTH are accepted
  *                                   (issue #3803; see `parseChangedFiles`).
- *   TARGET_MUTATION_KILL_FLOOR    — single kill-rate floor as integer percent
- *                                   for changed money-critical files
- *                                   (default 60 — money handling warrants a
- *                                   higher bar than the Orchestrator base 30).
+ *   TARGET_MUTATION_KILL_FLOOR    — operator override of the kill-rate floor
+ *                                   (integer percent). The floor's home is the
+ *                                   Target Manifest's riskCritical.mutationKillFloor;
+ *                                   DEFAULT_TARGET_KILL_FLOOR applies only when
+ *                                   the manifest omits it.
  *   TARGET_PROJECT_DIR            — absolute path to the Target repo checkout
  *                                   to mutate (default: cwd). The runner reuses
  *                                   it to read source + run the test command.
@@ -101,7 +102,8 @@ import {
   type MutationTestReport,
 } from "../../src/mutation.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface, parseTargetFlags, resolveCliTarget } from "./target-risk-surface.ts";
+import { loadManifest } from "../../src/target/manifest.ts";
+import { parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
 import {
   classifyTimedOut,
   isQuickFix,
@@ -110,8 +112,23 @@ import {
 } from "../../src/mutation-gate-inputs.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
-const DEFAULT_TARGET_KILL_FLOOR = 60;
+export const DEFAULT_TARGET_KILL_FLOOR = 60;
 const DEFAULT_TIME_BUDGET_MS = 540_000;
+
+/**
+ * The Target's kill floor: a valid `TARGET_MUTATION_KILL_FLOOR` env value (the
+ * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`,
+ * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; the
+ * manifest value is validated by {@link isValidKillFloor} before it gets here.
+ */
+export function resolveTargetKillFloor(manifestFloor: number | undefined): number {
+  return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor ?? DEFAULT_TARGET_KILL_FLOOR);
+}
+
+/** A manifest floor is an integer percent; a fraction (0.6) would wave through any diff, so it is rejected. */
+export function isValidKillFloor(floor: unknown): floor is number {
+  return typeof floor === "number" && Number.isInteger(floor) && floor >= 0 && floor <= 100;
+}
 
 /**
  * Filter a list of changed Target paths down to the files this gate should
@@ -316,13 +333,16 @@ async function main(): Promise<number> {
     process.stderr.write(`target-mutation-gate: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
     return 1;
   }
-  const surfaceResult = loadRiskSurface(cliTarget.selector);
-  if (!surfaceResult.ok) {
+  // One manifest read per run (surface, appSubdir and kill floor share it).
+  const rootResult = resolveManifestRoot(cliTarget.selector);
+  const manifestResult = rootResult.ok ? loadManifest(rootResult.root) : null;
+  if (rootResult.ok === false || manifestResult === null || manifestResult.ok === false) {
     // `strict:false` in the base tsconfig disables the discriminated-union
-    // narrowing that `!surfaceResult.ok` would give under strictNullChecks, so
-    // read `errors` through the error-variant cast — same idiom loadRiskSurface
-    // itself uses (target-risk-surface.ts).
-    const errors = (surfaceResult as { ok: false; errors: string[] }).errors;
+    // narrowing, so read `errors` through the error-variant cast.
+    const errors =
+      rootResult.ok === false
+        ? (rootResult as { ok: false; errors: string[] }).errors
+        : (manifestResult as { ok: false; errors: string[] }).errors;
     process.stdout.write(
       JSON.stringify({
         status: "error",
@@ -333,6 +353,23 @@ async function main(): Promise<number> {
     process.stderr.write(
       `TARGET MUTATION GATE ERROR: cannot resolve the risk surface from ` +
         `.hydra/manifest.json (fail-closed):\n  ${errors.join("\n  ")}\n`,
+    );
+    return 1;
+  }
+  const manifest = manifestResult.manifest;
+  const surfaceResult = { surface: manifest.riskCritical.surface, appSubdir: manifest.verify.appSubdir };
+  const manifestFloor: unknown = manifest.riskCritical.mutationKillFloor;
+  if (manifestFloor !== undefined && !isValidKillFloor(manifestFloor)) {
+    process.stdout.write(
+      JSON.stringify({
+        status: "error",
+        reason: "invalid manifest mutationKillFloor — must be an integer percent in [0,100]",
+        mutationKillFloor: manifestFloor,
+      }) + "\n",
+    );
+    process.stderr.write(
+      `TARGET MUTATION GATE ERROR: manifest riskCritical.mutationKillFloor=${String(manifestFloor)} ` +
+        `is not an integer in [0,100] (fail-closed).\n`,
     );
     return 1;
   }
@@ -367,7 +404,7 @@ async function main(): Promise<number> {
   // changed money-critical files clear this bar or the build fails. The default
   // is higher than the Orchestrator base floor because every file we reach here
   // handles real money.
-  const killFloor = parseIntEnv("TARGET_MUTATION_KILL_FLOOR", DEFAULT_TARGET_KILL_FLOOR);
+  const killFloor = resolveTargetKillFloor(manifestFloor);
   const timeBudgetMs = parseIntEnv("MUTATION_TIME_BUDGET_MS", DEFAULT_TIME_BUDGET_MS);
   const maxMutantsRaw = process.env.MUTATION_MAX_MUTANTS;
   const maxMutants = maxMutantsRaw ? parseInt(maxMutantsRaw, 10) : undefined;

@@ -2,7 +2,7 @@
  * scripts/qa/packet.ts — hydra-qa steps 7.0 / 7.0a / 7.0b in ONE call (issue
  * #5269, ADR-0046 Decision 7).
  *
- *   node --experimental-strip-types scripts/qa/packet.ts --preflight <file> [--repo owner/name]
+ *   node --experimental-strip-types scripts/qa/packet.ts --preflight <file> [--repo owner/name] [--target <id> [--allow-onboarding]]
  *
  * A PURE READ of the repo and the PR: it writes only temp files and prints
  * `{reviewPacketPath, standardsPacketPath, standardsFound, specInputPath,
@@ -41,7 +41,9 @@ import {
 import { ensurePrHead } from "../../src/qa/pr-head.ts";
 import { compareMergeDanger, parseMergeDangerField } from "../../src/qa/change-shape.ts";
 import { isMechanicalCompanion } from "../../src/scope-section.ts";
-import { detectOneWayDoor } from "../../src/qa/one-way-door.ts";
+import { detectOneWayDoor, type OneWayDoorInput } from "../../src/qa/one-way-door.ts";
+import { InvalidArgumentError, GateInvariantError } from "../../src/errors.ts";
+import { loadRiskSurface, parseTargetFlags } from "../target/target-risk-surface.ts";
 import { loadCodingStandards, type LoadResult } from "../../src/qa/standards-loader.ts";
 import {
   evaluateBaselineRaise,
@@ -64,6 +66,28 @@ export interface PacketDeps {
   loadStandards: (root: string) => Promise<LoadResult>;
   /** Where the packet files go; a fresh temp dir by default. */
   outDir?: string;
+  /** The dispatch Target's resolved risk surface; absent for an Orchestrator PR (no `--target`). */
+  riskSurface?: OneWayDoorInput["riskSurface"];
+}
+
+/**
+ * Resolve the dispatch Target's risk surface from `--target <id>` (ADR-0048 D7).
+ * Never implicit: without `--target` there is NO surface, so an Orchestrator PR
+ * is never judged against a Target's. A bare `--target`, an unknown / retired /
+ * onboarding id (unless `--allow-onboarding`) or an unreadable manifest throws,
+ * and the caller runs this BEFORE any packet file is written.
+ */
+export function resolvePacketRiskSurface(argv: readonly string[]): OneWayDoorInput["riskSurface"] {
+  const flags = parseTargetFlags(argv);
+  if (flags.targetId === undefined) return undefined;
+  if (flags.targetId === null) throw new InvalidArgumentError("--target needs a Target id");
+  const loaded = loadRiskSurface({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+  if (loaded.ok === false) {
+    throw new GateInvariantError(
+      `cannot resolve the risk surface for Target '${flags.targetId}': ${(loaded as { ok: false; errors: string[] }).errors.join("; ")}`,
+    );
+  }
+  return { surface: loaded.surface, appSubdir: loaded.appSubdir };
 }
 
 export function readPreflight(path: string): PreflightResult {
@@ -205,7 +229,7 @@ export async function runPacket(
     const pathsRes = await ports.git(["diff", "--no-renames", "--name-only", `${fixedSha}...${headSha}`]);
     if (!bodyRes.ok || !pathsRes.ok) throw new Error("merge-danger inputs unreadable");
     const paths = pathsRes.stdout.split("\n").filter((l) => l !== "");
-    const det = detectOneWayDoor({ paths, diff: diffText });
+    const det = detectOneWayDoor({ paths, diff: diffText, riskSurface: deps.riskSurface });
     const field = parseMergeDangerField(bodyRes.stdout);
     const check = compareMergeDanger(field, det, { pr: String(prNumber), sha: headSha });
     mdFinding = check.finding ?? null;
@@ -253,10 +277,11 @@ if (isEntrypoint(import.meta.url)) {
   await runCli("qa-packet", async () => {
     const argv = process.argv.slice(2);
     const file = flagValue(argv, "--preflight");
-    if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name]");
+    if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name] [--target <id>]");
     const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
+    const riskSurface = resolvePacketRiskSurface(argv);
     const pre = readPreflight(file);
     const ports = await createProductionPorts(repo, process.env.HYDRA_API_BASE || DEFAULT_API_BASE);
-    return PacketResultSchema.parse(await runPacket(pre, repo, ports, { loadStandards: loadCodingStandards }));
+    return PacketResultSchema.parse(await runPacket(pre, repo, ports, { loadStandards: loadCodingStandards, riskSurface }));
   });
 }

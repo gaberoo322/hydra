@@ -25,7 +25,7 @@ import { guardedSeamMove, phaseRunner, type CmdResult, type PlumbingPorts, type 
 import { extractAnchorRefFromPrBody } from "../scripts/ci/design-concept-reconcile-check.ts";
 import { parentIssueOf, runPreflight, type PreflightOptions } from "../scripts/qa/preflight.ts";
 import { bodyClosesIssue, closingIssuesInBody, referencedIssuesInBody } from "../src/github/pr-refs.ts";
-import { NO_STANDARDS_SENTINEL, runPacket } from "../scripts/qa/packet.ts";
+import { NO_STANDARDS_SENTINEL, resolvePacketRiskSurface, runPacket } from "../scripts/qa/packet.ts";
 import { SKIP_REVIEW_REPORT, renderParkSummary, runRoute, type RouteDeps, type RouteOptions } from "../scripts/qa/route.ts";
 import type { CapCount } from "../src/lifecycle/caps.ts";
 import { parseChecks, runPoll } from "../scripts/qa/poll.ts";
@@ -839,6 +839,49 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  const SURFACE_DIFF = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1,1 +1,1 @@",
+    "-old",
+    "+new",
+    "",
+  ].join("\n");
+
+  async function detectorFor(deps: { riskSurface?: { surface: string[]; appSubdir: string } }): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), "qa-packet-test-"));
+    try {
+      const h = harness({
+        gitHandler: packetGit({
+          [`diff ${BASE_SHA}...${HEAD}`]: ok(SURFACE_DIFF),
+          [`diff --no-renames --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\n"),
+          [`diff --name-only ${BASE_SHA}...${HEAD}`]: ok("src/a.ts\n"),
+        }),
+        ghHandler: prBodyGh("Merge danger: two-way — none\n"),
+      });
+      const r = await runPacket(readyPre(), "gaberoo322/hydra", h.ports, { loadStandards: standardsOk, outDir: dir, ...deps });
+      const m = /Merge danger check \(informational\): .*detector=([\w-]+)/.exec(readFileSync(r.reviewPacketPath, "utf8"));
+      return m?.[1] ?? "no-merge-danger-line";
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("packet: a Target risk surface reaches the one-way-door detector, and no surface leaves a clean diff two-way", async () => {
+    assert.equal(await detectorFor({ riskSurface: { surface: ["src/"], appSubdir: "" } }), "one-way");
+    assert.equal(await detectorFor({}), "two-way");
+  });
+
+  test("packet: without --target no risk surface is resolved, even when the registry has an active Target", () => {
+    assert.equal(resolvePacketRiskSurface(["--preflight", "x.json"]), undefined);
+  });
+
+  test("packet: a bare --target and an unknown Target id throw before anything is written", () => {
+    assert.throws(() => resolvePacketRiskSurface(["--target"]), (e: unknown) => (e as { code?: string }).code === "invalid-argument");
+    assert.throws(() => resolvePacketRiskSurface(["--target", "no-such-target-6060"]), (e: unknown) => (e as { code?: string }).code === "gate-invariant");
   });
 
   test("packet: the Mechanical companions line lists only companions present in the diff, `none` otherwise", async () => {

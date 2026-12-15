@@ -732,10 +732,11 @@ TARGET_MANIFEST_ROOT="$TARGET_WS" \
 ```
 
 Exit codes: 0 = pass (or skipped/neutral), 2 = kill-rate below the floor (block
-merge), 1 = usage/unexpected error. Tune the floor with
-`TARGET_MUTATION_KILL_FLOOR` (default 60 — higher than the Orchestrator base
-because every file the gate reaches is on the Target's declared risk surface) and the time budget
-with `MUTATION_TIME_BUDGET_MS`. A `[quick-fix]` tag in `PR_BODY` writes a
+merge), 1 = usage/unexpected error (including a manifest kill floor that is not
+an integer percent). The floor's home is the Target Manifest's
+`riskCritical.mutationKillFloor`; `TARGET_MUTATION_KILL_FLOOR` is the operator
+override and `scripts/target/mutation-check.ts` holds the fallback for a
+manifest that omits it. Tune the time budget with `MUTATION_TIME_BUDGET_MS`. A `[quick-fix]` tag in `PR_BODY` writes a
 neutral status and exits 0, mirroring the Orchestrator gate's exemption.
 
 ### 6.5. Glossary / ADR gate
