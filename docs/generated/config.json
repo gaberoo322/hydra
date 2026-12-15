@@ -150,6 +150,20 @@
     },
     {
       "kind": "file",
+      "path": "config/fleet/allocation.yaml",
+      "section": null,
+      "readBy": [
+        "src/allocation.ts",
+        "src/schemas/allocation.ts",
+        "src/untouchable.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/fleet/allocation.yaml"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/fleet/targets.yaml",
       "section": null,
       "readBy": [
