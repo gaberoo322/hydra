@@ -124,7 +124,7 @@ export function resolveManifestRoot(sel: TargetSelector = {}): ResolveManifestRo
  * transitional env chain until #6074 retires it.
  */
 export function resolveCliTarget(
-  opts: { targetId?: string; allowOnboarding?: boolean } = {},
+  opts: { targetId?: string; allowOnboarding?: boolean; acceptEnvRoot?: boolean } = {},
 ): ResolveCliTargetResult {
   if (opts.targetId !== undefined) {
     const picked = selectTarget(opts.targetId, opts.allowOnboarding === true);
@@ -139,7 +139,8 @@ export function resolveCliTarget(
   }
   if (current.code === "ambiguous-active-target") {
     // An explicit manifest root names the Target on its own, so it satisfies the gate without the registry.
-    const envRoot = process.env.TARGET_MANIFEST_ROOT?.trim();
+    // Only the gate CLIs opt in: a surface read for judgement (guard, reviewer-commit) must not come from the env root (INV-7).
+    const envRoot = opts.acceptEnvRoot === true ? process.env.TARGET_MANIFEST_ROOT?.trim() : undefined;
     if (envRoot) return { ok: true, selector: { envFallback: true }, workspace: envRoot };
     return current as TargetSeamFailure;
   }

@@ -307,7 +307,7 @@ async function main(): Promise<number> {
   const cliTarget =
     targetFlags.targetId === null
       ? ({ ok: false, code: "no-target", errors: ["--target needs an id"] } as const)
-      : resolveCliTarget({ targetId: targetFlags.targetId, allowOnboarding: targetFlags.allowOnboarding });
+      : resolveCliTarget({ targetId: targetFlags.targetId, allowOnboarding: targetFlags.allowOnboarding, acceptEnvRoot: true });
   if (cliTarget.ok === false) {
     const errors = (cliTarget as { ok: false; errors: string[] }).errors;
     process.stdout.write(

@@ -286,13 +286,20 @@ describe("Target seam caller threading (PR #6103 forward-fix)", () => {
     assert.equal(v.path, "money-critical");
   });
 
-  test("resolveCliTarget with several active Targets and an env manifest root resolves via the root", () => {
+  test("resolveCliTarget with several active Targets and an env manifest root resolves via the root for a gate CLI that opts in", () => {
     useRegistry(ffRegistry("multi", ["alpha", "beta"]));
     const root = join(dir, "multi", "alpha");
     process.env.TARGET_MANIFEST_ROOT = root;
-    const cli = resolveCliTarget();
+    const cli = resolveCliTarget({ acceptEnvRoot: true });
     assert.equal(cli.ok, true);
     if (cli.ok) assert.equal(cli.workspace, root);
+  });
+
+  test("resolveCliTarget with several active Targets and an env manifest root still aborts for a caller that does not opt in (guard, reviewer-commit)", () => {
+    useRegistry(ffRegistry("multi3", ["alpha", "beta"]));
+    process.env.TARGET_MANIFEST_ROOT = join(dir, "multi3", "alpha");
+    const cli = resolveCliTarget();
+    assert.equal(cli.ok, false);
   });
 
   test("resolveCliTarget with several active Targets and no env root still aborts as ambiguous (sibling shape)", () => {
