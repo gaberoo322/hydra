@@ -2,8 +2,8 @@
  * Orphan-worktree prune chore (issue #3136).
  *
  * One of the Housekeeping chore family (`src/scheduler/chores/`). It reclaims
- * orphaned Target worktrees (under the manifest-derived Target worktree root,
- * issue #6020) in the target workspace so the stale-branch
+ * orphaned Target worktrees (under each non-retired registry Target's worktree
+ * root, issue #6062) so the stale-branch
  * sweep can then delete their pinned `feature/claude-cycle-*`
  * branches — a registered worktree holding a feature branch makes `git branch -D`
  * fail closed (recurrence of #2115 -> #2465).
@@ -49,11 +49,10 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { getTargetWorkspace } from "../../target-config.ts";
+import { listTargetRoots } from "../../target-registry.ts";
 import { gitExec } from "../../github/git.ts";
 import { isLivePid } from "../../process-probe.ts";
-import { pruneOrphanedTargetWorktrees, type PruneDeps } from "../../worktree-orphan.ts";
-import { resolveTargetWorktreeRoot } from "../../target/worktree-root.ts";
+import { pruneFleetTargetWorktrees, type FleetPruneDeps } from "../../worktree-orphan.ts";
 import { logger } from "../../logger.ts";
 
 /**
@@ -64,8 +63,6 @@ import { logger } from "../../logger.ts";
  * plus the target-workspace resolver.
  */
 export interface WorktreeOrphanPruneDeps {
-  /** Resolve the absolute target-workspace path. Defaults to {@link getTargetWorkspace}. */
-  getWorkspace?: () => string;
   /** Run a git subcommand in the workspace; matches `github/git::gitExec`. */
   gitExec?: typeof gitExec;
   /** Read a file's text (the worktree lock body). Defaults to `node:fs::readFileSync`. */
@@ -76,20 +73,20 @@ export interface WorktreeOrphanPruneDeps {
   isLivePid?: (pid: number) => boolean;
   /** Wall-clock source (ms since epoch). Defaults to `Date.now`. */
   now?: () => number;
-  /** Resolve the Target worktree root the prune is scoped to. Defaults to {@link resolveTargetWorktreeRoot}. */
-  resolveWorktreeRoot?: PruneDeps["resolveWorktreeRoot"];
+  /** List the non-retired Target roots the prune scans. Defaults to {@link listTargetRoots}. */
+  listRoots?: FleetPruneDeps["listRoots"];
   /**
    * Injectable prune orchestration — defaults to the shared
-   * {@link pruneOrphanedTargetWorktrees}. Exposed so a unit test can assert the
+   * {@link pruneFleetTargetWorktrees}. Exposed so a unit test can assert the
    * chore's wiring + logging without exercising the pruner's full git-porcelain
    * path (that path is covered by `test/worktree-orphan.test.mts`).
    */
-  prune?: typeof pruneOrphanedTargetWorktrees;
+  prune?: (deps: FleetPruneDeps) => Promise<number>;
 }
 
 /**
  * Run the orphan-worktree prune chore. Reclaims eligible orphaned
- * Target worktrees in the target workspace and returns the count reclaimed this tick
+ * worktrees of every non-retired Target and returns the count reclaimed this tick
  * (0 when nothing was eligible / on any fault). Never throws.
  *
  * Returns the reclaimed count so the registry / a test can observe whether the
@@ -98,26 +95,22 @@ export interface WorktreeOrphanPruneDeps {
 export async function runWorktreeOrphanPrune(
   deps: WorktreeOrphanPruneDeps = {},
 ): Promise<number> {
-  const getWorkspace = deps.getWorkspace ?? getTargetWorkspace;
   const git = deps.gitExec ?? gitExec;
   const readFile = deps.readFileSync ?? readFileSync;
   const stat = deps.statSync ?? statSync;
   const livePid = deps.isLivePid ?? isLivePid;
   const now = deps.now ?? Date.now;
-  const resolveWorktreeRoot = deps.resolveWorktreeRoot ?? resolveTargetWorktreeRoot;
-  const prune = deps.prune ?? pruneOrphanedTargetWorktrees;
+  const listRoots = deps.listRoots ?? (() => listTargetRoots());
+  const prune = deps.prune ?? pruneFleetTargetWorktrees;
 
   try {
-    const workspace = getWorkspace();
-    // Same git-exec options the startup path uses (5s timeout, cwd = workspace).
-    const gitOpts = { cwd: workspace, timeout: 5000 };
-    const reclaimed = await prune(workspace, gitOpts, {
+    const reclaimed = await prune({
       gitExec: git,
       readFileSync: readFile,
       statSync: stat,
       isLivePid: livePid,
       now,
-      resolveWorktreeRoot,
+      listRoots,
     });
     if (reclaimed > 0) {
       logger.info(

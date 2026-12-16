@@ -13,8 +13,8 @@ import { getTargetName, getTargetWorkspace } from "./target-config.ts";
 import { gitExec } from "./github/git.ts";
 import { isGhFailure, isGhOk } from "./github/exec.ts";
 import { isLivePid } from "./process-probe.ts";
-import { pruneOrphanedTargetWorktrees } from "./worktree-orphan.ts";
-import { resolveTargetWorktreeRoot } from "./target/worktree-root.ts";
+import { pruneFleetTargetWorktrees } from "./worktree-orphan.ts";
+import { listTargetRoots } from "./target-registry.ts";
 import { statSync, readFileSync } from "node:fs";
 import { startConsumers } from "./notification-consumer.ts";
 import { slotEventsBridgeConsumer } from "./autopilot/slot-events-bridge.ts";
@@ -120,13 +120,13 @@ async function main() {
     // prune is best-effort and never-throwing; a fault here must not abort the
     // branch sweep that follows.
     try {
-      const reclaimed = await pruneOrphanedTargetWorktrees(PROJECT_WORKSPACE, gitOpts, {
+      const reclaimed = await pruneFleetTargetWorktrees({
         gitExec,
         readFileSync,
         statSync,
         isLivePid,
         now: Date.now,
-        resolveWorktreeRoot: resolveTargetWorktreeRoot,
+        listRoots: () => listTargetRoots(),
       });
       if (reclaimed > 0) console.log(`[Hydra] Startup cleanup: reclaimed ${reclaimed} orphan worktree(s) before stale-branch sweep`);
     } catch (err: any) {

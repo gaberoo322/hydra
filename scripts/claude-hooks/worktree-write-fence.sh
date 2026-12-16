@@ -41,14 +41,17 @@
 # If cwd is not a worktree namespace, the hook no-ops and exits 0 — operator
 # sessions outside the autopilot are unaffected.
 #
-# Target roots (issue #6020): the Target workspace and Target worktree root are
-# NOT hardcoded here. scripts/setup-claude-hooks.sh resolves them once through
-# print-target-facts (the Target seam) and writes `target-roots` beside the
-# installed hooks as two key=value lines:
+# Target roots (issue #6020, #6062): no Target workspace or worktree root is
+# hardcoded here. scripts/setup-claude-hooks.sh resolves them once from the
+# Target Registry (scripts/target/print-target-roots.ts --fence-roots) and
+# writes `target-roots` beside the installed hooks as repeated line pairs, one
+# pair per non-retired Target (each TARGET_WORKTREE_ROOT closes the most recent
+# TARGET_WORKSPACE):
 #   TARGET_WORKSPACE=<abs path>
 #   TARGET_WORKTREE_ROOT=<abs path>
 # This hook parses that file (no eval, no source) and never runs node, npx or
-# git. A missing or unparseable file leaves the hook orchestrator-only.
+# git. A pair that is unpaired or non-absolute is dropped on its own. A missing
+# or empty file leaves the hook orchestrator-only.
 # HYDRA_FENCE_ROOTS_FILE overrides the location (tests).
 #
 # Performance budget: <10ms per call (pure string manipulation, no I/O
@@ -110,35 +113,38 @@ WORKTREE_ROOTS=(
   "/home/gabe/hydra-worktrees/"
 )
 
-# Target roots from the installed roots file (issue #6020). Parsed as plain
-# key=value text — never eval'd or sourced. Both keys must be present and
-# absolute, else the Target rules stay off (orchestrator-only fence).
+# Target roots from the installed roots file. Parsed as plain key=value text,
+# never eval'd or sourced. TARGET_WSS[i] pairs with TARGET_WTS[i]; a pair that
+# is not both absolute is dropped, the others survive.
 ROOTS_FILE="${HYDRA_FENCE_ROOTS_FILE:-$(dirname "${BASH_SOURCE[0]}")/target-roots}"
-TARGET_WS=""
-TARGET_WT=""
+TARGET_WSS=()
+TARGET_WTS=()
 if [ -f "$ROOTS_FILE" ]; then
   roots_ws=""
-  roots_wt=""
   # intentional: an unreadable roots file ends the loop with a non-zero status;
-  # the hook then stays orchestrator-only (INV-10), exactly as if it were absent.
+  # the hook then keeps whatever pairs it parsed (none), orchestrator-only,
+  # exactly as if the file were absent.
   while IFS='=' read -r roots_key roots_val || [ -n "$roots_key" ]; do
     case "$roots_key" in
       TARGET_WORKSPACE) roots_ws="$roots_val" ;;
-      TARGET_WORKTREE_ROOT) roots_wt="$roots_val" ;;
+      TARGET_WORKTREE_ROOT)
+        case "$roots_ws" in
+          /?*)
+            case "$roots_val" in
+              /?*) TARGET_WSS+=("${roots_ws%/}/"); TARGET_WTS+=("${roots_val%/}/") ;;
+            esac
+            ;;
+        esac
+        roots_ws=""
+        ;;
     esac
   done < "$ROOTS_FILE" || true
-  case "$roots_ws" in
-    /?*)
-      case "$roots_wt" in
-        /?*) TARGET_WS="${roots_ws%/}/"; TARGET_WT="${roots_wt%/}/" ;;
-      esac
-      ;;
-  esac
 fi
 
-if [ -n "$TARGET_WT" ]; then
-  WORKTREE_ROOTS+=("$TARGET_WT")
-fi
+# Every Target worktree root joins the cwd-gate roots.
+for wt_root in ${TARGET_WTS[@]+"${TARGET_WTS[@]}"}; do
+  WORKTREE_ROOTS+=("$wt_root")
+done
 
 # Emit the deny payload on stderr (per claude-code hook contract) and exit 2.
 emit_deny() {
@@ -168,17 +174,27 @@ if [ "$is_worktree_cwd" = 0 ]; then
   # under the Target workspace but outside the Target worktree root is a
   # ghost-write into the main checkout. A main-thread session, a session rooted
   # inside the Target workspace, and every read are never denied here.
-  if [ -n "$TARGET_WS" ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
-    case "$CWD/" in
-      "$TARGET_WS"*) exit 0 ;;
-    esac
+  if [ "${#TARGET_WSS[@]}" -gt 0 ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
+    for i in "${!TARGET_WSS[@]}"; do
+      case "$CWD/" in
+        "${TARGET_WSS[$i]}"*) exit 0 ;;
+      esac
+    done
     FILE_REAL=$(realpath -m -- "$FILE_PATH" 2>/dev/null || printf '%s' "$FILE_PATH")
-    case "$FILE_REAL/" in
-      "$TARGET_WT"*) exit 0 ;;
-      "$TARGET_WS"*)
-        emit_deny "worktree-write-fence: refusing to ${TOOL:-Edit} '$FILE_PATH' — it resolves into the Target main checkout ('$FILE_REAL'), outside the Target worktree root '$TARGET_WT'. Re-issue the call under your own Target worktree: '${TARGET_WT}<your-worktree-id>/${FILE_REAL#"$TARGET_WS"}' (the path relative to the Target workspace, re-anchored under your worktree)."
-        ;;
-    esac
+    # A path under ANY Target's worktree root is matched BEFORE any workspace,
+    # so a worktree nested in its own workspace is always allowed.
+    for i in "${!TARGET_WTS[@]}"; do
+      case "$FILE_REAL/" in
+        "${TARGET_WTS[$i]}"*) exit 0 ;;
+      esac
+    done
+    for i in "${!TARGET_WSS[@]}"; do
+      case "$FILE_REAL/" in
+        "${TARGET_WSS[$i]}"*)
+          emit_deny "worktree-write-fence: refusing to ${TOOL:-Edit} '$FILE_PATH' — it resolves into the Target main checkout ('$FILE_REAL'), outside the Target worktree root '${TARGET_WTS[$i]}'. Re-issue the call under your own Target worktree: '${TARGET_WTS[$i]}<your-worktree-id>/${FILE_REAL#"${TARGET_WSS[$i]}"}' (the path relative to the Target workspace, re-anchored under your worktree)."
+          ;;
+      esac
+    done
   fi
   exit 0
 fi
@@ -195,23 +211,28 @@ FILE_REAL=$(realpath -m -- "$FILE_PATH" 2>/dev/null || printf '%s' "$FILE_PATH")
 MAIN_TREE_ROOTS=(
   "/home/gabe/hydra/"
 )
-if [ -n "$TARGET_WS" ]; then
-  MAIN_TREE_ROOTS+=("$TARGET_WS")
-fi
+for ws_root in ${TARGET_WSS[@]+"${TARGET_WSS[@]}"}; do
+  MAIN_TREE_ROOTS+=("$ws_root")
+done
 
 # INV-7 (issue #6020): a subagent whose cwd is an orchestrator worktree may write
 # under the Target worktree root (a self-isolated Target dispatch keeps the
 # orchestrator cwd). Reads stay fenced; a cwd inside the Target workspace is
 # judged by the in-cwd rule below.
-if [ -n "$TARGET_WT" ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
-  case "$CWD/" in
-    "$TARGET_WS"*) ;;
-    *)
+if [ "${#TARGET_WTS[@]}" -gt 0 ] && [ -n "$AGENT_ID" ] && [ "$TOOL" != "Read" ]; then
+  cwd_in_target=0
+  for ws_root in "${TARGET_WSS[@]}"; do
+    case "$CWD/" in
+      "$ws_root"*) cwd_in_target=1 ;;
+    esac
+  done
+  if [ "$cwd_in_target" = 0 ]; then
+    for wt_root in "${TARGET_WTS[@]}"; do
       case "$FILE_REAL/" in
-        "$TARGET_WT"*) exit 0 ;;
+        "$wt_root"*) exit 0 ;;
       esac
-      ;;
-  esac
+    done
+  fi
 fi
 
 targets_main_tree=0

@@ -2,10 +2,10 @@
  * worktree-orphan.ts — pure classifier for the startup orphan-worktree prune
  * (issue #2465, recurrence of #2115).
  *
- * Background: a code-writing dispatch into the target project (hydra-betting)
- * runs in a dedicated worktree — nested under `web/.worktrees/<cycle-id>`
- * since issue #4177 (previously `/dev/shm/hydra-worktrees/`, relocated to
- * eliminate the reach-back node_modules symlink hazard, #4175). When that
+ * Background: a code-writing dispatch into a Target project runs in a
+ * dedicated worktree under that Target's registry worktree root (issue #4177;
+ * previously `/dev/shm/hydra-worktrees/`, relocated to eliminate the
+ * reach-back node_modules symlink hazard, #4175). When that
  * dispatch crashes or exits uncleanly, the worktree dir AND its
  * `.git/worktrees/<id>` registry entry
  * survive with the feature branch still checked out there. The startup
@@ -41,6 +41,7 @@
 // production caller wires the real `isLivePid` value from `process-probe.ts`
 // into the deps bag; this module only needs the `LivePidCheck` type here.
 import type { LivePidCheck } from "./process-probe.ts";
+import type { ListTargetRootsResult } from "./target-registry.ts";
 import { logger } from "./logger.ts";
 
 /** Minimal worktree shape parsed out of `git worktree list --porcelain`. */
@@ -257,20 +258,27 @@ export interface PruneDeps {
   isLivePid: LivePidCheck;
   /** Wall-clock source (ms since epoch) for the dir-age computation. */
   now: () => number;
-  /**
-   * Resolve the Target worktree root the reclaim is scoped to (production:
-   * `src/target/worktree-root.ts::resolveTargetWorktreeRoot`). A failed
-   * resolution makes the pruner fail closed: no git call, 0 reclaimed.
-   */
-  resolveWorktreeRoot: (
-    workspace: string,
-  ) => { ok: true; root: string } | { ok: false; errors: string[] };
+}
+
+/** The per-Target scope of one reclaim: where to run git and what to touch. */
+export interface PruneTarget {
+  /** Absolute Target workspace; git runs here. */
+  workspace: string;
+  /** Registry worktree root the destructive action is scoped to. */
+  worktreeRoot: string;
+  /** The Target repo's base branch; its worktree is never reclaimed. */
+  baseBranch: string;
+}
+
+/** Fleet prune deps: the per-Target deps plus the registry's root listing. */
+export interface FleetPruneDeps extends PruneDeps {
+  /** Production: `src/target-registry.ts::listTargetRoots`. */
+  listRoots: () => ListTargetRootsResult;
 }
 
 /**
- * Reclaim orphaned Target worktrees (under the manifest-derived Target
- * worktree root, issue #6020; `web/.worktrees/` for the former hydra-betting
- * layout, issue #4177) in the target workspace so the stale-branch
+ * Reclaim orphaned worktrees of ONE Target (under its registry worktree root,
+ * issue #6062) so the stale-branch
  * sweep (src/index.ts) can then delete their
  * feature branches — a registered worktree holding a `feature/*` branch makes
  * `git branch -D` fail closed (issue #2465, recurrence of #2115).
@@ -289,20 +297,12 @@ export interface PruneDeps {
  * All I/O flows through {@link PruneDeps}, so this unit-tests with stubs.
  */
 export async function pruneOrphanedTargetWorktrees(
-  workspace: string,
+  target: PruneTarget,
   gitOpts: { cwd: string; timeout: number },
   deps: PruneDeps,
 ): Promise<number> {
   const { gitExec, readFileSync, statSync, isLivePid: livePid, now } = deps;
-
-  // Fail closed (ADR-0026 decision 7): the scope of a destructive
-  // `git worktree remove --force` is never guessed. Resolve it before any git
-  // call so an unresolved manifest runs no mutation at all.
-  const scope = deps.resolveWorktreeRoot(workspace);
-  if (scope.ok === false) {
-    logger.error({ errors: scope.errors }, "worktree prune: Target worktree root unresolved — skipping (fail closed)");
-    return 0;
-  }
+  const workspace = target.workspace;
 
   // Locate the common git dir so we can read each worktree's lock-file body
   // (`<commonDir>/worktrees/<id>/locked`), whose `(pid N)` token feeds the
@@ -354,16 +354,18 @@ export async function pruneOrphanedTargetWorktrees(
   for (const wt of withLocks) {
     const result = classifyOrphanWorktree(wt, {
       mainWorktreePath,
-      // Startup runs on `main`; the orphans hold `feature/*` branches. Pass the
-      // real current branch so the never-reap-current-branch rail is honest.
-      currentBranch: "main",
+      // The orphans hold `feature/*` branches; the Target's base branch is the
+      // one the never-reap-current-branch rail protects.
+      currentBranch: target.baseBranch,
       isLivePid: livePid,
       minAgeSeconds: DEFAULT_WORKTREE_MIN_AGE_SECONDS,
       // Scope the destructive action to the Target worktree family this
-      // reclaim exists for (the recurrence #2115 -> #2465), as resolved from
-      // the Target Manifest (issue #6020). A worktree elsewhere is left for the
+      // reclaim exists for (the recurrence #2115 -> #2465), as named by the
+      // registry (issue #6062). A worktree elsewhere is left for the
       // hydra-branch-prune skill's broader sweep.
-      scopePrefix: scope.root,
+      // Trailing-slash-normalised: the classifier matches by startsWith, so a
+      // bare root would also admit a sibling like `<root>-old/`.
+      scopePrefix: `${target.worktreeRoot.replace(/\/+$/, "")}/`,
     });
     if (result.action !== "delete-orphan-worktree") continue;
     const removed = await gitExec(["worktree", "remove", "--force", wt.path], gitOpts);
@@ -383,6 +385,38 @@ export async function pruneOrphanedTargetWorktrees(
     console.error(`[Hydra] Startup worktree prune: 'git worktree prune' skipped (${pruned.code})`);
   }
 
+  return reclaimed;
+}
+
+/**
+ * Reclaim orphaned worktrees across every non-retired Target in the registry
+ * (ADR-0048 D2, issue #6062). Each Target is scanned exactly once with cwd = its
+ * workspace, scope = its worktree root and current branch = its base branch.
+ * A registry load failure fails CLOSED (ADR-0026 D7: a destructive scope is
+ * never guessed): one logged error, no git call, 0 reclaimed. One Target's
+ * fault skips that Target only. Never throws.
+ */
+export async function pruneFleetTargetWorktrees(deps: FleetPruneDeps, timeoutMs = 5000): Promise<number> {
+  const listed = deps.listRoots();
+  if (listed.ok === false) {
+    logger.error(
+      { code: listed.code, errors: listed.errors },
+      "worktree prune: Target registry unresolved — skipping (fail closed)",
+    );
+    return 0;
+  }
+  let reclaimed = 0;
+  for (const root of listed.roots) {
+    try {
+      reclaimed += await pruneOrphanedTargetWorktrees(
+        { workspace: root.workspace, worktreeRoot: root.worktreeRoot, baseBranch: root.baseBranch },
+        { cwd: root.workspace, timeout: timeoutMs },
+        deps,
+      );
+    } catch (err: any) {
+      logger.error({ err, target: root.id }, "worktree prune: Target skipped after a fault");
+    }
+  }
   return reclaimed;
 }
 
