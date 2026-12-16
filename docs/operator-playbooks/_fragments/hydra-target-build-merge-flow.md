@@ -61,8 +61,7 @@ while the worktree mirror (Step 0.6) is still present, so Step 8.6 stays in delt
 # Pre-merge health baseline — consumed by Step 8.6 via --baseline. Run it
 # before the PR can merge.
 npx tsx "$HYDRA_GATE_DIR/scripts/target/post-merge-health.ts" \
-  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
-  --snapshot-out "$HYDRA_GATE_DIR/pmh-baseline.json"
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --snapshot-out "$HYDRA_GATE_DIR/pmh-baseline.json"
 ```
 
 **PR-only merge path.** Push the worktree's feature branch and open
@@ -441,8 +440,7 @@ cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
 # their single ok->soft transition suppressed; any error transition, any
 # worsening from a not-ok baseline, and any hard-check ok->degraded still alarm.
 npx tsx "$HYDRA_GATE_DIR/scripts/target/post-merge-health.ts" \
-  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
-  --merge-sha "$COMMIT_SHA" --dispatch \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --merge-sha "$COMMIT_SHA" --dispatch \
   --baseline "$HYDRA_GATE_DIR/pmh-baseline.json"
 ```
 

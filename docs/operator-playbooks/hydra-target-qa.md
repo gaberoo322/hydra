@@ -322,8 +322,7 @@ RC_DIR="/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}"; mkdir -p "$RC_DI
 HEAD_REF=$(gh api "repos/$TARGET_GH_REPO/pulls/$PR_NUM" --jq .head.ref)
 git -C "$HOME/hydra" fetch origin master --quiet || echo "WARN: orchestrator fetch failed; the switch is read from the last fetched origin/master"
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-open \
-  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
-  --verdict "$FOLDED_VERDICT" --findings "$FINDINGS_FILE" --head "$HEAD_SHA" --head-ref "$HEAD_REF" \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --verdict "$FOLDED_VERDICT" --findings "$FINDINGS_FILE" --head "$HEAD_SHA" --head-ref "$HEAD_REF" \
   --pr "$PR_NUM" --repo "$TARGET_GH_REPO" --dir "$RC_DIR" \
   || echo "reviewer commit: refused (the reason is in the note)"
 ```
@@ -335,8 +334,7 @@ finish, with `$PR_NUM` and the reviewed `$HEAD_SHA` set again:
 ```bash
 : "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}"
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-finish \
-  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
-  --dir "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA" \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --dir "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA" \
   || echo "reviewer commit: finish refused (the reason is in the note)"
 ```
 

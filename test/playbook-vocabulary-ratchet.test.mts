@@ -34,7 +34,11 @@ const {
   FENCE_SHAPES,
   FILE_SHAPES,
   AMBIENT_VARS,
+  targetFlagClis,
+  findBareTargetCalls,
+  disallowedBareCalls,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
+const { isTargetPlaybook, listPlaybooks } = await import("../scripts/ci/playbook-reference-check.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
 const PB = "docs/operator-playbooks/hydra-example.md";
@@ -65,6 +69,8 @@ const SHAPE_FIXTURES = {
     hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
     miss: "File it with `npx tsx scripts/lifecycle.ts file`.",
   },
+  "base-branch-literal": { hit: "Branch off `origin/main` first.", miss: "Branch off the base branch first." },
+  "target-vocab": { hit: "Render the four-tab PortfolioShellNav.", miss: "Render the Target's navigation." },
 } satisfies Record<Shape, ShapeFixture>;
 
 describe("playbook-vocabulary-ratchet: every shape entry has a hit and a non-hit fixture", () => {
@@ -775,5 +781,135 @@ describe("playbook-vocabulary-ratchet: the unbound-fence-var shape", () => {
   test("hydra-target-qa.md declares every cross-block input", () => {
     const found = scanRepo()["docs/operator-playbooks/hydra-target-qa.md"] ?? [];
     assert.deepEqual(found.filter((h) => h.shape === "unbound-fence-var"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the base-branch-literal shape", () => {
+  const lit = (text: string): string[] => hits(text, "base-branch-literal").map((h) => h.replace(/^\d+ base-branch-literal /, ""));
+
+  test("each literal form is a hit", () => {
+    assert.deepEqual(lit("git diff origin/main...HEAD"), ["origin/main"]);
+    assert.deepEqual(lit("gh pr create --base main --title x"), ["--base main"]);
+    assert.deepEqual(lit("gh pr create --base=main"), ["--base=main"]);
+    assert.deepEqual(lit("gh api -f branch=main"), ["branch=main"]);
+    assert.deepEqual(lit("git fetch origin main"), ["origin main"]);
+    assert.deepEqual(lit("git checkout main"), ["checkout main"]);
+    assert.deepEqual(lit("Never push to `main`."), ["`main`"]);
+  });
+
+  test("prose that merely contains the word main is silent", () => {
+    assert.deepEqual(lit("Do not run it in the main checkout or the main tree."), []);
+    assert.deepEqual(lit("The outcome is shipped-on-main; origin/mainline is another ref."), []);
+  });
+
+  test("a seam-read base branch is silent", () => {
+    assert.deepEqual(lit('git fetch origin "${TARGET_BASE_BRANCH:?unset}"'), []);
+  });
+
+  test("no Target playbook or fragment carries a baseline row for base-branch-literal or target-vocab", () => {
+    const baseline = JSON.parse(readFileSync(join(REPO_ROOT, vocabularyRatchet.policy.baseline), "utf8")) as Record<string, number>;
+    const rows = Object.keys(baseline).filter((k) => isTargetPlaybook(k.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(k));
+    assert.deepEqual(rows, []);
+  });
+
+  test("no Target playbook or fragment measures a base-branch-literal or target-vocab hit", () => {
+    const rows = Object.keys(measureRows(REPO_ROOT));
+    const target = rows.filter((k) => isTargetPlaybook(k.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(k));
+    assert.deepEqual(target, []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the target-vocab shape", () => {
+  test("a denylisted domain term in a playbook is one hit per occurrence", () => {
+    assert.equal(hits("The four-tab PortfolioShellNav.\nA second PortfolioShellNav line.", "target-vocab").length, 2);
+  });
+
+  test("a Historical: line is exempt", () => {
+    assert.deepEqual(hits("Historical: the PortfolioShellNav rule moved.", "target-vocab"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: seam exports bound in every fence", () => {
+  test("TARGET_BASE_BRANCH, emitted outside renderShell, is bound", () => {
+    assert.ok(AMBIENT_VARS.has("TARGET_BASE_BRANCH"));
+    assert.deepEqual(hits('```bash\ngit fetch origin "${TARGET_BASE_BRANCH:?unset}"\n```', "unbound-fence-var"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
+  const CLIS = ["print-target-facts.ts", "target-design-concept.ts"];
+  const bare = (text: string) => findBareTargetCalls(text, CLIS).map((c) => c.cli);
+
+  function fixtureRoot(files: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "bare-call-"));
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(join(root, rel, ".."), { recursive: true });
+      writeFileSync(join(root, rel), body);
+    }
+    return root;
+  }
+
+  test("the --target CLIs are derived from the code, never hand-listed", () => {
+    const root = fixtureRoot({
+      "scripts/target/a.ts": 'import { parseTargetFlags } from "./target-risk-surface.ts";\n',
+      "scripts/qa/b.ts": 'import { resolveCliTarget, type X } from "../target/target-risk-surface.ts";\n',
+      "scripts/target/c.ts": 'parseCliArgs(argv, {\n    target: { type: "string" },\n});\n',
+      "scripts/target/d.ts": 'import { loadRiskSurface } from "./target-risk-surface.ts";\n',
+      "scripts/target/target-risk-surface.ts": "export function parseTargetFlags() {}\n",
+    });
+    try {
+      assert.deepEqual(targetFlagClis(root), ["a.ts", "b.ts", "c.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a fenced direct call with no --target is a bare call", () => {
+    assert.deepEqual(bare('```bash\nnpx tsx scripts/target/print-target-facts.ts --sh\n```'), ["print-target-facts.ts"]);
+  });
+
+  test("a call that passes --target is clean, including across a backslash continuation", () => {
+    assert.deepEqual(bare('```bash\nnpx tsx scripts/target/print-target-facts.ts --sh \\\n  --target "$X"\n```'), []);
+  });
+
+  test("a call through a variable the file assigns a CLI path to is a bare call", () => {
+    const text = '```bash\nDC_CLI="${GATE:-}/scripts/target/target-design-concept.ts"\nnode --experimental-strip-types "$DC_CLI" parse "$E"\n```';
+    assert.deepEqual(bare(text), ["$DC_CLI"]);
+  });
+
+  test("the variable assignment alone, and prose that names the file, are not calls", () => {
+    assert.deepEqual(bare('```bash\nDC_CLI="${GATE:-}/scripts/target/target-design-concept.ts"\n```'), []);
+    assert.deepEqual(bare("The watcher lives in print-target-facts.ts and is described there."), []);
+  });
+
+  test("an inline code span with a runner and no --target is a bare call", () => {
+    assert.deepEqual(bare("Run `npx tsx scripts/target/print-target-facts.ts --sh` first."), ["print-target-facts.ts"]);
+  });
+
+  test("the seam-preamble fragment may carry exactly one bare seam call", () => {
+    const frag = "docs/operator-playbooks/_fragments/target-seam-preamble.md";
+    const one = "```bash\nx=$(npx tsx scripts/target/print-target-facts.ts --sh)\n```";
+    assert.deepEqual(disallowedBareCalls(frag, one, CLIS), []);
+    const two = `${one}\n\n\`\`\`bash\ny=$(npx tsx scripts/target/print-target-facts.ts --sh)\n\`\`\``;
+    assert.equal(disallowedBareCalls(frag, two, CLIS).length, 1);
+  });
+
+  test("a Target playbook other than the fragment may carry none", () => {
+    const one = "```bash\nx=$(npx tsx scripts/target/print-target-facts.ts --sh)\n```";
+    assert.equal(disallowedBareCalls("docs/operator-playbooks/hydra-target-example.md", one, CLIS).length, 1);
+  });
+
+  test("a non-Target playbook is not scanned", () => {
+    const one = "```bash\nx=$(npx tsx scripts/target/print-target-facts.ts --sh)\n```";
+    assert.deepEqual(disallowedBareCalls("docs/operator-playbooks/hydra-example.md", one, CLIS), []);
+  });
+
+  test("no real Target playbook or fragment carries a disallowed bare call", () => {
+    const clis = targetFlagClis();
+    const found: string[] = [];
+    for (const file of listPlaybooks()) {
+      for (const c of disallowedBareCalls(file, readFileSync(join(REPO_ROOT, file), "utf8"), clis)) found.push(`${file}:${c.line} ${c.cli}`);
+    }
+    assert.deepEqual(found, []);
   });
 });

@@ -76,7 +76,7 @@ If either fails, stop. Do not delegate.
 
 **Delegated mode (spawn tool available):** spawn the child with
 `Agent(run_in_background=true, ...)` and the prompt below, passing `$task` if
-provided and always forwarding the parent's trailing `--target <id>` pair after it (the child's own seam preamble binds `TARGET_ID` from it). **Immediately after spawning, poll the child to a terminal state in
+provided and always forwarding the parent's trailing `--target <id>` pair after it (the child's own seam preamble binds the id from it). **Immediately after spawning, poll the child to a terminal state in
 the FOREGROUND** — repeated status checks with a bounded interval between
 them, in THIS session — before your final message. Do NOT end your turn on a
 still-running child, a narrated future wait ("I'll relay its summary once it

@@ -8,25 +8,11 @@ env carries NO `HYDRA_TARGET_*` vars (`pace-gate.service` sets only
 literal below is composed through this preamble instead.
 
 ```bash
-# {{SKILL_NAME}}: resolve the Target seam. Aborts loudly on failure — a
-# playbook must never proceed with an empty or guessed Target identity/risk
-# surface (fail closed, mirroring decide.py's wire_or_retire_target
-# withhold-on-unresolved invariant).
-#
-# Bind the Target id as a LITERAL: the value after the trailing `--target` in
-# this skill's arguments, or '' when the arguments carry none (a manual run).
-# Replace the angle-bracket text before running; never read $ARGUMENTS into
-# the shell.
-TARGET_ID='<the id after the trailing --target in the skill arguments, else empty>'
-#
-# NOTE: on failure, `--sh` mode writes NOTHING to stdout (only stderr) and
-# exits 1 — so `eval "$(... --sh)" || abort` never fires: `$(...)` captures
-# an empty string, and `eval ""` is a no-op that returns 0. Capture the
-# output and its exit status SEPARATELY so the failure path actually aborts.
+# {{SKILL_NAME}}: resolve the Target seam; abort (fail closed) rather than proceed on a guessed identity.
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
 if [ -n "$TARGET_ID" ]; then
   _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --target "$TARGET_ID")"
 else
-  # No id named (a manual run): the seam applies its own single-active-Target rule, or aborts listing the active ids.
   _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh)"
 fi
 _target_seam_rc=$?
@@ -37,6 +23,14 @@ fi
 eval "$_target_seam_sh"
 unset _target_seam_sh _target_seam_rc
 ```
+
+Bind the id as a literal before running: the value after the trailing
+`--target` in this skill's arguments, or empty when they carry none (a manual
+run, where the seam applies its own single-active-Target rule or aborts listing
+the active ids). Never read `$ARGUMENTS` into the shell. On failure `--sh` mode
+writes nothing to stdout and exits 1, so `eval "$(... --sh)" || abort` would
+never fire (`eval ""` returns 0): the output and its exit status are captured
+separately so the failure path aborts.
 
 A Target skill receives its Target id as a trailing `--target <id>` pair after
 every positional argument; the id is never a frontmatter argument. The seam
