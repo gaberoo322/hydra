@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { StatusPill, MetaCell, BudgetBar } from "./AutopilotAtoms.jsx";
 import PipelineSnapshot from "./PipelineSnapshot.jsx";
+import PrLink from "./PrLink.jsx";
+import { usePrLinks } from "../hooks/usePrLinks.js";
 import TurnTimeline from "./TurnTimeline.jsx";
 import LogsSection from "./LogsSection.jsx";
 import LocalTimestamp from "./LocalTimestamp.jsx";
@@ -27,7 +29,7 @@ import { classifyRunOutcome, findFailingTurn } from "./pages/runs/runs-state.js"
 // rather than on a summary.
 // ---------------------------------------------------------------------------
 
-function FailingActionRow({ action }) {
+function FailingActionRow({ action, prFor }) {
   const slot = action.slot || action.class || "—";
   const skill = action.skill || "—";
   const anchor = action.prompt_args?.anchor || action.anchor || null;
@@ -56,14 +58,7 @@ function FailingActionRow({ action }) {
         {prNumber && (
           <span>
             PR{" "}
-            <a
-              href={`https://github.com/gaberoo322/hydra/pull/${prNumber}`}
-              className="text-blue-400 hover:underline"
-              target="_blank"
-              rel="noreferrer"
-            >
-              #{prNumber}
-            </a>
+            <PrLink pr={prFor(action, prNumber)} className="text-blue-400 hover:underline" />
           </span>
         )}
       </div>
@@ -71,7 +66,7 @@ function FailingActionRow({ action }) {
   );
 }
 
-function FailingTurnPanel({ turn }) {
+function FailingTurnPanel({ turn, prFor }) {
   // Auto-focus on mount: the panel IS the landing target (INV-4 — "opens on
   // the failing turn, not on a summary"). No dependency array noise: run the
   // scroll exactly once when the panel mounts.
@@ -97,7 +92,7 @@ function FailingTurnPanel({ turn }) {
         {actions.length === 0 ? (
           <div className="text-xs text-zinc-500 italic">(no actions recorded on this turn)</div>
         ) : (
-          actions.map((a, i) => <FailingActionRow key={i} action={a} />)
+          actions.map((a, i) => <FailingActionRow key={i} action={a} prFor={prFor} />)
         )}
       </div>
       {Array.isArray(turn.reasons) && turn.reasons.length > 0 && (
@@ -147,6 +142,7 @@ function TokenBudget({ run }) {
 // ---------------------------------------------------------------------------
 
 export default function RunView({ run, turns, mode, focusFailingTurn = false }) {
+  const prFor = usePrLinks();
   const limits = run.limits || {};
   const tokenBudget = Number(limits.token_budget) || 0;
   const wallClockMax = Number(limits.wall_clock_max_sec) || 0;
@@ -227,7 +223,7 @@ export default function RunView({ run, turns, mode, focusFailingTurn = false }) 
 
       <PipelineSnapshot run={run} latestTurn={latestTurn} />
 
-      {failingTurn && <FailingTurnPanel turn={failingTurn} />}
+      {failingTurn && <FailingTurnPanel turn={failingTurn} prFor={prFor} />}
 
       <TurnTimeline turns={turns} />
 

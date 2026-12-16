@@ -1,5 +1,7 @@
 import { formatElapsed } from "../lib/autopilot-format.js";
 import { useTaxonomy } from "../hooks/useTaxonomy.js";
+import { usePrLinks } from "../hooks/usePrLinks.js";
+import PrLink from "./PrLink.jsx";
 
 // Slice 2 of epic #496 (issue #498) — pipeline snapshot (the taxonomy's
 // pipeline slots + signal last-fired ages). Extracted from
@@ -12,7 +14,7 @@ import { useTaxonomy } from "../hooks/useTaxonomy.js";
 // job), and it renders an UNKNOWN placeholder rather than a fabricated grid
 // until useTaxonomy reports the live alphabet `ready`.
 
-function PipelineSlot({ name, occupant, nowEpoch }) {
+function PipelineSlot({ name, occupant, nowEpoch, prFor }) {
   const isEmpty = !occupant;
   if (isEmpty) {
     return (
@@ -39,7 +41,7 @@ function PipelineSlot({ name, occupant, nowEpoch }) {
       )}
       <div className="text-[11px] text-zinc-500 mt-1">
         {ageS !== null ? `age ${formatElapsed(ageS)}` : "—"}
-        {prNumber ? <> · <a href={`https://github.com/gaberoo322/hydra/pull/${prNumber}`} className="text-emerald-400 hover:underline" target="_blank" rel="noreferrer">PR #{prNumber}</a></> : null}
+        {prNumber ? <> · PR <PrLink pr={prFor({ slot: name }, prNumber)} className="text-emerald-400 hover:underline" /></> : null}
       </div>
     </div>
   );
@@ -72,6 +74,7 @@ export default function PipelineSnapshot({ run, latestTurn }) {
   // (issue #4637): until the hook reports `ready`, render the panel shell with
   // an UNKNOWN placeholder — never a fabricated grid or "slots filled: 0/N".
   const { taxonomy, status } = useTaxonomy();
+  const prFor = usePrLinks();
   if (status !== "ready" || !taxonomy) {
     return (
       <div className="border border-zinc-800 rounded-lg p-5 bg-zinc-900/40 space-y-4" data-testid="pipeline-snapshot-unknown">
@@ -97,7 +100,7 @@ export default function PipelineSnapshot({ run, latestTurn }) {
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         {pipelineSlots.map((name) => (
-          <PipelineSlot key={name} name={name} occupant={slots[name]} nowEpoch={nowEpoch} />
+          <PipelineSlot key={name} name={name} occupant={slots[name]} nowEpoch={nowEpoch} prFor={prFor} />
         ))}
       </div>
       <div>

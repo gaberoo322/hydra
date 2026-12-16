@@ -12,6 +12,8 @@ import {
   useUndoWindowHost,
 } from "../../ActionAffordance.jsx";
 import { reopenVerdicts, rowVerdicts } from "../../../lib/control-verdicts.ts";
+import { useTargets } from "../../../hooks/useTargets.js";
+import { activeTargets } from "../../../lib/github-links.ts";
 
 /**
  * BoardState — /work's "what is queued" panel (issue #4010, ADR-0034 §2):
@@ -86,7 +88,120 @@ function CountChip({ label, value, unknown }) {
   );
 }
 
+/**
+ * The six board counts + stale lists, shared by the Orchestrator board and a
+ * selected Target's board. Pure renderer over a useApi read of
+ * `/autopilot/board-state`.
+ */
+function BoardCountsSection({ board, boardStatus, boardUnknown, subtitle }) {
+  return (
+    <Section
+      title="Board"
+      subtitle={subtitle}
+      loading={board.loading}
+      error={boardStatus === "stale" ? null : board.error}
+      unknown={boardStatus === "unknown"}
+      stale={boardStatus === "stale"}
+      generatedAt={board.data?.generatedAt}
+    >
+      <div data-testid="board-counts" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {COUNTS.map(([key, label]) => (
+          <CountChip key={key} label={label} value={board.data?.[key]} unknown={boardUnknown} />
+        ))}
+      </div>
+      {!boardUnknown &&
+        board.data?.stale_in_progress?.length > 0 && (
+          <p className="mt-2 text-xs text-amber-400/80">
+            stale in-progress: #{board.data.stale_in_progress.join(", #")}
+          </p>
+        )}
+      {!boardUnknown &&
+        board.data?.stale_blocked?.length > 0 && (
+          <p className="mt-1 text-xs text-amber-400/80">
+            stale blocked: #{board.data.stale_blocked.join(", #")}
+          </p>
+        )}
+    </Section>
+  );
+}
+
+/**
+ * A selected Target's board (issue #6076): the counts only, read through
+ * `?target=<id>` so the repo is the registry's, never the ambient Target. The
+ * action lanes are Orchestrator-only (they relabel/promote/close Orchestrator
+ * issues) and are deliberately not mounted here, so no write is ever routed to
+ * a Target repo and no Orchestrator row appears under a Target heading.
+ * Mounted with `key={targetId}` so a switch starts from a clean read.
+ */
+function TargetBoard({ targetId }) {
+  const board = useApi(`/autopilot/board-state?target=${encodeURIComponent(targetId)}`, { poll: 60_000 });
+  const boardStatus = payloadStatus({
+    data: board.data,
+    error: board.error,
+    loading: board.loading,
+    freshnessMs: 5 * 60 * 1000,
+  });
+  const boardUnknown = boardStatus === "loading" || boardStatus === "unknown";
+  return (
+    <div className="space-y-4" data-testid="target-board">
+      <BoardCountsSection
+        board={board}
+        boardStatus={boardStatus}
+        boardUnknown={boardUnknown}
+        subtitle={`Current state of the ${targetId} issue board.`}
+      />
+      <p data-testid="board-orch-only-note" className="text-xs text-zinc-500">
+        Orchestrator board only: the work queue and its relabel, promote, close, reopen and hitl-grill
+        actions are hidden for a Target.
+      </p>
+    </div>
+  );
+}
+
+/** Target selector: Orchestrator plus every active Target; UNKNOWN until the directory is known. */
+function BoardTargetSelector({ status, options, value, onChange }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="board-target-selector">
+      <label htmlFor="board-target-select" className="text-xs uppercase tracking-wide text-zinc-500">
+        Board
+      </label>
+      <select
+        id="board-target-select"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200"
+      >
+        <option value="">Orchestrator</option>
+        {options.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.id}
+          </option>
+        ))}
+      </select>
+      {status !== "ready" && (
+        <span className="text-xs text-zinc-500">
+          {status === "loading" ? "loading Targets…" : "UNKNOWN — Target list unavailable"}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function BoardState() {
+  const { directory, status } = useTargets();
+  const [selected, setSelected] = useState(""); // "" = Orchestrator
+  const options = activeTargets(directory);
+  // A selection that is no longer an active Target falls back to the Orchestrator.
+  const effective = options.some((t) => t.id === selected) ? selected : "";
+  return (
+    <div className="space-y-4">
+      <BoardTargetSelector status={status} options={options} value={effective} onChange={setSelected} />
+      {effective ? <TargetBoard key={effective} targetId={effective} /> : <OrchestratorBoard />}
+    </div>
+  );
+}
+
+function OrchestratorBoard() {
   // Board counts: minutes-tier read (ADR-0034 §5 budgets — /work is the
   // operator's hourly-ish board review, not the seconds-tier /now).
   const board = useApi("/autopilot/board-state", { poll: 60_000 });
@@ -134,33 +249,12 @@ export function BoardState() {
     <UndoWindowContext.Provider value={undoHost}>
     <div className="space-y-4">
       {/* ---- Board counts ------------------------------------------------- */}
-      <Section
-        title="Board"
+      <BoardCountsSection
+        board={board}
+        boardStatus={boardStatus}
+        boardUnknown={boardUnknown}
         subtitle="Current state of the orchestrator issue board."
-        loading={board.loading}
-        error={boardStatus === "stale" ? null : board.error}
-        unknown={boardStatus === "unknown"}
-        stale={boardStatus === "stale"}
-        generatedAt={board.data?.generatedAt}
-      >
-        <div data-testid="board-counts" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          {COUNTS.map(([key, label]) => (
-            <CountChip key={key} label={label} value={board.data?.[key]} unknown={boardUnknown} />
-          ))}
-        </div>
-        {!boardUnknown &&
-          board.data?.stale_in_progress?.length > 0 && (
-            <p className="mt-2 text-xs text-amber-400/80">
-              stale in-progress: #{board.data.stale_in_progress.join(", #")}
-            </p>
-          )}
-        {!boardUnknown &&
-          board.data?.stale_blocked?.length > 0 && (
-            <p className="mt-1 text-xs text-amber-400/80">
-              stale blocked: #{board.data.stale_blocked.join(", #")}
-            </p>
-          )}
-      </Section>
+      />
 
       {/* ---- The queue + actions ------------------------------------------ */}
       <Section
