@@ -1,8 +1,9 @@
 # Usage allocation — the operator-set share of Hydra's capacity each line gets.
 #
 # Read by src/allocation.ts and validated by src/schemas/allocation.ts. This
-# file is Verifier Core (T4): only the operator edits it, so no agent merges a
-# change to its own share.
+# file is Verifier Core (T4): a change to a share needs a Deep-QA PASS, the
+# deepest verification depth, rather than the default QA PASS. It is not
+# operator-only; the operator is reached only via an exhausted remediation loop.
 #
 # Fields:
 #   concurrencyCap  global cap on concurrent dispatches (positive integer)
