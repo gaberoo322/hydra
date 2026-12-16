@@ -152,8 +152,16 @@ export const redisKeys = {
   // ---------------------------------------------------------------------------
   // Reflections
   // ---------------------------------------------------------------------------
-  reflectionPrefix: () => "hydra:reflections:",
-  reflection: (normalizedRef: string) => `hydra:reflections:${normalizedRef}`,
+  // Repo-qualified (ADR-0048 Decision 9, #6057): `<repo>` is the GitHub
+  // `owner/name` handle, the same qualifier the lifecycle keys carry, so two
+  // repos' anchors / files never collide. The `*Legacy` builders name the
+  // pre-qualification shapes the accessors still READ for the Orchestrator repo
+  // until they TTL out; nothing writes them.
+  reflection: (repo: string, normalizedRef: string) => `hydra:reflections:${repo}#${normalizedRef}`,
+  reflectionLegacy: (normalizedRef: string) => `hydra:reflections:${normalizedRef}`,
+  reflectionByFile: (repo: string, file: string) => `hydra:reflections:by-file:${repo}#${file}`,
+  reflectionByFileLegacy: (file: string) => `hydra:reflections:by-file:${file}`,
+  reflectionScanPattern: () => "hydra:reflections:*",
 
   // ---------------------------------------------------------------------------
   // Backlog

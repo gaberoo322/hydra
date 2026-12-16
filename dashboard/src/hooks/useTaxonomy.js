@@ -20,7 +20,11 @@ import { API_BASE } from "../lib/autopilot-format.js";
  * Fetch the live dispatch-class alphabet from GET /api/taxonomy/classes.
  *
  * @returns {{
- *   taxonomy: null | { pipelineSlots: string[], signalClasses: string[] },
+ *   taxonomy: null | {
+ *     pipelineSlots: string[],
+ *     signalClasses: string[],
+ *     scopeByClass: Record<string, string>,
+ *   },
  *   status: "loading" | "ready" | "unknown",
  * }}
  *   `ready` only when the route answered ok, not degraded, with BOTH lists
@@ -52,7 +56,16 @@ export function useTaxonomy() {
           unknown();
           return;
         }
-        setState({ taxonomy: { pipelineSlots, signalClasses }, status: "ready" });
+        // Per-class dispatch scope (orch | target | both), straight from the
+        // taxonomy's `scope` column (issue #6076): the one source for "which
+        // repo does this dispatch's PR live in" — never a `_target` suffix parse.
+        const scopeByClass = {};
+        for (const row of Array.isArray(body.classes) ? body.classes : []) {
+          if (row && typeof row.name === "string" && typeof row.scope === "string") {
+            scopeByClass[row.name] = row.scope;
+          }
+        }
+        setState({ taxonomy: { pipelineSlots, signalClasses, scopeByClass }, status: "ready" });
       } catch (err) {
         console.error("[useTaxonomy] GET /taxonomy/classes failed — alphabet UNKNOWN", err);
         unknown();

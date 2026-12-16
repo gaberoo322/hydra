@@ -39,7 +39,7 @@
  * # What it flags
  *
  *   HARD (error in code, warn in comments): the literal target name / repo slug
- *     (`hydra-betting`, `gaberoo322/hydra-betting`) appearing anywhere in a lane
+ *     (the registry's repo slug, id and repo name) appearing anywhere in a lane
  *     except `src/target-config.ts` (which legitimately owns the default). In
  *     CODE this fails the gate — it is the defect that breaks the swap at
  *     runtime. In a COMMENT it is a non-fatal warning: prose referencing the
@@ -74,16 +74,19 @@
  * Self-test:
  *   --self-test exercises the pure classifier against synthetic fixtures and
  *   exits non-zero if the classifier fails to catch a planted leak in ANY lane.
- *   This proves the gate would catch a newly-introduced hardcoded `hydra-betting`
+ *   This proves the gate would catch a newly-introduced hardcoded Target
  *   reference (acceptance criterion) without writing a throwaway file into the
  *   scanned trees.
  */
 
 import { readFile } from "node:fs/promises";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { InvalidArgumentError } from "../../src/errors.ts";
+import { InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
+import { loadTargetRegistry } from "../../src/target-registry.ts";
 import { isCliEntrypoint } from "./seam-check-lib.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 
@@ -93,14 +96,30 @@ const execFileAsync = promisify(execFile);
 const SEAM_FILE = "src/target-config.ts";
 
 /**
- * HARD literals — the concrete target identity. These must never be hardcoded
- * in any lane (outside the seam). Case-insensitive whole-token matching.
- * Shared verbatim by every lane (no lane-specific denylist).
+ * HARD literals — the concrete Target identity, derived from the Target Registry
+ * (ADR-0048, issue #6062), never hand-listed. Per registry entry (retired ones
+ * included: a retired Target's name hardcoded in src/ is still dead coupling)
+ * the repo slug, the id and the repo name, deduped and longest-first. Derived
+ * lazily, never at import. A registry load failure throws, so the measure
+ * crashes (exit 2) instead of running with an empty literal list. `path` picks
+ * a registry file (tests, self-test); the default is the live registry.
+ * Case-insensitive whole-token matching, shared verbatim by every lane.
  */
-const HARD_LITERALS = [
-  "gaberoo322/hydra-betting",
-  "hydra-betting",
-];
+export function deriveHardLiterals(path?: string): string[] {
+  const loaded = loadTargetRegistry(path);
+  if (loaded.ok === false) {
+    throw new NotFoundError(
+      `[target-coupling-check] Target registry unreadable (${loaded.code}): ${loaded.errors.join("; ")}`,
+    );
+  }
+  const literals = new Set<string>();
+  for (const t of loaded.targets) {
+    literals.add(t.repo);
+    literals.add(t.id);
+    literals.add(t.repo.slice(t.repo.lastIndexOf("/") + 1));
+  }
+  return [...literals].filter(Boolean).sort((a, b) => b.length - a.length);
+}
 
 /**
  * Domain-vocab denylist — betting-domain terms that couple the orchestrator to
@@ -244,13 +263,24 @@ export function isCommentLine(line: string, lane: LaneId = "src"): boolean {
 function wholeWordRegex(token: string): RegExp {
   // Escape regex metachars in the token (the slug contains `/` and `-`).
   const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // `hydra-betting` / `gaberoo322/hydra-betting` contain `-` and `/`, which are
+  // Target names and repo slugs contain `-` and `/`, which are
   // not \w, so a plain \b won't anchor cleanly. Use lookarounds on the
   // identifier-character class so we don't match a longer alphanumeric run.
   return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`, "i");
 }
 
-const HARD_REGEXES = HARD_LITERALS.map(t => ({ token: t, re: wholeWordRegex(t) }));
+const hardRegexCache = new Map<string, { token: string; re: RegExp }[]>();
+/** Compile (and memoize) the whole-token regexes for a literal list, longest first. */
+function hardRegexesFor(literals: readonly string[]): { token: string; re: RegExp }[] {
+  const ordered = [...literals].sort((a, b) => b.length - a.length);
+  const key = ordered.join("\n");
+  let hit = hardRegexCache.get(key);
+  if (!hit) {
+    hit = ordered.map(t => ({ token: t, re: wholeWordRegex(t) }));
+    hardRegexCache.set(key, hit);
+  }
+  return hit;
+}
 const VOCAB_REGEXES = VOCAB_DENYLIST.map(t => ({ token: t, re: wholeWordRegex(t) }));
 
 /**
@@ -260,11 +290,17 @@ const VOCAB_REGEXES = VOCAB_DENYLIST.map(t => ({ token: t, re: wholeWordRegex(t)
  * `lane` is inferred from `file` via `laneFor` when omitted, so existing
  * `classifyFile("src/fake.ts", …)` calls keep their meaning.
  *
- * HARD literals are checked longest-first so that `gaberoo322/hydra-betting` is
- * reported as the repo slug rather than double-counting the embedded
- * `hydra-betting` on the same line.
+ * HARD literals default to the live registry's ({@link deriveHardLiterals}); a
+ * caller passes its own list to plant tokens from a fixture registry. They are
+ * checked longest-first so a repo slug is reported as the slug rather than
+ * double-counting the embedded repo name on the same line.
  */
-export function classifyFile(file: string, body: string, lane?: LaneId): Violation[] {
+export function classifyFile(
+  file: string,
+  body: string,
+  lane?: LaneId,
+  hardLiterals: readonly string[] = deriveHardLiterals(),
+): Violation[] {
   const laneId = lane ?? laneFor(file);
   const l = LANE_BY_ID.get(laneId);
   if (!l) throw new InvalidArgumentError(`[target-coupling-check] unknown lane: ${laneId}`);
@@ -272,7 +308,7 @@ export function classifyFile(file: string, body: string, lane?: LaneId): Violati
   const out: Violation[] = [];
   const lines = body.split("\n");
 
-  const hardOrdered = [...HARD_REGEXES].sort((a, b) => b.token.length - a.token.length);
+  const hardOrdered = hardRegexesFor(hardLiterals);
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -284,8 +320,8 @@ export function classifyFile(file: string, body: string, lane?: LaneId): Violati
 
     const comment = l.isComment(line);
 
-    // Track characters already consumed by a longer HARD match so the shorter
-    // `hydra-betting` regex doesn't re-flag the same span.
+    // Track characters already consumed by a longer HARD match so a shorter
+    // literal's regex doesn't re-flag the same span.
     let consumed = line;
 
     for (const { token, re } of hardOrdered) {
@@ -415,37 +451,62 @@ async function findViolations(root: string): Promise<Violation[]> {
 function runSelfTest(): number {
   const failures: string[] = [];
 
-  // 1. A newly-introduced hardcoded repo slug must be caught as a `name` leak.
-  const planted = classifyFile(
-    "src/fake.ts",
-    'const repo = "gaberoo322/hydra-betting";\n',
+  // The planted tokens come from a throwaway fixture registry run through the
+  // SAME derivation the live gate uses (issue #6062).
+  const dir = mkdtempSync(join(tmpdir(), "coupling-selftest-"));
+  const fixturePath = join(dir, "targets.yaml");
+  writeFileSync(
+    fixturePath,
+    [
+      "targets:",
+      "  - id: acme-widget",
+      "    repo: acme-org/acme-widget",
+      "    workspace: /srv/acme-widget",
+      "    baseBranch: main",
+      "    ciRunner: acme-runner",
+      "    lifecycle: active",
+      "",
+    ].join("\n"),
   );
-  if (!planted.some(v => v.severity === "name" && v.token === "gaberoo322/hydra-betting")) {
+  let lits: string[];
+  try {
+    lits = deriveHardLiterals(fixturePath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const classify = (file: string, text: string, lane?: LaneId): Violation[] => classifyFile(file, text, lane, lits);
+
+  // 1. A newly-introduced hardcoded repo slug must be caught as a `name` leak.
+  const planted = classify(
+    "src/fake.ts",
+    'const repo = "acme-org/acme-widget";\n',
+  );
+  if (!planted.some(v => v.severity === "name" && v.token === "acme-org/acme-widget")) {
     failures.push("classifier failed to catch hardcoded repo slug");
   }
-  // The embedded `hydra-betting` must NOT be double-reported on that line.
+  // The embedded `acme-widget` must NOT be double-reported on that line.
   if (planted.filter(v => v.severity === "name").length !== 1) {
     failures.push(`expected exactly 1 name violation for the repo slug, got ${planted.filter(v => v.severity === "name").length}`);
   }
 
   // 2. A bare target name in code is caught.
-  const bareName = classifyFile("src/fake.ts", 'const t = "hydra-betting";\n');
-  if (!bareName.some(v => v.severity === "name" && v.token === "hydra-betting")) {
+  const bareName = classify("src/fake.ts", 'const t = "acme-widget";\n');
+  if (!bareName.some(v => v.severity === "name" && v.token === "acme-widget")) {
     failures.push("classifier failed to catch bare target name");
   }
 
   // 3. Domain vocab in code is an error; in a comment it is downgraded.
-  const vocabCode = classifyFile("src/fake.ts", 'if (d.includes("kalshi")) {}\n');
+  const vocabCode = classify("src/fake.ts", 'if (d.includes("kalshi")) {}\n');
   if (!vocabCode.some(v => v.severity === "vocab-code" && v.token === "kalshi")) {
     failures.push("classifier failed to flag vocab in code as vocab-code");
   }
-  const vocabComment = classifyFile("src/fake.ts", "// supports kalshi and polymarket\n");
+  const vocabComment = classify("src/fake.ts", "// supports kalshi and polymarket\n");
   if (vocabComment.length === 0 || !vocabComment.every(v => v.severity === "vocab-comment")) {
     failures.push("classifier failed to downgrade vocab in a comment");
   }
 
   // 4. A target-agnostic line must NOT trip the gate.
-  const clean = classifyFile(
+  const clean = classify(
     "src/fake.ts",
     "const repo = getTargetGithubRepo();\nconst name = getTargetName();\n",
   );
@@ -454,7 +515,7 @@ function runSelfTest(): number {
   }
 
   // 5. A substring of an unrelated identifier must not false-positive.
-  const substring = classifyFile("src/fake.ts", "const x = bankrolling;\n");
+  const substring = classify("src/fake.ts", "const x = bankrolling;\n");
   // `bankroll` is a whole-word denylist entry; `bankrolling` should NOT match.
   if (substring.some(v => v.token === "bankroll")) {
     failures.push("whole-word matching failed: matched a substring of an unrelated identifier");
@@ -462,26 +523,26 @@ function runSelfTest(): number {
 
   // 6. Playbooks lane (issue #4412): a bare prose plant is FATAL — playbook
   //    prose is the program, there is no comment context to downgrade it.
-  const playbookProse = classifyFile(
+  const playbookProse = classify(
     "docs/operator-playbooks/fake.md",
-    "Run the build from ~/hydra-betting/web before opening the PR.\n",
+    "Run the build from ~/acme-widget/web before opening the PR.\n",
   );
-  if (!playbookProse.some(v => v.lane === "playbooks" && v.severity === "name" && v.token === "hydra-betting")) {
+  if (!playbookProse.some(v => v.lane === "playbooks" && v.severity === "name" && v.token === "acme-widget")) {
     failures.push("playbooks lane failed to flag a bare prose target mention as fatal");
   }
 
   // 7. Playbooks lane: the same line under a `> Historical:` prefix is exempt
   //    (line-level allow — zero violations, not merely advisory).
-  const playbookHistorical = classifyFile(
+  const playbookHistorical = classify(
     "docs/operator-playbooks/fake.md",
-    "> Historical: this shipped as hydra-betting PR #93 — provenance only.\n",
+    "> Historical: this shipped as acme-widget PR #93 — provenance only.\n",
   );
   if (playbookHistorical.length !== 0) {
     failures.push(`playbooks lane flagged a Historical: provenance line (${playbookHistorical.length} violations)`);
   }
 
   // 8. Autopilot lane: a target path string in decide.py is fatal vocab-code.
-  const autopilotCode = classifyFile(
+  const autopilotCode = classify(
     "scripts/autopilot/decide.py",
     'RISK_CARVEOUT = ("web/src/lib/kalshi/", "web/src/lib/execution/")\n',
   );
@@ -490,9 +551,9 @@ function runSelfTest(): number {
   }
 
   // 9. Autopilot lane: a `#` shell comment is advisory (name-comment).
-  const autopilotComment = classifyFile(
+  const autopilotComment = classify(
     "scripts/autopilot/turn.sh",
-    "# Target repo (hydra-betting) — parity with the orch block above.\n",
+    "# Target repo (acme-widget) — parity with the orch block above.\n",
   );
   if (autopilotComment.length === 0 || !autopilotComment.every(v => v.severity === "name-comment")) {
     failures.push("autopilot lane failed to downgrade a `#` comment mention to advisory");
@@ -500,9 +561,9 @@ function runSelfTest(): number {
 
   // 10. `Historical:` is a playbooks-only allow — in a code lane the same prefix
   //     inside a string literal is still a fatal leak.
-  const historicalInCode = classifyFile(
+  const historicalInCode = classify(
     "scripts/autopilot/reap.py",
-    'note = "Historical: hydra-betting"\n',
+    'note = "Historical: acme-widget"\n',
   );
   if (!historicalInCode.some(v => v.severity === "name")) {
     failures.push("Historical: allow leaked into the autopilot lane (a code literal escaped the gate)");

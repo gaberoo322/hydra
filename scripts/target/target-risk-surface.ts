@@ -1,46 +1,39 @@
 /**
  * Target risk-surface resolver for the gate/script call sites (epic #3014,
- * ADR-0026, issue #3018).
+ * ADR-0026, issue #3018; Target-id seam ADR-0048 Decision 7, issue #6059).
  *
  * # What this is (and what it replaced)
  *
  * ADR-0026 makes `classifyRisk(paths, surface, appSubdir)`
  * (`src/target/risk-critical.ts`) take the risk surface as an ARGUMENT sourced
  * from the target's `.hydra/manifest.json` (`riskCritical.surface` +
- * `verify.appSubdir`). Slice #3017 flipped the classifier signature and stood up
- * a TRANSITIONAL const (`betting-risk-surface.ts`) so the gate scripts stayed
- * green without threading the manifest. THIS slice (#3018) deletes that const and
- * threads the real `loadManifest` read through the gate/script sites — each site
- * sources its surface here, at runtime, from the manifest that ships in the
- * target repo.
+ * `verify.appSubdir`). Each gate/script site sources its surface here, at
+ * runtime, from the manifest that ships in the target repo.
  *
  * # Read-fresh, fail-closed (ADR-0026 decisions 6 + 7)
  *
- * `loadRiskSurface(rootDir?)` calls the leaf `loadManifest` (which reads
- * `<rootDir>/.hydra/manifest.json` fresh on every call, never throws, and fails
+ * `loadRiskSurface(target?)` calls the leaf `loadManifest` (which reads
+ * `<root>/.hydra/manifest.json` fresh on every call, never throws, and fails
  * CLOSED on a missing/malformed manifest). This resolver preserves that
  * contract: it NEVER throws and returns a discriminated result object, so a gate
  * that cannot resolve its surface fails loudly with an operator-facing error
  * rather than silently classifying every path as "safe" (which would disable the
  * keystone risk gate — exactly the silent-bypass ADR-0026 decision 7 forbids).
  *
- * # Root resolution (ADR-0026 decision 1)
+ * # Root resolution — the one seam (ADR-0048 Decision 7)
  *
- * The manifest lives in the target repo at `<workspace>/.hydra/manifest.json`.
- * The `rootDir` the gate reads from depends on the call context:
- *   - A synced-gate invocation inside a Target worktree passes `TARGET_MANIFEST_ROOT`
- *     (the worktree root — the PARENT of the `web/` appDir the runner uses).
- *   - An in-process caller omits `rootDir`, so it falls back to the resolved
- *     target workspace via `getTargetWorkspace()` (read-only import; ADR-0002 seam).
- *
- * `src/target-config.ts` is imported READ-ONLY for the workspace fallback — this
- * slice does not modify it (it is the out-of-scope identity seam). The env var
- * override keeps the gate scripts decoupled from the long-running service's
- * process env when they run from a Target worktree.
+ * Every Target-id -> manifest-root resolution and every "current Target" CLI
+ * rule lives in THIS module (`resolveManifestRoot`, `resolveCliTarget`,
+ * `parseTargetFlags`); no caller re-implements the precedence, the lifecycle
+ * refusals or the single-active rule. There is NO ambient default: with no
+ * root, no `TARGET_MANIFEST_ROOT`, no id and no `envFallback`, resolution fails
+ * closed. A synced-gate invocation inside a Target worktree passes
+ * `TARGET_MANIFEST_ROOT` (the worktree root — the PARENT of the `web/` appDir).
  */
 import { loadManifest } from "../../src/target/manifest.ts";
 import type { RiskSurface } from "../../src/target/risk-critical.ts";
 import { getTargetWorkspace } from "../../src/target-config.ts";
+import { lookupTarget, resolveCurrentTarget, type ResolvedTarget } from "../../src/target-registry.ts";
 
 /**
  * The resolved risk surface + app subdir for a target, sourced from its manifest.
@@ -51,37 +44,175 @@ export type ResolveRiskSurfaceResult =
   | { ok: true; surface: RiskSurface; appSubdir: string }
   | { ok: false; errors: string[] };
 
-/**
- * Resolve the manifest root directory for a gate/script invocation.
- *
- * Precedence:
- *   1. `TARGET_MANIFEST_ROOT` env var (the Target worktree root, set by the
- *      synced-gate invocation — the parent of the `web/` appDir).
- *   2. `getTargetWorkspace()` (the ADR-0002 identity seam) for an in-process
- *      caller that omits an explicit root.
- *
- * An empty-string env value is treated as unset.
- */
-export function resolveManifestRoot(): string {
-  const fromEnv = process.env.TARGET_MANIFEST_ROOT;
-  if (fromEnv && fromEnv.trim()) return fromEnv.trim();
-  return getTargetWorkspace();
+/** Which Target (or root) a read is for. Every field is optional; empty means "nothing named". */
+export type TargetSelector = {
+  targetId?: string;
+  root?: string;
+  allowOnboarding?: boolean;
+  /** Transitional (#6074): resolve the env chain's workspace. Produced only by {@link resolveCliTarget}. */
+  envFallback?: true;
+};
+
+export type TargetSeamFailureCode =
+  | "no-target"
+  | "unknown-target"
+  | "retired-target"
+  | "onboarding-target"
+  | "ambiguous-active-target"
+  | "registry-unreadable"
+  | "registry-unparseable"
+  | "registry-invalid";
+
+export type TargetSeamFailure = { ok: false; code: TargetSeamFailureCode; errors: string[] };
+
+export type ResolveManifestRootResult =
+  | { ok: true; root: string; target: ResolvedTarget | null }
+  | TargetSeamFailure;
+
+export type ResolveCliTargetResult =
+  | { ok: true; selector: TargetSelector; workspace: string }
+  | TargetSeamFailure;
+
+/** Resolve a named id, applying the lifecycle refusals. Never throws. */
+function selectTarget(
+  targetId: string,
+  allowOnboarding: boolean,
+): { ok: true; target: ResolvedTarget } | TargetSeamFailure {
+  const found = lookupTarget(targetId);
+  if (found.ok === false) return found;
+  if (found.target.lifecycle === "onboarding" && !allowOnboarding) {
+    return {
+      ok: false,
+      code: "onboarding-target",
+      errors: [`Target '${targetId}' is onboarding; pass --allow-onboarding to resolve it`],
+    };
+  }
+  return { ok: true, target: found.target };
 }
 
 /**
- * Load the target's risk surface + app subdir from `<rootDir>/.hydra/manifest.json`.
+ * Resolve the manifest root directory for a gate/script invocation. Never throws.
+ *
+ * A named `targetId` is validated first (unknown / retired / onboarding refuse).
+ * Then, in order: explicit `root`, `TARGET_MANIFEST_ROOT` (an empty value is
+ * unset), the id's registry workspace, `envFallback`'s `getTargetWorkspace()`,
+ * else `{ ok:false, code:"no-target" }`.
+ */
+export function resolveManifestRoot(sel: TargetSelector = {}): ResolveManifestRootResult {
+  let target: ResolvedTarget | null = null;
+  if (sel.targetId !== undefined) {
+    const picked = selectTarget(sel.targetId, sel.allowOnboarding === true);
+    if (picked.ok === false) return picked;
+    target = picked.target;
+  }
+  if (sel.root !== undefined && sel.root.trim()) return { ok: true, root: sel.root, target };
+  const fromEnv = process.env.TARGET_MANIFEST_ROOT;
+  if (fromEnv && fromEnv.trim()) return { ok: true, root: fromEnv.trim(), target };
+  if (target) return { ok: true, root: target.workspace, target };
+  if (sel.envFallback === true) return { ok: true, root: getTargetWorkspace(), target: null };
+  return {
+    ok: false,
+    code: "no-target",
+    errors: ["no Target named: pass a Target id or a manifest root (no ambient workspace is read)"],
+  };
+}
+
+/**
+ * The CLI "manual run" rule (ADR-0048 D7). With an id, apply the lifecycle
+ * refusals. Without one, the registry's single `active` Target; several active
+ * abort listing every id. Zero active (or an unloadable registry) takes the
+ * transitional env chain until #6074 retires it.
+ */
+export function resolveCliTarget(
+  opts: { targetId?: string; allowOnboarding?: boolean; acceptEnvRoot?: boolean } = {},
+): ResolveCliTargetResult {
+  if (opts.targetId !== undefined) {
+    const picked = selectTarget(opts.targetId, opts.allowOnboarding === true);
+    if (picked.ok === false) return picked;
+    const selector: TargetSelector = { targetId: opts.targetId };
+    if (opts.allowOnboarding) selector.allowOnboarding = true;
+    return { ok: true, selector, workspace: picked.target.workspace };
+  }
+  const current = resolveCurrentTarget();
+  if (current.ok === true) {
+    return { ok: true, selector: { targetId: current.target.id }, workspace: current.target.workspace };
+  }
+  if (current.code === "ambiguous-active-target") {
+    // An explicit manifest root names the Target on its own, so it satisfies the gate without the registry.
+    // Only the gate CLIs opt in: a surface read for judgement (guard, reviewer-commit) must not come from the env root (INV-7).
+    const envRoot = opts.acceptEnvRoot === true ? process.env.TARGET_MANIFEST_ROOT?.trim() : undefined;
+    if (envRoot) return { ok: true, selector: { envFallback: true }, workspace: envRoot };
+    return current as TargetSeamFailure;
+  }
+  return { ok: true, selector: { envFallback: true }, workspace: getTargetWorkspace() };
+}
+
+/**
+ * The selector for an in-process caller that means "the current Target" (the
+ * single active one) and has no CLI flags to parse. An unresolvable current
+ * Target (several active) yields the empty selector, which fails closed. Owned
+ * by #6066 / #6062, which replace each call with an explicit id.
+ */
+export function currentTargetSelector(): TargetSelector {
+  const cli = resolveCliTarget();
+  return cli.ok ? cli.selector : {};
+}
+
+/**
+ * Parse `--target <id>` / `--target=<id>` and `--allow-onboarding`. `targetId`
+ * is `undefined` when absent and `null` when present without a value (a usage
+ * error the caller fails closed on).
+ */
+export function parseTargetFlags(argv: readonly string[]): {
+  targetId: string | null | undefined;
+  allowOnboarding: boolean;
+} {
+  const allowOnboarding = argv.includes("--allow-onboarding");
+  const eq = argv.find((a) => a.startsWith("--target="));
+  if (eq !== undefined) {
+    const value = eq.slice("--target=".length);
+    return { targetId: value.trim() === "" ? null : value, allowOnboarding };
+  }
+  const at = argv.indexOf("--target");
+  if (at === -1) return { targetId: undefined, allowOnboarding };
+  const value = argv[at + 1];
+  if (value === undefined || value.startsWith("--") || value.trim() === "") {
+    return { targetId: null, allowOnboarding };
+  }
+  return { targetId: value, allowOnboarding };
+}
+
+/** Drop `--target <id>` / `--target=<id>` / `--allow-onboarding` so the rest are positional (the one stripper for {@link parseTargetFlags}'s grammar). */
+export function stripTargetFlags(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--allow-onboarding" || a.startsWith("--target=")) continue;
+    if (a === "--target") {
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Load the target's risk surface + app subdir from `<root>/.hydra/manifest.json`.
  *
  * Never throws. On success returns `{ ok:true, surface, appSubdir }`; on any
- * manifest failure (missing / malformed / schema-invalid) returns
- * `{ ok:false, errors }` (the `loadManifest` errors verbatim) so the caller can
- * fail the gate loudly instead of silently degrading to an all-safe
+ * resolution or manifest failure returns `{ ok:false, errors }` so the caller
+ * fails the gate loudly instead of silently degrading to an all-safe
  * classification.
  *
- * @param rootDir the target workspace/worktree root; defaults to
- *   {@link resolveManifestRoot} (env override → target workspace).
+ * @param target a root directory string, or a {@link TargetSelector}; omitted
+ *   means nothing is named, so only `TARGET_MANIFEST_ROOT` can resolve a root.
  */
-export function loadRiskSurface(rootDir: string = resolveManifestRoot()): ResolveRiskSurfaceResult {
-  const result = loadManifest(rootDir);
+export function loadRiskSurface(target: string | TargetSelector = {}): ResolveRiskSurfaceResult {
+  const sel: TargetSelector = typeof target === "string" ? { root: target } : target;
+  const resolved = resolveManifestRoot(sel);
+  if (resolved.ok === false) return { ok: false, errors: resolved.errors };
+  const result = loadManifest(resolved.root);
   if (!result.ok) {
     // `loadManifest` already logged each `[target-manifest]`-prefixed error.
     return { ok: false, errors: (result as { ok: false; errors: string[] }).errors };

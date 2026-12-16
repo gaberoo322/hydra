@@ -26,7 +26,7 @@ export type DeliveryOutcome = "sent-html" | "sent-plain" | "failed" | "skipped-n
 
 export interface DeliveryLogEntry {
   at: number;
-  kind: "page" | "reminder" | "recovered" | "brief";
+  kind: "page" | "reminder" | "recovered" | "notice" | "brief";
   dedupKey: string;
   title: string;
   outcome: DeliveryOutcome;

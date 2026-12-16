@@ -80,8 +80,9 @@ export interface CombinedReflections {
  * behaviour.
  */
 export interface LoadReflectionsDeps {
-  loadAnchorReflections?: (anchorRef: string) => Promise<ReflectionBlock>;
+  loadAnchorReflections?: (repo: string, anchorRef: string) => Promise<ReflectionBlock>;
   loadAnchorReflectionsByFile?: (
+    repo: string,
     files: string[],
     excludeAnchorRef?: string,
   ) => Promise<ReflectionBlock>;
@@ -115,6 +116,7 @@ export interface LoadReflectionsDeps {
  * The `deps` bag is for testing only; production callers omit it.
  */
 export async function loadReflectionsForAnchor(
+  repo: string,
   anchorRef: string,
   opts?: { scopeFiles?: string[]; deps?: LoadReflectionsDeps },
 ): Promise<CombinedReflections> {
@@ -124,9 +126,9 @@ export async function loadReflectionsForAnchor(
   const files = extractFilesFromAnchor(anchorRef, opts?.scopeFiles);
 
   const [perAnchor, byFile] = await Promise.all([
-    loadPerAnchor(anchorRef),
+    loadPerAnchor(repo, anchorRef),
     files.length > 0
-      ? loadByFile(files, anchorRef)
+      ? loadByFile(repo, files, anchorRef)
       : Promise.resolve<ReflectionBlock>({ content: "", count: 0 }),
   ]);
 

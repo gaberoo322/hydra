@@ -26,6 +26,7 @@
  */
 
 import { z } from "zod";
+import { REPO_HANDLE_PATTERN } from "../github/repo-handle.ts";
 
 /**
  * Factory for the `?count=N` query idiom (`parseInt(req.query.count) || N`).
@@ -89,3 +90,17 @@ export function booleanFlag(defaultValue = false) {
       return s === "1" || s === "true" || s === "yes" || s === "on";
     });
 }
+
+/**
+ * A GitHub `owner/name` repo handle (ADR-0048 Decision 9, #6057) — the
+ * qualifier the repo-qualified Redis keys carry. The one validator HTTP
+ * surfaces use for an optional `repo` query param or body field; absent means
+ * the Orchestrator repo, applied at the HTTP edge (never below it).
+ */
+export const RepoHandleSchema = z
+  .string()
+  .trim()
+  .regex(new RegExp(`^${REPO_HANDLE_PATTERN}$`), { message: "repo must be an owner/name GitHub handle" });
+
+/** Query schema for a route whose only parameter is an optional `?repo=`. */
+export const RepoQuerySchema = z.object({ repo: RepoHandleSchema.optional() });

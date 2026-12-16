@@ -1,14 +1,1 @@
-[
-  "autopilot::scripts/autopilot/decide.py::hydra-betting::name-comment",
-  "autopilot::scripts/autopilot/reap_ghrefs.py::hydra-betting::name",
-  "autopilot::scripts/autopilot/reap_stall.py::hydra-betting::name",
-  "autopilot::scripts/autopilot/reap_stall.py::hydra-betting::name-comment",
-  "playbooks::docs/operator-playbooks/hydra-autopilot.md::hydra-betting::name",
-  "src::src/board-labels.ts::hydra-betting::name-comment",
-  "src::src/scheduler/chores/wiring-liveness-output.ts::hydra-betting::name-comment",
-  "src::src/schemas/autopilot-board.ts::gaberoo322/hydra-betting::name-comment",
-  "src::src/target-board-labels.ts::gaberoo322/hydra-betting::name-comment",
-  "src::src/target/risk-critical.ts::hydra-betting::name-comment",
-  "src::src/versions/read-versions.ts::hydra-betting::name-comment",
-  "src::src/worktree-orphan.ts::hydra-betting::name-comment"
-]
+[]

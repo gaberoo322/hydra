@@ -27,6 +27,7 @@ import { closeRedisConnections } from "../src/redis/connection.ts";
 import { getMemoryPatterns } from "../src/redis/agent-memory.ts";
 import { redisDbSize, redisInfo } from "../src/redis/utility.ts";
 import { collectTargetFacts } from "./target/print-target-facts.ts";
+import { currentTargetSelector } from "./target/target-risk-surface.ts";
 import { probeTargetCapabilities } from "./target/target-capabilities.ts";
 import {
   REDIS_BACKUP_DIR,
@@ -107,7 +108,7 @@ export interface Adapters {
   /** Name and mtime of each file in a directory. May throw. */
   dirFiles(dir: string): Array<{ name: string; mtimeMs: number }>;
   journal(unit: string, sinceIso: string): Promise<{ text: string; truncated: boolean; timedOut: boolean } | ReadFailure>;
-  /** Target identity facts (`collectTargetFacts()` shape). May throw. */
+  /** Target identity facts (`collectTargetFacts(currentTargetSelector())` shape). May throw. */
   targetFacts(): unknown;
   /** Workspace-relative path per present Target capability. */
   targetCapabilities(workspace: string, appDir: string): Record<string, string | null>;
@@ -190,7 +191,7 @@ export const liveAdapters: Adapters = {
     );
     return isJournalSliceFailure(r) ? { error: r.code } : r.data;
   },
-  targetFacts: () => collectTargetFacts(),
+  targetFacts: () => collectTargetFacts(currentTargetSelector()),
   targetCapabilities: (workspace, appDir) => {
     const out: Record<string, string | null> = {};
     for (const [key, cap] of Object.entries(probeTargetCapabilities({ workspace, appDir }))) {

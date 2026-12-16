@@ -75,7 +75,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -200,7 +201,7 @@
           "frictionPatterns",
           "inlined hydra:autopilot:signal-last-fired",
           "inlined hydra:design-concept:index",
-          "inlined hydra:design-concept:{anchorRef}",
+          "inlined hydra:design-concept:{repo}#{anchorRef}",
           "inlined hydra:dispatches:subagent:index",
           "inlined hydra:dispatches:subagent:{sessionId}",
           "inlined hydra:holdback:baseline:{commitSha}",
@@ -219,7 +220,10 @@
           "ratchetTightenLastRun",
           "reconcilerHealth",
           "reflection",
-          "reflectionPrefix",
+          "reflectionByFile",
+          "reflectionByFileLegacy",
+          "reflectionLegacy",
+          "reflectionScanPattern",
           "regressionHuntLast",
           "retroRecurrence",
           "retroSeen",
@@ -476,6 +480,8 @@
           "RecentMergesQuerySchema",
           "RecentRetrosQuerySchema",
           "ReflectionsQuerySchema",
+          "RepoHandleSchema",
+          "RepoQuerySchema",
           "RetroArtifactSchema",
           "RetroBundleParamsSchema",
           "ReviewRetroQuerySchema",
@@ -667,7 +673,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -809,7 +816,8 @@
       },
       "homes": [
         "/builder",
-        "/work"
+        "/work",
+        "/now"
       ],
       "route": "/docs/area/src-taxonomy",
       "source": {
@@ -1012,7 +1020,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -1205,7 +1214,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -1307,6 +1317,7 @@
           "GET /api/learning/ineffective-rules",
           "GET /api/learning/friction-patterns",
           "GET /api/recommendations",
+          "GET /api/targets",
           "GET /api/taxonomy/classes",
           "GET /api/usage",
           "GET /api/usage/eligibility",
@@ -1348,11 +1359,12 @@
       ],
       "moduleMap": null,
       "adrs": [
-        "0002",
-        "0026"
+        "0026",
+        "0048"
       ],
       "adrsCited": [
         "0001",
+        "0002",
         "0003",
         "0004",
         "0005",
@@ -1508,7 +1520,7 @@
         ],
         "redis-keys": [
           "inlined hydra:design-concept:index",
-          "inlined hydra:design-concept:{anchorRef}"
+          "inlined hydra:design-concept:{repo}#{anchorRef}"
         ]
       },
       "homes": [
@@ -1559,7 +1571,8 @@
         "0034",
         "0036",
         "0038",
-        "0045"
+        "0045",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -1624,7 +1637,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -1979,7 +1993,8 @@
         "0036",
         "0038",
         "0045",
-        "0047"
+        "0047",
+        "0048"
       ],
       "referenceDocs": [
         {
@@ -2025,12 +2040,13 @@
       "terms": [],
       "moduleMap": null,
       "adrs": [
-        "0003",
-        "0005"
+        "0005",
+        "0048"
       ],
       "adrsCited": [
         "0001",
         "0002",
+        "0003",
         "0004",
         "0006",
         "0009",
@@ -2066,6 +2082,8 @@
           "file config/direction/tech-preferences.md",
           "file config/direction/vision.md",
           "file config/orchestrator/builder-health-baselines.json",
+          "file config/orchestrator/digest-artifact/artifact.json",
+          "file config/orchestrator/digest-artifact/index.html",
           "file config/orchestrator/qa-rollout.json",
           "file config/orchestrator/vision.md"
         ],
@@ -2177,12 +2195,13 @@
           "docs/adr/0044-operator-attended-epic-sprint-lane.md [adr]",
           "docs/adr/0045-operator-channel.md [adr]",
           "docs/adr/0046-two-pass-code-factory-implement-works-reviewer-makes-good.md [adr]",
-          "docs/adr/0047-work-item-lifecycle-is-data.md [adr]"
+          "docs/adr/0047-work-item-lifecycle-is-data.md [adr]",
+          "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md [adr]"
         ],
         "adrs": [
           "ADR-0001 [superseded-in-part]",
-          "ADR-0002 [accepted]",
-          "ADR-0003 [accepted]",
+          "ADR-0002 [superseded]",
+          "ADR-0003 [superseded]",
           "ADR-0004 [superseded]",
           "ADR-0005 [accepted]",
           "ADR-0006 [accepted]",
@@ -2226,7 +2245,8 @@
           "ADR-0044 [accepted]",
           "ADR-0045 [accepted]",
           "ADR-0046 [accepted]",
-          "ADR-0047 [accepted]"
+          "ADR-0047 [accepted]",
+          "ADR-0048 [accepted]"
         ]
       },
       "homes": [],

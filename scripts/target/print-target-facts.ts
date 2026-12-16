@@ -38,6 +38,15 @@
  *              the playbook loudly instead of running with an empty/guessed
  *              carve-out (fail closed, mirrors decide.py's INV-3).
  *
+ *   --target <id>
+ *              resolve identity from the Target Registry entry for `<id>`
+ *              (and default the manifest root to its workspace). An unknown or
+ *              `retired` id exits 1 with nothing exportable; an `onboarding` id
+ *              resolves only with `--allow-onboarding`. With no `--target` the
+ *              registry's single `active` Target is used; several active abort
+ *              listing every id (ADR-0048 Decision 7, issue #6059). The id ->
+ *              root rules live in `target-risk-surface.ts`, never here.
+ *
  *   --manifest-root <dir>
  *              read `<dir>/.hydra/manifest.json` instead of the workspace's
  *              copy (precedence over `TARGET_MANIFEST_ROOT`; the
@@ -47,6 +56,13 @@
  *              checkout. `--sh` exports the root as `TARGET_MANIFEST_ROOT`,
  *              exactly as passed. The flag without a value exits 1 with
  *              nothing on stdout (fail closed).
+ *
+ * BASE BRANCH (issue #6059)
+ * ---------------------------
+ * `baseBranch` (JSON) / `TARGET_BASE_BRANCH` (`--sh`) is derived at the CLI
+ * boundary from the identity workspace's `origin/HEAD`, with the `origin/`
+ * prefix stripped. When unresolvable it is the empty string plus one stderr
+ * warning (never a `main` literal); consumers guard with `${TARGET_BASE_BRANCH:?}`.
  *
  * CAPABILITIES (issue #5498)
  * ---------------------------
@@ -87,10 +103,17 @@ import {
   getTargetWorkspace,
   getTargetServiceName,
   getTargetWebUrl,
+  targetServiceNameFor,
 } from "../../src/target-config.ts";
+import { gitExec } from "../../src/github/git.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
 import { targetWorktreeRoot } from "../../src/target/worktree-root.ts";
-import { resolveManifestRoot } from "./target-risk-surface.ts";
+import {
+  parseTargetFlags,
+  resolveCliTarget,
+  resolveManifestRoot,
+  type TargetSelector,
+} from "./target-risk-surface.ts";
 import {
   probeTargetCapabilities,
   renderCapabilityShell,
@@ -143,18 +166,32 @@ export function toRepoRelative(appSubdir: string, entry: string): string {
   return `${appSubdir.replace(/\/+$/, "")}/${entry}`;
 }
 
-/** Compose every Target fact into the {@link TargetFacts} shape. Never throws. */
-export function collectTargetFacts(manifestRoot: string = resolveManifestRoot()): TargetFacts {
+/**
+ * Compose every Target fact into the {@link TargetFacts} shape. Never throws.
+ *
+ * `target` is a manifest root (identity stays on the target-config getters) or
+ * a {@link TargetSelector}; a selector naming an id takes identity from that
+ * registry entry. With nothing named, only `TARGET_MANIFEST_ROOT` can resolve a
+ * root — there is no ambient workspace default — and an unresolved root fails
+ * closed to `{ ok:false, errors }`.
+ */
+export function collectTargetFacts(target: string | TargetSelector = {}): TargetFacts {
+  const sel: TargetSelector = typeof target === "string" ? { root: target } : target;
+  const resolved = resolveManifestRoot(sel);
+  const entry = resolved.ok ? resolved.target : null;
   const base = {
-    name: getTargetName(),
-    githubRepo: getTargetGithubRepo(),
-    workspace: getTargetWorkspace(),
-    serviceName: getTargetServiceName(),
-    webUrl: getTargetWebUrl(),
-    manifestRoot,
+    name: entry ? entry.id : getTargetName(),
+    githubRepo: entry ? entry.repo : getTargetGithubRepo(),
+    workspace: entry ? entry.workspace : getTargetWorkspace(),
+    serviceName: entry ? targetServiceNameFor(entry.id) : getTargetServiceName(),
+    webUrl: entry ? (entry.webUrl ?? "") : getTargetWebUrl(),
+    manifestRoot: resolved.ok ? resolved.root : "",
   };
+  if (resolved.ok === false) {
+    return { ...base, worktreeRoot: null, manifest: { ok: false, errors: resolved.errors } };
+  }
 
-  const loaded = loadManifest(manifestRoot);
+  const loaded = loadManifest(resolved.root);
   if (loaded.ok === false) {
     return { ...base, worktreeRoot: null, manifest: { ok: false, errors: loaded.errors } };
   }
@@ -234,6 +271,21 @@ export function parseManifestRootFlag(argv: readonly string[]): string | null | 
   return value;
 }
 
+/**
+ * The base branch of `workspace`'s clone: `origin/HEAD` with the `origin/`
+ * prefix stripped, or "" (plus one stderr warning) when it cannot be resolved.
+ * Never a `main` literal and never the registry's `baseBranch` field.
+ */
+export async function resolveBaseBranch(workspace: string): Promise<string> {
+  const head = await gitExec(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: workspace });
+  const ref = head.ok ? head.data.stdout.trim() : "";
+  if (ref.startsWith("origin/") && ref.length > "origin/".length) return ref.slice("origin/".length);
+  process.stderr.write(
+    `print-target-facts: base branch unresolved for ${workspace}; run \`git remote set-head origin --auto\` there\n`,
+  );
+  return "";
+}
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const shMode = argv.includes("--sh");
@@ -242,7 +294,18 @@ async function main(): Promise<number> {
     process.stderr.write("print-target-facts: --manifest-root needs a directory\n");
     return 1;
   }
-  const facts = collectTargetFacts(manifestRoot ?? resolveManifestRoot());
+  const flags = parseTargetFlags(argv);
+  if (flags.targetId === null) {
+    process.stderr.write("print-target-facts: --target needs a Target id\n");
+    return 1;
+  }
+  const cli = resolveCliTarget({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+  if (cli.ok === false) {
+    process.stderr.write(`print-target-facts: ${cli.code} — ${cli.errors.join("; ")}\n`);
+    return 1;
+  }
+  const facts = collectTargetFacts(manifestRoot !== undefined ? { ...cli.selector, root: manifestRoot } : cli.selector);
+  const baseBranch = await resolveBaseBranch(facts.workspace);
   const appDir =
     facts.manifest.ok && facts.manifest.appSubdir
       ? `${facts.workspace}/${facts.manifest.appSubdir}`
@@ -259,12 +322,13 @@ async function main(): Promise<number> {
       );
       return 1;
     }
-    const capShell = "\n" + renderCapabilityShell(capabilities);
+    const baseShell = `\nexport TARGET_BASE_BRANCH=${shQuote(baseBranch)}`;
+    const capShell = baseShell + "\n" + renderCapabilityShell(capabilities);
     process.stdout.write(rendered + capShell + "\n");
     return 0;
   }
 
-  process.stdout.write(JSON.stringify({ ...facts, capabilities }) + "\n");
+  process.stdout.write(JSON.stringify({ ...facts, baseBranch, capabilities }) + "\n");
   return facts.manifest.ok ? 0 : 1;
 }
 

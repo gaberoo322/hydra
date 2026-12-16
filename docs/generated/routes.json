@@ -202,7 +202,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -224,7 +225,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -246,7 +248,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -266,7 +269,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -286,7 +290,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -306,7 +311,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -326,7 +332,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -473,6 +480,7 @@
       "home": "/api/autopilot/cycle-record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -489,6 +497,7 @@
       "home": "/api/metrics/record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -505,6 +514,7 @@
       "home": "/api/autopilot/reflection-record",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -521,6 +531,7 @@
       "home": "/api/autopilot/run-start",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -537,6 +548,7 @@
       "home": "/api/autopilot/run-end",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -553,6 +565,7 @@
       "home": "/api/autopilot/run-tally",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -569,6 +582,7 @@
       "home": "/api/autopilot/turn",
       "areas": [
         "src/autopilot/",
+        "src/github/",
         "src/logger.ts",
         "src/reflections/"
       ],
@@ -751,6 +765,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -768,6 +783,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -785,6 +801,7 @@
       "areas": [
         "src/aggregators/",
         "src/autopilot/",
+        "src/github/",
         "src/redis/",
         "src/schemas/"
       ],
@@ -1435,6 +1452,7 @@
       "consumers": [],
       "home": "/api/learning/context-trace",
       "areas": [
+        "src/github/",
         "src/learning/",
         "src/schemas/"
       ],
@@ -2112,6 +2130,7 @@
       "consumers": [],
       "home": "/api/reflections",
       "areas": [
+        "src/github/",
         "src/reflections/",
         "src/schemas/"
       ],
@@ -2219,13 +2238,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/targets",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [
+        "dashboard/src/hooks/useTargets.js"
+      ],
+      "home": "/",
+      "areas": [
+        "src/github/",
+        "src/logger.ts",
+        "src/target-registry.ts"
+      ],
+      "source": {
+        "path": "src/api/targets.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/taxonomy/classes",
       "stability": "stable",
       "stabilityNote": null,
       "consumers": [
         "dashboard/src/hooks/useTaxonomy.js"
       ],
-      "home": "/api/taxonomy/classes",
+      "home": "/now",
       "areas": [
         "src/logger.ts",
         "src/schemas/",

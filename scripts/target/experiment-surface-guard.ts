@@ -19,6 +19,7 @@
 import { gitExec } from "../../src/github/git.ts";
 import { classifyRisk } from "../../src/target/risk-critical.ts";
 import { collectTargetFacts } from "./print-target-facts.ts";
+import { parseTargetFlags, resolveCliTarget, stripTargetFlags, type TargetSelector } from "./target-risk-surface.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 /** The range a push of HEAD adds on top of the Target's main branch. */
@@ -33,9 +34,9 @@ export type SurfaceGuardResult =
   | { readonly ok: false; readonly code: "surface-overlap"; readonly matched: readonly string[] };
 
 /** The production surface read: the Target Manifest through the Target facts seam. */
-export function readTargetSurface(): SurfaceRead {
+export function readTargetSurface(target: TargetSelector = {}): SurfaceRead {
   try {
-    const { manifest } = collectTargetFacts();
+    const { manifest } = collectTargetFacts(target);
     return manifest.ok === false ? { ok: false, error: manifest.errors.join("; ") } : { ok: true, surface: manifest.surfaceRepoRelative };
   } catch (err) {
     /* intentional: fail closed — the caller refuses and logs the cause carried here */
@@ -44,7 +45,7 @@ export function readTargetSurface(): SurfaceRead {
 }
 
 /** Judge the committed range in `repoDir`. Never throws; every doubt refuses. */
-export async function guardOperatorSurface(repoDir: string, readSurface: () => SurfaceRead = readTargetSurface): Promise<SurfaceGuardResult> {
+export async function guardOperatorSurface(repoDir: string, readSurface: () => SurfaceRead = () => readTargetSurface()): Promise<SurfaceGuardResult> {
   const read = readSurface();
   if (read.ok === false || !read.surface.some((entry) => entry.trim() !== "")) {
     console.error(`[experiment-surface-guard] operator-only surface unreadable or empty: ${read.ok === false ? read.error : "no entries"}`);
@@ -66,12 +67,22 @@ export async function guardOperatorSurface(repoDir: string, readSurface: () => S
 }
 
 if (isEntrypoint(import.meta.url)) {
-  const [flag, repoDir, ...rest] = process.argv.slice(2);
-  if (flag !== "--repo" || !repoDir || rest.length > 0) {
-    console.log(JSON.stringify({ ok: false, code: "usage", usage: "experiment-surface-guard.ts --repo <target worktree>" }));
+  const argv = process.argv.slice(2);
+  const flags = parseTargetFlags(argv);
+  const repoAt = argv.indexOf("--repo");
+  const repoDir = repoAt === -1 ? undefined : argv[repoAt + 1];
+  if (!repoDir || repoDir.startsWith("--") || flags.targetId === null || stripTargetFlags(argv).length !== 2) {
+    console.log(JSON.stringify({ ok: false, code: "usage", usage: "experiment-surface-guard.ts --repo <target worktree> [--target <id>] [--allow-onboarding]" }));
     process.exit(2);
   }
-  const result = await guardOperatorSurface(repoDir);
+  const cli = resolveCliTarget({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+  if (cli.ok === false) {
+    console.error(`[experiment-surface-guard] ${cli.code}: ${cli.errors.join("; ")}`);
+    console.log(JSON.stringify({ ok: false, code: "surface-unreadable" }));
+    process.exit(1);
+  }
+  // The surface is read from the Target's base checkout, never from TARGET_MANIFEST_ROOT or the worktree under judgement.
+  const result = await guardOperatorSurface(repoDir, () => readTargetSurface({ ...cli.selector, root: cli.workspace }));
   console.log(JSON.stringify(result));
   process.exit(result.ok ? 0 : 1);
 }

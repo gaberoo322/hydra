@@ -17,7 +17,8 @@
  *
  * Public API used outside this module:
  *   recordAnchorReflection / loadAnchorReflections / loadAnchorReflectionsRaw
- *   reflectionKey
+ *   (each takes the GitHub `owner/name` repo handle as a REQUIRED first
+ *   argument or opts field — ADR-0048 Decision 9; no default below the HTTP edge)
  *   ReflectionBlock {content,count} — the count is sourced here so callers
  *   don't regex the rendered header
  *   closeReflectionsRedis      — kept for test back-compat (no-op)
@@ -29,7 +30,6 @@
  */
 
 import {
-  REFLECTION_PREFIX,
   getAnchorReflections,
   pushAnchorReflection,
 } from "../redis/reflections.ts";
@@ -75,11 +75,9 @@ export interface ReflectionBlock {
 // Per-anchor episodic reflections
 // ===========================================================================
 
-export function reflectionKey(anchorRef: string): string {
-  return REFLECTION_PREFIX + (anchorRef || "unknown").replace(/\s+/g, "-").toLowerCase().slice(0, 120);
-}
-
 export async function recordAnchorReflection(opts: {
+  /** GitHub `owner/name` handle of the repo the anchor belongs to (required). */
+  repo: string;
   cycleId: string;
   anchorRef: string;
   taskTitle: string;
@@ -106,8 +104,6 @@ export async function recordAnchorReflection(opts: {
    */
   timestamp?: string;
 }): Promise<{ written: boolean }> {
-  const key = reflectionKey(opts.anchorRef);
-
   // Idempotency on cycleId (issue #1119): the reap-side producer keys each
   // record on the autopilot task_id, and re-invocation for the SAME reaped
   // dispatch (a retried POST, overlapping reaps) must be a no-op rather than
@@ -118,7 +114,7 @@ export async function recordAnchorReflection(opts: {
   // synthesises a stable id when the body omits it).
   if (opts.cycleId) {
     try {
-      const existing = await getAnchorReflections(key);
+      const existing = await getAnchorReflections(opts.repo, opts.anchorRef);
       for (const raw of existing) {
         try {
           const parsed = JSON.parse(raw) as { cycleId?: string };
@@ -149,14 +145,14 @@ export async function recordAnchorReflection(opts: {
     timestamp: opts.timestamp || new Date().toISOString(),
   };
 
-  await pushAnchorReflection(key, JSON.stringify(reflection), REFLECTION_TTL, MAX_REFLECTIONS_PER_ANCHOR);
+  await pushAnchorReflection(opts.repo, opts.anchorRef, JSON.stringify(reflection), REFLECTION_TTL, MAX_REFLECTIONS_PER_ANCHOR);
 
   // Issue #326: also write to the by-file secondary index. This is additive —
   // a failure here must not block reflection storage. The fan-out write lives
   // in `./by-file.ts` (issue #1938), so the per-anchor store stays free of
   // by-file key shapes; `backfillByFileIndex` is itself failure-tolerant and
   // returns the count of files indexed (0 on any error).
-  const indexedFiles = await backfillByFileIndex(opts.anchorRef, opts.scopeFiles ?? opts.filesChanged);
+  const indexedFiles = await backfillByFileIndex(opts.repo, opts.anchorRef, opts.scopeFiles ?? opts.filesChanged);
   if (indexedFiles.length > 0) {
     console.log(
       `[Learning] Indexed reflection for "${opts.anchorRef.slice(0, 60)}" by ${indexedFiles.length} file(s): ${indexedFiles.slice(0, 3).join(", ")}${indexedFiles.length > 3 ? "..." : ""}`,
@@ -194,10 +190,10 @@ function generateAdvice(opts: { outcome: string; reason: string; filesChanged?: 
  * matching the Redis list order from `pushAnchorReflection`).
  */
 export async function loadAnchorReflectionsRaw(
+  repo: string,
   anchorRef: string,
 ): Promise<AnchorReflection[]> {
-  const key = reflectionKey(anchorRef);
-  const raw = await getAnchorReflections(key);
+  const raw = await getAnchorReflections(repo, anchorRef);
   if (raw.length === 0) return [];
   const parsed: AnchorReflection[] = [];
   for (const r of raw) {
@@ -210,9 +206,8 @@ export async function loadAnchorReflectionsRaw(
   return parsed;
 }
 
-export async function loadAnchorReflections(anchorRef: string): Promise<ReflectionBlock> {
-  const key = reflectionKey(anchorRef);
-  const raw = await getAnchorReflections(key);
+export async function loadAnchorReflections(repo: string, anchorRef: string): Promise<ReflectionBlock> {
+  const raw = await getAnchorReflections(repo, anchorRef);
   if (raw.length === 0) return { content: "", count: 0 };
 
   const reflections: AnchorReflection[] = raw.map(r => {

@@ -1,0 +1,1 @@
+- refactor: derive write-fence, orphan-prune, ghost-write-audit, scope-check and coupling roots from the Target Registry (#6062)

@@ -139,15 +139,23 @@ describe("resolveManifestRoot — env override precedence (issue #3018)", () => 
     else process.env[KEY] = saved;
   });
 
-  test("TARGET_MANIFEST_ROOT wins when set", () => {
+  test("TARGET_MANIFEST_ROOT resolves when set and nothing else names a root", () => {
     process.env[KEY] = "/some/worktree/root";
-    assert.equal(resolveManifestRoot(), "/some/worktree/root");
+    const r = resolveManifestRoot();
+    assert.deepEqual(r.ok ? r.root : r, "/some/worktree/root");
   });
 
-  test("an empty TARGET_MANIFEST_ROOT is treated as unset (falls back)", () => {
+  test("an explicit root wins over TARGET_MANIFEST_ROOT", () => {
+    process.env[KEY] = "/some/worktree/root";
+    const r = resolveManifestRoot({ root: "/explicit/root" });
+    assert.deepEqual(r.ok ? r.root : r, "/explicit/root");
+  });
+
+  test("an empty TARGET_MANIFEST_ROOT is treated as unset and fails closed (no ambient workspace)", () => {
     process.env[KEY] = "";
-    // Falls back to getTargetWorkspace(); we only assert it does NOT return "".
-    assert.notEqual(resolveManifestRoot(), "");
+    const r = resolveManifestRoot();
+    assert.equal(r.ok, false);
+    if (r.ok === false) assert.equal(r.code, "no-target");
   });
 });
 

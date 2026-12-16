@@ -59,6 +59,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { collectTargetFacts, toRepoRelative } from "../target/print-target-facts.ts";
+import { currentTargetSelector } from "../target/target-risk-surface.ts";
 import {
   LEDGER_GENERATOR_SCRIPT,
   LEDGER_RELATIVE_PATH,
@@ -423,7 +424,7 @@ export function ledgerPathForWorkspace(workspace: string): string {
  * warnings.
  */
 export function resolveWireOrRetireTargetInputs(): WireOrRetireTargetInputs & { appPackageJsonPath: string } {
-  const facts = collectTargetFacts();
+  const facts = collectTargetFacts(currentTargetSelector());
   const ws = facts.workspace.replace(/\/+$/, "");
   // Manifest failure (appSubdir unknown) → probe only <workspace>/package.json
   // (positive-evidence-only, same as the preflight guard).

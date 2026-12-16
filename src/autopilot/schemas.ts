@@ -17,6 +17,7 @@
  * For NEW endpoints, follow `src/schemas/queue.ts`'s strict pattern.
  */
 import { z } from "zod";
+import { RepoHandleSchema } from "../schemas/common.ts";
 
 // ---------------------------------------------------------------------------
 // Cycle record — POST /api/autopilot/cycle-record
@@ -414,6 +415,8 @@ export const ReflectionRecordBodySchema = z
     reason: z.string().trim().min(1, { message: "reason must be a non-empty string" }),
     cycleId: z.string().trim().min(1).optional(),
     scopeFiles: z.array(z.string()).optional(),
+    /** Optional `owner/name` repo handle (ADR-0048 Decision 9); absent = the Orchestrator repo. */
+    repo: RepoHandleSchema.optional(),
   });
 
 export type ReflectionRecordBody = z.infer<typeof ReflectionRecordBodySchema>;

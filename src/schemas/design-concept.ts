@@ -23,7 +23,7 @@
  */
 import { z } from "zod";
 
-import { countQuerySchema } from "./common.ts";
+import { countQuerySchema, RepoHandleSchema } from "./common.ts";
 
 // ---------------------------------------------------------------------------
 // Nested value-object schemas
@@ -164,6 +164,8 @@ export const DesignConceptApproveBodySchema = z
         message: "by must be 'auto-gate' or 'operator:<name>'",
       })
       .optional(),
+    /** Optional `owner/name` repo handle (ADR-0048 Decision 9); the `?repo=` query param is the alternative. */
+    repo: RepoHandleSchema.optional(),
   })
   .strict();
 

@@ -6,7 +6,7 @@
  * `render.ts`, delivery in `channel.ts`.
  */
 
-type OperatorSeverity = "page" | "brief";
+type OperatorSeverity = "page" | "brief" | "notice";
 
 export interface OperatorFact {
   label: string;
@@ -25,7 +25,7 @@ interface OperatorAction {
 
 export interface OperatorMessage {
   severity: OperatorSeverity;
-  /** A PageKind for pages; the bus event type for brief items. */
+  /** A PageKind for pages; the table kind for notices; the bus event type for brief items. */
   kind: string;
   title: string;
   facts: OperatorFact[];

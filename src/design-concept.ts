@@ -77,7 +77,10 @@ import {
   type QaTurn,
   type RejectedAlternative,
 } from "./design-concept-gate.ts";
+import { resolveGithubRepo } from "./github/repo-handle.ts";
 import {
+  designConceptHashKey,
+  parseDesignConceptIndexMember,
   getDesignConceptHash,
   listAllDesignConceptRefs,
   listRecentDesignConceptRefs,
@@ -139,9 +142,13 @@ type DesignConceptStatus = "draft" | "approved" | "stale";
 export type DesignConceptHandle = {
   /** The canonical anchorRef the handle resolves to (e.g. `issue-1450`). */
   anchorRef: string;
-  /** Canonical Redis hash key — `hydra:design-concept:<canonical-anchorRef>`. */
+  /** Canonical, repo-qualified Redis hash key — `hydra:design-concept:<repo>#<canonical-anchorRef>`. */
   redisKey: string;
-  /** HTTP route QA reads the artifact through. */
+  /**
+   * HTTP route QA reads the artifact through. Carries `?repo=<repo>` only when
+   * the repo is not the Orchestrator repo (an absent `repo` means the
+   * Orchestrator at the HTTP edge), so producer and QA handles agree (#736, #1450).
+   */
   apiPath: string;
 };
 
@@ -151,12 +158,13 @@ export type DesignConceptHandle = {
  * exposed so callers can render the handle in logs/comments even before (or
  * after) the artifact exists.
  */
-export function designConceptHandle(anchorRef: string): DesignConceptHandle {
+export function designConceptHandle(repo: string, anchorRef: string): DesignConceptHandle {
   const canonical = normalizeAnchorRef(anchorRef);
+  const repoQuery = repo === resolveGithubRepo() ? "" : `?repo=${encodeURIComponent(repo)}`;
   return {
     anchorRef: canonical,
-    redisKey: `hydra:design-concept:${canonical}`,
-    apiPath: `/api/design-concepts/${canonical}`,
+    redisKey: designConceptHashKey(repo, canonical),
+    apiPath: `/api/design-concepts/${canonical}${repoQuery}`,
   };
 }
 
@@ -278,6 +286,7 @@ export const DESIGN_CONCEPT_TTL_SECONDS = 7 * 24 * 60 * 60;
  * rather than `err.message` (CLAUDE.md typed-error convention, #756).
  */
 export async function saveDesignConcept(
+  repo: string,
   input: DesignConceptInputType,
   now: number = Date.now(),
 ): Promise<DesignConcept> {
@@ -320,6 +329,7 @@ export async function saveDesignConcept(
   const concept: DesignConcept = { ...draft, artifactHash };
 
   await saveDesignConceptHash(
+    repo,
     concept.anchorRef,
     concept.createdAt,
     [
@@ -379,12 +389,13 @@ function hydrate(raw: Record<string, string>): DesignConcept | null {
 
 /** Fetch one design concept by `anchorRef`. Returns null if missing. */
 export async function getDesignConcept(
+  repo: string,
   anchorRef: string,
 ): Promise<DesignConcept | null> {
   if (!anchorRef) return null;
   // The seam canonicalizes the lookup key, so either form (`"736"` or
   // `"issue-736"`) resolves to the same persisted artifact (ADR-0018 / #736).
-  const raw = await getDesignConceptHash(anchorRef);
+  const raw = await getDesignConceptHash(repo, anchorRef);
   return hydrate(raw);
 }
 
@@ -439,9 +450,10 @@ export type DesignConceptResolution = {
  *     missed.
  */
 export async function resolveDesignConceptForQa(
+  repo: string,
   anchorRef: string,
 ): Promise<DesignConceptResolution> {
-  const handle = designConceptHandle(anchorRef ?? "");
+  const handle = designConceptHandle(repo, anchorRef ?? "");
   if (!anchorRef || typeof anchorRef !== "string" || anchorRef.trim() === "") {
     return {
       found: false,
@@ -450,7 +462,7 @@ export async function resolveDesignConceptForQa(
         "design-concept artifact unreachable: blank/invalid anchorRef supplied to QA resolver",
     };
   }
-  const concept = await getDesignConcept(anchorRef);
+  const concept = await getDesignConcept(repo, anchorRef);
   if (!concept) {
     return {
       found: false,
@@ -488,7 +500,8 @@ export async function pruneDesignConceptIndex(
   const allRefs = await listAllDesignConceptRefs();
   let pruned = 0;
   for (const ref of allRefs) {
-    const raw = await getDesignConceptHash(ref);
+    const member = parseDesignConceptIndexMember(ref);
+    const raw = await getDesignConceptHash(member.repo, member.anchorRef);
     const createdAt = Number(raw?.createdAt) || 0;
     // Either the hash is gone (TTL'd out) or it's older than the cutoff.
     if (!raw?.anchorRef || createdAt < cutoff) {
@@ -526,8 +539,9 @@ export async function listDesignConcepts(opts: {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const refs = await listRecentDesignConceptRefs(limit);
   const out: DesignConcept[] = [];
+  const seen = new Set<string>();
   for (const ref of refs) {
-    const dc = await getDesignConcept(ref);
+    const dc = await getDesignConceptByIndexMember(ref, seen);
     if (!dc) continue;
     if (opts.scope && dc.scope !== opts.scope) continue;
     out.push(dc);
@@ -638,11 +652,29 @@ export function pageConcepts(
 export async function listLiveDesignConcepts(): Promise<DesignConcept[]> {
   const refs = await listAllDesignConceptRefs();
   const out: DesignConcept[] = [];
+  const seen = new Set<string>();
   for (const ref of refs) {
-    const dc = await getDesignConcept(ref);
+    const dc = await getDesignConceptByIndexMember(ref, seen);
     if (dc) out.push(dc);
   }
   return out;
+}
+
+/**
+ * Resolve one raw index member (`<repo>#<ref>`, or a legacy bare ref that
+ * parses as the Orchestrator repo) to its artifact. `seen` dedupes by
+ * (repo, canonical ref) so a legacy member and its qualified successor list the
+ * artifact once during the drain window.
+ */
+async function getDesignConceptByIndexMember(
+  member: string,
+  seen: Set<string>,
+): Promise<DesignConcept | null> {
+  const { repo, anchorRef } = parseDesignConceptIndexMember(member);
+  const identity = `${repo}#${normalizeAnchorRef(anchorRef)}`;
+  if (seen.has(identity)) return null;
+  seen.add(identity);
+  return getDesignConcept(repo, anchorRef);
 }
 
 /**
@@ -657,10 +689,11 @@ export async function listLiveDesignConcepts(): Promise<DesignConcept[]> {
  *   - `InvalidArgumentError` (`code: "invalid-argument"`) — malformed `by`.
  */
 export async function approveDesignConcept(
+  repo: string,
   anchorRef: string,
   by: string,
 ): Promise<DesignConcept> {
-  const existing = await getDesignConcept(anchorRef);
+  const existing = await getDesignConcept(repo, anchorRef);
   if (!existing) {
     throw new NotFoundError(
       `approveDesignConcept: no artifact for anchorRef "${anchorRef}"`,
@@ -676,7 +709,7 @@ export async function approveDesignConcept(
   // field is canonicalized at save). The seam re-normalizes idempotently, so
   // this hits the same key the artifact was persisted under without the old
   // double-normalize (ADR-0018 / issue #736).
-  await setDesignConceptField(existing.anchorRef, "status", "approved");
-  await setDesignConceptField(existing.anchorRef, "approvedBy", approvedBy);
+  await setDesignConceptField(repo, existing.anchorRef, "status", "approved");
+  await setDesignConceptField(repo, existing.anchorRef, "approvedBy", approvedBy);
   return { ...existing, status: "approved", approvedBy };
 }

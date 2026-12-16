@@ -18,9 +18,10 @@
 #     subagents.
 #   - git-remote-fence.sh — issue #4939 Bash fence denying git remote
 #     mutation from the orchestrator gitdir.
-#   - target-roots (issue #6020) — not a hook: a two-line key=value file beside
-#     the installed hooks naming the Target workspace and the Target worktree
-#     root, resolved once here through print-target-facts (the Target seam) so
+#   - target-roots (issue #6020, #6062) — not a hook: a key=value file beside
+#     the installed hooks holding one TARGET_WORKSPACE / TARGET_WORKTREE_ROOT
+#     line pair per non-retired Target, resolved once here through
+#     scripts/target/print-target-roots.ts (the Target Registry) so
 #     worktree-write-fence.sh never runs node per tool call. Re-run this script
 #     after a Target swap so the file follows the new Target. On a resolve
 #     failure any previous file is kept, the hook scripts are still installed,
@@ -104,34 +105,27 @@ remove_hook() {
   fi
 }
 
-# Resolve the Target roots through the Target seam and write the roots file the
-# write fence reads (issue #6020). PRINT_TARGET_FACTS overrides the resolver
-# with an executable path (tests); the default is print-target-facts via tsx.
-# Atomic (temp file in DST_DIR, then rename); the existing file is left
-# untouched on any failure.
+# Resolve the Target roots through the registry and write the roots file the
+# write fence reads (issue #6020, ADR-0048 D2). The body comes from
+# `scripts/target/print-target-roots.ts --fence-roots` (one TARGET_WORKSPACE /
+# TARGET_WORKTREE_ROOT pair per non-retired Target; an empty body is a valid
+# orchestrator-only fence). PRINT_TARGET_ROOTS overrides the resolver with an
+# executable path (tests). Atomic (temp file in DST_DIR, then rename); the
+# existing file is left untouched on any failure.
 write_roots_file() {
-  local facts parsed tmp rc=0
-  if [ -n "${PRINT_TARGET_FACTS:-}" ]; then
-    facts=$("$PRINT_TARGET_FACTS") || rc=$?
+  local body tmp rc=0
+  if [ -n "${PRINT_TARGET_ROOTS:-}" ]; then
+    body=$("$PRINT_TARGET_ROOTS") || rc=$?
   else
-    facts=$(cd "$REPO_ROOT" && npx tsx scripts/target/print-target-facts.ts) || rc=$?
+    body=$(cd "$REPO_ROOT" && npx tsx scripts/target/print-target-roots.ts --fence-roots) || rc=$?
   fi
-  # print-target-facts prints JSON even when the manifest fails (worktreeRoot is
-  # null then), so a non-zero rc alone is not decisive: the parse below is.
-  if ! parsed=$(printf '%s' "$facts" | python3 -I -c 'import json,sys
-d = json.load(sys.stdin)
-ws, wt = d.get("workspace"), d.get("worktreeRoot")
-for v in (ws, wt):
-    if not isinstance(v, str) or not v.startswith("/") or "\n" in v:
-        sys.exit(1)
-print("TARGET_WORKSPACE=" + ws)
-print("TARGET_WORKTREE_ROOT=" + wt)'); then
-    echo "setup-claude-hooks: could not resolve the Target roots via print-target-facts (exit $rc) — keeping any existing $ROOTS_FILE" >&2
+  if [ "$rc" -ne 0 ]; then
+    echo "setup-claude-hooks: could not resolve the Target roots via print-target-roots (exit $rc) — keeping any existing $ROOTS_FILE" >&2
     return 1
   fi
   mkdir -p "$DST_DIR"
   tmp=$(mktemp "$DST_DIR/.target-roots.XXXXXX")
-  printf '%s\n' "$parsed" > "$tmp"
+  if [ -n "$body" ]; then printf '%s\n' "$body" > "$tmp"; else : > "$tmp"; fi
   mv -f "$tmp" "$ROOTS_FILE"
   echo "  wrote $ROOTS_FILE"
 }

@@ -41,7 +41,7 @@
  */
 
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface } from "./target-risk-surface.ts";
+import { loadRiskSurface, type TargetSelector } from "./target-risk-surface.ts";
 
 /** A single reviewer's verdict — PASS unless it surfaced a real hard finding. */
 export type ReviewVerdict = "PASS" | "FAIL";
@@ -132,17 +132,20 @@ export interface TargetQaVerdict {
  * @param changedPaths the PR's changed file paths (repo-relative, Target repo).
  * @param surface   the target risk surface; defaults to the manifest-sourced value.
  * @param appSubdir the target app subdir; defaults to the manifest-sourced value.
+ * @param target    which Target's manifest to read when no surface is passed; with
+ *   nothing named the read fails closed to the heavier path.
  */
 export function classifyTargetQaPath(
   changedPaths: readonly string[],
   surface?: RiskSurface,
   appSubdir?: string,
+  target?: TargetSelector,
 ): {
   path: TargetQaPath;
   moneyCritical: boolean;
   matchedPaths: string[];
 } {
-  const resolved = resolveQaSurface(surface, appSubdir);
+  const resolved = resolveQaSurface(surface, appSubdir, target);
   if (!resolved) {
     // Fail-closed: an unresolvable manifest routes to the heavier path so QA
     // depth is never silently downgraded by a config error.
@@ -174,11 +177,12 @@ export function classifyTargetQaPath(
 function resolveQaSurface(
   surface: RiskSurface | undefined,
   appSubdir: string | undefined,
+  target?: TargetSelector,
 ): { surface: RiskSurface; appSubdir: string } | null {
   if (surface !== undefined && appSubdir !== undefined) {
     return { surface, appSubdir };
   }
-  const result = loadRiskSurface();
+  const result = loadRiskSurface(target);
   if (!result.ok) return null;
   return { surface: result.surface, appSubdir: result.appSubdir };
 }
@@ -205,17 +209,20 @@ function resolveQaSurface(
  * @param verdicts the reviewer verdicts the playbook collected.
  * @param surface   the target risk surface; defaults to the manifest-sourced value.
  * @param appSubdir the target app subdir; defaults to the manifest-sourced value.
+ * @param target    the Target (id or root) whose manifest sources the surface.
  */
 export function classifyTargetQaVerdict(
   changedPaths: readonly string[],
   verdicts: TargetReviewVerdicts,
   surface?: RiskSurface,
   appSubdir?: string,
+  target?: TargetSelector,
 ): TargetQaVerdict {
   const { path, moneyCritical, matchedPaths } = classifyTargetQaPath(
     changedPaths,
     surface,
     appSubdir,
+    target,
   );
 
   // Standards runs on every path.

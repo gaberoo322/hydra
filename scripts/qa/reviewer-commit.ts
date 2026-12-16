@@ -50,6 +50,7 @@ import { QA_ROLLOUT_CONFIG_PATH, resolveReviewerCommitsStageFromTexts } from "..
 import { DEFAULT_GITHUB_REPO, resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
 import type { TargetFacts } from "../target/print-target-facts.ts";
+import { parseTargetFlags, resolveCliTarget, type TargetSelector } from "../target/target-risk-surface.ts";
 import { flagValue, isEntrypoint, isRecord, tryParse, UsageError, type CmdResult } from "./_lib.ts";
 
 /** The shared baseline a class-B test edit may regenerate (class `AB`). */
@@ -749,19 +750,25 @@ export async function finishTargetCommit(dir: string, ports: ReviewerCommitPorts
 }
 
 /** Production ports: GitHub CLI Adapter + git seam + node fs. */
-export async function createReviewerCommitPorts(): Promise<ReviewerCommitPorts> {
+export async function createReviewerCommitPorts(
+  target?: { selector: TargetSelector; workspace: string },
+): Promise<ReviewerCommitPorts> {
   const { ghExec } = await import("../../src/github/gh.ts");
   const { gitExec } = await import("../../src/github/git.ts");
   const { runExec } = await import("../../src/github/exec.ts");
   const { collectTargetFacts } = await import("../target/print-target-facts.ts");
-  const { getTargetWorkspace } = await import("../../src/target-config.ts");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const toCmd = (r: { ok: boolean; data?: { stdout: string }; stderr?: string }): CmdResult =>
     r.ok ? { ok: true, stdout: (r.data as { stdout: string }).stdout } : { ok: false, stderr: r.stderr ?? "" };
   return {
     // The manifest root is passed explicitly: neither a PR-head worktree nor TARGET_MANIFEST_ROOT supplies it.
-    targetFacts: () => collectTargetFacts(getTargetWorkspace()),
+    targetFacts: () => {
+      const cli = target ? { ok: true as const, ...target } : resolveCliTarget();
+      // intentional: an unresolvable Target (several active) names an empty id, which the seam refuses fail-closed
+      if (cli.ok === false) return collectTargetFacts({ targetId: "" });
+      return collectTargetFacts({ ...cli.selector, root: cli.workspace });
+    },
     orchestratorRoot: resolve(import.meta.dirname, "..", ".."),
     async git(args, cwd) {
       return toCmd(await gitExec(args, { timeout: 180_000, ...(cwd !== undefined ? { cwd } : {}) }));
@@ -798,7 +805,15 @@ async function main(): Promise<void> {
   try {
     const argv = process.argv.slice(2);
     const sub = argv[0];
-    const ports = await createReviewerCommitPorts();
+    const flags = parseTargetFlags(argv);
+    if (flags.targetId === null) throw new UsageError("usage: --target needs a Target id");
+    const cli = resolveCliTarget({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+    if (cli.ok === false) {
+      console.error(`[qa-reviewer-commit] ${cli.code}: ${cli.errors.join("; ")}`);
+      process.stdout.write(`${JSON.stringify({ ok: false, reason: cli.code })}\n`);
+      process.exit(1);
+    }
+    const ports = await createReviewerCommitPorts(cli);
     let result: { ok: boolean };
     if (sub === "open") {
       const planPath = flagValue(argv, "--plan");

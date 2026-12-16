@@ -2,6 +2,7 @@ import { Router } from "express";
 import { loadReflectionsForAnchor } from "../reflections/index.ts";
 import { ReflectionsQuerySchema } from "../schemas/reflections.ts";
 import { aggregatorRoute } from "./route-helpers.ts";
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 
 /**
  * Reflections route.
@@ -64,7 +65,9 @@ export function createReflectionsRouter() {
       // The coordinator owns the two-axis composition (file extraction,
       // parallel per-anchor + by-file reads, content `\n\n`-join, count sum).
       // The per-axis blocks it surfaces feed the attributed `blocks` list.
+      // The Orchestrator default is applied HERE at the HTTP edge (ADR-0048 Decision 9).
       const { combined, perAnchor, byFile } = await loadReflectionsForAnchor(
+        data.repo ?? resolveGithubRepo(),
         anchor,
         { scopeFiles },
       );

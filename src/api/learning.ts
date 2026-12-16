@@ -1,3 +1,4 @@
+import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { Router } from "express";
 import { ContextTraceQuerySchema } from "../schemas/learning.ts";
 // Issue #4638 (ADR-0024 §3): `GET /learning/reflection-health` was retired —
@@ -133,7 +134,8 @@ export function createLearningRouter() {
     // comes from the isolateAggregator seam (route-helpers.ts, #909) — the 500
     // envelope + pino `err`-field log live there once (ADR-0027 eighth sweep).
     return isolateAggregator(res, "learning/context-trace", async () => {
-      const ctx = await getContext(agent, { type, reference, files });
+      // The Orchestrator default is applied HERE at the HTTP edge (ADR-0048 Decision 9).
+      const ctx = await getContext(agent, { type, reference, repo: resolveGithubRepo(), files });
       return {
         blocks: ctx.blocks.map(b => ({
           source: b.source,
