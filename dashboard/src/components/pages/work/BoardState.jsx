@@ -158,49 +158,6 @@ function TargetBoard({ targetId }) {
   );
 }
 
-/** Target selector: Orchestrator plus every active Target; UNKNOWN until the directory is known. */
-function BoardTargetSelector({ status, options, value, onChange }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="board-target-selector">
-      <label htmlFor="board-target-select" className="text-xs uppercase tracking-wide text-zinc-500">
-        Board
-      </label>
-      <select
-        id="board-target-select"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200"
-      >
-        <option value="">Orchestrator</option>
-        {options.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.id}
-          </option>
-        ))}
-      </select>
-      {status !== "ready" && (
-        <span className="text-xs text-zinc-500">
-          {status === "loading" ? "loading Targets…" : "UNKNOWN — Target list unavailable"}
-        </span>
-      )}
-    </div>
-  );
-}
-
-export function BoardState() {
-  const { directory, status } = useTargets();
-  const [selected, setSelected] = useState(""); // "" = Orchestrator
-  const options = activeTargets(directory);
-  // A selection that is no longer an active Target falls back to the Orchestrator.
-  const effective = options.some((t) => t.id === selected) ? selected : "";
-  return (
-    <div className="space-y-4">
-      <BoardTargetSelector status={status} options={options} value={effective} onChange={setSelected} />
-      {effective ? <TargetBoard key={effective} targetId={effective} /> : <OrchestratorBoard />}
-    </div>
-  );
-}
-
 function OrchestratorBoard() {
   // Board counts: minutes-tier read (ADR-0034 §5 budgets — /work is the
   // operator's hourly-ish board review, not the seconds-tier /now).
@@ -445,5 +402,48 @@ function OrchestratorBoard() {
     </div>
     <UndoToastStack windows={undoHost.windows} onUndo={undoHost.undo} />
     </UndoWindowContext.Provider>
+  );
+}
+
+/** Target selector: Orchestrator plus every active Target; UNKNOWN until the directory is known. */
+function BoardTargetSelector({ status, options, value, onChange }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="board-target-selector">
+      <label htmlFor="board-target-select" className="text-xs uppercase tracking-wide text-zinc-500">
+        Board
+      </label>
+      <select
+        id="board-target-select"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200"
+      >
+        <option value="">Orchestrator</option>
+        {options.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.id}
+          </option>
+        ))}
+      </select>
+      {status !== "ready" && (
+        <span className="text-xs text-zinc-500">
+          {status === "loading" ? "loading Targets…" : "UNKNOWN — Target list unavailable"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function BoardState() {
+  const { directory, status } = useTargets();
+  const [selected, setSelected] = useState(""); // "" = Orchestrator
+  const options = activeTargets(directory);
+  // A selection that is no longer an active Target falls back to the Orchestrator.
+  const effective = options.some((t) => t.id === selected) ? selected : "";
+  return (
+    <div className="space-y-4">
+      <BoardTargetSelector status={status} options={options} value={effective} onChange={setSelected} />
+      {effective ? <TargetBoard key={effective} targetId={effective} /> : <OrchestratorBoard />}
+    </div>
   );
 }
