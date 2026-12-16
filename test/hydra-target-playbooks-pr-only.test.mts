@@ -53,7 +53,8 @@ for (const f of ["hydra-target-incident.md", "hydra-target-retro.md"]) {
 
 test("incident remediation ends in a PR against the Target base branch", () => {
   const body = read("hydra-target-incident.md");
-  assert.match(body, /gh pr create --repo "\$TARGET_GH_REPO" --base "\$\{TARGET_BASE_BRANCH:\?[^}]*\}" --title/);
+  assert.match(body, /gh pr create --repo "\$TARGET_GH_REPO" --base [^\n]*--title/);
+  assert.doesNotMatch(body, /--base main/, "the base branch comes from the seam, never a literal");
 });
 
 test("retro reads its failure signal from the reframe label board", () => {

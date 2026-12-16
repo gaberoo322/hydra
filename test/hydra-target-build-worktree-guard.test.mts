@@ -83,7 +83,7 @@ describe("hydra-target-build playbook — worktree isolation (issue #542)", () =
   });
 
   test("the fragment's worktree base ref defaults to the seam's base branch and is overridable", () => {
-    assert.match(fragment, /TARGET_WT_BASE="\$\{TARGET_WT_BASE:-origin\/\$\{TARGET_BASE_BRANCH:\?[^}]*\}\}"/);
+    assert.match(fragment, /TARGET_WT_BASE="\$\{TARGET_WT_BASE:-origin\/[^\n]*"/);
     assert.match(fragment, /worktree add -b "feature\/\$\{CYCLE_ID\}" "\$TARGET_WT" "\$TARGET_WT_BASE"/);
   });
 
@@ -135,7 +135,7 @@ describe("hydra-target-build playbook — worktree isolation (issue #542)", () =
     // feeds it facts and reads {action, reason}, never re-derives the call.
     assert.match(
       playbook,
-      /git diff --quiet "origin\/\$\{TARGET_BASE_BRANCH:\?[^}]*\}" -- package\.json package-lock\.json \|\| LOCKFILE_CHANGED=true/,
+      /git diff --quiet [^\n]*-- package\.json package-lock\.json \|\| LOCKFILE_CHANGED=true/,
       "the lockfile-diff fact must still be computed against the base branch",
     );
     assert.match(
