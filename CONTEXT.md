@@ -20,6 +20,9 @@ The git-tracked config (`config/fleet/targets.yaml`) that is the single source o
 **Target lifecycle**:
 The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
 
+**Readiness check**:
+The deterministic, read-only five-point check that gates a **Target**'s move from `onboarding` to `active`: repo and checkout, **Target Manifest**, **Target Vision** and **Target Outcomes**, the board's label set, and CI with a required test check, branch protection, auto-merge and its dedicated runner online. Its verdict is a script's exit code, never an agent's claim.
+
 **Lean Target / Full Target**:
 A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
