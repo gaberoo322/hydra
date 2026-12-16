@@ -1,0 +1,1 @@
+- feat: add a read-only five-point Readiness check script that gates a Target's onboarding to active move (#6077)
