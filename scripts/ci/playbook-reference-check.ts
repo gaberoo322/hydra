@@ -227,7 +227,7 @@ export function attributedSymbols(line: string): Set<string> {
   return out;
 }
 
-function isTargetPlaybook(file: string): boolean {
+export function isTargetPlaybook(file: string): boolean {
   const base = file.slice(file.lastIndexOf("/") + 1);
   return base.startsWith("hydra-target-") || base.startsWith("target-");
 }
