@@ -202,7 +202,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -224,7 +225,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -246,7 +248,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -266,7 +269,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -286,7 +290,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -306,7 +311,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -326,7 +332,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -2231,13 +2238,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/targets",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [
+        "dashboard/src/hooks/useTargets.js"
+      ],
+      "home": "/",
+      "areas": [
+        "src/github/",
+        "src/logger.ts",
+        "src/target-registry.ts"
+      ],
+      "source": {
+        "path": "src/api/targets.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/taxonomy/classes",
       "stability": "stable",
       "stabilityNote": null,
       "consumers": [
         "dashboard/src/hooks/useTaxonomy.js"
       ],
-      "home": "/api/taxonomy/classes",
+      "home": "/now",
       "areas": [
         "src/logger.ts",
         "src/schemas/",

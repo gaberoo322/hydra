@@ -1,0 +1,1 @@
+- feat: add a Target selector to the Work board and resolve PR and release-note links through the Target Registry (#6076)

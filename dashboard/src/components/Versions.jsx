@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useApi } from "../hooks/useApi.js";
+import { useTargets } from "../hooks/useTargets.js";
 import { Section } from "./pages/today/Section.jsx";
 import {
   splitReleases,
@@ -45,8 +46,8 @@ import {
 const POLL_MS = 300_000;
 
 /** One `type: description (#issue)` line. */
-function NoteLine({ note, scope }) {
-  const href = issueUrl(scope, note.issue);
+function NoteLine({ note, scope, directory }) {
+  const href = issueUrl(scope, note.issue, directory);
   return (
     <li className="text-sm text-zinc-300 flex gap-2">
       <span className="text-zinc-600 select-none">·</span>
@@ -71,7 +72,7 @@ function NoteLine({ note, scope }) {
 }
 
 /** The notes of one release, grouped and headed by type. */
-function NoteGroups({ notes, scope }) {
+function NoteGroups({ notes, scope, directory }) {
   const groups = groupNotesByType(notes);
 
   if (groups.length === 0) {
@@ -88,7 +89,7 @@ function NoteGroups({ notes, scope }) {
           </h4>
           <ul className="space-y-1">
             {group.notes.map((note, i) => (
-              <NoteLine key={`${note.raw}-${i}`} note={note} scope={scope} />
+              <NoteLine key={`${note.raw}-${i}`} note={note} scope={scope} directory={directory} />
             ))}
           </ul>
         </div>
@@ -141,7 +142,7 @@ function CommitIdentityBody({ identity }) {
 }
 
 /** The `<details>` expander over every release that is not the current one. */
-function OlderVersions({ older, scope }) {
+function OlderVersions({ older, scope, directory }) {
   if (older.length === 0) return null;
 
   return (
@@ -160,7 +161,7 @@ function OlderVersions({ older, scope }) {
               <span className="font-mono text-sm text-zinc-200">{release.version}</span>
               <ReleaseMeta release={release} />
             </div>
-            <NoteGroups notes={release.notes} scope={scope} />
+            <NoteGroups notes={release.notes} scope={scope} directory={directory} />
           </div>
         ))}
       </div>
@@ -172,7 +173,7 @@ function OlderVersions({ older, scope }) {
  * One project's card. Collapsible (`<details open>`) so an operator watching N
  * projects can fold the ones they aren't shipping today.
  */
-function ProjectCard({ project }) {
+function ProjectCard({ project, directory }) {
   const state = projectState(project);
   // A tagless Target's `current` is a CommitIdentity (#4172) — it renders from
   // project.current directly and is deliberately NOT promoted into the release
@@ -217,11 +218,11 @@ function ProjectCard({ project }) {
             <div className="mb-2">
               <ReleaseMeta release={current} />
             </div>
-            <NoteGroups notes={current.notes} scope={project.scope} />
+            <NoteGroups notes={current.notes} scope={project.scope} directory={directory} />
           </>
         )}
 
-        <OlderVersions older={older} scope={project.scope} />
+        <OlderVersions older={older} scope={project.scope} directory={directory} />
       </div>
     </details>
   );
@@ -229,6 +230,7 @@ function ProjectCard({ project }) {
 
 export default function Versions() {
   const { data, error, loading } = useApi("/versions", { poll: POLL_MS });
+  const { directory } = useTargets();
   const { hash } = useLocation();
   const projects = data?.projects ?? [];
 
@@ -253,7 +255,7 @@ export default function Versions() {
     >
       <div className="space-y-3">
         {projects.map((project) => (
-          <ProjectCard key={`${project.scope}:${project.name}`} project={project} />
+          <ProjectCard key={`${project.scope}:${project.name}`} project={project} directory={directory} />
         ))}
       </div>
     </Section>

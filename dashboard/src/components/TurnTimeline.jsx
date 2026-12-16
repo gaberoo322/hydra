@@ -1,13 +1,15 @@
 import { useState, useMemo } from "react";
 import LocalTimestamp from "./LocalTimestamp.jsx";
 import { formatTokens } from "../lib/autopilot-format.js";
+import PrLink from "./PrLink.jsx";
+import { usePrLinks } from "../hooks/usePrLinks.js";
 
 // Slice 2 of epic #496 (issue #498) — the filterable turn-by-turn timeline.
 // Extracted from dashboard/src/pages/Autopilot.jsx (issue #3589) into its own
 // focused module together with the TurnRow + ActionRow rows it owns. Behavior
 // is identical to the inline originals.
 
-function ActionRow({ action }) {
+function ActionRow({ action, prFor }) {
   const type = action?.type || "(unknown)";
   if (type === "dispatch") {
     const slot = action.slot || action.class || "—";
@@ -37,9 +39,7 @@ function ActionRow({ action }) {
             {outcome.prNumber && (
               <span>
                 PR{" "}
-                <a href={`https://github.com/gaberoo322/hydra/pull/${outcome.prNumber}`} className="text-blue-400 hover:underline" target="_blank" rel="noreferrer">
-                  #{outcome.prNumber}
-                </a>
+                <PrLink pr={prFor(action, outcome.prNumber)} className="text-blue-400 hover:underline" />
               </span>
             )}
             {outcome.filesChanged && <span>files: {outcome.filesChanged}</span>}
@@ -71,7 +71,7 @@ function ActionRow({ action }) {
   );
 }
 
-function TurnRow({ turn, expandedDefault }) {
+function TurnRow({ turn, expandedDefault, prFor }) {
   const [expanded, setExpanded] = useState(expandedDefault);
   const actions = Array.isArray(turn.actions) ? turn.actions : [];
   const typeSummary = actions.map((a) => a.type).slice(0, 5).join(", ");
@@ -101,7 +101,7 @@ function TurnRow({ turn, expandedDefault }) {
           {actions.length === 0 ? (
             <div className="text-xs text-zinc-600 italic px-3 py-2">(no actions)</div>
           ) : (
-            actions.map((a, i) => <ActionRow key={i} action={a} />)
+            actions.map((a, i) => <ActionRow key={i} action={a} prFor={prFor} />)
           )}
           {Array.isArray(turn.reasons) && turn.reasons.length > 0 && (
             <div className="text-[11px] text-zinc-500 italic px-3 pt-1 border-t border-zinc-800/60">
@@ -116,6 +116,7 @@ function TurnRow({ turn, expandedDefault }) {
 
 export default function TurnTimeline({ turns }) {
   const [filter, setFilter] = useState("all");
+  const prFor = usePrLinks();
   const allTypes = useMemo(() => {
     const types = new Set();
     for (const t of turns) {
@@ -170,7 +171,7 @@ export default function TurnTimeline({ turns }) {
         ) : (
           filteredTurns.map((turn, idx) => (
             // Most-recent 10 expanded by default; older collapsed.
-            <TurnRow key={turn.turn_n} turn={turn} expandedDefault={idx < 10} />
+            <TurnRow key={turn.turn_n} turn={turn} expandedDefault={idx < 10} prFor={prFor} />
           ))
         )}
       </div>

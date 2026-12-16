@@ -18,6 +18,10 @@
 import { test, describe, beforeEach, before, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { __resetTargetRegistryForTests } from "../src/target-registry.ts";
 
 import {
   createAutopilotBoardRouter,
@@ -810,6 +814,83 @@ describe("GET /autopilot/board-state?scope=target — route (issue #3434)", () =
     assert.equal(res._body.degraded, true);
     assert.equal(res._body.ready_for_agent, 0);
     AutopilotBoardStateResponseSchema.parse(res._body);
+  });
+});
+
+describe("GET /autopilot/board-state?target=<id> — registry-resolved Target board (issue #6076)", () => {
+  let regDir: string;
+  let prevPath: string | undefined;
+
+  before(() => {
+    regDir = mkdtempSync(join(tmpdir(), "board-target-"));
+    const entry = (id: string, lifecycle: string, port: number) =>
+      [
+        `  - id: ${id}`,
+        `    repo: acme/${id}`,
+        `    workspace: /srv/${id}`,
+        "    baseBranch: main",
+        `    webUrl: http://localhost:${port}`,
+        `    ciRunner: runner-${id}`,
+        `    lifecycle: ${lifecycle}`,
+      ].join("\n");
+    writeFileSync(
+      join(regDir, "targets.yaml"),
+      `targets:\n${entry("alpha", "active", 3101)}\n${entry("beta", "active", 3102)}\n${entry("old", "retired", 3103)}\n`,
+    );
+    prevPath = process.env.HYDRA_TARGET_REGISTRY_PATH;
+    process.env.HYDRA_TARGET_REGISTRY_PATH = join(regDir, "targets.yaml");
+    __resetTargetRegistryForTests();
+  });
+  after(() => {
+    if (prevPath === undefined) delete process.env.HYDRA_TARGET_REGISTRY_PATH;
+    else process.env.HYDRA_TARGET_REGISTRY_PATH = prevPath;
+    __resetTargetRegistryForTests();
+    rmSync(regDir, { recursive: true, force: true });
+  });
+
+  test("target=<id> reads THAT Target's repo, with two Targets active (no ambiguity)", async () => {
+    const seen: Array<string | undefined> = [];
+    const res = await callRoute(
+      {
+        readOpenIssues: async (repo?: string) => {
+          seen.push(repo);
+          return okResult([row({ number: 1, labels: [TARGET_BOARD_LABELS.ready_for_agent] })]);
+        },
+      },
+      { target: "beta" },
+    );
+    assert.equal(res._status, 200);
+    assert.deepEqual(seen, ["acme/beta"]);
+    assert.equal(res._body.ready_for_agent, 1);
+    AutopilotBoardStateResponseSchema.parse(res._body);
+  });
+
+  test("no target param reads the Orchestrator repo (no override)", async () => {
+    const seen: Array<string | undefined> = [];
+    await callRoute({
+      readOpenIssues: async (repo?: string) => {
+        seen.push(repo);
+        return okResult([]);
+      },
+    });
+    assert.deepEqual(seen, [undefined]);
+  });
+
+  test("an unknown Target id answers 400 unknown-target", async () => {
+    const res = await callRoute({ readOpenIssues: async () => okResult([]) }, { target: "nope" });
+    assert.equal(res._status, 400);
+    assert.equal(res._body.code, "unknown-target");
+  });
+
+  test("a retired Target id answers 400 retired-target", async () => {
+    const res = await callRoute({ readOpenIssues: async () => okResult([]) }, { target: "old" });
+    assert.equal(res._status, 400);
+    assert.equal(res._body.code, "retired-target");
+  });
+
+  test("the query schema accepts an optional target and rejects an empty one", () => {
+    assert.equal(AutopilotBoardStateQuerySchema.safeParse({ target: "alpha" }).success, true);
+    assert.equal(AutopilotBoardStateQuerySchema.safeParse({ target: "" }).success, false);
   });
 });
 

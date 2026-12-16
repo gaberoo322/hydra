@@ -810,7 +810,8 @@
       },
       "homes": [
         "/builder",
-        "/work"
+        "/work",
+        "/now"
       ],
       "route": "/docs/area/src-taxonomy",
       "source": {
@@ -1310,6 +1311,7 @@
           "GET /api/learning/ineffective-rules",
           "GET /api/learning/friction-patterns",
           "GET /api/recommendations",
+          "GET /api/targets",
           "GET /api/taxonomy/classes",
           "GET /api/usage",
           "GET /api/usage/eligibility",
