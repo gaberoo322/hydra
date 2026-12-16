@@ -6,7 +6,7 @@
  * Per the Schemas seam this zod schema is the one source of truth for both the
  * validator and the inferred type. The file is parsed by the shared config-YAML
  * subset parser (`src/config-yaml.ts`); line names are list VALUES
- * (`- line: claw-street-bets`), never mapping keys, because the parser's key
+ * (`- line: <target-id>`), never mapping keys, because the parser's key
  * grammar rejects hyphenated Target ids.
  *
  * Every object level is `.strict()`. Cross-entry rules (unique line, the
