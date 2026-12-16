@@ -37,8 +37,9 @@ const {
   targetFlagClis,
   findBareTargetCalls,
   disallowedBareCalls,
+  scanBareTargetCalls,
+  targetPlaybookBannedRows,
 } = await import("../scripts/ci/playbook-vocabulary-ratchet.ts");
-const { isTargetPlaybook, listPlaybooks } = await import("../scripts/ci/playbook-reference-check.ts");
 const { REPO_ROOT } = await import("../scripts/ci/seam-check-lib.ts");
 
 const PB = "docs/operator-playbooks/hydra-example.md";
@@ -806,16 +807,8 @@ describe("playbook-vocabulary-ratchet: the base-branch-literal shape", () => {
     assert.deepEqual(lit('git fetch origin "${TARGET_BASE_BRANCH:?unset}"'), []);
   });
 
-  test("no Target playbook or fragment carries a baseline row for base-branch-literal or target-vocab", () => {
-    const baseline = JSON.parse(readFileSync(join(REPO_ROOT, vocabularyRatchet.policy.baseline), "utf8")) as Record<string, number>;
-    const rows = Object.keys(baseline).filter((k) => isTargetPlaybook(k.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(k));
-    assert.deepEqual(rows, []);
-  });
-
   test("no Target playbook or fragment measures a base-branch-literal or target-vocab hit", () => {
-    const rows = Object.keys(measureRows(REPO_ROOT));
-    const target = rows.filter((k) => isTargetPlaybook(k.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(k));
-    assert.deepEqual(target, []);
+    assert.deepEqual(targetPlaybookBannedRows(), []);
   });
 });
 
@@ -851,14 +844,14 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
 
   test("the --target CLIs are derived from the code, never hand-listed", () => {
     const root = fixtureRoot({
-      "scripts/target/a.ts": 'import { parseTargetFlags } from "./target-risk-surface.ts";\n',
-      "scripts/qa/b.ts": 'import { resolveCliTarget, type X } from "../target/target-risk-surface.ts";\n',
-      "scripts/target/c.ts": 'parseCliArgs(argv, {\n    target: { type: "string" },\n});\n',
-      "scripts/target/d.ts": 'import { loadRiskSurface } from "./target-risk-surface.ts";\n',
-      "scripts/target/target-risk-surface.ts": "export function parseTargetFlags() {}\n",
+      "target/a.ts": 'import { parseTargetFlags } from "./target-risk-surface.ts";\n',
+      "qa/b.ts": 'import { resolveCliTarget, type X } from "../target/target-risk-surface.ts";\n',
+      "target/c.ts": 'parseCliArgs(argv, {\n    target: { type: "string" },\n});\n',
+      "target/d.ts": 'import { loadRiskSurface } from "./target-risk-surface.ts";\n',
+      "target/target-risk-surface.ts": "export function parseTargetFlags() {}\n",
     });
     try {
-      assert.deepEqual(targetFlagClis(root), ["a.ts", "b.ts", "c.ts"]);
+      assert.deepEqual(targetFlagClis(root, "."), ["a.ts", "b.ts", "c.ts"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -873,12 +866,12 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
   });
 
   test("a call through a variable the file assigns a CLI path to is a bare call", () => {
-    const text = '```bash\nDC_CLI="${GATE:-}/scripts/target/target-design-concept.ts"\nnode --experimental-strip-types "$DC_CLI" parse "$E"\n```';
+    const text = '```bash\nDC_CLI="${GATE:-}/gate/target-design-concept.ts"\nnode --experimental-strip-types "$DC_CLI" parse "$E"\n```';
     assert.deepEqual(bare(text), ["$DC_CLI"]);
   });
 
   test("the variable assignment alone, and prose that names the file, are not calls", () => {
-    assert.deepEqual(bare('```bash\nDC_CLI="${GATE:-}/scripts/target/target-design-concept.ts"\n```'), []);
+    assert.deepEqual(bare('```bash\nDC_CLI="${GATE:-}/gate/target-design-concept.ts"\n```'), []);
     assert.deepEqual(bare("The watcher lives in print-target-facts.ts and is described there."), []);
   });
 
@@ -905,11 +898,6 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
   });
 
   test("no real Target playbook or fragment carries a disallowed bare call", () => {
-    const clis = targetFlagClis();
-    const found: string[] = [];
-    for (const file of listPlaybooks()) {
-      for (const c of disallowedBareCalls(file, readFileSync(join(REPO_ROOT, file), "utf8"), clis)) found.push(`${file}:${c.line} ${c.cli}`);
-    }
-    assert.deepEqual(found, []);
+    assert.deepEqual(scanBareTargetCalls(), []);
   });
 });

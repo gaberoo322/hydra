@@ -826,15 +826,15 @@ export const BARE_CALL_SCRIPT = "print-target-facts.ts";
  * importing `parseTargetFlags` / `resolveCliTarget` from target-risk-surface, plus any script declaring a
  * `target: { type: "string" }` argument spec (post-merge-health). Returns base file names, sorted.
  */
-export function targetFlagClis(root: string = REPO_ROOT): string[] {
+export function targetFlagClis(root: string = REPO_ROOT, scriptsRel = "scripts"): string[] {
   const out = new Set<string>();
   const importRe = /import\s*\{[^}]*\b(?:parseTargetFlags|resolveCliTarget)\b[^}]*\}\s*from\s*["'][^"']*target-risk-surface(?:\.ts)?["']/;
   const specRe = /^\s*target:\s*\{\s*type:\s*"string"/m;
-  for (const rel of readdirSync(join(root, "scripts"), { recursive: true }) as string[]) {
+  for (const rel of readdirSync(join(root, scriptsRel), { recursive: true }) as string[]) {
     if (!rel.endsWith(".ts") || rel.includes("node_modules")) continue;
     const base = rel.slice(rel.lastIndexOf("/") + 1);
     if (base === "target-risk-surface.ts") continue;
-    const text = readFileSync(join(root, "scripts", rel), "utf8");
+    const text = readFileSync(join(root, scriptsRel, rel), "utf8");
     if (importRe.test(text) || specRe.test(text)) out.add(base);
   }
   return [...out].sort();
@@ -918,6 +918,21 @@ export function disallowedBareCalls(file: string, text: string, clis: readonly s
   if (!file.endsWith(`/${BARE_CALL_HOME}`)) return calls;
   const homeIdx = calls.findIndex((c) => c.cli === BARE_CALL_SCRIPT);
   return calls.filter((_, i) => i !== homeIdx);
+}
+
+/** One `<file>:<line> <cli>` string per disallowed bare call across every Target playbook and fragment of the repo. */
+export function scanBareTargetCalls(root: string = REPO_ROOT): string[] {
+  const clis = targetFlagClis(root);
+  return listPlaybooks(root).flatMap((file) =>
+    disallowedBareCalls(file, readFileSync(join(root, file), "utf8"), clis).map((c) => `${file}:${c.line} ${c.cli}`),
+  );
+}
+
+/** The measured rows (`<file>\t<shape>`) a Target playbook or fragment holds for the two shapes it must never carry. */
+export function targetPlaybookBannedRows(root: string = REPO_ROOT): string[] {
+  return Object.keys(measureRows(root)).filter(
+    (row) => isTargetPlaybook(row.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(row),
+  );
 }
 
 runIfCli(import.meta.url, vocabularyRatchet);

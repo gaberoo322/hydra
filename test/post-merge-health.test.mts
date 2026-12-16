@@ -1380,7 +1380,7 @@ describe("post-merge-health: --target carries one Target id end to end (ADR-0048
 
   const failingBody = { status: "error", services: { database: { status: "error" } } };
 
-  test("the dispatched prompt ends with exactly `--target <id>` for the id the watch ran for", async () => {
+  test("the dispatched prompt ends with exactly the --target id the watch ran for", async () => {
     const calls: Array<{ cmd: string; args: string[] }> = [];
     const spawnSpy = ((cmd: string, args: string[]) => {
       calls.push({ cmd, args });
