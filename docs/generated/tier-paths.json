@@ -81,6 +81,14 @@
     {
       "tier": 4,
       "kind": "file",
+      "path": "config/fleet/allocation.yaml",
+      "source": {
+        "path": "src/untouchable.ts"
+      }
+    },
+    {
+      "tier": 4,
+      "kind": "file",
       "path": "scripts/tier-classify.ts",
       "source": {
         "path": "src/untouchable.ts"

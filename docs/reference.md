@@ -102,13 +102,13 @@ Every PR is classified by blast radius on the monotonic ladder **T1 (shallowest)
 | **T1 — Prompt-shaped** | CI green + QA PASS, then auto-merge |
 | **T2 — Skill / verification** | CI green + QA PASS, then auto-merge; **Outcome Holdback** (post-merge watch + auto-revert if Target Outcomes regress) |
 | **T3 — Core `src/` + demoted infra** | CI green + QA PASS (adversarial reviewer, raised mutation floor, scope-clean), then auto-merge |
-| **T4 — Verifier Core** | CI green + the SHA-bound `Verifier-Core deep-QA: PASS @ <sha>` marker, verified by the base-ref `deep-qa-gate` required check (the Live-Gate Invariant, ADR-0020). The 6 self-referential files; the operator is reached only through an exhausted remediation loop (a 2nd failed deep-QA pass) |
+| **T4 — Verifier Core** | CI green + the SHA-bound `Verifier-Core deep-QA: PASS @ <sha>` marker, verified by the base-ref `deep-qa-gate` required check (the Live-Gate Invariant, ADR-0020). The 7 Verifier Core files; the operator is reached only through an exhausted remediation loop (a 2nd failed deep-QA pass) |
 
 Every tier auto-merges once it clears its depth: tier names verification depth, not merge authority (ADR-0015).
 
 **Multi-file PRs:** the highest tier wins (most verification / scrutiny).
 
-**Verifier Core list (`VERIFIER_CORE_PATHS` / `isVerifierCore` in `src/untouchable.ts`):** `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`. ADR-0015 (#737) shrank the deepest tier to exactly 5 self-referential files and demoted the former Tier-0 infra paths (`src/cost/`, the watchdog scripts, `scripts/deploy.sh`) down to T3; ADR-0020 (#847) then added a 6th self-referential file, `deep-qa-gate.yml` (the required check that verifies the SHA-bound Deep-QA PASS marker), bringing the list to 6. The pre-#383 entries `src/gate.ts` / `src/verification.ts` / `src/post-merge.ts` / `src/control-loop.ts` / `src/redis-adapter.ts` no longer exist (removed with the codex cut-over, ADR-0006). "Untouchable Core" is the retired name for the Verifier Core.
+**Verifier Core list (`VERIFIER_CORE_PATHS` / `isVerifierCore` in `src/untouchable.ts`):** `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`, `config/fleet/allocation.yaml`. History: ADR-0015 (#737) and ADR-0020 (#847); `config/fleet/allocation.yaml` is listed for authority rather than verification. The pre-#383 entries `src/gate.ts` / `src/verification.ts` / `src/post-merge.ts` / `src/control-loop.ts` / `src/redis-adapter.ts` no longer exist (removed with the codex cut-over, ADR-0006). "Untouchable Core" is the retired name for the Verifier Core.
 
 **The `operator-approved` label:** the #744 emergency brake — a manual operator override, no longer a merge requirement. It is not what gates T4; the Deep-QA PASS marker is. GitHub doesn't enforce per-user labels natively, so the convention is that only the operator account (gaberoo322) applies it.
 
