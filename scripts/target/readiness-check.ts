@@ -140,6 +140,7 @@ async function checkDirection(t: ResolvedTarget): Promise<ReadinessCheckResult> 
   try {
     vision = existsSync(visionPath) ? readFileSync(visionPath, "utf8") : "";
   } catch (err: any) {
+    /* intentional: reported as a FAIL detail, which is this script's output channel */
     problems.push(`vision.md unreadable: ${err?.code ?? "error"}`);
   }
   if (vision.trim() === "" && problems.length === 0) problems.push(`${DIRECTION_DIR}/vision.md missing or empty`);
