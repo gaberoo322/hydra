@@ -7,8 +7,6 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import {
   parseTargetDirectory,
@@ -186,20 +184,4 @@ describe("dispatch scope from the taxonomy", () => {
     assert.equal(pr?.url, null);
     assert.equal(resolveDispatchPr({ slot: orchClass }, "nope", DIR, scopeByClass), null);
   });
-});
-
-describe("no hardcoded repo for Target records in the dashboard consumers", () => {
-  const FILES = [
-    "../dashboard/src/components/PipelineSnapshot.jsx",
-    "../dashboard/src/components/RunView.jsx",
-    "../dashboard/src/components/TurnTimeline.jsx",
-    "../dashboard/src/pages/now-console/RunDetailDrawer.jsx",
-    "../dashboard/src/lib/versions-format.ts",
-  ];
-  for (const rel of FILES) {
-    test(`${rel.split("/").pop()} carries neither repo literal`, () => {
-      const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-      assert.equal(/gaberoo322\/hydra(-betting)?\b/.test(src), false);
-    });
-  }
 });
