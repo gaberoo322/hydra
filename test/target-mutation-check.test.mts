@@ -27,7 +27,6 @@ import {
   classifyNoSignal,
   buildScopedTestCommand,
   DEFAULT_TARGET_KILL_FLOOR,
-  isValidKillFloor,
   resolveTargetKillFloor,
 } from "../scripts/target/mutation-check.ts";
 // Issue #4346: classifyTimedOut + parseChangedFiles moved to the shared leaf
@@ -801,17 +800,7 @@ describe("resolveTargetKillFloor — env override > manifest > default (issue #6
   });
 });
 
-describe("isValidKillFloor — a manifest floor must be an integer percent (issue #6060)", () => {
-  test("accepts integers in [0,100]", () => {
-    for (const ok of [0, 1, 75, 100]) assert.equal(isValidKillFloor(ok), true, String(ok));
-  });
-
-  test("rejects a fraction, an out-of-range value and a non-number", () => {
-    for (const bad of [0.6, -1, 101, Number.NaN, "60", null]) assert.equal(isValidKillFloor(bad), false, String(bad));
-  });
-});
-
-describe("mutation-check CLI — a fractional manifest floor fails the gate closed (issue #6060)", () => {
+describe("mutation-check CLI — a fractional manifest floor is refused by the manifest loader, fail-closed", () => {
   const makeTmpDir = tmpDirTracker();
 
   function runGate(mutationKillFloor: number) {
@@ -839,6 +828,14 @@ describe("mutation-check CLI — a fractional manifest floor fails the gate clos
 
   test("a 0.6 fraction exits 1 with status error", () => {
     const r = runGate(0.6);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+    assert.equal(out.status, "error");
+    assert.ok(out.errors.some((e: string) => e.includes("mutationKillFloor")), r.stdout);
+  });
+
+  test("a 101 floor also exits 1 with status error", () => {
+    const r = runGate(101);
     assert.equal(r.status, 1, r.stderr);
     assert.equal(JSON.parse(r.stdout.trim().split("\n")[0]).status, "error");
   });

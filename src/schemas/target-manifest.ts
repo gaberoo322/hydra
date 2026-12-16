@@ -78,7 +78,8 @@ const VerifySchema = z
 const RiskCriticalSchema = z
   .object({
     surface: z.array(z.string()),
-    mutationKillFloor: z.number(),
+    // An integer percent: a fraction (0.6) would wave any diff through the kill-floor gate.
+    mutationKillFloor: z.number().int().min(0).max(100),
     acknowledgedNoRiskSurface: z.boolean().optional(),
   })
   .strict()

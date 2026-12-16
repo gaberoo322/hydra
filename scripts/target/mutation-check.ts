@@ -119,15 +119,10 @@ const DEFAULT_TIME_BUDGET_MS = 540_000;
  * The Target's kill floor: a valid `TARGET_MUTATION_KILL_FLOOR` env value (the
  * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`,
  * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; the
- * manifest value is validated by {@link isValidKillFloor} before it gets here.
+ * manifest schema (`src/schemas/target-manifest.ts`) already guarantees an integer percent.
  */
 export function resolveTargetKillFloor(manifestFloor: number | undefined): number {
   return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor ?? DEFAULT_TARGET_KILL_FLOOR);
-}
-
-/** A manifest floor is an integer percent; a fraction (0.6) would wave through any diff, so it is rejected. */
-export function isValidKillFloor(floor: unknown): floor is number {
-  return typeof floor === "number" && Number.isInteger(floor) && floor >= 0 && floor <= 100;
 }
 
 /**
@@ -358,21 +353,6 @@ async function main(): Promise<number> {
   }
   const manifest = manifestResult.manifest;
   const surfaceResult = { surface: manifest.riskCritical.surface, appSubdir: manifest.verify.appSubdir };
-  const manifestFloor: unknown = manifest.riskCritical.mutationKillFloor;
-  if (manifestFloor !== undefined && !isValidKillFloor(manifestFloor)) {
-    process.stdout.write(
-      JSON.stringify({
-        status: "error",
-        reason: "invalid manifest mutationKillFloor — must be an integer percent in [0,100]",
-        mutationKillFloor: manifestFloor,
-      }) + "\n",
-    );
-    process.stderr.write(
-      `TARGET MUTATION GATE ERROR: manifest riskCritical.mutationKillFloor=${String(manifestFloor)} ` +
-        `is not an integer in [0,100] (fail-closed).\n`,
-    );
-    return 1;
-  }
 
   // Issue #1057: diff-scope to money-critical paths only. A PR that touches no
   // money-critical surface (UI / docs / config — the "safe" half of the Target
@@ -404,7 +384,7 @@ async function main(): Promise<number> {
   // changed money-critical files clear this bar or the build fails. The default
   // is higher than the Orchestrator base floor because every file we reach here
   // handles real money.
-  const killFloor = resolveTargetKillFloor(manifestFloor as number | undefined);
+  const killFloor = resolveTargetKillFloor(manifest.riskCritical.mutationKillFloor);
   const timeBudgetMs = parseIntEnv("MUTATION_TIME_BUDGET_MS", DEFAULT_TIME_BUDGET_MS);
   const maxMutantsRaw = process.env.MUTATION_MAX_MUTANTS;
   const maxMutants = maxMutantsRaw ? parseInt(maxMutantsRaw, 10) : undefined;
