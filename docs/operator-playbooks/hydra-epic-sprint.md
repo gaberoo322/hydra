@@ -16,7 +16,7 @@ The autopilot drains an epic one slice at a time. Each slice waits behind class 
 - the operator's standing authorisation stands in for formal hydra-qa, posted as a `QA-Override:` line;
 - **CI stays the only merge gate.**
 
-Policy and boundaries: [ADR-0044](../adr/0044-operator-attended-epic-sprint-lane.md). The reference run is epic #4928: 6 slices and 13 PRs merged in about 18h.
+Policy and boundaries: [ADR-0044](../adr/0044-operator-attended-epic-sprint-lane.md).
 
 ## Boundaries (non-negotiable)
 
@@ -114,7 +114,7 @@ Write one rules file to the scratchpad. Every build agent reads it first, which 
   - `Closes #N` (or `Part of #N` for a multi-PR slice);
   - `## Files in scope` as plain paths with no code spans;
   - `scope-justification:` lines and a `Decisions taken` section;
-  - `## Design-concept reconciliation`: the required `design-concept-reconcile` check still runs although this lane skips the grill. Check each slice's own artifact (`GET /api/design-concepts/issue-<N>`); an approved one needs the section `_fragments/hydra-dev-child-flow.md` defines;
+  - `## Design-concept reconciliation`: the required `design-concept-reconcile` check still runs although this lane skips the grill. Fetch each slice's own artifact (not just the epic's) per `_fragments/hydra-dev-child-flow.md`, which defines the section an approved one needs;
   - ends with the Claude Code footer.
 - **Verification, finished before reporting:** touched tests, full `npm test`, `typecheck`, `typecheck:test`, and the fail-loud lint. The full suite outlasts the Bash foreground cap: run it with `run_in_background` and a long timeout and block until it exits. Never report mid-run.
 - **Rules for the agent:** no merging, no CI polling, no relabelling, no `scripts/lifecycle.ts` calls, no nested sub-agents. Report the PR URL, head SHA, verification results and decisions.
@@ -156,7 +156,7 @@ The reason should be self-contained, for example:
 
 **Enrol the Outcome Holdback** exactly as the autopilot's `auto-merge` handler does: `curl -s -X POST localhost:4000/api/holdback/pending -H 'content-type: application/json' -d '{"prNumber":<N>,"tier":<T>,"cycleId":"epic-sprint-<EPIC>"}'`. The merge watcher enrols it when the PR lands. Without this call, sprint merges skip the regression watch that ADR-0015 requires.
 
-Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIRTY`, any `gh pr checks --required` line marked `fail` (a cancelled run is rerun a few times first), or `autoMergeRequest` becoming null (a head-pinned arm drops when the head moves). `advisory-checks` is ambient red on master; read only the required checks.
+Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIRTY`, a required check whose `gh pr checks --required --json bucket` is `fail` (`cancel` is rerun a few times first), or `autoMergeRequest` becoming null (a head-pinned arm drops when the head moves). `advisory-checks` is ambient red on master; read only the required checks.
 
 ## Step 6 — After each merge
 
@@ -175,8 +175,8 @@ Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIR
 
 - **More than 300 changed files:** the required `deep-qa-gate` gets HTTP 406 from the diff API and can never pass. Check `git diff --name-only origin/master...HEAD | wc -l` before opening a PR. If it's too big, keep the PR's logic changes, revert bulk generated or fixture rewrites to master (have the tests tolerate the old content for now), and land the bulk rewrite as stacked follow-up PRs of ≤250 files each.
 - **Transient `ERR_MODULE_NOT_FOUND`** (for example `zod`) mid-run: the deploy's `npm ci` rewrote `~/hydra/node_modules` under the worktree. Re-run; it's not a regression.
-- **"The operation was canceled":** a short-timeout required check (usually `design-concept-reconcile`) timed out mid-`npm ci` on shared runners. `gh run rerun <run-id> --failed`; not a PR defect.
-- **An ADR note over its byte baseline** fails `test/adr-roster.test.mts`. Raise its row in `test/fixtures/adr-area-baseline.json` by exactly the overage, with a `Baseline-raise:` line (ADR-0037); never trim the ADR.
+- **A required check ends "The operation was canceled":** a short-timeout check (usually `design-concept-reconcile`) timed out mid-`npm ci` on shared runners. `gh run rerun <run-id> --failed`; not a PR defect.
+- **An ADR note over its area's byte baseline** fails `test/adr-roster.test.mts`. Raise that area's row in `test/fixtures/adr-area-baseline.json` by exactly the overage, with a `Baseline-raise:` line (ADR-0037); never trim the ADR.
 
 ## Step 7 — Close out
 
