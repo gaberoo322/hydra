@@ -48,6 +48,7 @@ import { createDispatchesRouter } from "./api/dispatches.ts";
 import { createBuilderHealthRouter } from "./api/builder-health.ts";
 import { createReviewRetroRouter } from "./api/review-retro.ts";
 import { createVersionsRouter } from "./api/versions.ts";
+import { createTargetsRouter } from "./api/targets.ts";
 import { createOperatorActionsRouter } from "./api/operator-actions.ts";
 import { createOtelRouter, otelKeyGuard } from "./api/otel.ts";
 import type { EventBus } from "./event-bus.ts";
@@ -234,6 +235,9 @@ function createApi(eventBus: EventBus) {
   // per-repository release notes for the #3681 dashboard panel. Pure read, no
   // eventBus, no query schema.
   api.use(createVersionsRouter());
+  // Targets directory (issue #6076, ADR-0048 Decision 6) — the read-only
+  // registry projection the dashboard selector and PR-link resolver use.
+  api.use(createTargetsRouter());
   // Operator-action registry read surface (issue #4620, ADR-0034 §8.2, epic
   // #4619 slice 1) — the typed recommended+alternatives per attention-feed
   // admission line. Pure read of the import-validated registry; no eventBus.

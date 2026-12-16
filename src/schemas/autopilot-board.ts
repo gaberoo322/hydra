@@ -67,6 +67,11 @@ export type BoardStateScope = (typeof BOARD_STATE_SCOPES)[number];
 export const AutopilotBoardStateQuerySchema = z
   .object({
     scope: z.enum(BOARD_STATE_SCOPES).default("orch"),
+    // ADR-0048 Decision 6 (#6076): a Target id from the Target Registry. When
+    // present it implies the Target board and names WHICH Target (the repo
+    // comes from `lookupTarget(id)`), so `scope=target` stays unambiguous once
+    // several Targets are active.
+    target: z.string().min(1).optional(),
   })
   .strict();
 
