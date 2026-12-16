@@ -127,9 +127,8 @@ async function checkRepoAndCheckout(
 function checkManifest(t: ResolvedTarget): ReadinessCheckResult {
   if (!isDir(t.workspace)) return { id: "manifest", ok: false, detail: "no checkout" };
   const loaded = loadManifest(t.workspace);
-  return loaded.ok
-    ? { id: "manifest", ok: true, detail: "valid Target Manifest" }
-    : { id: "manifest", ok: false, detail: loaded.errors.join("; ") };
+  if (loaded.ok === false) return { id: "manifest", ok: false, detail: loaded.errors.join("; ") };
+  return { id: "manifest", ok: true, detail: "valid Target Manifest" };
 }
 
 async function checkDirection(t: ResolvedTarget): Promise<ReadinessCheckResult> {
