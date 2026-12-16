@@ -164,7 +164,7 @@ routes they render:
 Reuse the **slice-1 route-smoke Playwright helper** (issue #2733:
 the spec at `$TARGET_CAP_ROUTE_SMOKE_SPEC`'s per-route PNG capture, driven by
 `npm run "$TARGET_CAP_E2E_SMOKE"` against a **seeded-empty** DB) — do NOT hand-roll a second
-screenshot path. Capture **before** (base = `origin/main`) and **after**
+screenshot path. Capture **before** (base = `origin/$TARGET_BASE_BRANCH`) and **after**
 (PR `HEAD`) for each affected route:
 
 ```bash
@@ -173,7 +173,7 @@ AFFECTED=$(...)   # routes from the mapping above (or the full nav set for a cro
 [ -n "$TARGET_CAP_E2E_SMOKE" ] || { echo "visual-qa: skipped (Target declares no end-to-end smoke script)"; exit 0; }
 
 # BEFORE — base state
-git stash --include-untracked >/dev/null 2>&1 || true   # or check out origin/main in a scratch worktree
+git stash --include-untracked >/dev/null 2>&1 || true   # or check out origin/$TARGET_BASE_BRANCH in a scratch worktree
 ROUTES="$AFFECTED" SHOT_DIR=.qa-shots/before npm run "$TARGET_CAP_E2E_SMOKE"
 
 # AFTER — PR HEAD state
@@ -190,33 +190,18 @@ the four-live-`500` failure mode from epic #2732) → FAIL → bounce-to-reframe
 
 ### Reviewing against the design ADR
 
-Grade each after-screenshot against the design-language ADR's decisions, respecting the ADR's
-own **[mechanical]** vs **[judgment]** tags:
+Grade each after-screenshot against the rules of the design-language ADR the seam declares
+(`$TARGET_CAP_DESIGN_LANGUAGE_ADR`); read the rules there and never restate them in this
+playbook. The ADR tags each rule **[mechanical]** or **[judgment]**:
 
-- **[mechanical] rules — hard-verify (a violation is a FAIL, bounce-to-reframe):**
-  - a rendered nav source other than the four-tab `PortfolioShellNav` +
-    `/system` index, or a nav-registry `href` containing a `#fragment`
-    (decision 1);
-  - a nav label that does not match its destination page's `h1` and is not in
-    the ADR alias table (decision 4);
-  - more than **4 top-level sections** on a page, or a rendered-HTML weight over
-    the **100KB/route** ceiling (decision 3);
-  - a section that renders **blank** instead of the shared `EmptyState` /
-    degraded idiom in the seeded-empty capture (decision 5).
+- **[mechanical] rules — hard-verify (a violation is a FAIL, bounce-to-reframe).** The Target's
+  own CI suites enforce the same rules; QA re-checks them on the screenshot so a visual
+  regression can't ride in on a green mechanical gate.
 
-  These are the same rules the `nav-completeness` suite (#2737), the color-literal
-  lint ratchet (#2738), and the route-smoke ceilings enforce in Target CI — QA
-  re-checks them on the screenshot so a visual regression can't ride in on a
-  green mechanical gate.
-
-- **[judgment] rules — FLAG in the verdict comment, do NOT FAIL:** whether the
-  page *looks* consistent with the hand-rolled idiom (spacing, hierarchy, pill
-  usage — decision 2), whether each section actually serves the page's declared
-  question (decision 3), and whether empty-state wording is honest (decision 5).
-  These are the `design_qa_target` dispatch's remit (#2739) and the operator's
-  design read — QA surfaces them with the screenshot but never blocks the merge
-  on a judgment call. (Confidence-routing discipline: mechanical → block;
-  judgment → surface.)
+- **[judgment] rules — FLAG in the verdict comment, do NOT FAIL.** Judgment rules are the
+  `design_qa_target` dispatch's remit and the operator's design read — QA surfaces them with the
+  screenshot but never blocks the merge on a judgment call. (Confidence-routing discipline:
+  mechanical → block; judgment → surface.)
 
 ### The verdict on a UI PR
 
@@ -252,7 +237,7 @@ build opened. Collect the changed paths (repo-relative, Target repo):
 
 ```bash
 # In the Target worktree, or via the PR API.
-CHANGED=$(git diff --name-only origin/main...HEAD)
+CHANGED=$(git diff --name-only "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"...HEAD)
 # Issue #4796: capture the head BEFORE the reviewers run, so the verdict
 # trailer names the head that was reviewed, not the head at post time.
 PR_NUM="<the PR number from $pr_ref, or the resolved PR>"
@@ -337,6 +322,7 @@ RC_DIR="/tmp/hydra-target-qa-commit-${PR_NUM:?}-${HEAD_SHA:?}"; mkdir -p "$RC_DI
 HEAD_REF=$(gh api "repos/$TARGET_GH_REPO/pulls/$PR_NUM" --jq .head.ref)
 git -C "$HOME/hydra" fetch origin master --quiet || echo "WARN: orchestrator fetch failed; the switch is read from the last fetched origin/master"
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-open \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
   --verdict "$FOLDED_VERDICT" --findings "$FINDINGS_FILE" --head "$HEAD_SHA" --head-ref "$HEAD_REF" \
   --pr "$PR_NUM" --repo "$TARGET_GH_REPO" --dir "$RC_DIR" \
   || echo "reviewer commit: refused (the reason is in the note)"
@@ -349,6 +335,7 @@ finish, with `$PR_NUM` and the reviewed `$HEAD_SHA` set again:
 ```bash
 : "${PR_NUM:?set PR_NUM to the PR number}" "${HEAD_SHA:?set HEAD_SHA to the reviewed head sha}"
 node --no-warnings --experimental-strip-types "$HOME/hydra/scripts/qa/reviewer-commit.ts" target-finish \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" \
   --dir "/tmp/hydra-target-qa-commit-$PR_NUM-$HEAD_SHA" \
   || echo "reviewer commit: finish refused (the reason is in the note)"
 ```
@@ -481,7 +468,7 @@ multi-check rollup).
 - **Per-PR visual QA runs only on UI-touching PRs, and only its [mechanical]
   ADR rules block.** A UI PR is screenshotted (before/after, via the slice-1
   route-smoke helper) and graded against the design-language ADR; a **[mechanical]** violation
-  (nav spine, label↔h1, section/weight ceilings, blank-instead-of-empty-state) is
+  (any rule the ADR tags mechanical) is
   a hard finding, while **[judgment]** findings are flagged for the operator and
   never change the verdict. Non-UI PRs skip the pass entirely (auditable
   `visual-qa: skipped`), so the common path pays zero added cost.
