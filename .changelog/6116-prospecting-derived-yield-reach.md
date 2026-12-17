@@ -1,0 +1,1 @@
+- feat: derive a Prospect's yield from cited factors and its reach from named comparables, drop proposals that name too few existing paid products, and show the working on the Slate (#6116)

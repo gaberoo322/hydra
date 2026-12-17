@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MIN_COMPARABLES } from "./lenses.ts";
 import type { Lens, LensEvidence, Prospect } from "./types.ts";
 
 /**
@@ -20,6 +21,12 @@ const measure = z.object({
   retrievedAt: z.string(),
   quote: z.string(),
 });
+
+/** A labelled multiplicand of a derived yield: a measure with its own citation. */
+const yieldFactor = measure.extend({ label: z.string() });
+
+/** A named existing product with its cited size. */
+const reachComparable = measure.extend({ name: z.string() });
 
 const evidenceList = z.array(evidenceRecord);
 
@@ -59,11 +66,13 @@ export const LENS_SCHEMAS = {
     incumbentsOwnResults: z.boolean(),
     aiAnswersAbsorbQuery: z.boolean(),
     reach: measure.nullable(),
+    comparables: z.array(reachComparable).default([]),
   }),
   yield: z.object({
     lens: z.literal("yield"),
     evidence: evidenceList,
     yieldPerUnit: measure.nullable(),
+    factors: z.array(yieldFactor).default([]),
     runCostFloor: measure.nullable(),
   }),
   "run-cost": z.object({
@@ -85,6 +94,8 @@ export const PROPOSAL_SCHEMA = z.object({
       name: z.string().min(1),
       revenueModel: z.string().min(1),
       description: z.string().optional(),
+      /** Existing products that already charge money or disclose revenue. Too few drops the item, not the proposal. */
+      comparables: z.array(z.string()).default([]),
     }),
   ),
 });
@@ -96,10 +107,47 @@ export function jsonSchemaFor(schema: z.ZodType): string {
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; detail: string };
 
-export function parseProposal(raw: unknown): ParseResult<Prospect[]> {
+/** A proposed item the parser dropped, with how many distinct comparables it named. */
+interface DroppedProposal {
+  name: string;
+  comparables: number;
+}
+
+interface ParsedProposal {
+  prospects: Prospect[];
+  /** Items naming fewer than MIN_COMPARABLES existing paid comparables, in proposal order. */
+  dropped: DroppedProposal[];
+}
+
+/** Distinct non-blank names in first-seen order: a blank or a repeat grounds nothing. */
+function distinctNames(names: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const name = raw.trim();
+    const key = name.toLowerCase();
+    if (name === "" || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
+/**
+ * Validate a proposal and keep only its grounded items: one that names fewer than MIN_COMPARABLES
+ * existing paid comparables is dropped and reported, and the other items are kept.
+ */
+export function parseProposal(raw: unknown): ParseResult<ParsedProposal> {
   const r = PROPOSAL_SCHEMA.safeParse(raw);
   if (r.success === false) return { ok: false, detail: r.error.message.slice(0, 300) };
-  return { ok: true, value: r.data.prospects };
+  const prospects: Prospect[] = [];
+  const dropped: DroppedProposal[] = [];
+  for (const item of r.data.prospects) {
+    const comparables = distinctNames(item.comparables);
+    if (comparables.length < MIN_COMPARABLES) dropped.push({ name: item.name, comparables: comparables.length });
+    else prospects.push({ ...item, comparables });
+  }
+  return { ok: true, value: { prospects, dropped } };
 }
 
 /** Validate the researcher's JSON for `lens`. A response for any other lens is a mismatch. */

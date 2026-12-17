@@ -1,15 +1,19 @@
+import { NEW_ENTRANT_SHARE } from "./lenses.ts";
 import type {
   Assessment,
   Brief,
+  EffectiveValue,
   EvidenceRecord,
-  LensEvidence,
   LensResult,
   Measure,
   Slate,
   SlateFullEntry,
 } from "./types.ts";
 
-/** Pure markdown rendering for a Slate or one Assessment. No I/O, no clock: the date is an input. */
+/**
+ * Pure markdown rendering for a Slate or one Assessment. No I/O, no clock: the date is an input,
+ * and a derived yield or reach is read from the Lens result, never recomputed here.
+ */
 
 const MARKER_PREFIX = "<!-- prospect-slate-names: ";
 const MARKER_RE = /<!-- prospect-slate-names: ([A-Za-z0-9_-]*) -->/;
@@ -32,16 +36,36 @@ function citation(r: EvidenceRecord): string {
   return `${r.url} (retrieved ${r.retrievedAt}): "${r.quote.replace(/\s+/g, " ").trim()}"`;
 }
 
-function measureLines(label: string, m: Measure | null): string[] {
-  if (!m) return [`  - ${label}: unknown`];
-  const range = m.low === m.high ? `${m.low}` : `${m.low} to ${m.high}`;
-  return [`  - ${label}: ${range} — ${citation(m)}`];
+function rangeText(low: number, high: number): string {
+  return low === high ? `${low}` : `${low} to ${high}`;
 }
 
-/** Every typed number or flag the researcher supplied for one lens, as bullet lines. */
-function evidenceLines(ev: LensEvidence | null): string[] {
+function measureLines(label: string, m: Measure | null): string[] {
+  if (!m) return [`  - ${label}: unknown`];
+  return [`  - ${label}: ${rangeText(m.low, m.high)} — ${citation(m)}`];
+}
+
+/** A researcher-supplied label or name on one line. */
+function oneLine(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/** Drops the floating-point tail a product of cited numbers can carry. */
+function tidy(n: number): number {
+  return Number(n.toPrecision(12));
+}
+
+/** The line that marks a derived value and states how the core worked it out; none for a cited one. */
+function derivedLines(label: string, v: EffectiveValue | undefined, working: string): string[] {
+  if (!v?.derived) return [];
+  return [`  - ${label} (derived): ${rangeText(tidy(v.low), tidy(v.high))} — ${working}`];
+}
+
+/** Every typed number or flag the researcher supplied for one lens, plus any value derived from them, as bullet lines. */
+function evidenceLines(r: LensResult): string[] {
+  const ev = r.evidence;
   if (!ev) return [];
-  const lines = ev.evidence.map((r) => `  - ${citation(r)}`);
+  const lines = ev.evidence.map((e) => `  - ${citation(e)}`);
   switch (ev.lens) {
     case "fragility":
       lines.push(`  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; venue access restricted: ${ev.venueAccessRestricted}; single channel: ${ev.singleChannel}`);
@@ -58,9 +82,22 @@ function evidenceLines(ev: LensEvidence | null): string[] {
       lines.push(`  - needs audience: ${ev.needsAudience}`);
       lines.push(`  - incumbents own results: ${ev.incumbentsOwnResults}; AI answers absorb query: ${ev.aiAnswersAbsorbQuery}`);
       lines.push(...measureLines("reach", ev.reach));
+      for (const c of ev.comparables ?? []) lines.push(...measureLines(`reach comparable: ${oneLine(c.name)}`, c));
+      lines.push(
+        ...derivedLines(
+          "reach",
+          r.effective,
+          `high bound is the smallest comparable's low bound; low bound is that times the new-entrant share of ${NEW_ENTRANT_SHARE}`,
+        ),
+      );
       break;
     case "yield":
-      lines.push(...measureLines("yield per unit", ev.yieldPerUnit), ...measureLines("run-cost floor", ev.runCostFloor));
+      lines.push(...measureLines("yield per unit", ev.yieldPerUnit));
+      for (const f of ev.factors ?? []) lines.push(...measureLines(`yield factor: ${oneLine(f.label)}`, f));
+      lines.push(
+        ...derivedLines("yield per unit", r.effective, "the factors' low bounds multiplied, to their high bounds multiplied"),
+        ...measureLines("run-cost floor", ev.runCostFloor),
+      );
       break;
     case "run-cost":
       lines.push(...measureLines("run cost ($/month)", ev.runCost));
@@ -73,7 +110,7 @@ function evidenceLines(ev: LensEvidence | null): string[] {
 }
 
 function lensBlock(r: LensResult): string[] {
-  return [`- **${r.lens}**: ${r.verdict} — ${r.reason}`, ...evidenceLines(r.evidence)];
+  return [`- **${r.lens}**: ${r.verdict} — ${r.reason}`, ...evidenceLines(r)];
 }
 
 function profitLine(a: Assessment): string {
