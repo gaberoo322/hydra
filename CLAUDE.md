@@ -82,7 +82,7 @@ Tier names verification *depth*, not merge authority (ADR-0015, #742). Every PR 
 | T1 — Prompt-shaped | Lesson files, prompt-only tweaks (the `config/agents/` and `config/feedback/` prefixes, which the classifier still matches although both directories were removed with the codex cut-over, ADR-0006) | QA PASS → auto-merge |
 | T2 — Skill / verification | Skills under `~/.claude/skills/`, dashboard, and the classifier's `src/anchor-selection.ts` entry (that file was deleted by ADR-0036) | QA PASS + **Outcome Holdback** → auto-merge |
 | T3 — Core `src/` + demoted infra | Everything else in `src/`, plus the ADR-0015 demoted infra: `src/cost/`, watchdog scripts, `scripts/deploy.sh` (the former `src/grounding.ts` entry was deleted along with the file) | QA PASS → auto-merge |
-| T4 — Verifier Core | `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml` (ADR-0020), `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts` (the `deploy.yml` workflow file was removed; its list entry persists until the Verifier Core list is trimmed) | Deep-QA pass (#740); operator only via exhausted remediation loop |
+| T4 — Verifier Core | `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml` (ADR-0020), `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`, `config/fleet/allocation.yaml` (`deploy.yml` was removed; its entry persists until the list is trimmed) | Deep-QA pass (#740); operator only via exhausted remediation loop |
 
 ## Common Pitfalls
 
