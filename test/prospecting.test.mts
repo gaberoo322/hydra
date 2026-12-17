@@ -903,10 +903,10 @@ describe("yield from cited factors", () => {
     assert.equal(provisionalScore(results, NOW), (PRICE.low * CONVERSION.low * 1000) / 2);
   });
 
-  it("uses an evidenced direct yield unchanged when factors are also present", () => {
+  it("uses an evidenced direct yield unchanged when factors are also present", async () => {
     const direct = meas(1, 2);
-    const r = yieldLens(yieldFrom([PRICE, CONVERSION], direct));
-    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
+    const a = await assessTable({ yield: yieldFrom([PRICE, CONVERSION], direct) });
+    assert.deepEqual(lensOf(a, "yield")?.effective, { low: direct.low, high: direct.high, derived: false });
   });
 
   it("uses a negative direct yield unchanged when factors are also present", () => {
