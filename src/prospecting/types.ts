@@ -13,8 +13,8 @@ export interface Prospect {
   name: string;
   revenueModel: string;
   description?: string;
-  /** Existing paid products the proposal named; the Reach and Yield Lenses start from them. */
-  comparables?: string[];
+  /** Bare names of existing paid products the proposal gave, unsized and uncited; the Reach and Yield Lenses start from them. */
+  comparableNames?: string[];
 }
 
 /** The seven Lenses, in funnel order. */
@@ -90,7 +90,7 @@ export type LensEvidence =
       incumbentsOwnResults: boolean;
       aiAnswersAbsorbQuery: boolean;
       reach: Measure | null;
-      /** Ignored when `needsAudience` is false, and when `reach` itself is evidenced. */
+      /** Sized, cited products. Ignored when `needsAudience` is false, and when `reach` itself is evidenced. */
       comparables?: ReachComparable[];
     }
   | {

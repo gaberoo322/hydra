@@ -32,8 +32,13 @@ function money(n: number): string {
   return `$${Math.round(n).toLocaleString("en-US")}`;
 }
 
+/** Researcher-supplied text (a quote, a label, a name) on one line: the renderer's one whitespace collapse. */
+function oneLine(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
 function citation(r: EvidenceRecord): string {
-  return `${r.url} (retrieved ${r.retrievedAt}): "${r.quote.replace(/\s+/g, " ").trim()}"`;
+  return `${r.url} (retrieved ${r.retrievedAt}): "${oneLine(r.quote)}"`;
 }
 
 function rangeText(low: number, high: number): string {
@@ -43,11 +48,6 @@ function rangeText(low: number, high: number): string {
 function measureLines(label: string, m: Measure | null): string[] {
   if (!m) return [`  - ${label}: unknown`];
   return [`  - ${label}: ${rangeText(m.low, m.high)} — ${citation(m)}`];
-}
-
-/** A researcher-supplied label or name on one line. */
-function oneLine(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
 }
 
 /** Drops the floating-point tail a product of cited numbers can carry. */

@@ -8,7 +8,7 @@ only; it produces swap candidates, never a Target change (ADR-0002, ADR-0013).*
 
 These five terms are module-local, not in the root glossary, by operator decision on #5881.
 
-- Prospect — a candidate business: a name plus a free-text revenue model. Never an enum, never defaulted. A proposed Prospect also carries the names of the existing paid products it was grounded in; an operator pitch need not.
+- Prospect — a candidate business: a name plus a free-text revenue model. Never an enum, never defaulted. A proposed Prospect also carries its comparable names (`comparableNames`, defined below); an operator pitch need not.
 - Lens — one of seven ordered questions asked of a Prospect (Fragility, Hydra-fit, Demand, Reach, Yield, Run cost, Time-to-first-dollar). The core computes the verdict; the researcher only supplies typed, cited fields.
 - Assessment — one Prospect's seven lens results folded with its evidence gaps, month-6 profit range and score. The fold kills a Prospect whose profit high bound is <= 0 and no Lens is fatal, attributed to the source `profit` with one of two reasons: evidenced loss (yield and reach both evidenced, cited directly or derived) or no evidenced revenue (either unevidenced, so revenue folded to $0). Reach and yield must both have run.
 - Slate — the ranked output of `scout()`: at most three full entries plus one row for every other Prospect.
@@ -26,7 +26,7 @@ These five terms are module-local, not in the root glossary, by operator decisio
 | `types.ts` | Data shapes and the `ProspectResearcher` seam (`propose`, `investigate`) |
 | `fixture-researcher.ts` | Canned researcher adapter for tests, with a call budget and call log; raw proposal JSON goes through the production proposal parser |
 | `claude-researcher.ts` | The production researcher: headless `claude -p --model sonnet` through the Claude CLI Adapter, the 5% weekly-quota budget, the `hydra-prospect` attribution sentinel, and the prompts with their one unit-of-reach definition (`REACH_UNIT`). The only file here that does I/O |
-| `researcher-schema.ts` | The zod contracts for researcher JSON (typed fields only, unknown keys stripped), and the proposal parser that drops an ungrounded item |
+| `researcher-schema.ts` | The zod contracts for researcher JSON (typed fields only, unknown keys stripped, a null or malformed factor, comparable or comparable-name list read as empty for that field alone), and the proposal parser that drops an ungrounded item |
 | `render.ts` | Pure markdown for a Slate or Assessment, plus the hidden `prospect-slate-names` marker and its decoder |
 
 ## Funnel
@@ -38,10 +38,11 @@ These five terms are module-local, not in the root glossary, by operator decisio
 No page states the yield or the reach of a business that does not exist yet, so the researcher cites facts that pages do state and the core does the arithmetic.
 
 - Factor — one labelled, separately cited number in the Yield evidence (a price, a conversion rate, an ad rate). With no evidenced direct `yieldPerUnit`, a non-empty factor list in which every factor passes the evidence rule multiplies into the yield: low bounds for the low, high bounds for the high. One failing factor leaves the yield unevidenced, with a gap naming that factor's label. Factors are never negative; a signed yield (own-capital trading) is cited directly.
-- Comparable — a named existing product with a cited size, in the Reach evidence. For an audience business with no evidenced direct `reach` and at least `MIN_COMPARABLES` evidenced comparables, the reach high bound is the smallest comparable low bound and the low bound is that times `NEW_ENTRANT_SHARE`. Fewer leaves reach unevidenced, with a gap saying so. Comparables are ignored when `needsAudience` is false, where reach is deployable capacity.
+- Comparable — a named existing product with a cited size, in the Reach evidence (`comparables`). This is the sized sense, and the only one a reach is derived from. For an audience business with no evidenced direct `reach` and at least `MIN_COMPARABLES` evidenced comparables, the reach high bound is the smallest comparable low bound and the low bound is that times `NEW_ENTRANT_SHARE`. Fewer leaves reach unevidenced, with a gap saying so. Comparables are ignored when `needsAudience` is false, where reach is deployable capacity.
 - Effective value — the yield or reach the core uses: the direct figure when it is evidenced, else the derived one, marked as derived. A direct figure always wins. Each is computed once, in `lenses.ts`, when its Lens is evaluated, and recorded on that Lens result; the Yield Lens, the profit fold, the provisional score and the renderer read the recorded value.
 - Unit of reach — one person who reaches the product in a month, not a paying customer. Comparable sizes and yield factors are both stated per that unit, so a paid product's factors include a conversion rate.
-- Grounded proposal — a proposed item that names at least `MIN_COMPARABLES` existing products that already charge money or disclose revenue. The proposal parser drops an item naming fewer and keeps the rest; the production adapter records each drop as an `ungrounded-proposal` diagnostic. A dropped item is never a Prospect, so it takes no Slate row and is not excluded from later Slates.
+- Comparable name — the bare name of an existing product that already charges money or discloses revenue, on a proposed item and the Prospect made from it (`comparableNames`). This is the named sense: no size and no citation, so it evidences nothing. It grounds a proposal and gives the Reach and Yield researchers products to start from; a name becomes a Comparable only when the Reach researcher returns it with a cited size. A dropped item reports how many distinct names it gave (`comparableCount`).
+- Grounded proposal — a proposed item that gives at least `MIN_COMPARABLES` distinct comparable names. A missing, null or malformed list counts as none. The proposal parser drops an item naming fewer and keeps the rest; the production adapter records each drop as an `ungrounded-proposal` diagnostic. A dropped item is never a Prospect, so it takes no Slate row and is not excluded from later Slates.
 
 ## Traps
 

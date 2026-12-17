@@ -58,7 +58,11 @@ type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 /** Diagnostic code for one proposed item the proposal parser dropped as ungrounded. */
 export const UNGROUNDED_PROPOSAL_CODE = "ungrounded-proposal";
 
-/** Every way a researcher call can degrade. Discriminate on this, never on `detail`. */
+/**
+ * Every diagnostic a researcher call can record. Discriminate on this, never on `detail`. Only a
+ * code recorded against an investigate call counts toward `degradation()`; a dropped proposal item
+ * (`UNGROUNDED_PROPOSAL_CODE`) is recorded but is not a degradation.
+ */
 type ResearcherDiagnosticCode =
   | typeof UNGROUNDED_PROPOSAL_CODE
   | "spawn-failed"
@@ -148,8 +152,8 @@ const OPERATOR_JURISDICTION = "the United States";
 export const REACH_UNIT =
   "A unit of reach is one person who reaches the product in a month (a visitor, installer or viewer), not a paying customer.";
 
-/** The Lenses whose prompt names the comparables a Prospect was proposed with. */
-const COMPARABLE_LENSES: readonly Lens[] = ["reach", "yield"];
+/** The Lenses whose prompt carries the comparable names a Prospect was proposed with. */
+export const COMPARABLE_LENSES: readonly Lens[] = ["reach", "yield"];
 
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
@@ -178,21 +182,21 @@ function proposePrompt(brief: Brief, today: string): string {
   const exclude = brief.exclude?.length ? `Do not propose any of these: ${brief.exclude.join("; ")}.` : "";
   return (
     header() +
-    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparables at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
+    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparableNames at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
     `Respond with ONLY a JSON object matching this JSON schema, no prose:\n${jsonSchemaFor(PROPOSAL_SCHEMA)}`
   );
 }
 
 function investigatePrompt(lens: Lens, prospect: Prospect, today: string): string {
-  const comparables =
-    COMPARABLE_LENSES.includes(lens) && prospect.comparables?.length
-      ? ` Existing comparable products to start from: ${prospect.comparables.join("; ")}.`
+  const comparableNames =
+    COMPARABLE_LENSES.includes(lens) && prospect.comparableNames?.length
+      ? ` Existing comparable products to start from: ${prospect.comparableNames.join("; ")}.`
       : "";
   return (
     header() +
     `Today is ${today}. Use web search to research one lens of one candidate business.\n` +
     "You MUST run at least one WebSearch before answering; an answer given without searching is discarded.\n" +
-    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparables}\n` +
+    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparableNames}\n` +
     `Lens: ${lens}. ${LENS_GUIDE[lens]}\n${EVIDENCE_RULE}\n` +
     `Report facts only; do not give a verdict. Respond with ONLY a JSON object matching this JSON schema, with "lens" set to "${lens}", no prose:\n${jsonSchemaFor(LENS_SCHEMAS[lens])}`
   );
@@ -411,7 +415,7 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
         record(
           "propose",
           UNGROUNDED_PROPOSAL_CODE,
-          `${d.name}: names ${d.comparables} existing paid comparables, ${MIN_COMPARABLES} needed`,
+          `${d.name}: names ${d.comparableCount} existing paid comparables, ${MIN_COMPARABLES} needed`,
         );
       }
       return parsed.value.prospects;

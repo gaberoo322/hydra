@@ -31,8 +31,11 @@ export type ResultMap = Partial<Record<Lens, LensResult>>;
 
 type Checked = { m: Measure; reason: null } | { m: null; reason: string };
 
-/** A measure that passes `check`, or the reason it does not. */
-function checked(m: Measure | null | undefined, now: Date, check: typeof checkMeasure = checkMeasure): Checked {
+/**
+ * A measure that passes `check` (the non-negative evidence check by default), or null with the
+ * reason it does not. The one evidence-check-or-null helper: the Lenses and the profit fold share it.
+ */
+export function checked(m: Measure | null | undefined, now: Date, check: typeof checkMeasure = checkMeasure): Checked {
   const c = check(m, now);
   if (c.ok === false) return { m: null, reason: c.reason };
   return m ? { m, reason: null } : { m: null, reason: "missing" };

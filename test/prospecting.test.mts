@@ -765,12 +765,9 @@ describe("scout", () => {
 });
 
 describe("profit kill (month-6 profit high bound <= 0)", () => {
-  const run = async (table: Partial<Table>) =>
-    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(table) } }), opts);
-
   it("kills with the evidenced-loss reason when yield and reach are evidenced and profit.high <= 0", async () => {
     // revenue high = 0.001 * 2000 = 2, below the run cost low: profit.high < 0 with both inputs evidenced.
-    const a = await run({
+    const a = await assessTable({
       yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
     });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
@@ -778,24 +775,24 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   });
 
   it("kills with the no-evidenced-revenue reason when yield is unevidenced", async () => {
-    const a = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    const a = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("kills with the no-evidenced-revenue reason when reach is unevidenced", async () => {
     const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
-    const a = await run({ reach });
+    const a = await assessTable({ reach });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("does not kill a Prospect whose profit.high is above zero", async () => {
-    const a = await run({});
+    const a = await assessTable({});
     assert.ok(a.profit.high > 0);
     assert.equal(a.killedBy, null);
   });
 
   it("keeps a fatal Lens as the killer even when profit.high <= 0", async () => {
-    const a = await run({
+    const a = await assessTable({
       demand: { lens: "demand", evidence: [], demandSignal: meas(0) },
       yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null },
     });
@@ -811,10 +808,10 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   });
 
   it("renders the two reasons differently on the Slate row and in the Assessment", async () => {
-    const loss = await run({
+    const loss = await assessTable({
       yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
     });
-    const gap = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    const gap = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
     assert.notEqual(renderAssessment(loss), renderAssessment(gap));
     assert.match(renderAssessment(loss), new RegExp(EVIDENCED_LOSS_REASON.slice(0, 20)));
     const slate = await scout(
@@ -836,7 +833,7 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
 
   it("kills with the evidenced-loss reason when a derived yield and a derived reach leave profit.high <= 0", async () => {
     // Derived reach high 3000 at a derived yield high of 0.002: revenue high 6, under the run cost low of 20.
-    const a = await run({
+    const a = await assessTable({
       reach: reachFrom([BIG, SMALL]),
       yield: {
         lens: "yield",
@@ -852,7 +849,7 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   it("kills an own-capital Prospect with no cited yield for no evidenced revenue", async () => {
     // Capacity is evidenced and comparables are supplied, but an own-capital yield has no factors to fall back on.
     const reach = { ...good().reach, needsAudience: false, comparables: [BIG, SMALL] } as LensEvidence;
-    const a = await run({ reach, yield: yieldFrom(undefined) });
+    const a = await assessTable({ reach, yield: yieldFrom(undefined) });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 });
@@ -1149,10 +1146,10 @@ describe("the Slate shows its working", () => {
 
 describe("grounded proposals", () => {
   const names = (n: number) => Array.from({ length: n }, (_, i) => `Existing Product ${i + 1}`);
-  const item = (name: string, comparables?: string[]) => ({
+  const item = (name: string, comparableNames?: string[]) => ({
     name,
     revenueModel: "micro-SaaS",
-    ...(comparables ? { comparables } : {}),
+    ...(comparableNames ? { comparableNames } : {}),
   });
   const parsed = (items: unknown[]) => {
     const r = parseProposal({ prospects: items });
@@ -1162,7 +1159,7 @@ describe("grounded proposals", () => {
 
   it("keeps a proposed item that names the minimum number of comparables, carrying their names", () => {
     const v = parsed([item("Grounded", names(MIN_COMPARABLES))]);
-    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparables]), [["Grounded", names(MIN_COMPARABLES)]]);
+    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparableNames]), [["Grounded", names(MIN_COMPARABLES)]]);
     assert.deepEqual(v.dropped, []);
   });
 
@@ -1199,11 +1196,62 @@ describe("grounded proposals", () => {
     assert.ok(!r.calls.some((c) => c.endsWith(":Thin")));
   });
 
-  it("assesses an operator pitch that carries no comparables through every Lens", async () => {
+  it("assesses an operator pitch that carries no comparable names through every Lens", async () => {
     const r = createFixtureResearcher({ prospects: [], lenses: { P: good() } });
     const pitch: Prospect = { name: "P", revenueModel: "affiliate" };
     const a = await assess(pitch, r, opts);
     assert.deepEqual(r.calls, LENSES.map((lens) => `${lens}:P`));
     assert.ok(a.lenses.every((l) => l.verdict === "pass"));
+  });
+
+  it("reads a null comparable-names list as empty, dropping that item and keeping the others", () => {
+    const v = parsed([
+      { name: "Null list", revenueModel: "ads", comparableNames: null },
+      item("Grounded", names(MIN_COMPARABLES)),
+    ]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
+    assert.deepEqual(v.dropped, [{ name: "Null list", comparableCount: 0 }]);
+  });
+
+  it("reads a comparable-names list holding a malformed entry as empty, keeping the other items", () => {
+    const v = parsed([
+      { name: "Bad entry", revenueModel: "ads", comparableNames: [...names(MIN_COMPARABLES), 7] },
+      item("Grounded", names(MIN_COMPARABLES)),
+    ]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
+    assert.deepEqual(v.dropped, [{ name: "Bad entry", comparableCount: 0 }]);
+  });
+});
+
+describe("a researcher answer with an unusable list", () => {
+  const answer = (lens: Lens, raw: unknown): Record<string, unknown> => {
+    const r = parseLensEvidence(lens, raw);
+    if (r.ok === false) assert.fail(r.detail);
+    return r.value as unknown as Record<string, unknown>;
+  };
+  const reach = good().reach;
+  const yld = good().yield;
+
+  it("reads a null Reach comparables list as empty and keeps the cited direct reach and the flags", () => {
+    assert.deepEqual(answer("reach", { ...reach, comparables: null }), { ...reach, comparables: [] });
+  });
+
+  it("reads a Reach comparables list holding a malformed entry as empty and keeps the cited direct reach", () => {
+    assert.deepEqual(answer("reach", { ...reach, comparables: [BIG, { name: "no size" }] }), {
+      ...reach,
+      comparables: [],
+    });
+  });
+
+  it("reads a null Yield factors list as empty and keeps the cited direct yield and run-cost floor", () => {
+    assert.deepEqual(answer("yield", { ...yld, factors: null }), { ...yld, factors: [] });
+  });
+
+  it("reads a Yield factors list holding a malformed entry as empty and keeps the cited direct yield", () => {
+    assert.deepEqual(answer("yield", { ...yld, factors: [PRICE, { label: "no number" }] }), { ...yld, factors: [] });
+  });
+
+  it("still rejects an answer whose other fields are malformed", () => {
+    assert.equal(parseLensEvidence("yield", { ...yld, factors: null, runCostFloor: "cheap" }).ok, false);
   });
 });

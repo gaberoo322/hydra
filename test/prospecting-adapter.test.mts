@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
 import { NO_EVIDENCED_REVENUE_REASON } from "../src/prospecting/fold.ts";
-import { MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "../src/prospecting/lenses.ts";
+import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "../src/prospecting/lenses.ts";
 import {
+  COMPARABLE_LENSES,
   createClaudeResearcher,
   createHttpWeeklyMeter,
   PROSPECT_SENTINEL,
@@ -65,11 +66,11 @@ const fixedMeter = (percent = 10) => async (): Promise<WeeklyMeterReading> => ({
   emergencyStop: false,
 });
 
-/** Just enough existing paid comparables for the proposal parser to keep an item. */
+/** Just enough comparable names for the proposal parser to keep an item. */
 const grounding = Array.from({ length: MIN_COMPARABLES }, (_, i) => `Existing Product ${i + 1}`);
 
 const proposal = (names: string[]) => ({
-  prospects: names.map((name) => ({ name, revenueModel: "affiliate", comparables: grounding })),
+  prospects: names.map((name) => ({ name, revenueModel: "affiliate", comparableNames: grounding })),
 });
 
 describe("claude researcher adapter", () => {
@@ -381,8 +382,8 @@ describe("claude researcher adapter", () => {
 describe("grounded proposals at the adapter", () => {
   const ungrounded = {
     prospects: [
-      { name: "Grounded", revenueModel: "micro-SaaS", comparables: grounding },
-      { name: "Thin", revenueModel: "ads", comparables: grounding.slice(1) },
+      { name: "Grounded", revenueModel: "micro-SaaS", comparableNames: grounding },
+      { name: "Thin", revenueModel: "ads", comparableNames: grounding.slice(1) },
       { name: "Bare", revenueModel: "ads" },
     ],
   };
@@ -395,7 +396,7 @@ describe("grounded proposals at the adapter", () => {
   it("keeps the grounded items of a proposal that also holds ungrounded ones, with their comparable names", async () => {
     const { researcher } = proposing(ungrounded);
     const out = (await researcher.propose({})) as Prospect[];
-    assert.deepEqual(out.map((p) => [p.name, p.comparables]), [["Grounded", grounding]]);
+    assert.deepEqual(out.map((p) => [p.name, p.comparableNames]), [["Grounded", grounding]]);
   });
 
   it("records each dropped proposal item as a diagnostic under its own code", async () => {
@@ -433,7 +434,8 @@ describe("researcher lens prompts", () => {
     return spawn.calls[0][spawn.calls[0].length - 1];
   }
   const bare: Prospect = { name: "P", revenueModel: "x" };
-  const grounded: Prospect = { ...bare, comparables: ["Acme Notes", "Beta Clipper"] };
+  const grounded: Prospect = { ...bare, comparableNames: ["Acme Notes", "Beta Clipper"] };
+  const groundedNames = grounded.comparableNames ?? [];
 
   it("asks hydra-fit for operator hours and states the threshold from its home", async () => {
     const prompt = await promptFor("hydra-fit", bare);
@@ -441,8 +443,8 @@ describe("researcher lens prompts", () => {
     assert.ok(prompt.includes(`above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`));
   });
 
-  it("embeds the one unit-of-reach definition in both the Reach and the Yield prompt", async () => {
-    for (const lens of ["reach", "yield"] as const) {
+  it("embeds the one unit-of-reach definition in every prompt that carries comparable names", async () => {
+    for (const lens of COMPARABLE_LENSES) {
       assert.ok((await promptFor(lens, bare)).includes(REACH_UNIT), lens);
     }
   });
@@ -456,20 +458,22 @@ describe("researcher lens prompts", () => {
     assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} named existing comparable products`));
   });
 
-  it("embeds a Prospect's comparable names in the Reach and Yield prompts", async () => {
-    for (const lens of ["reach", "yield"] as const) {
+  it("embeds a Prospect's comparable names in the prompt of every Lens that receives them", async () => {
+    for (const lens of COMPARABLE_LENSES) {
       const prompt = await promptFor(lens, grounded);
-      for (const name of grounded.comparables ?? []) assert.ok(prompt.includes(name), `${lens}: ${name}`);
+      for (const name of groundedNames) assert.ok(prompt.includes(name), `${lens}: ${name}`);
     }
   });
 
-  it("keeps a Prospect's comparable names out of the other Lens prompts", async () => {
-    const prompt = await promptFor("demand", grounded);
-    for (const name of grounded.comparables ?? []) assert.equal(prompt.includes(name), false, name);
+  it("keeps a Prospect's comparable names out of every other Lens prompt", async () => {
+    for (const lens of LENSES.filter((l) => !COMPARABLE_LENSES.includes(l))) {
+      const prompt = await promptFor(lens, grounded);
+      for (const name of groundedNames) assert.equal(prompt.includes(name), false, `${lens}: ${name}`);
+    }
   });
 
-  it("gives a Prospect with no comparables the Reach prompt of one with an empty list", async () => {
-    assert.equal(await promptFor("reach", bare), await promptFor("reach", { ...bare, comparables: [] }));
+  it("gives a Prospect with no comparable names the Reach prompt of one with an empty list", async () => {
+    assert.equal(await promptFor("reach", bare), await promptFor("reach", { ...bare, comparableNames: [] }));
     assert.notEqual(await promptFor("reach", bare), await promptFor("reach", grounded));
   });
 });

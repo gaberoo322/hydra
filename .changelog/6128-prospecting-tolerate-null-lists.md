@@ -1,0 +1,1 @@
+- fix: a Prospecting researcher answer with a null or malformed comparables, factors or comparable-names list keeps its other fields and the other proposal items instead of being discarded whole (#6128)

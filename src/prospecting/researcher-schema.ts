@@ -30,6 +30,14 @@ const reachComparable = measure.extend({ name: z.string() });
 
 const evidenceList = z.array(evidenceRecord);
 
+/**
+ * A list the researcher may leave out, null or malform without voiding the rest of its answer:
+ * anything but a well-formed list reads as empty, for this field only.
+ */
+function tolerantList<T extends z.ZodType>(entry: T) {
+  return z.array(entry).catch([]);
+}
+
 const experiment = z.object({
   hypothesis: z.string(),
   method: z.string(),
@@ -66,13 +74,13 @@ export const LENS_SCHEMAS = {
     incumbentsOwnResults: z.boolean(),
     aiAnswersAbsorbQuery: z.boolean(),
     reach: measure.nullable(),
-    comparables: z.array(reachComparable).default([]),
+    comparables: tolerantList(reachComparable),
   }),
   yield: z.object({
     lens: z.literal("yield"),
     evidence: evidenceList,
     yieldPerUnit: measure.nullable(),
-    factors: z.array(yieldFactor).default([]),
+    factors: tolerantList(yieldFactor),
     runCostFloor: measure.nullable(),
   }),
   "run-cost": z.object({
@@ -94,8 +102,8 @@ export const PROPOSAL_SCHEMA = z.object({
       name: z.string().min(1),
       revenueModel: z.string().min(1),
       description: z.string().optional(),
-      /** Existing products that already charge money or disclose revenue. Too few drops the item, not the proposal. */
-      comparables: z.array(z.string()).default([]),
+      /** Names of existing products that already charge money or disclose revenue. Too few drops the item, not the proposal. */
+      comparableNames: tolerantList(z.string()),
     }),
   ),
 });
@@ -107,15 +115,15 @@ export function jsonSchemaFor(schema: z.ZodType): string {
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; detail: string };
 
-/** A proposed item the parser dropped, with how many distinct comparables it named. */
+/** A proposed item the parser dropped, with how many distinct comparable names it gave. */
 interface DroppedProposal {
   name: string;
-  comparables: number;
+  comparableCount: number;
 }
 
 interface ParsedProposal {
   prospects: Prospect[];
-  /** Items naming fewer than MIN_COMPARABLES existing paid comparables, in proposal order. */
+  /** Items giving fewer than MIN_COMPARABLES distinct comparable names, in proposal order. */
   dropped: DroppedProposal[];
 }
 
@@ -134,8 +142,8 @@ function distinctNames(names: string[]): string[] {
 }
 
 /**
- * Validate a proposal and keep only its grounded items: one that names fewer than MIN_COMPARABLES
- * existing paid comparables is dropped and reported, and the other items are kept.
+ * Validate a proposal and keep only its grounded items: one that gives fewer than MIN_COMPARABLES
+ * distinct comparable names is dropped and reported, and the other items are kept.
  */
 export function parseProposal(raw: unknown): ParseResult<ParsedProposal> {
   const r = PROPOSAL_SCHEMA.safeParse(raw);
@@ -143,9 +151,10 @@ export function parseProposal(raw: unknown): ParseResult<ParsedProposal> {
   const prospects: Prospect[] = [];
   const dropped: DroppedProposal[] = [];
   for (const item of r.data.prospects) {
-    const comparables = distinctNames(item.comparables);
-    if (comparables.length < MIN_COMPARABLES) dropped.push({ name: item.name, comparables: comparables.length });
-    else prospects.push({ ...item, comparables });
+    const comparableNames = distinctNames(item.comparableNames);
+    if (comparableNames.length < MIN_COMPARABLES) {
+      dropped.push({ name: item.name, comparableCount: comparableNames.length });
+    } else prospects.push({ ...item, comparableNames });
   }
   return { ok: true, value: { prospects, dropped } };
 }
