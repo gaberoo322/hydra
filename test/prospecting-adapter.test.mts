@@ -5,8 +5,9 @@ import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
 import { NO_EVIDENCED_REVENUE_REASON } from "../src/prospecting/fold.ts";
 import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "../src/prospecting/lenses.ts";
 import {
-  COMPARABLE_LENSES,
+  COMPARABLE_NAME_LENSES,
   createClaudeResearcher,
+  DISCARDED_LIST_CODE,
   createHttpWeeklyMeter,
   PROSPECT_SENTINEL,
   REACH_UNIT,
@@ -417,11 +418,80 @@ describe("grounded proposals at the adapter", () => {
     assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} });
   });
 
-  it("states the minimum comparable count from its home in the propose prompt", async () => {
+  it("records a proposal item's malformed comparable-names list as a discarded-list diagnostic naming the item", async () => {
+    const { researcher } = proposing({
+      prospects: [{ name: "Bad entry", revenueModel: "ads", comparableNames: [...grounding, 7] }],
+    });
+    await researcher.propose({});
+    assert.deepEqual(
+      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
+      [
+        ["propose", DISCARDED_LIST_CODE, "Bad entry"],
+        ["propose", UNGROUNDED_PROPOSAL_CODE, "Bad entry"],
+      ],
+    );
+  });
+
+  it("records no discarded-list diagnostic for a proposal item whose comparable-names list is null", async () => {
+    const { researcher } = proposing({ prospects: [{ name: "Null list", revenueModel: "ads", comparableNames: null }] });
+    await researcher.propose({});
+    assert.deepEqual(researcher.diagnostics.map((d) => d.code), [UNGROUNDED_PROPOSAL_CODE]);
+  });
+
+  it("does not count a list discarded from a proposal as a degraded investigate call", async () => {
+    const { researcher } = proposing({
+      prospects: [{ name: "Bad entry", revenueModel: "ads", comparableNames: [...grounding, 7] }],
+    });
+    await researcher.propose({});
+    assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} });
+  });
+
+  it("states the minimum number of comparable names from its home in the propose prompt", async () => {
     const { spawn, researcher } = proposing(proposal(["P"]));
     await researcher.propose({});
     const prompt = spawn.calls[0][spawn.calls[0].length - 1];
     assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue`));
+  });
+});
+
+describe("a discarded list at the adapter", () => {
+  const yieldAnswer = (factors: unknown) => ({
+    lens: "yield",
+    evidence: [],
+    yieldPerUnit: meas(1, 2),
+    factors,
+    runCostFloor: meas(10),
+  });
+  const investigating = async (factors: unknown) => {
+    const spawn = mockSpawn([{ stdout: envelope(yieldAnswer(factors)) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = await researcher.investigate("yield", { name: "P", revenueModel: "x" });
+    return { researcher, out: out as Record<string, unknown> };
+  };
+  const malformed = [{ ...meas(10, 20), label: "price" }, { label: "no number" }];
+
+  it("keeps the rest of an answer whose list was discarded", async () => {
+    const { out } = await investigating(malformed);
+    assert.deepEqual(out, yieldAnswer([]));
+  });
+
+  it("records a discarded list as a diagnostic under its own code, naming the field", async () => {
+    const { researcher } = await investigating(malformed);
+    assert.deepEqual(
+      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
+      [["investigate:yield:P", DISCARDED_LIST_CODE, "factors"]],
+    );
+  });
+
+  it("counts an investigate call that lost a list as degraded", async () => {
+    const { researcher } = await investigating(malformed);
+    assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 1, codes: { [DISCARDED_LIST_CODE]: 1 } });
+  });
+
+  it("records nothing and counts no degradation for a null list", async () => {
+    const { researcher } = await investigating(null);
+    assert.deepEqual(researcher.diagnostics, []);
+    assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 0, codes: {} });
   });
 });
 
@@ -443,8 +513,9 @@ describe("researcher lens prompts", () => {
     assert.ok(prompt.includes(`above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`));
   });
 
-  it("embeds the one unit-of-reach definition in every prompt that carries comparable names", async () => {
-    for (const lens of COMPARABLE_LENSES) {
+  it("embeds the one unit-of-reach definition in both the Reach and the Yield prompt", async () => {
+    // The Reach and Yield guides embed the definition themselves; no exported list drives it.
+    for (const lens of ["reach", "yield"] as const) {
       assert.ok((await promptFor(lens, bare)).includes(REACH_UNIT), lens);
     }
   });
@@ -459,14 +530,28 @@ describe("researcher lens prompts", () => {
   });
 
   it("embeds a Prospect's comparable names in the prompt of every Lens that receives them", async () => {
-    for (const lens of COMPARABLE_LENSES) {
+    assert.ok(COMPARABLE_NAME_LENSES.length > 0);
+    for (const lens of COMPARABLE_NAME_LENSES) {
       const prompt = await promptFor(lens, grounded);
       for (const name of groundedNames) assert.ok(prompt.includes(name), `${lens}: ${name}`);
     }
   });
 
+  it("hands the Reach researcher a Prospect's comparable names", async () => {
+    const prompt = await promptFor("reach", grounded);
+    for (const name of groundedNames) assert.ok(prompt.includes(name), name);
+  });
+
+  it("hands the Yield researcher a Prospect's comparable names", async () => {
+    const prompt = await promptFor("yield", grounded);
+    for (const name of groundedNames) assert.ok(prompt.includes(name), name);
+  });
+
   it("keeps a Prospect's comparable names out of every other Lens prompt", async () => {
-    for (const lens of LENSES.filter((l) => !COMPARABLE_LENSES.includes(l))) {
+    const others = LENSES.filter((l) => !COMPARABLE_NAME_LENSES.includes(l));
+    // Demand never receives the names, so the scan below can never be empty.
+    assert.ok(others.includes("demand"));
+    for (const lens of others) {
       const prompt = await promptFor(lens, grounded);
       for (const name of groundedNames) assert.equal(prompt.includes(name), false, `${lens}: ${name}`);
     }

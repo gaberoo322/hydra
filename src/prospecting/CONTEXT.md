@@ -26,7 +26,7 @@ These five terms are module-local, not in the root glossary, by operator decisio
 | `types.ts` | Data shapes and the `ProspectResearcher` seam (`propose`, `investigate`) |
 | `fixture-researcher.ts` | Canned researcher adapter for tests, with a call budget and call log; raw proposal JSON goes through the production proposal parser |
 | `claude-researcher.ts` | The production researcher: headless `claude -p --model sonnet` through the Claude CLI Adapter, the 5% weekly-quota budget, the `hydra-prospect` attribution sentinel, and the prompts with their one unit-of-reach definition (`REACH_UNIT`). The only file here that does I/O |
-| `researcher-schema.ts` | The zod contracts for researcher JSON (typed fields only, unknown keys stripped, a null or malformed factor, comparable or comparable-name list read as empty for that field alone), and the proposal parser that drops an ungrounded item |
+| `researcher-schema.ts` | The zod contracts for researcher JSON (typed fields only, unknown keys stripped, a null or malformed factor, comparable or comparable-name list read as empty for that field alone, with each malformed one reported as a discarded list), and the proposal parser that drops an ungrounded item |
 | `render.ts` | Pure markdown for a Slate or Assessment, plus the hidden `prospect-slate-names` marker and its decoder |
 
 ## Funnel
@@ -43,6 +43,7 @@ No page states the yield or the reach of a business that does not exist yet, so 
 - Unit of reach — one person who reaches the product in a month, not a paying customer. Comparable sizes and yield factors are both stated per that unit, so a paid product's factors include a conversion rate.
 - Comparable name — the bare name of an existing product that already charges money or discloses revenue, on a proposed item and the Prospect made from it (`comparableNames`). This is the named sense: no size and no citation, so it evidences nothing. It grounds a proposal and gives the Reach and Yield researchers products to start from; a name becomes a Comparable only when the Reach researcher returns it with a cited size. A dropped item reports how many distinct names it gave (`comparableCount`).
 - Grounded proposal — a proposed item that gives at least `MIN_COMPARABLES` distinct comparable names. A missing, null or malformed list counts as none. The proposal parser drops an item naming fewer and keeps the rest; the production adapter records each drop as an `ungrounded-proposal` diagnostic. A dropped item is never a Prospect, so it takes no Slate row and is not excluded from later Slates.
+- Discarded list — a factor, comparable or comparable-name list the researcher supplied malformed (not a list, or holding a malformed entry). It reads as empty and the rest of the answer is kept, but the loss is never silent: the parser names it and the production adapter records a `discarded-list` diagnostic. On an investigate call that counts as a degraded call, because evidence was lost; on a proposal it is recorded only. A null or absent list is the researcher saying "none" and is not a discard.
 
 ## Traps
 
@@ -52,4 +53,4 @@ No page states the yield or the reach of a business that does not exist yet, so 
 - **Rendering lives here, posting does not.** `render.ts` is pure; filing the `prospect-slate` issue belongs to `scripts/prospect.ts`.
 - **The renderer has no clock, so it never re-derives.** It prints the effective value recorded on the Lens result; re-running the dated evidence rule there would need a clock. A new reader of the effective yield or reach takes it from the Lens result too.
 - **A missing factor overstates the yield.** The core cannot tell that a paid product's factor list lacks its conversion rate; the shared unit-of-reach definition in the prompts and the factors listed on the Slate are the guard.
-- **Adapter failure is `unknown`, never `pass`.** Any spawn, envelope, JSON or schema failure becomes `emptyEvidence(lens)` (owned by `lenses.ts`) plus a diagnostic, and the seam is unchanged.
+- **Adapter failure is `unknown`, never `pass`.** Any spawn, envelope, JSON or schema failure becomes `emptyEvidence(lens)` (owned by `lenses.ts`) plus a diagnostic, and the seam is unchanged. The one exception is a discarded list, which costs only that list.

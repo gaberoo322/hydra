@@ -59,12 +59,21 @@ type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 export const UNGROUNDED_PROPOSAL_CODE = "ungrounded-proposal";
 
 /**
+ * Diagnostic code for a supplied list (factors, comparables, comparable names) that was malformed
+ * and so read as empty. The rest of the answer is kept.
+ */
+export const DISCARDED_LIST_CODE = "discarded-list";
+
+/**
  * Every diagnostic a researcher call can record. Discriminate on this, never on `detail`. Only a
- * code recorded against an investigate call counts toward `degradation()`; a dropped proposal item
- * (`UNGROUNDED_PROPOSAL_CODE`) is recorded but is not a degradation.
+ * code recorded by a spawned investigate call counts toward `degradation()`, a discarded list
+ * included: the answer is kept but evidence was lost. Anything recorded by `propose` (a dropped
+ * item, a discarded list) and a `meter-unavailable` refusal, which never spawns, are recorded but
+ * are not degradations.
  */
 type ResearcherDiagnosticCode =
   | typeof UNGROUNDED_PROPOSAL_CODE
+  | typeof DISCARDED_LIST_CODE
   | "spawn-failed"
   | "claude-cli-timeout"
   | "cli-exit-nonzero"
@@ -153,7 +162,10 @@ export const REACH_UNIT =
   "A unit of reach is one person who reaches the product in a month (a visitor, installer or viewer), not a paying customer.";
 
 /** The Lenses whose prompt carries the comparable names a Prospect was proposed with. */
-export const COMPARABLE_LENSES: readonly Lens[] = ["reach", "yield"];
+export const COMPARABLE_NAME_LENSES: readonly Lens[] = ["reach", "yield"];
+
+/** What a discarded-list diagnostic says after naming the field or the proposal item. */
+const DISCARDED_LIST_DETAIL = "the supplied list was malformed and was read as empty";
 
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
@@ -189,7 +201,7 @@ function proposePrompt(brief: Brief, today: string): string {
 
 function investigatePrompt(lens: Lens, prospect: Prospect, today: string): string {
   const comparableNames =
-    COMPARABLE_LENSES.includes(lens) && prospect.comparableNames?.length
+    COMPARABLE_NAME_LENSES.includes(lens) && prospect.comparableNames?.length
       ? ` Existing comparable products to start from: ${prospect.comparableNames.join("; ")}.`
       : "";
   return (
@@ -411,11 +423,14 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
         record("propose", "schema-invalid", parsed.detail);
         return [];
       }
+      for (const name of parsed.value.discardedLists) {
+        record("propose", DISCARDED_LIST_CODE, `${name}: comparableNames: ${DISCARDED_LIST_DETAIL}`);
+      }
       for (const d of parsed.value.dropped) {
         record(
           "propose",
           UNGROUNDED_PROPOSAL_CODE,
-          `${d.name}: names ${d.comparableCount} existing paid comparables, ${MIN_COMPARABLES} needed`,
+          `${d.name}: gives ${d.comparableCount} distinct comparable names, ${MIN_COMPARABLES} needed`,
         );
       }
       return parsed.value.prospects;
@@ -433,6 +448,10 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       if (parsed.ok === false) {
         recordInvestigation(call, "schema-invalid", parsed.detail);
         return emptyEvidence(lens);
+      }
+      // The answer stands, but a supplied list was lost: one degraded call, whatever the field count.
+      if (parsed.discardedLists.length > 0) {
+        recordInvestigation(call, DISCARDED_LIST_CODE, `${parsed.discardedLists.join(", ")}: ${DISCARDED_LIST_DETAIL}`);
       }
       return parsed.value;
     },
