@@ -89,7 +89,7 @@ Sync the scan base to the current Target base branch first (the #1318 stale-base
 Shell state does NOT persist across Bash tool calls, so each block below re-resolves the Target seam itself instead of relying on a variable exported by an earlier block (issue #4939: an empty `$TARGET_WS` made `cd ""` a silent no-op, the fetch ran in `~/hydra`, and the agent then "corrected" `~/hydra`'s `origin` to the Target repo). Never run `git remote set-url|add|remove` — if `origin` looks wrong, the seam var is empty: re-run the seam preamble in THIS Bash call.
 
 ```bash
-TARGET_ID='<the Target id, the value of TARGET_NAME from the seam preamble>'
+TARGET_ID='<$TARGET_NAME from the seam preamble>'
 _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --target "${TARGET_ID:?bind TARGET_ID to the Target id from the seam preamble}")" \
   || { echo "hydra-target-cleanup: target seam unresolved — aborting" >&2; exit 1; }
 eval "$_target_seam_sh"; unset _target_seam_sh
@@ -104,7 +104,7 @@ git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" merge-
 Then run knip in the Target's app workspace (knip is a Target devDependency; its committed config is `$TARGET_CAP_KNIP_CONFIG`, relative to `$TARGET_WS` — when empty the knip step is a real skip, not a run against defaults):
 
 ```bash
-TARGET_ID='<the Target id, the value of TARGET_NAME from the seam preamble>'
+TARGET_ID='<$TARGET_NAME from the seam preamble>'
 _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --target "${TARGET_ID:?bind TARGET_ID to the Target id from the seam preamble}")" \
   || { echo "hydra-target-cleanup: target seam unresolved — aborting" >&2; exit 1; }
 eval "$_target_seam_sh"; unset _target_seam_sh
