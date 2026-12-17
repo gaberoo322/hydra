@@ -26,7 +26,7 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
    `--seed` is optional and repeatable. Earlier Prospects are excluded automatically: the script reads the hidden names marker of every open and closed `prospect-slate` issue, and aborts before any research if that read fails.
 
-2. Read the Slate. Full entries show every lens verdict, yield factor and reach comparable with its URL, retrieval date and quote, the month-6 profit range, evidence gaps and a validation experiment. Derived yields and reaches are marked, a reach with its new-entrant share (`NEW_ENTRANT_SHARE` in `src/prospecting/lenses.ts`). Uncited numbers are unknown and listed as gaps.
+2. Read the Slate. Full entries show every lens verdict, yield factor and reach comparable with its URL, retrieval date and quote, the month-6 profit range, evidence gaps and a validation experiment. Derived yields and reaches are marked; `src/prospecting/CONTEXT.md` "Derived yield and reach" gives the derivation rule. Uncited numbers are unknown and listed as gaps.
 
 3. File it. This creates one issue labelled `prospect-slate` and `keep-open` (the second label keeps the lifecycle backstop from routing the Slate into an agent lane):
 

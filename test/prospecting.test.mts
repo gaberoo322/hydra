@@ -419,31 +419,29 @@ describe("assess", () => {
     ({ ...good()["hydra-fit"], operatorHoursPerWeek: hours, ...over }) as LensEvidence;
   const incumbents = (over: Record<string, unknown> = {}): LensEvidence =>
     ({ ...good().reach, incumbentsOwnResults: true, ...over }) as LensEvidence;
-  const assessWith = (over: Partial<Table>) =>
-    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(over) } }), opts);
 
   it("hydra-fit: about one operator hour per week passes", async () => {
-    const a = await assessWith({ "hydra-fit": fit(meas(1)) });
+    const a = await assessTable({ "hydra-fit": fit(meas(1)) });
     assert.equal(a.lenses.find((l) => l.lens === "hydra-fit")?.verdict, "pass");
     assert.equal(a.killedBy, null);
   });
 
   it("hydra-fit: about twenty operator hours per week is killed", async () => {
-    const a = await assessWith({ "hydra-fit": fit(meas(20)) });
+    const a = await assessTable({ "hydra-fit": fit(meas(20)) });
     assert.equal(a.killedBy?.lens, "hydra-fit");
     assert.match(a.killedBy?.reason ?? "", /operator hours/);
   });
 
   it("hydra-fit: labour kills only when the low bound is above the threshold", async () => {
-    const atThreshold = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK, 40)) });
+    const atThreshold = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK, 40)) });
     assert.equal(atThreshold.killedBy, null);
-    const above = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK + 0.5)) });
+    const above = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK + 0.5)) });
     assert.equal(above.killedBy?.lens, "hydra-fit");
   });
 
   it("hydra-fit: unsourced or null operator hours is a gap, never a kill or a pass", async () => {
     for (const hours of [null, { ...meas(20), quote: " " }]) {
-      const a = await assessWith({ "hydra-fit": fit(hours) });
+      const a = await assessTable({ "hydra-fit": fit(hours) });
       const f = a.lenses.find((l) => l.lens === "hydra-fit");
       assert.equal(f?.verdict, "unknown");
       assert.ok(f?.gaps.some((g) => g.field === "operatorHoursPerWeek"));
@@ -452,12 +450,12 @@ describe("assess", () => {
   });
 
   it("hydra-fit: an unreadable revenue API is the kill reason even when labour is also over", async () => {
-    const a = await assessWith({ "hydra-fit": fit(meas(20), { revenueApi: null }) });
+    const a = await assessTable({ "hydra-fit": fit(meas(20), { revenueApi: null }) });
     assert.match(a.killedBy?.reason ?? "", /API/);
   });
 
   it("charges operator hours against profit as a monthly cost, high hours on the low bound", async () => {
-    const a = await assessWith({ "hydra-fit": fit(meas(1, 3)) });
+    const a = await assessTable({ "hydra-fit": fit(meas(1, 3)) });
     assert.equal(a.profit.low, 1000 - 30 - labourCost(3));
     assert.equal(a.profit.high, 4000 - 20 - labourCost(1));
     assert.equal(a.score, a.profit.low / 2);
@@ -465,22 +463,22 @@ describe("assess", () => {
 
   it("an unevidenced operator-hours measure clamps the profit low bound", async () => {
     const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
-    const a = await assessWith({ "hydra-fit": fit(null), yield: rich });
+    const a = await assessTable({ "hydra-fit": fit(null), yield: rich });
     assert.equal(a.profit.low, 0);
     assert.equal(a.score, 0);
   });
 
   it("an unevidenced operator-hours measure never outscores evidenced hours at the threshold", async () => {
-    const evidencedHours = await assessWith({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK)) });
-    const gap = await assessWith({ "hydra-fit": fit(null) });
+    const evidencedHours = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK)) });
+    const gap = await assessTable({ "hydra-fit": fit(null) });
     assert.ok(evidencedHours.profit.low < 0);
     assert.equal(gap.score, evidencedHours.score);
   });
 
   it("a loss scores the same at any build cost", async () => {
     const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
-    const cheap = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(1) }) });
-    const costly = await assessWith({ "hydra-fit": fit(hours, { buildCostPct: meas(20) }) });
+    const cheap = await assessTable({ "hydra-fit": fit(hours, { buildCostPct: meas(1) }) });
+    const costly = await assessTable({ "hydra-fit": fit(hours, { buildCostPct: meas(20) }) });
     assert.ok(cheap.profit.low < 0);
     assert.equal(costly.score, cheap.score);
     assert.equal(cheap.score, cheap.profit.low);
@@ -521,7 +519,7 @@ describe("assess", () => {
   });
 
   it("reach: incumbents with evidenced reach fail without killing and research continues", async () => {
-    const a = await assessWith({ reach: incumbents() });
+    const a = await assessTable({ reach: incumbents() });
     const reach = a.lenses.find((l) => l.lens === "reach");
     assert.equal(reach?.verdict, "fail");
     assert.match(reach?.reason ?? "", /incumbents/);
@@ -530,12 +528,12 @@ describe("assess", () => {
   });
 
   it("reach: incumbents with an evidenced reach of zero is killed", async () => {
-    const a = await assessWith({ reach: incumbents({ reach: meas(0) }) });
+    const a = await assessTable({ reach: incumbents({ reach: meas(0) }) });
     assert.equal(a.killedBy?.lens, "reach");
   });
 
   it("reach: incumbents with unsourced reach is unknown with a reach gap, not a kill", async () => {
-    const a = await assessWith({ reach: incumbents({ reach: null }) });
+    const a = await assessTable({ reach: incumbents({ reach: null }) });
     const reach = a.lenses.find((l) => l.lens === "reach");
     assert.equal(reach?.verdict, "unknown");
     assert.ok(reach?.gaps.some((g) => g.field === "reach"));
@@ -543,7 +541,7 @@ describe("assess", () => {
   });
 
   it("reach: incumbents plus AI answers absorbing the query is still killed", async () => {
-    const a = await assessWith({ reach: incumbents({ aiAnswersAbsorbQuery: true }) });
+    const a = await assessTable({ reach: incumbents({ aiAnswersAbsorbQuery: true }) });
     assert.equal(a.killedBy?.lens, "reach");
     assert.match(a.killedBy?.reason ?? "", /AI answers/);
   });
@@ -765,12 +763,9 @@ describe("scout", () => {
 });
 
 describe("profit kill (month-6 profit high bound <= 0)", () => {
-  const run = async (table: Partial<Table>) =>
-    assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(table) } }), opts);
-
   it("kills with the evidenced-loss reason when yield and reach are evidenced and profit.high <= 0", async () => {
     // revenue high = 0.001 * 2000 = 2, below the run cost low: profit.high < 0 with both inputs evidenced.
-    const a = await run({
+    const a = await assessTable({
       yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
     });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
@@ -778,24 +773,24 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   });
 
   it("kills with the no-evidenced-revenue reason when yield is unevidenced", async () => {
-    const a = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    const a = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("kills with the no-evidenced-revenue reason when reach is unevidenced", async () => {
     const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
-    const a = await run({ reach });
+    const a = await assessTable({ reach });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 
   it("does not kill a Prospect whose profit.high is above zero", async () => {
-    const a = await run({});
+    const a = await assessTable({});
     assert.ok(a.profit.high > 0);
     assert.equal(a.killedBy, null);
   });
 
   it("keeps a fatal Lens as the killer even when profit.high <= 0", async () => {
-    const a = await run({
+    const a = await assessTable({
       demand: { lens: "demand", evidence: [], demandSignal: meas(0) },
       yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null },
     });
@@ -811,10 +806,10 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   });
 
   it("renders the two reasons differently on the Slate row and in the Assessment", async () => {
-    const loss = await run({
+    const loss = await assessTable({
       yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
     });
-    const gap = await run({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
+    const gap = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
     assert.notEqual(renderAssessment(loss), renderAssessment(gap));
     assert.match(renderAssessment(loss), new RegExp(EVIDENCED_LOSS_REASON.slice(0, 20)));
     const slate = await scout(
@@ -836,7 +831,7 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
 
   it("kills with the evidenced-loss reason when a derived yield and a derived reach leave profit.high <= 0", async () => {
     // Derived reach high 3000 at a derived yield high of 0.002: revenue high 6, under the run cost low of 20.
-    const a = await run({
+    const a = await assessTable({
       reach: reachFrom([BIG, SMALL]),
       yield: {
         lens: "yield",
@@ -852,7 +847,7 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
   it("kills an own-capital Prospect with no cited yield for no evidenced revenue", async () => {
     // Capacity is evidenced and comparables are supplied, but an own-capital yield has no factors to fall back on.
     const reach = { ...good().reach, needsAudience: false, comparables: [BIG, SMALL] } as LensEvidence;
-    const a = await run({ reach, yield: yieldFrom(undefined) });
+    const a = await assessTable({ reach, yield: yieldFrom(undefined) });
     assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
   });
 });
@@ -1149,10 +1144,10 @@ describe("the Slate shows its working", () => {
 
 describe("grounded proposals", () => {
   const names = (n: number) => Array.from({ length: n }, (_, i) => `Existing Product ${i + 1}`);
-  const item = (name: string, comparables?: string[]) => ({
+  const item = (name: string, comparableNames?: string[]) => ({
     name,
     revenueModel: "micro-SaaS",
-    ...(comparables ? { comparables } : {}),
+    ...(comparableNames ? { comparableNames } : {}),
   });
   const parsed = (items: unknown[]) => {
     const r = parseProposal({ prospects: items });
@@ -1160,13 +1155,13 @@ describe("grounded proposals", () => {
     return r.value;
   };
 
-  it("keeps a proposed item that names the minimum number of comparables, carrying their names", () => {
+  it("keeps a proposed item that gives the minimum number of comparable names, carrying them", () => {
     const v = parsed([item("Grounded", names(MIN_COMPARABLES))]);
-    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparables]), [["Grounded", names(MIN_COMPARABLES)]]);
+    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparableNames]), [["Grounded", names(MIN_COMPARABLES)]]);
     assert.deepEqual(v.dropped, []);
   });
 
-  it("drops a proposed item naming fewer than the minimum comparables and keeps the other items", () => {
+  it("drops a proposed item giving fewer than the minimum comparable names and keeps the other items", () => {
     const v = parsed([
       item("Grounded", names(MIN_COMPARABLES)),
       item("Thin", names(MIN_COMPARABLES - 1)),
@@ -1176,7 +1171,7 @@ describe("grounded proposals", () => {
     assert.deepEqual(v.dropped.map((d) => d.name), ["Thin"]);
   });
 
-  it("drops a proposed item with no comparables list without failing the proposal", () => {
+  it("drops a proposed item with no comparable-names list without failing the proposal", () => {
     const v = parsed([item("No list"), item("Grounded", names(MIN_COMPARABLES))]);
     assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
     assert.deepEqual(v.dropped.map((d) => d.name), ["No list"]);
@@ -1199,11 +1194,116 @@ describe("grounded proposals", () => {
     assert.ok(!r.calls.some((c) => c.endsWith(":Thin")));
   });
 
-  it("assesses an operator pitch that carries no comparables through every Lens", async () => {
+  it("assesses an operator pitch that carries no comparable names through every Lens", async () => {
     const r = createFixtureResearcher({ prospects: [], lenses: { P: good() } });
     const pitch: Prospect = { name: "P", revenueModel: "affiliate" };
     const a = await assess(pitch, r, opts);
     assert.deepEqual(r.calls, LENSES.map((lens) => `${lens}:P`));
     assert.ok(a.lenses.every((l) => l.verdict === "pass"));
+  });
+
+  it("reads a null comparable-names list as empty, dropping that item and keeping the others", () => {
+    const v = parsed([
+      { name: "Null list", revenueModel: "ads", comparableNames: null },
+      item("Grounded", names(MIN_COMPARABLES)),
+    ]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
+    assert.deepEqual(v.dropped, [{ name: "Null list", comparableCount: 0 }]);
+  });
+
+  it("reads a comparable-names list holding a malformed entry as empty, keeping the other items", () => {
+    const v = parsed([
+      { name: "Bad entry", revenueModel: "ads", comparableNames: [...names(MIN_COMPARABLES), 7] },
+      item("Grounded", names(MIN_COMPARABLES)),
+    ]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
+    assert.deepEqual(v.dropped, [{ name: "Bad entry", comparableCount: 0 }]);
+  });
+
+  it("reports the item whose comparable-names list held a malformed entry as a discarded list", () => {
+    const v = parsed([
+      { name: "Bad entry", revenueModel: "ads", comparableNames: [...names(MIN_COMPARABLES), 7] },
+      item("Grounded", names(MIN_COMPARABLES)),
+    ]);
+    assert.deepEqual(v.discardedLists, ["Bad entry"]);
+  });
+
+  it("reports the item whose comparable-names value is not a list as a discarded list", () => {
+    const v = parsed([{ name: "Not a list", revenueModel: "ads", comparableNames: "Acme, Beta" }]);
+    assert.deepEqual(v.discardedLists, ["Not a list"]);
+  });
+
+  it("reports no discarded list for a proposal item whose comparable-names list is null or absent", () => {
+    const v = parsed([{ name: "Null list", revenueModel: "ads", comparableNames: null }, item("No list")]);
+    assert.deepEqual(v.discardedLists, []);
+  });
+});
+
+describe("a researcher answer with an unusable list", () => {
+  const parsedAnswer = (lens: Lens, raw: unknown) => {
+    const r = parseLensEvidence(lens, raw);
+    if (r.ok === false) assert.fail(r.detail);
+    return r;
+  };
+  const answer = (lens: Lens, raw: unknown): Record<string, unknown> =>
+    parsedAnswer(lens, raw).value as unknown as Record<string, unknown>;
+  const reach = good().reach;
+  const yld = good().yield;
+
+  it("reports a Reach comparables list holding a malformed entry as discarded", () => {
+    const r = parsedAnswer("reach", { ...reach, comparables: [BIG, { name: "no size" }] });
+    assert.deepEqual(r.discardedLists, ["comparables"]);
+  });
+
+  it("reports a Yield factors list holding a malformed entry as discarded", () => {
+    const r = parsedAnswer("yield", { ...yld, factors: [PRICE, { label: "no number" }] });
+    assert.deepEqual(r.discardedLists, ["factors"]);
+  });
+
+  it("reports a Yield factors value that is not a list as discarded", () => {
+    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: "price times conversion" }).discardedLists, ["factors"]);
+  });
+
+  it("reports nothing discarded for a null or absent Reach comparables list", () => {
+    assert.deepEqual(parsedAnswer("reach", { ...reach, comparables: null }).discardedLists, []);
+    assert.deepEqual(parsedAnswer("reach", reach).discardedLists, []);
+  });
+
+  it("reports nothing discarded for a null or absent Yield factors list", () => {
+    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: null }).discardedLists, []);
+    assert.deepEqual(parsedAnswer("yield", yld).discardedLists, []);
+  });
+
+  it("reports nothing discarded for a well-formed list", () => {
+    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: [PRICE, CONVERSION] }).discardedLists, []);
+  });
+
+  it("gives each answer whose list read as empty its own empty list", () => {
+    const first = answer("yield", { ...yld, factors: null });
+    const second = answer("yield", { ...yld, factors: null });
+    assert.notEqual(first.factors, second.factors);
+  });
+
+  it("reads a null Reach comparables list as empty and keeps the cited direct reach and the flags", () => {
+    assert.deepEqual(answer("reach", { ...reach, comparables: null }), { ...reach, comparables: [] });
+  });
+
+  it("reads a Reach comparables list holding a malformed entry as empty and keeps the cited direct reach", () => {
+    assert.deepEqual(answer("reach", { ...reach, comparables: [BIG, { name: "no size" }] }), {
+      ...reach,
+      comparables: [],
+    });
+  });
+
+  it("reads a null Yield factors list as empty and keeps the cited direct yield and run-cost floor", () => {
+    assert.deepEqual(answer("yield", { ...yld, factors: null }), { ...yld, factors: [] });
+  });
+
+  it("reads a Yield factors list holding a malformed entry as empty and keeps the cited direct yield", () => {
+    assert.deepEqual(answer("yield", { ...yld, factors: [PRICE, { label: "no number" }] }), { ...yld, factors: [] });
+  });
+
+  it("still rejects an answer whose other fields are malformed", () => {
+    assert.equal(parseLensEvidence("yield", { ...yld, factors: null, runCostFloor: "cheap" }).ok, false);
   });
 });

@@ -58,9 +58,22 @@ type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 /** Diagnostic code for one proposed item the proposal parser dropped as ungrounded. */
 export const UNGROUNDED_PROPOSAL_CODE = "ungrounded-proposal";
 
-/** Every way a researcher call can degrade. Discriminate on this, never on `detail`. */
+/**
+ * Diagnostic code for a supplied list (factors, comparables, comparable names) that was malformed
+ * and so read as empty. The rest of the answer is kept.
+ */
+export const DISCARDED_LIST_CODE = "discarded-list";
+
+/**
+ * Every diagnostic a researcher call can record. Discriminate on this, never on `detail`. Only a
+ * code recorded by a spawned investigate call counts toward `degradation()`, a discarded list
+ * included: the answer is kept but evidence was lost. Anything recorded by `propose` (a dropped
+ * item, a discarded list) and a `meter-unavailable` refusal, which never spawns, are recorded but
+ * are not degradations.
+ */
 type ResearcherDiagnosticCode =
   | typeof UNGROUNDED_PROPOSAL_CODE
+  | typeof DISCARDED_LIST_CODE
   | "spawn-failed"
   | "claude-cli-timeout"
   | "cli-exit-nonzero"
@@ -148,8 +161,11 @@ const OPERATOR_JURISDICTION = "the United States";
 export const REACH_UNIT =
   "A unit of reach is one person who reaches the product in a month (a visitor, installer or viewer), not a paying customer.";
 
-/** The Lenses whose prompt names the comparables a Prospect was proposed with. */
-const COMPARABLE_LENSES: readonly Lens[] = ["reach", "yield"];
+/** The Lenses whose prompt carries the comparable names a Prospect was proposed with. */
+export const COMPARABLE_NAME_LENSES: readonly Lens[] = ["reach", "yield"];
+
+/** What a discarded-list diagnostic says after naming the field or the proposal item. */
+const DISCARDED_LIST_DETAIL = "the supplied list was malformed and was read as empty";
 
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
@@ -178,21 +194,21 @@ function proposePrompt(brief: Brief, today: string): string {
   const exclude = brief.exclude?.length ? `Do not propose any of these: ${brief.exclude.join("; ")}.` : "";
   return (
     header() +
-    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparables at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
+    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparableNames at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
     `Respond with ONLY a JSON object matching this JSON schema, no prose:\n${jsonSchemaFor(PROPOSAL_SCHEMA)}`
   );
 }
 
 function investigatePrompt(lens: Lens, prospect: Prospect, today: string): string {
-  const comparables =
-    COMPARABLE_LENSES.includes(lens) && prospect.comparables?.length
-      ? ` Existing comparable products to start from: ${prospect.comparables.join("; ")}.`
+  const comparableNames =
+    COMPARABLE_NAME_LENSES.includes(lens) && prospect.comparableNames?.length
+      ? ` Existing comparable products to start from: ${prospect.comparableNames.join("; ")}.`
       : "";
   return (
     header() +
     `Today is ${today}. Use web search to research one lens of one candidate business.\n` +
     "You MUST run at least one WebSearch before answering; an answer given without searching is discarded.\n" +
-    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparables}\n` +
+    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparableNames}\n` +
     `Lens: ${lens}. ${LENS_GUIDE[lens]}\n${EVIDENCE_RULE}\n` +
     `Report facts only; do not give a verdict. Respond with ONLY a JSON object matching this JSON schema, with "lens" set to "${lens}", no prose:\n${jsonSchemaFor(LENS_SCHEMAS[lens])}`
   );
@@ -407,11 +423,14 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
         record("propose", "schema-invalid", parsed.detail);
         return [];
       }
+      for (const name of parsed.value.discardedLists) {
+        record("propose", DISCARDED_LIST_CODE, `${name}: comparableNames: ${DISCARDED_LIST_DETAIL}`);
+      }
       for (const d of parsed.value.dropped) {
         record(
           "propose",
           UNGROUNDED_PROPOSAL_CODE,
-          `${d.name}: names ${d.comparables} existing paid comparables, ${MIN_COMPARABLES} needed`,
+          `${d.name}: gives ${d.comparableCount} distinct comparable names, ${MIN_COMPARABLES} needed`,
         );
       }
       return parsed.value.prospects;
@@ -429,6 +448,10 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       if (parsed.ok === false) {
         recordInvestigation(call, "schema-invalid", parsed.detail);
         return emptyEvidence(lens);
+      }
+      // The answer stands, but a supplied list was lost: one degraded call, whatever the field count.
+      if (parsed.discardedLists.length > 0) {
+        recordInvestigation(call, DISCARDED_LIST_CODE, `${parsed.discardedLists.join(", ")}: ${DISCARDED_LIST_DETAIL}`);
       }
       return parsed.value;
     },

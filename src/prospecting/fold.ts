@@ -1,5 +1,4 @@
-import { checkMeasure } from "./evidence.ts";
-import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
+import { checked, LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
 import type {
   Assessment,
   EvidenceGap,
@@ -32,10 +31,6 @@ interface Inputs {
   days: Measure | null;
 }
 
-function evidenced(m: Measure | null | undefined, now: Date): Measure | null {
-  return m && checkMeasure(m, now).ok ? m : null;
-}
-
 function inputs(results: ResultMap, now: Date): Inputs {
   const c = results["run-cost"]?.evidence;
   const b = results["hydra-fit"]?.evidence;
@@ -43,10 +38,10 @@ function inputs(results: ResultMap, now: Date): Inputs {
   return {
     yieldPerUnit: results.yield?.effective ?? null,
     reach: results.reach?.effective ?? null,
-    runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
-    buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
-    operatorHoursPerWeek: b?.lens === "hydra-fit" ? evidenced(b.operatorHoursPerWeek, now) : null,
-    days: d?.lens === "time-to-first-dollar" ? evidenced(d.days, now) : null,
+    runCost: c?.lens === "run-cost" ? checked(c.runCost, now).m : null,
+    buildCostPct: b?.lens === "hydra-fit" ? checked(b.buildCostPct, now).m : null,
+    operatorHoursPerWeek: b?.lens === "hydra-fit" ? checked(b.operatorHoursPerWeek, now).m : null,
+    days: d?.lens === "time-to-first-dollar" ? checked(d.days, now).m : null,
   };
 }
 
