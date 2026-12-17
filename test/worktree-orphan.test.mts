@@ -16,10 +16,12 @@ import {
   parseWorktreeList,
   classifyOrphanWorktree,
   pruneOrphanedTargetWorktrees,
+  pruneFleetTargetWorktrees,
   DEFAULT_WORKTREE_MIN_AGE_SECONDS,
   type WorktreeRow,
   type OrphanContext,
   type PruneDeps,
+  type FleetPruneDeps,
 } from "../src/worktree-orphan.ts";
 
 const SHM = "/dev/shm/hydra-worktrees/";
@@ -187,6 +189,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
   // not a hardcoded subdirectory. This fixture mirrors an empty appSubdir.
   const WORKTREE_ROOT = `${WORKSPACE}/.worktrees/`;
   const ORPHAN = `${WORKTREE_ROOT}claude-cycle-9001`;
+  const TARGET = { workspace: WORKSPACE, worktreeRoot: WORKTREE_ROOT, baseBranch: "main" };
 
   // A recording git stub: replays canned stdout per subcommand and records the
   // arg vectors it was called with. Any subcommand not in `responses` returns
@@ -222,7 +225,6 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
     statSync: () => ({ mtimeMs: 0 }), // epoch-0 mtime → very old (past the floor)
     isLivePid: () => false, // default: no pid is live
     now: () => (DEFAULT_WORKTREE_MIN_AGE_SECONDS + 3600) * 1000, // well past the floor
-    resolveWorktreeRoot: () => ({ ok: true, root: WORKTREE_ROOT }),
     ...over,
   });
 
@@ -231,7 +233,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
       "worktree list --porcelain": porcelain,
     });
-    const reclaimed = await pruneOrphanedTargetWorktrees(WORKSPACE, gitOpts, baseDeps({ gitExec: git.gitExec }));
+    const reclaimed = await pruneOrphanedTargetWorktrees(TARGET, gitOpts, baseDeps({ gitExec: git.gitExec }));
     assert.equal(reclaimed, 1);
     // The orphan (not the main tree) was the remove target.
     const removed = git.calls.filter((c) => c[0] === "worktree" && c[1] === "remove");
@@ -274,28 +276,61 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       ].join("\n"),
     });
     const reclaimed = await pruneOrphanedTargetWorktrees(
-      WORKSPACE,
+      { ...TARGET, worktreeRoot: nestedRoot },
       gitOpts,
-      baseDeps({ gitExec: git.gitExec, resolveWorktreeRoot: () => ({ ok: true, root: nestedRoot }) }),
+      baseDeps({ gitExec: git.gitExec }),
     );
     assert.equal(reclaimed, 1);
     const removed = git.calls.filter((c) => c[0] === "worktree" && c[1] === "remove");
     assert.deepEqual(removed.map((c) => c.at(-1)), [nestedOrphan]);
   });
 
-  test("INV-3: an unresolved Target worktree root fails closed — no git call at all, 0 reclaimed", async () => {
+  test("a worktree in a sibling directory sharing the root's string prefix is out of scope (no trailing-slash loosening)", async () => {
+    const root = `${WORKSPACE}-trees`; // no trailing slash
+    const inRoot = `${root}/job-1`;
+    const sibling = `${root}-old/job-2`;
     const git = makeGit({
       "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
-      "worktree list --porcelain": porcelain,
+      "worktree list --porcelain": [
+        `worktree ${WORKSPACE}`, "HEAD 0091486", "branch refs/heads/main", "",
+        `worktree ${inRoot}`, "HEAD 8b923c2", "branch refs/heads/feature/a", "",
+        `worktree ${sibling}`, "HEAD 8b923c3", "branch refs/heads/feature/b", "",
+      ].join("\n"),
     });
     const reclaimed = await pruneOrphanedTargetWorktrees(
-      WORKSPACE,
+      { ...TARGET, worktreeRoot: root },
       gitOpts,
-      baseDeps({
-        gitExec: git.gitExec,
-        resolveWorktreeRoot: () => ({ ok: false, errors: ["[target-manifest] missing"] }),
-      }),
+      baseDeps({ gitExec: git.gitExec }),
     );
+    assert.equal(reclaimed, 1);
+    const removed = git.calls.filter((c) => c[0] === "worktree" && c[1] === "remove");
+    assert.deepEqual(removed.map((c) => c.at(-1)), [inRoot]);
+  });
+
+  test("INV-6: the Target's base branch (not a hardcoded main) is the never-reap-current-branch rail", async () => {
+    const git = makeGit({
+      "rev-parse --git-common-dir": `${WORKSPACE}/.git`,
+      "worktree list --porcelain": [
+        `worktree ${WORKSPACE}`, "HEAD 0091486", "branch refs/heads/trunk", "",
+        `worktree ${ORPHAN}`, "HEAD 8b923c2", "branch refs/heads/trunk", "",
+      ].join("\n"),
+    });
+    const reclaimed = await pruneOrphanedTargetWorktrees(
+      { ...TARGET, baseBranch: "trunk" },
+      gitOpts,
+      baseDeps({ gitExec: git.gitExec }),
+    );
+    assert.equal(reclaimed, 0);
+    assert.equal(git.calls.filter((c) => c[1] === "remove").length, 0);
+  });
+
+  test("INV-6: a registry load failure fails closed — no git call at all, 0 reclaimed", async () => {
+    const git = makeGit({ "worktree list --porcelain": porcelain });
+    const fleetDeps: FleetPruneDeps = {
+      ...baseDeps({ gitExec: git.gitExec }),
+      listRoots: () => ({ ok: false, code: "registry-unreadable", errors: ["boom"] }),
+    };
+    const reclaimed = await pruneFleetTargetWorktrees(fleetDeps);
     assert.equal(reclaimed, 0);
     assert.deepEqual(git.calls, [], "no 'worktree remove', no 'worktree prune', no git call of any kind");
   });
@@ -306,7 +341,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       "worktree list --porcelain": porcelain,
     });
     const reclaimed = await pruneOrphanedTargetWorktrees(
-      WORKSPACE,
+      TARGET,
       gitOpts,
       baseDeps({
         gitExec: git.gitExec,
@@ -323,7 +358,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       if (args[0] === "rev-parse") return { ok: false, code: "gh-unknown", stderr: "boom" };
       throw new Error("should not reach further git calls");
     };
-    const reclaimed = await pruneOrphanedTargetWorktrees(WORKSPACE, gitOpts, baseDeps({ gitExec }));
+    const reclaimed = await pruneOrphanedTargetWorktrees(TARGET, gitOpts, baseDeps({ gitExec }));
     assert.equal(reclaimed, 0);
   });
 
@@ -333,7 +368,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       "worktree list --porcelain": porcelain,
     });
     const reclaimed = await pruneOrphanedTargetWorktrees(
-      WORKSPACE,
+      TARGET,
       gitOpts,
       baseDeps({
         gitExec: git.gitExec,
@@ -352,7 +387,7 @@ describe("worktree-orphan: pruneOrphanedTargetWorktrees (injected deps)", () => 
       "worktree list --porcelain": porcelain,
     });
     const reclaimed = await pruneOrphanedTargetWorktrees(
-      WORKSPACE,
+      TARGET,
       gitOpts,
       baseDeps({
         gitExec: git.gitExec,

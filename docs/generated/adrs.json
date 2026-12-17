@@ -1096,7 +1096,8 @@
         "docs/adr/0024-api-versioning.md",
         "docs/adr/0026-target-manifest.md",
         "docs/adr/0035-spec-stage-stays-hydra-owned.md",
-        "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md"
+        "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
+        "docs/operator-playbooks/hydra-epic-sprint.md"
       ],
       "source": {
         "path": "docs/adr/0037-hydra-adrs-are-agent-facing-normative-specs.md"

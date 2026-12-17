@@ -207,24 +207,51 @@ export function looksLikeSymbol(ident: string): boolean {
 }
 
 /**
+ * The one home of the attribution loops: every `{ path, ident }` pair one prose
+ * line ties together through an attribution phrase (the two attribution regexes
+ * above), kept only when the ident looks like a symbol and the path is a source
+ * file. `ident` is in its raw form, a trailing `()` kept.
+ */
+function attributedPairs(line: string): Array<{ path: string; ident: string }> {
+  const out: Array<{ path: string; ident: string }> = [];
+  for (const m of line.matchAll(SYMBOL_THEN_PATH)) {
+    if (looksLikeSymbol(m[1]) && SYMBOL_EXT.test(m[2])) out.push({ path: m[2], ident: m[1] });
+  }
+  for (const m of line.matchAll(PATH_THEN_SYMBOL)) {
+    if (looksLikeSymbol(m[2]) && SYMBOL_EXT.test(m[1])) out.push({ path: m[1], ident: m[2] });
+  }
+  return out;
+}
+
+/**
  * The symbols one prose line ties to a source file through an attribution
- * phrase (the two attribution regexes above), each in its bare and `()` form.
+ * phrase (see `attributedPairs`), each in its bare and `()` form.
  * The vocabulary ratchet's `symbol-cite` shape skips these: an attributed
  * symbol is resolve-checked by this check, an unattributed one is counted there.
  */
 export function attributedSymbols(line: string): Set<string> {
   const out = new Set<string>();
-  const addSym = (ident: string): void => {
+  for (const { ident } of attributedPairs(line)) {
     out.add(ident);
     out.add(ident.replace("()", ""));
-  };
-  for (const m of line.matchAll(SYMBOL_THEN_PATH)) {
-    if (looksLikeSymbol(m[1]) && SYMBOL_EXT.test(m[2])) addSym(m[1]);
-  }
-  for (const m of line.matchAll(PATH_THEN_SYMBOL)) {
-    if (looksLikeSymbol(m[2]) && SYMBOL_EXT.test(m[1])) addSym(m[2]);
   }
   return out;
+}
+
+/** Pack a path and an identifier into the one string a `symbol`/`json-key` ref carries. */
+function packRef(path: string, ident: string): string {
+  return `${path}#${ident.replace("()", "")}`;
+}
+
+/** Split a packed `path#ident` ref back into its two halves. */
+function splitRef(ref: string): { path: string; ident: string } {
+  const hash = ref.lastIndexOf("#");
+  return { path: ref.slice(0, hash), ident: ref.slice(hash + 1) };
+}
+
+/** True when `ident` appears in `text` as a whole word, not inside a longer identifier. */
+function hasWholeWord(text: string, ident: string): boolean {
+  return new RegExp(`(?<![\\w$])${escapeRegExp(ident)}(?![\\w$])`).test(text);
 }
 
 export function isTargetPlaybook(file: string): boolean {
@@ -287,22 +314,13 @@ export function extractReferences(file: string, text: string): Reference[] {
       add("superseded-adr", m[1], lineNo);
     }
 
-    for (const m of line.matchAll(SYMBOL_THEN_PATH)) {
-      if (looksLikeSymbol(m[1]) && SYMBOL_EXT.test(m[2])) {
-        add("symbol", `${m[2]}#${m[1].replace("()", "")}`, lineNo);
-      }
-    }
-    for (const m of line.matchAll(PATH_THEN_SYMBOL)) {
-      if (looksLikeSymbol(m[2]) && SYMBOL_EXT.test(m[1])) {
-        add("symbol", `${m[1]}#${m[2].replace("()", "")}`, lineNo);
-      }
-    }
+    for (const { path, ident } of attributedPairs(line)) add("symbol", packRef(path, ident), lineNo);
 
     for (const m of line.matchAll(KEY_THEN_JSON)) {
-      add("json-key", `${m[2]}#${m[1].replace("()", "")}`, lineNo);
+      add("json-key", packRef(m[2], m[1]), lineNo);
     }
     for (const m of line.matchAll(JSON_THEN_KEY)) {
-      add("json-key", `${m[1]}#${m[2].replace("()", "")}`, lineNo);
+      add("json-key", packRef(m[1], m[2]), lineNo);
     }
   }
   return refs;
@@ -351,18 +369,14 @@ export function resolves(ref: Reference, world: World): boolean {
     case "superseded-adr":
       return !world.supersededAdrs.has(ref.ref);
     case "symbol": {
-      const hash = ref.ref.lastIndexOf("#");
-      const path = ref.ref.slice(0, hash);
-      const symbol = ref.ref.slice(hash + 1);
+      const { path, ident: symbol } = splitRef(ref.ref);
       const text = world.fileText(path);
       // A missing file is reported once, as the `path` reference.
       if (text === null) return true;
-      return new RegExp(`(?<![\\w$])${escapeRegExp(symbol)}(?![\\w$])`).test(text);
+      return hasWholeWord(text, symbol);
     }
     case "json-key": {
-      const hash = ref.ref.lastIndexOf("#");
-      const path = ref.ref.slice(0, hash);
-      const key = ref.ref.slice(hash + 1);
+      const { path, ident: key } = splitRef(ref.ref);
       const text = world.fileText(path);
       // A missing file is reported once, as the `path` reference.
       if (text === null) return true;
@@ -370,7 +384,7 @@ export function resolves(ref: Reference, world: World): boolean {
         return hasJsonKey(JSON.parse(text), key);
       } catch {
         // intentional: unparseable JSON (e.g. JSONC) falls back to the symbol kind's whole-word match
-        return new RegExp(`(?<![\\w$])${escapeRegExp(key)}(?![\\w$])`).test(text);
+        return hasWholeWord(text, key);
       }
     }
   }

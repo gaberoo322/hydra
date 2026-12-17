@@ -3,7 +3,7 @@
  * (issue #3136).
  *
  * The chore is a thin scheduled wrapper over the shared
- * `pruneOrphanedTargetWorktrees` (whose full git-porcelain reclaim path is
+ * `pruneFleetTargetWorktrees` (whose full git-porcelain reclaim path is
  * covered by `test/worktree-orphan.test.mts`). These cases pin the WRAPPER's
  * contract in isolation — no live git workspace, no `node:fs`, no Redis — by
  * injecting a fake `prune` and asserting the wiring, the returned count, and the
@@ -23,22 +23,18 @@ import {
 } from "../src/scheduler/chores/worktree-orphan-prune.ts";
 
 describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
-  test("delegates to the injected pruner with the resolved workspace + git opts", async () => {
-    const calls: Array<{ workspace: string; gitOpts: { cwd: string; timeout: number } }> = [];
+  test("delegates to the injected fleet pruner exactly once", async () => {
+    let calls = 0;
     const deps: WorktreeOrphanPruneDeps = {
-      getWorkspace: () => "/home/gabe/hydra-betting",
-      prune: async (workspace, gitOpts) => {
-        calls.push({ workspace, gitOpts });
+      prune: async () => {
+        calls++;
         return 0;
       },
     };
 
     await runWorktreeOrphanPrune(deps);
 
-    assert.equal(calls.length, 1, "the pruner is invoked exactly once");
-    assert.equal(calls[0].workspace, "/home/gabe/hydra-betting");
-    assert.equal(calls[0].gitOpts.cwd, "/home/gabe/hydra-betting", "gitOpts.cwd is the workspace");
-    assert.equal(calls[0].gitOpts.timeout, 5000, "matches the startup path's 5s git timeout");
+    assert.equal(calls, 1, "the pruner is invoked exactly once");
   });
 
   test("forwards the injected side-effecting deps into the pruner's deps bag", async () => {
@@ -50,13 +46,12 @@ describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
     const gitExec = (async () => ({ ok: true, data: { stdout: "", stderr: "" } })) as any;
 
     const deps: WorktreeOrphanPruneDeps = {
-      getWorkspace: () => "/ws",
       gitExec,
       readFileSync,
       statSync,
       isLivePid,
       now,
-      prune: async (_workspace, _gitOpts, pruneDeps) => {
+      prune: async (pruneDeps) => {
         received = pruneDeps;
         return 0;
       },
@@ -72,35 +67,32 @@ describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
     assert.equal(received.now, now, "now is forwarded");
   });
 
-  test("INV-5: forwards the injected Target worktree-root resolver into the pruner's deps bag", async () => {
+  test("INV-5: forwards the injected Target-roots lister into the pruner's deps bag", async () => {
     let received: any = null;
-    const resolveWorktreeRoot = () => ({ ok: true as const, root: "/ws/.worktrees/" });
+    const listRoots = () => ({ ok: true as const, roots: [] });
     await runWorktreeOrphanPrune({
-      getWorkspace: () => "/ws",
-      resolveWorktreeRoot,
-      prune: async (_workspace, _gitOpts, pruneDeps) => {
+      listRoots,
+      prune: async (pruneDeps) => {
         received = pruneDeps;
         return 0;
       },
     });
-    assert.equal(received.resolveWorktreeRoot, resolveWorktreeRoot);
+    assert.equal(received.listRoots, listRoots);
   });
 
-  test("INV-5: with no injected resolver the production default is passed to the pruner", async () => {
+  test("INV-5: with no injected lister the production default is passed to the pruner", async () => {
     let received: any = null;
     await runWorktreeOrphanPrune({
-      getWorkspace: () => "/ws",
-      prune: async (_workspace, _gitOpts, pruneDeps) => {
+      prune: async (pruneDeps) => {
         received = pruneDeps;
         return 0;
       },
     });
-    assert.equal(typeof received.resolveWorktreeRoot, "function");
+    assert.equal(typeof received.listRoots, "function");
   });
 
   test("returns the reclaimed count the pruner reports", async () => {
     const reclaimed = await runWorktreeOrphanPrune({
-      getWorkspace: () => "/ws",
       prune: async () => 3,
     });
     assert.equal(reclaimed, 3, "the chore surfaces the pruner's reclaimed count");
@@ -108,7 +100,6 @@ describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
 
   test("never throws — a throwing pruner folds to a logged 0", async () => {
     const reclaimed = await runWorktreeOrphanPrune({
-      getWorkspace: () => "/ws",
       prune: async () => {
         throw new Error("git blew up");
       },
@@ -116,22 +107,8 @@ describe("worktree-orphan-prune chore — isolated (issue #3136)", () => {
     assert.equal(reclaimed, 0, "a thrown fault is caught and returns 0, not propagated");
   });
 
-  test("never throws — a throwing workspace resolver also folds to 0", async () => {
-    const reclaimed = await runWorktreeOrphanPrune({
-      getWorkspace: () => {
-        throw new Error("no workspace");
-      },
-      // prune must never be reached
-      prune: async () => {
-        throw new Error("prune should not run when the workspace resolver throws");
-      },
-    });
-    assert.equal(reclaimed, 0, "resolver fault is caught and returns 0");
-  });
-
   test("a clean tick (0 reclaimed) is a no-op that still returns 0", async () => {
     const reclaimed = await runWorktreeOrphanPrune({
-      getWorkspace: () => "/ws",
       prune: async () => 0,
     });
     assert.equal(reclaimed, 0);

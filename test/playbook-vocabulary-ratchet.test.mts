@@ -17,6 +17,38 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Shape } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
 
+// The `target` shape delegates to target-coupling-check.ts, whose Target tokens
+// derive from the Target Registry (#6062). The cases below plant the token from
+// a fixture registry, never the live host registry.
+const REGISTRY_DIR = mkdtempSync(join(tmpdir(), "playbook-vocab-registry-"));
+const REGISTRY_FIXTURE = join(REGISTRY_DIR, "targets.yaml");
+writeFileSync(
+  REGISTRY_FIXTURE,
+  [
+    "targets:",
+    "  - id: hydra-betting",
+    "    repo: gaberoo322/hydra-betting",
+    "    workspace: /srv/hydra-betting",
+    "    baseBranch: main",
+    "    ciRunner: fixture-runner",
+    "    lifecycle: active",
+    "",
+  ].join("\n"),
+);
+process.on("exit", () => rmSync(REGISTRY_DIR, { recursive: true, force: true }));
+
+/** Run `fn` with the fixture registry active; the real-playbook gate below must keep reading the live one. */
+function withFixtureRegistry<T>(fn: () => T): T {
+  const prev = process.env.HYDRA_TARGET_REGISTRY_PATH;
+  process.env.HYDRA_TARGET_REGISTRY_PATH = REGISTRY_FIXTURE;
+  try {
+    return fn();
+  } finally {
+    if (prev === undefined) delete process.env.HYDRA_TARGET_REGISTRY_PATH;
+    else process.env.HYDRA_TARGET_REGISTRY_PATH = prev;
+  }
+}
+
 const {
   SHAPES,
   STANDARD_REL,
@@ -79,7 +111,7 @@ describe("playbook-vocabulary-ratchet: every shape entry has a hit and a non-hit
     for (const key of Object.keys(SHAPE_FIXTURES)) assert.ok((SHAPES as readonly string[]).includes(key), key);
   });
 
-  test("every shape: a hit fixture is detected and a non-hit fixture is silent", () => {
+  test("every shape: a hit fixture is detected and a non-hit fixture is silent", () => withFixtureRegistry(() => {
     const count = (text: string, shape: string) => findHits(PB, text, AVOID).filter((h: { shape: string }) => h.shape === shape).length;
     for (const shape of SHAPES as readonly Shape[]) {
       const fixture: ShapeFixture | undefined = (SHAPE_FIXTURES as Record<string, ShapeFixture>)[shape];
@@ -87,7 +119,7 @@ describe("playbook-vocabulary-ratchet: every shape entry has a hit and a non-hit
       assert.ok(count(fixture.hit, shape) > 0, `${shape} hit`);
       assert.equal(count(fixture.miss, shape), 0, `${shape} miss`);
     }
-  });
+  }));
 
   test("every line and file shape: a Historical: line is exempt", () => {
     for (const entry of [...LINE_SHAPES, ...FILE_SHAPES]) {
@@ -143,7 +175,10 @@ describe("playbook-vocabulary-ratchet: each banned shape is detected", () => {
   });
 
   test("a hardcoded Target name", () => {
-    assert.deepEqual(hits("cd ~/hydra-betting/web && npm test", "target"), ["1 target hydra-betting"]);
+    assert.deepEqual(
+      withFixtureRegistry(() => hits("cd ~/hydra-betting/web && npm test", "target")),
+      ["1 target hydra-betting"],
+    );
   });
 
   test("a retired glossary term, matched whole and case-insensitively", () => {

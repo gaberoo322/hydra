@@ -266,6 +266,7 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/learning/friction-patterns": "dashboard/src/components/pages/runs/FrictionPanel.jsx",
   "GET /api/scheduler/status": "dashboard/src/components/pages/health/ServiceStrip.jsx",
   "GET /api/taxonomy/classes": "dashboard/src/hooks/useTaxonomy.js",
+  "GET /api/targets": "dashboard/src/hooks/useTargets.js",
   "GET /api/today/summary": "dashboard/src/pages/Today.jsx",
   "GET /api/today/stuck": "dashboard/src/components/pages/today/StuckItems.jsx",
   "GET /api/today/merges": "dashboard/src/components/pages/today/RecentMerges.jsx",

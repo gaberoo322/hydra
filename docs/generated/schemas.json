@@ -23,6 +23,15 @@
       }
     },
     {
+      "name": "ALLOCATION_SHARE_TOTAL",
+      "file": "src/schemas/allocation.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
       "name": "ALL_DEGRADED_SIGNALS",
       "file": "src/schemas/turn-snapshot.ts",
       "importedBy": [
@@ -49,6 +58,26 @@
       "routes": [],
       "source": {
         "path": "src/schemas/now-page.ts"
+      }
+    },
+    {
+      "name": "AllocationLineSchema",
+      "file": "src/schemas/allocation.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
+      "name": "AllocationSchema",
+      "file": "src/schemas/allocation.ts",
+      "importedBy": [
+        "src/allocation.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation.ts"
       }
     },
     {
@@ -671,6 +700,26 @@
       }
     },
     {
+      "name": "ORCHESTRATOR_LINE",
+      "file": "src/schemas/allocation.ts",
+      "importedBy": [
+        "src/allocation.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
+      "name": "ORCHESTRATOR_MIN_SHARE",
+      "file": "src/schemas/allocation.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
       "name": "OTEL_RETENTION_DAYS",
       "file": "src/schemas/otel.ts",
       "importedBy": [
@@ -944,6 +993,17 @@
       "routes": [],
       "source": {
         "path": "src/schemas/operator-actions.ts"
+      }
+    },
+    {
+      "name": "SLUG_PATTERN",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/schemas/allocation.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
       }
     },
     {

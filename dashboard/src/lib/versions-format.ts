@@ -27,6 +27,8 @@
  * splitReleases} is the single place that split is made.
  */
 
+import { githubIssueUrl, resolveRecordRepo, type TargetDirectory } from "./github-links.ts";
+
 // ---------------------------------------------------------------------------
 // Wire types (structural mirrors of src/versions/read-versions.ts)
 // ---------------------------------------------------------------------------
@@ -352,26 +354,21 @@ export function versionAnchorHref(): string {
 }
 
 /**
- * Which GitHub repository a scope's issues live in. A release note's `issue`
- * number is only meaningful against its OWN repo — linking a Target note at
- * `gaberoo322/hydra` would silently point at an unrelated Orchestrator issue.
- */
-const SCOPE_REPO: Readonly<Record<string, string>> = {
-  orch: "gaberoo322/hydra",
-  target: "gaberoo322/hydra-betting",
-};
-
-/**
  * The GitHub issue URL for a note, or null when it can't be built (no issue
- * number, or a scope with no known repo). Callers render plain text on null
- * rather than a link to nowhere.
+ * number, or the Target directory has no repo for the scope). A release note's
+ * `issue` number is only meaningful against its OWN repo, so the repo comes
+ * from the registry-backed directory (`GET /api/targets`, issue #6076) through
+ * the one resolver in `github-links.ts` — never a hardcoded scope→repo map.
+ * Callers render plain text on null rather than a link to nowhere.
+ *
+ * The versions roster is single-Target today (`listVersionProjects` uses the
+ * current Target), so a `target` note resolves through the directory's
+ * `currentTargetId`.
  */
 export function issueUrl(
   scope: string | null | undefined,
   issue: number | null | undefined,
+  directory: TargetDirectory | null | undefined,
 ): string | null {
-  if (typeof issue !== "number" || !Number.isFinite(issue) || issue <= 0) return null;
-  const repo = SCOPE_REPO[(scope || "").trim()];
-  if (!repo) return null;
-  return `https://github.com/${repo}/issues/${issue}`;
+  return githubIssueUrl(resolveRecordRepo({ scope }, directory), issue);
 }

@@ -19,7 +19,10 @@
  * the six former members (`src/grounding.ts`, `src/cost/`, the three
  * watchdog scripts, `scripts/deploy.sh`) now classify as T3. ADR-0020
  * (#847) later added a 6th self-referential file — the deep-qa-gate
- * workflow — bringing the list to 6.
+ * workflow — bringing the list to 6. The operator-set usage allocation file
+ * is the 7th entry: it verifies nothing, but is listed for authority: a
+ * change to a share needs the deepest verification (Deep-QA PASS), though it
+ * is still auto-mergeable and not operator-only.
  *
  * Matching rules (deliberately dumb and auditable — no globs):
  *   - Exact match: `path === entry`
@@ -34,7 +37,7 @@
  */
 
 /**
- * Canonical Verifier Core path list — the 6 self-referential files that
+ * Canonical Verifier Core path list — the 7 files that
  * classify as T4 (the deepest tier). Order is illustrative; matching is
  * exact/prefix.
  */
@@ -62,6 +65,11 @@ export const VERIFIER_CORE_PATHS: readonly string[] = Object.freeze([
   // tier so it can't be edited without operator review.
   "src/tier-classifier.ts",
   "src/untouchable.ts",
+
+  // Operator-set usage shares (allocation). T4 so a change to a share needs
+  // a Deep-QA PASS (still auto-mergeable, not operator-only). Keep this a literal: this file stays import-free because
+  // scripts/ci/live-gate.sh extracts it from the base ref on its own.
+  "config/fleet/allocation.yaml",
 ]);
 
 /**

@@ -29,7 +29,7 @@ import { VERIFIER_CORE_PATHS } from "../src/untouchable.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-const PATH_SPAN = /`((?:\.github\/|scripts\/|src\/)[\w./-]+)`/g;
+const PATH_SPAN = /`((?:\.github\/|config\/|scripts\/|src\/)[\w./-]+)`/g;
 
 function extractBacktickPaths(text: string): string[] {
   const out: string[] = [];
@@ -63,7 +63,7 @@ describe("Verifier Core doc drift guard (issue #3819)", () => {
   test("VERIFIER_CORE_PATHS is the array this suite pins against", () => {
     // Sanity pin so a future array edit is a visible diff to this test too,
     // not just a silent pass/fail flip.
-    assert.equal(VERIFIER_CORE_PATHS.length, 6, "VERIFIER_CORE_PATHS length changed — update the doc sites below AND this pin");
+    assert.equal(VERIFIER_CORE_PATHS.length, 7, "VERIFIER_CORE_PATHS length changed — update the doc sites below AND this pin");
   });
 
   test("CONTEXT.md 'Verifier Core' glossary entry matches VERIFIER_CORE_PATHS", () => {
@@ -110,12 +110,12 @@ describe("Verifier Core doc drift guard (issue #3819)", () => {
     const lines = doc.split("\n");
     const row = lines.find((l) => l.includes("**T4 — Verifier Core**"));
     assert.ok(row, "docs/reference.md is missing the '**T4 — Verifier Core**' tier-table row");
-    const match = (row as string).match(/The (\d+) self-referential files/);
+    const match = (row as string).match(/The (\d+) Verifier Core files/);
     assert.ok(match, `docs/reference.md's T4 row does not cite a digit file count: ${row}`);
     assert.equal(
       Number(match![1]),
       VERIFIER_CORE_PATHS.length,
-      `docs/reference.md's T4 row says "${match![1]} self-referential files" but VERIFIER_CORE_PATHS.length is ${VERIFIER_CORE_PATHS.length}`,
+      `docs/reference.md's T4 row says "${match![1]} Verifier Core files" but VERIFIER_CORE_PATHS.length is ${VERIFIER_CORE_PATHS.length}`,
     );
   });
 
@@ -124,12 +124,12 @@ describe("Verifier Core doc drift guard (issue #3819)", () => {
     // scripts/sync-skills.sh (regenerated on deploy) — the playbook is the
     // source of truth, not the generated skill artifact.
     const doc = readDoc("docs/operator-playbooks/hydra-qa.md");
-    const match = doc.match(/the (\d+) self-referential paths/);
+    const match = doc.match(/the (\d+) Verifier Core paths/);
     assert.ok(match, `docs/operator-playbooks/hydra-qa.md does not cite a digit file count for the Verifier Core`);
     assert.equal(
       Number(match![1]),
       VERIFIER_CORE_PATHS.length,
-      `docs/operator-playbooks/hydra-qa.md says "${match![1]} self-referential paths" but VERIFIER_CORE_PATHS.length is ${VERIFIER_CORE_PATHS.length}`,
+      `docs/operator-playbooks/hydra-qa.md says "${match![1]} Verifier Core paths" but VERIFIER_CORE_PATHS.length is ${VERIFIER_CORE_PATHS.length}`,
     );
   });
 
