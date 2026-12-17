@@ -1,7 +1,7 @@
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
-import { renderAssessment } from "../src/prospecting/render.ts";
+import { renderAssessment, renderSlate } from "../src/prospecting/render.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
 import {
   EVIDENCED_LOSS_REASON,
@@ -9,8 +9,17 @@ import {
   NO_EVIDENCED_REVENUE_REASON,
   provisionalScore,
 } from "../src/prospecting/fold.ts";
-import { evaluateLens, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "../src/prospecting/lenses.ts";
-import { parseLensEvidence } from "../src/prospecting/researcher-schema.ts";
+import {
+  effectiveReach,
+  effectiveYield,
+  evaluateLens,
+  LENSES,
+  MAX_OPERATOR_HOURS_PER_WEEK,
+  MIN_COMPARABLES,
+  NEW_ENTRANT_SHARE,
+  type ResultMap,
+} from "../src/prospecting/lenses.ts";
+import { parseLensEvidence, parseProposal } from "../src/prospecting/researcher-schema.ts";
 import type {
   Lens,
   LensEvidence,
@@ -18,6 +27,13 @@ import type {
   Prospect,
   ValidationExperiment,
 } from "../src/prospecting/index.ts";
+import type {
+  Assessment,
+  Brief,
+  ProspectResearcher,
+  ReachComparable,
+  YieldFactor,
+} from "../src/prospecting/types.ts";
 
 const NOW = new Date("2026-12-01T00:00:00Z");
 const opts = { now: NOW };
@@ -82,6 +98,47 @@ function good(over: Partial<Table> = {}): Table {
   };
   return { ...base, ...over };
 }
+
+/** Retrieved more than 12 months before NOW: fails the evidence rule. */
+const STALE = "2025-01-01";
+const cite = (tag: string, retrievedAt: string) => ({
+  url: `https://example.com/${tag}`,
+  retrievedAt,
+  quote: `passage about ${tag}`,
+});
+const factor = (label: string, low: number, high = low, retrievedAt = "2026-11-01"): YieldFactor => ({
+  ...cite(label, retrievedAt),
+  low,
+  high,
+  label,
+});
+const comparable = (name: string, low: number, high = low, retrievedAt = "2026-11-01"): ReachComparable => ({
+  ...cite(name, retrievedAt),
+  low,
+  high,
+  name,
+});
+
+/** A monthly price of 10..20 dollars at a 2%..5% conversion: a yield of 0.2..1 per unit of reach. */
+const PRICE = factor("price", 10, 20);
+const CONVERSION = factor("conversion", 0.02, 0.05);
+const BIG = comparable("big-incumbent", 5000, 9000);
+const SMALL = comparable("small-incumbent", 3000, 4000);
+
+/** Yield evidence whose direct figure is `direct` (null by default), so only the factors can evidence it. */
+const yieldFrom = (factors: YieldFactor[] | undefined, direct: Measure | null = null): LensEvidence => ({
+  lens: "yield",
+  evidence: [],
+  yieldPerUnit: direct,
+  runCostFloor: meas(10),
+  ...(factors ? { factors } : {}),
+});
+/** Audience reach evidence with no direct figure, so only the comparables can evidence it. */
+const reachFrom = (comparables: ReachComparable[], over: Record<string, unknown> = {}): LensEvidence =>
+  ({ ...good().reach, reach: null, comparables, ...over }) as LensEvidence;
+const assessTable = (over: Partial<Table>): Promise<Assessment> =>
+  assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(over) } }), opts);
+const lensOf = (a: Assessment, lens: Lens) => a.lenses.find((l) => l.lens === lens);
 
 describe("assess", () => {
   it("makes no further researcher calls after a fatal Lens", async () => {
@@ -236,9 +293,7 @@ describe("assess", () => {
       yieldPerUnit: y,
       runCostFloor: floor,
     });
-    const reachResult: ResultMap = {
-      reach: { lens: "reach", verdict: "pass", reason: "", evidence: good().reach, gaps: [] },
-    };
+    const reachResult: ResultMap = { reach: evaluateLens("reach", good().reach, {}, NOW) };
     const run = (ev: LensEvidence, prior: ResultMap = reachResult) => evaluateLens("yield", ev, prior, NOW);
 
     it("a sourced all-negative yield is fatal 'yield is not positive'", () => {
@@ -710,7 +765,6 @@ describe("scout", () => {
 });
 
 describe("profit kill (month-6 profit high bound <= 0)", () => {
-  const lensOf = (a: Awaited<ReturnType<typeof assess>>, lens: Lens) => a.lenses.find((l) => l.lens === lens);
   const run = async (table: Partial<Table>) =>
     assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(table) } }), opts);
 
@@ -778,5 +832,378 @@ describe("profit kill (month-6 profit high bound <= 0)", () => {
     const notes = slate.rows.map((x) => x.note);
     assert.ok(notes.includes(`killed by profit: ${EVIDENCED_LOSS_REASON}`));
     assert.ok(notes.includes(`killed by profit: ${NO_EVIDENCED_REVENUE_REASON}`));
+  });
+
+  it("kills with the evidenced-loss reason when a derived yield and a derived reach leave profit.high <= 0", async () => {
+    // Derived reach high 3000 at a derived yield high of 0.002: revenue high 6, under the run cost low of 20.
+    const a = await run({
+      reach: reachFrom([BIG, SMALL]),
+      yield: {
+        lens: "yield",
+        evidence: [],
+        yieldPerUnit: null,
+        factors: [factor("price", 1, 2), factor("conversion", 0.0005, 0.001)],
+        runCostFloor: meas(0),
+      },
+    });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
+  });
+
+  it("kills an own-capital Prospect with no cited yield for no evidenced revenue", async () => {
+    // Capacity is evidenced and comparables are supplied, but an own-capital yield has no factors to fall back on.
+    const reach = { ...good().reach, needsAudience: false, comparables: [BIG, SMALL] } as LensEvidence;
+    const a = await run({ reach, yield: yieldFrom(undefined) });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+  });
+});
+
+describe("yield from cited factors", () => {
+  const priorReach: ResultMap = { reach: evaluateLens("reach", good().reach, {}, NOW) };
+  const yieldLens = (ev: LensEvidence) => evaluateLens("yield", ev, priorReach, NOW);
+
+  it("multiplies the low bounds and the high bounds of evidenced factors into the yield", () => {
+    const ev = yieldFrom([PRICE, CONVERSION]);
+    assert.ok(ev.lens === "yield");
+    assert.deepEqual(effectiveYield(ev, NOW).value, {
+      low: PRICE.low * CONVERSION.low,
+      high: PRICE.high * CONVERSION.high,
+      derived: true,
+    });
+  });
+
+  it("records on the Yield result the value the one yield derivation computes", () => {
+    const ev = yieldFrom([PRICE, CONVERSION]);
+    assert.ok(ev.lens === "yield");
+    assert.deepEqual(yieldLens(ev).effective, effectiveYield(ev, NOW).value);
+  });
+
+  it("passes the Yield Lens with no gap when every factor is evidenced", () => {
+    const r = yieldLens(yieldFrom([PRICE, CONVERSION]));
+    assert.equal(r.verdict, "pass");
+    assert.deepEqual(r.gaps, []);
+  });
+
+  it("folds the factor-derived yield into the month-6 profit range", async () => {
+    const a = await assessTable({ yield: yieldFrom([PRICE, CONVERSION]) });
+    // Reach 1000..2000 at the derived yield, less run cost 20..30.
+    assert.deepEqual(a.profit, {
+      low: PRICE.low * CONVERSION.low * 1000 - 30,
+      high: PRICE.high * CONVERSION.high * 2000 - 20,
+    });
+    assert.equal(a.killedBy, null);
+  });
+
+  it("ranks on the factor-derived yield in the provisional score", () => {
+    const results: ResultMap = {};
+    const table = good({ yield: yieldFrom([PRICE, CONVERSION]) });
+    for (const lens of ["hydra-fit", "reach", "yield"] as const) {
+      results[lens] = evaluateLens(lens, table[lens], results, NOW);
+    }
+    // Revenue low (derived yield low x reach low 1000) over the 2% build cost.
+    assert.equal(provisionalScore(results, NOW), (PRICE.low * CONVERSION.low * 1000) / 2);
+  });
+
+  it("uses an evidenced direct yield unchanged when factors are also present", () => {
+    const direct = meas(1, 2);
+    const r = yieldLens(yieldFrom([PRICE, CONVERSION], direct));
+    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
+  });
+
+  it("uses a negative direct yield unchanged when factors are also present", () => {
+    const direct = meas(-0.164, -0.011);
+    const r = yieldLens(yieldFrom([PRICE, CONVERSION], direct));
+    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
+    assert.equal(r.reason, "yield is not positive");
+  });
+
+  it("leaves the yield unevidenced when one factor fails the evidence rule", async () => {
+    const a = await assessTable({ yield: yieldFrom([PRICE, factor("conversion", 0.02, 0.05, STALE)]) });
+    assert.equal(lensOf(a, "yield")?.verdict, "unknown");
+    assert.equal(lensOf(a, "yield")?.effective, undefined);
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+  });
+
+  it("names the failing factor by its label in the evidence gap", () => {
+    const r = yieldLens(yieldFrom([PRICE, factor("conversion", 0.02, 0.05, STALE)]));
+    const named = r.gaps.filter((g) => g.field.includes(CONVERSION.label));
+    assert.deepEqual(named.map((g) => g.reason), ["stale-date"]);
+    assert.ok(!r.gaps.some((g) => g.field.includes(PRICE.label)));
+  });
+
+  it("rejects a negative factor as a gap, never a multiplicand", () => {
+    const r = yieldLens(yieldFrom([PRICE, factor("refunds", -1, 2)]));
+    assert.equal(r.effective, undefined);
+    assert.ok(r.gaps.some((g) => g.field.includes("refunds") && g.reason === "bad-number"));
+  });
+
+  it("gives an empty factor list with no direct yield the verdict and gaps of a null yield", () => {
+    const empty = yieldLens(yieldFrom([]));
+    assert.equal(empty.verdict, "unknown");
+    assert.equal(empty.reason, "yield or run-cost floor unsourced");
+    assert.deepEqual(empty.gaps, [{ lens: "yield", field: "yieldPerUnit", reason: "missing" }]);
+    const absent = yieldLens(yieldFrom(undefined));
+    assert.deepEqual([absent.verdict, absent.reason, absent.gaps], [empty.verdict, empty.reason, empty.gaps]);
+  });
+
+  it("ignores a malformed direct yield beside fully evidenced factors, with no gap", () => {
+    const r = yieldLens(yieldFrom([PRICE, CONVERSION], meas(0.5, -0.5)));
+    assert.equal(r.effective?.derived, true);
+    assert.deepEqual(r.gaps, []);
+  });
+});
+
+describe("reach from named comparables", () => {
+  const reachLens = (ev: LensEvidence) => evaluateLens("reach", ev, {}, NOW);
+  /** One comparable short of the minimum a reach can be derived from. */
+  const tooFew = Array.from({ length: MIN_COMPARABLES - 1 }, (_, i) => comparable(`lone-${i}`, 1000 + i));
+
+  it("derives a reach whose high bound is the smallest evidenced comparable's low bound", () => {
+    const ev = reachFrom([BIG, SMALL]);
+    assert.ok(ev.lens === "reach");
+    const { value } = effectiveReach(ev, NOW);
+    assert.equal(value?.high, SMALL.low);
+    assert.equal(value?.derived, true);
+  });
+
+  it("records on the Reach result the value the one reach derivation computes", () => {
+    const ev = reachFrom([BIG, SMALL]);
+    assert.ok(ev.lens === "reach");
+    assert.deepEqual(reachLens(ev).effective, effectiveReach(ev, NOW).value);
+  });
+
+  it("sets the derived reach low bound to the high bound times the new-entrant share", () => {
+    const r = reachLens(reachFrom([BIG, SMALL]));
+    assert.equal(r.effective?.low, SMALL.low * NEW_ENTRANT_SHARE);
+    // A share below 1 keeps the pessimistic bound under the smallest comparable.
+    assert.ok((r.effective?.low ?? Number.NaN) < SMALL.low);
+  });
+
+  it("passes the Reach Lens with no gap on a derived reach", () => {
+    const r = reachLens(reachFrom([BIG, SMALL]));
+    assert.equal(r.verdict, "pass");
+    assert.deepEqual(r.gaps, []);
+  });
+
+  it("leaves a comparable that fails the evidence rule out of the derivation", () => {
+    const r = reachLens(reachFrom([BIG, comparable("tiny-but-stale", 10, 10, STALE), SMALL]));
+    assert.equal(r.effective?.high, SMALL.low);
+  });
+
+  it("uses an evidenced direct reach unchanged when comparables are also present", () => {
+    const direct = meas(1000, 2000);
+    const r = reachLens(reachFrom([BIG, SMALL], { reach: direct }));
+    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
+  });
+
+  it("leaves reach unevidenced with a too-few-comparables gap below the minimum", () => {
+    const r = reachLens(reachFrom(tooFew));
+    assert.equal(r.verdict, "unknown");
+    assert.equal(r.effective, undefined);
+    assert.ok(r.gaps.some((g) => g.field === "comparables" && g.reason.startsWith("too-few-comparables")));
+  });
+
+  it("does not count a comparable that fails the evidence rule towards the minimum", () => {
+    const r = reachLens(reachFrom([...tooFew, comparable("stale", 5000, 5000, STALE)]));
+    assert.equal(r.effective, undefined);
+    assert.ok(r.gaps.some((g) => g.field === "comparables"));
+  });
+
+  it("kills a Prospect whose reach has too few comparables for no evidenced revenue", async () => {
+    const a = await assessTable({ reach: reachFrom(tooFew) });
+    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+  });
+
+  it("ignores comparables when the business needs no audience", () => {
+    const r = reachLens(reachFrom([BIG, SMALL], { needsAudience: false }));
+    assert.equal(r.effective, undefined);
+    assert.deepEqual(r.gaps, [{ lens: "reach", field: "reach", reason: "missing" }]);
+  });
+
+  it("folds the comparable-derived reach into the month-6 profit range", async () => {
+    const a = await assessTable({ reach: reachFrom([BIG, SMALL]) });
+    // Yield 1..2 on the derived reach, less run cost 20..30.
+    assert.deepEqual(a.profit, { low: SMALL.low * NEW_ENTRANT_SHARE - 30, high: 2 * SMALL.low - 20 });
+    assert.equal(a.killedBy, null);
+  });
+
+  it("compares the run-cost floor against the comparable-derived reach in the Yield Lens", async () => {
+    // Derived reach high is 3000: a yield high of 0.003 earns 9, under the floor of 10.
+    const a = await assessTable({
+      reach: reachFrom([BIG, SMALL]),
+      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.003), runCostFloor: meas(10) },
+    });
+    assert.deepEqual(a.killedBy, { lens: "yield", reason: "yield x realistic reach is below run cost" });
+  });
+});
+
+describe("researcher seam and call budget", () => {
+  const onePerLens = LENSES.map((lens) => `${lens}:P`);
+
+  it("makes exactly one investigate call per Lens when yield and reach are derived", async () => {
+    const r = createFixtureResearcher({
+      prospects: [],
+      lenses: { P: good({ reach: reachFrom([BIG, SMALL]), yield: yieldFrom([PRICE, CONVERSION]) }) },
+    });
+    await assess(prospect("P"), r, opts);
+    assert.deepEqual(r.calls, onePerLens);
+  });
+
+  it("makes no second investigate call for a Lens whose yield or reach stayed unevidenced", async () => {
+    const r = createFixtureResearcher({
+      prospects: [],
+      lenses: {
+        P: good({ reach: reachFrom([BIG]), yield: yieldFrom([factor("conversion", 0.02, 0.05, STALE)]) }),
+      },
+    });
+    await assess(prospect("P"), r, opts);
+    assert.deepEqual(r.calls, onePerLens);
+  });
+
+  it("calls the seam as propose(brief) and investigate(lens, prospect), with no further argument", async () => {
+    const inner = createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: good() } });
+    // One key per seam method: a third method on the seam is a type error here.
+    const arities: Record<keyof ProspectResearcher, number[]> = { propose: [], investigate: [] };
+    const spy: ProspectResearcher = {
+      propose(...args: [Brief]) {
+        arities.propose.push(args.length);
+        return inner.propose(...args);
+      },
+      investigate(...args: [Lens, Prospect]) {
+        arities.investigate.push(args.length);
+        return inner.investigate(...args);
+      },
+    };
+    await scout({}, spy, opts);
+    assert.deepEqual(arities.propose, [1]);
+    assert.deepEqual(arities.investigate, LENSES.map(() => 2));
+  });
+});
+
+describe("the Slate shows its working", () => {
+  const derivedTable = (): Table => good({ reach: reachFrom([BIG, SMALL]), yield: yieldFrom([PRICE, CONVERSION]) });
+  const derived = (): Promise<Assessment> => assessTable(derivedTable());
+  const lineWith = (md: string, text: string) => md.split("\n").find((l) => l.includes(text)) ?? "";
+  /** The evidence bullet that reports a derived value for `lens`, or "" when there is none. */
+  const derivedLine = (md: string, lens: "yield" | "reach") =>
+    md.split("\n").find((l) => l.startsWith(`  - ${lens}`) && l.includes("derived")) ?? "";
+
+  it("lists every yield factor with its label, URL, retrieval date and quote", async () => {
+    const md = renderAssessment(await derived());
+    for (const f of [PRICE, CONVERSION]) {
+      const line = lineWith(md, f.url);
+      for (const part of [f.label, f.retrievedAt, f.quote]) assert.ok(line.includes(part), `${f.label}: ${part}`);
+    }
+  });
+
+  it("lists every reach comparable with its name, URL, retrieval date and quote", async () => {
+    const md = renderAssessment(await derived());
+    for (const c of [BIG, SMALL]) {
+      const line = lineWith(md, c.url);
+      for (const part of [c.name, c.retrievedAt, c.quote]) assert.ok(line.includes(part), `${c.name}: ${part}`);
+    }
+  });
+
+  it("marks a factor-derived yield as derived and shows its range", async () => {
+    const line = derivedLine(renderAssessment(await derived()), "yield");
+    assert.ok(line.includes(`${PRICE.low * CONVERSION.low} to ${PRICE.high * CONVERSION.high}`), line);
+  });
+
+  it("marks a comparable-derived reach as derived and states the new-entrant share beside it", async () => {
+    const line = derivedLine(renderAssessment(await derived()), "reach");
+    assert.ok(line.includes(`${SMALL.low}`), line);
+    assert.ok(line.includes(`${NEW_ENTRANT_SHARE}`), line);
+  });
+
+  it("does not mark a directly cited yield or reach as derived", async () => {
+    const md = renderAssessment(await assessTable({}));
+    assert.equal(derivedLine(md, "yield"), "");
+    assert.equal(derivedLine(md, "reach"), "");
+  });
+
+  it("shows the factors, the comparables and the derived marks in a full Slate entry", async () => {
+    const slate = await scout(
+      {},
+      createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: derivedTable() } }),
+      opts,
+    );
+    assert.equal(slate.full.length, 1);
+    const md = renderSlate(slate, { date: "2026-12-01" });
+    for (const cited of [PRICE, CONVERSION, BIG, SMALL]) assert.ok(lineWith(md, cited.url).includes(cited.quote));
+    assert.notEqual(derivedLine(md, "yield"), "");
+    assert.ok(derivedLine(md, "reach").includes(`${NEW_ENTRANT_SHARE}`));
+  });
+
+  it("renders a derived value identically at any wall-clock time", async () => {
+    const a = await derived();
+    const rendered = renderAssessment(a);
+    assert.notEqual(derivedLine(rendered, "reach"), "");
+    // Every citation is stale by 2040: a renderer that re-checked evidence against a clock would drop the marks.
+    mock.timers.enable({ apis: ["Date"], now: new Date("2040-01-01T00:00:00Z") });
+    try {
+      assert.equal(renderAssessment(a), rendered);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+});
+
+describe("grounded proposals", () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `Existing Product ${i + 1}`);
+  const item = (name: string, comparables?: string[]) => ({
+    name,
+    revenueModel: "micro-SaaS",
+    ...(comparables ? { comparables } : {}),
+  });
+  const parsed = (items: unknown[]) => {
+    const r = parseProposal({ prospects: items });
+    if (r.ok === false) assert.fail(r.detail);
+    return r.value;
+  };
+
+  it("keeps a proposed item that names the minimum number of comparables, carrying their names", () => {
+    const v = parsed([item("Grounded", names(MIN_COMPARABLES))]);
+    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparables]), [["Grounded", names(MIN_COMPARABLES)]]);
+    assert.deepEqual(v.dropped, []);
+  });
+
+  it("drops a proposed item naming fewer than the minimum comparables and keeps the other items", () => {
+    const v = parsed([
+      item("Grounded", names(MIN_COMPARABLES)),
+      item("Thin", names(MIN_COMPARABLES - 1)),
+      item("Also grounded", names(MIN_COMPARABLES + 1)),
+    ]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded", "Also grounded"]);
+    assert.deepEqual(v.dropped.map((d) => d.name), ["Thin"]);
+  });
+
+  it("drops a proposed item with no comparables list without failing the proposal", () => {
+    const v = parsed([item("No list"), item("Grounded", names(MIN_COMPARABLES))]);
+    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
+    assert.deepEqual(v.dropped.map((d) => d.name), ["No list"]);
+  });
+
+  it("counts a blank or repeated comparable name once", () => {
+    const padded = [...names(MIN_COMPARABLES - 1), "  ", names(1)[0].toUpperCase()];
+    assert.ok(padded.length >= MIN_COMPARABLES);
+    assert.deepEqual(parsed([item("Padded", padded)]).dropped.map((d) => d.name), ["Padded"]);
+  });
+
+  it("never researches a proposal item the parser dropped", async () => {
+    const r = createFixtureResearcher({
+      prospects: [],
+      proposalJson: { prospects: [item("Grounded", names(MIN_COMPARABLES)), item("Thin", [])] },
+    });
+    const slate = await scout({}, r, opts);
+    assert.deepEqual(r.dropped, ["Thin"]);
+    assert.deepEqual(slate.rows.map((x) => x.name), ["Grounded"]);
+    assert.ok(!r.calls.some((c) => c.endsWith(":Thin")));
+  });
+
+  it("assesses an operator pitch that carries no comparables through every Lens", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() } });
+    const pitch: Prospect = { name: "P", revenueModel: "affiliate" };
+    const a = await assess(pitch, r, opts);
+    assert.deepEqual(r.calls, LENSES.map((lens) => `${lens}:P`));
+    assert.ok(a.lenses.every((l) => l.verdict === "pass"));
   });
 });

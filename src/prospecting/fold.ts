@@ -1,4 +1,4 @@
-import { checkMeasure, checkSignedMeasure } from "./evidence.ts";
+import { checkMeasure } from "./evidence.ts";
 import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
 import type {
   Assessment,
@@ -23,31 +23,26 @@ export const NO_EVIDENCED_REVENUE_REASON =
   "no evidenced revenue: yield or reach is unevidenced, so month-6 profit range is entirely <= 0";
 
 interface Inputs {
-  yieldPerUnit: Measure | null;
-  reach: Measure | null;
+  /** The effective yield and reach the Lenses recorded (`effectiveYield`, `effectiveReach`); never recomputed here. */
+  yieldPerUnit: Range | null;
+  reach: Range | null;
   runCost: Measure | null;
   buildCostPct: Measure | null;
   operatorHoursPerWeek: Measure | null;
   days: Measure | null;
 }
 
-function evidenced(
-  m: Measure | null | undefined,
-  now: Date,
-  check: typeof checkMeasure = checkMeasure,
-): Measure | null {
-  return m && check(m, now).ok ? m : null;
+function evidenced(m: Measure | null | undefined, now: Date): Measure | null {
+  return m && checkMeasure(m, now).ok ? m : null;
 }
 
 function inputs(results: ResultMap, now: Date): Inputs {
-  const y = results.yield?.evidence;
-  const r = results.reach?.evidence;
   const c = results["run-cost"]?.evidence;
   const b = results["hydra-fit"]?.evidence;
   const d = results["time-to-first-dollar"]?.evidence;
   return {
-    yieldPerUnit: y?.lens === "yield" ? evidenced(y.yieldPerUnit, now, checkSignedMeasure) : null,
-    reach: r?.lens === "reach" ? evidenced(r.reach, now) : null,
+    yieldPerUnit: results.yield?.effective ?? null,
+    reach: results.reach?.effective ?? null,
     runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
     buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
     operatorHoursPerWeek: b?.lens === "hydra-fit" ? evidenced(b.operatorHoursPerWeek, now) : null,
@@ -56,7 +51,7 @@ function inputs(results: ResultMap, now: Date): Inputs {
 }
 
 /** True when both revenue-side numbers are evidenced; the one predicate revenue() and the profit-kill reason share. */
-function revenueEvidenced(i: Inputs): i is Inputs & { yieldPerUnit: Measure; reach: Measure } {
+function revenueEvidenced(i: Inputs): i is Inputs & { yieldPerUnit: Range; reach: Range } {
   return i.yieldPerUnit !== null && i.reach !== null;
 }
 

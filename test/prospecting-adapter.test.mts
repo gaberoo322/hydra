@@ -3,17 +3,20 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
 import { NO_EVIDENCED_REVENUE_REASON } from "../src/prospecting/fold.ts";
-import { MAX_OPERATOR_HOURS_PER_WEEK } from "../src/prospecting/lenses.ts";
+import { MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "../src/prospecting/lenses.ts";
 import {
   createClaudeResearcher,
   createHttpWeeklyMeter,
   PROSPECT_SENTINEL,
+  REACH_UNIT,
+  UNGROUNDED_PROPOSAL_CODE,
   type WeeklyMeterReading,
 } from "../src/prospecting/claude-researcher.ts";
 import {
   decodeSlateNames,
   renderSlate,
   scout,
+  type Lens,
   type Prospect,
 } from "../src/prospecting/index.ts";
 import { runProspect, type GhPort, type ProspectDeps } from "../scripts/prospect.ts";
@@ -62,8 +65,11 @@ const fixedMeter = (percent = 10) => async (): Promise<WeeklyMeterReading> => ({
   emergencyStop: false,
 });
 
+/** Just enough existing paid comparables for the proposal parser to keep an item. */
+const grounding = Array.from({ length: MIN_COMPARABLES }, (_, i) => `Existing Product ${i + 1}`);
+
 const proposal = (names: string[]) => ({
-  prospects: names.map((name) => ({ name, revenueModel: "affiliate" })),
+  prospects: names.map((name) => ({ name, revenueModel: "affiliate", comparables: grounding })),
 });
 
 describe("claude researcher adapter", () => {
@@ -115,6 +121,36 @@ describe("claude researcher adapter", () => {
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
     const out = await researcher.investigate("run-cost", { name: "P", revenueModel: "x" });
     assert.equal("verdict" in out, false);
+  });
+
+  it("keeps the cited yield factors of a researcher answer", async () => {
+    const factors = [{ ...meas(10, 20), label: "price" }, { ...meas(0.02, 0.05), label: "conversion" }];
+    const spawn = mockSpawn([
+      { stdout: envelope({ lens: "yield", evidence: [], yieldPerUnit: null, factors, runCostFloor: null }) },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = await researcher.investigate("yield", { name: "P", revenueModel: "x" });
+    assert.deepEqual((out as { factors?: unknown }).factors, factors);
+  });
+
+  it("keeps the sized reach comparables of a researcher answer", async () => {
+    const comparables = [{ ...meas(5000, 9000), name: "Acme Notes" }, { ...meas(3000), name: "Beta Clipper" }];
+    const spawn = mockSpawn([
+      {
+        stdout: envelope({
+          lens: "reach",
+          evidence: [],
+          needsAudience: true,
+          incumbentsOwnResults: false,
+          aiAnswersAbsorbQuery: false,
+          reach: null,
+          comparables,
+        }),
+      },
+    ]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    const out = await researcher.investigate("reach", { name: "P", revenueModel: "x" });
+    assert.deepEqual((out as { comparables?: unknown }).comparables, comparables);
   });
 
   it("accepts a fenced JSON response and spawns only through the claude CLI argv", async () => {
@@ -342,14 +378,99 @@ describe("claude researcher adapter", () => {
   });
 });
 
+describe("grounded proposals at the adapter", () => {
+  const ungrounded = {
+    prospects: [
+      { name: "Grounded", revenueModel: "micro-SaaS", comparables: grounding },
+      { name: "Thin", revenueModel: "ads", comparables: grounding.slice(1) },
+      { name: "Bare", revenueModel: "ads" },
+    ],
+  };
+  const proposing = (raw: unknown) => {
+    const spawn = mockSpawn([{ stdout: envelope(raw) }]);
+    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
+    return { spawn, researcher };
+  };
+
+  it("keeps the grounded items of a proposal that also holds ungrounded ones, with their comparable names", async () => {
+    const { researcher } = proposing(ungrounded);
+    const out = (await researcher.propose({})) as Prospect[];
+    assert.deepEqual(out.map((p) => [p.name, p.comparables]), [["Grounded", grounding]]);
+  });
+
+  it("records each dropped proposal item as a diagnostic under its own code", async () => {
+    const { researcher } = proposing(ungrounded);
+    await researcher.propose({});
+    assert.deepEqual(
+      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
+      [
+        ["propose", UNGROUNDED_PROPOSAL_CODE, "Thin"],
+        ["propose", UNGROUNDED_PROPOSAL_CODE, "Bare"],
+      ],
+    );
+  });
+
+  it("does not count a dropped proposal item as a degraded investigate call", async () => {
+    const { researcher } = proposing(ungrounded);
+    await researcher.propose({});
+    assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} });
+  });
+
+  it("states the minimum comparable count from its home in the propose prompt", async () => {
+    const { spawn, researcher } = proposing(proposal(["P"]));
+    await researcher.propose({});
+    const prompt = spawn.calls[0][spawn.calls[0].length - 1];
+    assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue`));
+  });
+});
+
 describe("researcher lens prompts", () => {
-  it("asks hydra-fit for operator hours and states the threshold from its home", async () => {
+  /** The prompt one investigate call spawns with. */
+  async function promptFor(lens: Lens, prospect: Prospect): Promise<string> {
     const spawn = mockSpawn([{ stdout: envelope("not json") }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    await researcher.investigate("hydra-fit", { name: "P", revenueModel: "x" });
-    const prompt = spawn.calls[0][spawn.calls[0].length - 1];
+    await researcher.investigate(lens, prospect);
+    return spawn.calls[0][spawn.calls[0].length - 1];
+  }
+  const bare: Prospect = { name: "P", revenueModel: "x" };
+  const grounded: Prospect = { ...bare, comparables: ["Acme Notes", "Beta Clipper"] };
+
+  it("asks hydra-fit for operator hours and states the threshold from its home", async () => {
+    const prompt = await promptFor("hydra-fit", bare);
     assert.ok(prompt.includes("(operatorHoursPerWeek)"));
     assert.ok(prompt.includes(`above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`));
+  });
+
+  it("embeds the one unit-of-reach definition in both the Reach and the Yield prompt", async () => {
+    for (const lens of ["reach", "yield"] as const) {
+      assert.ok((await promptFor(lens, bare)).includes(REACH_UNIT), lens);
+    }
+  });
+
+  it("tells the Yield researcher that a paid product's factors include a conversion rate", async () => {
+    assert.match(await promptFor("yield", bare), /factors of a paid product must include a conversion rate/);
+  });
+
+  it("asks the Reach researcher for the minimum number of sized comparables from its home", async () => {
+    const prompt = await promptFor("reach", bare);
+    assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} named existing comparable products`));
+  });
+
+  it("embeds a Prospect's comparable names in the Reach and Yield prompts", async () => {
+    for (const lens of ["reach", "yield"] as const) {
+      const prompt = await promptFor(lens, grounded);
+      for (const name of grounded.comparables ?? []) assert.ok(prompt.includes(name), `${lens}: ${name}`);
+    }
+  });
+
+  it("keeps a Prospect's comparable names out of the other Lens prompts", async () => {
+    const prompt = await promptFor("demand", grounded);
+    for (const name of grounded.comparables ?? []) assert.equal(prompt.includes(name), false, name);
+  });
+
+  it("gives a Prospect with no comparables the Reach prompt of one with an empty list", async () => {
+    assert.equal(await promptFor("reach", bare), await promptFor("reach", { ...bare, comparables: [] }));
+    assert.notEqual(await promptFor("reach", bare), await promptFor("reach", grounded));
   });
 });
 

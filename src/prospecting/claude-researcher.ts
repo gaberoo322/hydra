@@ -8,7 +8,7 @@ import {
   type SpawnFn,
 } from "../claude-cli/exec.ts";
 import { logger } from "../logger.ts";
-import { emptyEvidence, MAX_OPERATOR_HOURS_PER_WEEK } from "./lenses.ts";
+import { emptyEvidence, MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "./lenses.ts";
 import {
   jsonSchemaFor,
   LENS_SCHEMAS,
@@ -55,8 +55,12 @@ export interface WeeklyMeterReading {
 
 type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 
+/** Diagnostic code for one proposed item the proposal parser dropped as ungrounded. */
+export const UNGROUNDED_PROPOSAL_CODE = "ungrounded-proposal";
+
 /** Every way a researcher call can degrade. Discriminate on this, never on `detail`. */
 type ResearcherDiagnosticCode =
+  | typeof UNGROUNDED_PROPOSAL_CODE
   | "spawn-failed"
   | "claude-cli-timeout"
   | "cli-exit-nonzero"
@@ -137,6 +141,16 @@ export function createHttpWeeklyMeter(
 /** The operator's jurisdiction, named only in prompt text (never on Brief, Prospect or the seam). */
 const OPERATOR_JURISDICTION = "the United States";
 
+/**
+ * The one definition of a unit of reach. The Reach and Yield guides both embed it, so a comparable's
+ * size and a yield's factors are stated per the same unit.
+ */
+export const REACH_UNIT =
+  "A unit of reach is one person who reaches the product in a month (a visitor, installer or viewer), not a paying customer.";
+
+/** The Lenses whose prompt names the comparables a Prospect was proposed with. */
+const COMPARABLE_LENSES: readonly Lens[] = ["reach", "yield"];
+
 const LENS_GUIDE: Record<Lens, string> = {
   fragility:
     `Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does a venue or platform the revenue model REQUIRES restrict the operator's access TODAY (venueAccessRestricted): a ban, a geo-restriction, or close-only/reduce-only status for an operator in ${OPERATOR_JURISDICTION} or its account class? A venue that is open today but could revoke access is NOT this flag; that is singleChannel. Does it rely on a single acquisition or revenue channel (singleChannel)?`,
@@ -144,9 +158,9 @@ const LENS_GUIDE: Record<Lens, string> = {
     `Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Give the operator hours per week the business needs at month 6 (operatorHoursPerWeek). An operator hour is human-only work the agent cannot do itself: support inbox, content upkeep and rule updates count only their human share. The business does not exist yet, so do not return null just because it has no hours of its own: cite the weekly hours that the owner of a comparable existing business reports, with its url and quote, and set the range to cover how it differs. Occasional human work is a cost, not a disqualification; only a business needing above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week even at the low end is ruled out. Give the build cost as a percent of one weekly Claude quota (buildCostPct).`,
   demand: "Give a measurable demand signal (searches per month, waitlists, comparable sales) as demandSignal.",
   reach:
-    "Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Incumbent-owned results are not disqualifying on their own: a niche is ruled out only if the reach left to it cannot cover its run cost at its yield. Do AI answers absorb the query (aiAnswersAbsorbQuery)? Give the realistic month-6 monthly units of the revenue base as reach: audience members for an audience business (estimated realistically given any incumbents), or deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month) when needsAudience is false.",
+    `Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Incumbent-owned results are not disqualifying on their own: a niche is ruled out only if the reach left to it cannot cover its run cost at its yield. Do AI answers absorb the query (aiAnswersAbsorbQuery)? ${REACH_UNIT} For an audience business, the business does not exist yet, so no page states its reach: do not return an empty answer for that reason. List in comparables at least ${MIN_COMPARABLES} named existing comparable products, each with its published size in that same monthly unit (monthly users, installs, sales or disclosed traffic) as low and high, with its own url, retrievedAt and quote. Leave out a comparable whose size you cannot cite. The reach is derived from the comparables, pessimistically. Set reach itself only when a source states the month-6 monthly reach of this business, else null. When needsAudience is false the comparables are ignored: give reach as the deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month).`,
   yield:
-    "Give revenue per unit of reach (yieldPerUnit, dollars per audience member per month, or monthly return per dollar of capacity when reach is capacity) and the minimum monthly run cost (runCostFloor, dollars).",
+    `${REACH_UNIT} Yield is the dollars per month that one such unit brings in. No page states that for a business that does not exist yet, so give it as factors: a list of labelled, separately cited numbers whose product is dollars per unit of reach per month. Examples: a comparable product's monthly price times a published free-to-paid conversion rate; an ad rate stated per single view; an affiliate commission rate times an average order value times a click-to-purchase rate. Because a unit of reach is not a paying customer, the factors of a paid product must include a conversion rate. State each factor per single unit (an ad rate of 5 dollars per thousand views is 0.005), never negative, each with its own label, low, high, url, retrievedAt and quote; they are multiplied together. If a factor the product needs cannot be cited, return an empty factors list instead of leaving that factor out: a partial product overstates the yield. Set yieldPerUnit only when a source states the yield directly, else null; when reach is capacity it is the monthly return per dollar of capacity and may be negative. Also give the minimum monthly run cost (runCostFloor, dollars).`,
   "run-cost": "Give the all-in monthly run cost in dollars (runCost).",
   "time-to-first-dollar":
     "Give days from start to first revenue (days), and a validation experiment (costUsd at most 100, durationDays at most 14, with a kill criterion written in advance). Design it only; it is never run.",
@@ -164,17 +178,21 @@ function proposePrompt(brief: Brief, today: string): string {
   const exclude = brief.exclude?.length ? `Do not propose any of these: ${brief.exclude.join("; ")}.` : "";
   return (
     header() +
-    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. ${seeds} ${exclude}\n` +
+    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparables at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
     `Respond with ONLY a JSON object matching this JSON schema, no prose:\n${jsonSchemaFor(PROPOSAL_SCHEMA)}`
   );
 }
 
 function investigatePrompt(lens: Lens, prospect: Prospect, today: string): string {
+  const comparables =
+    COMPARABLE_LENSES.includes(lens) && prospect.comparables?.length
+      ? ` Existing comparable products to start from: ${prospect.comparables.join("; ")}.`
+      : "";
   return (
     header() +
     `Today is ${today}. Use web search to research one lens of one candidate business.\n` +
     "You MUST run at least one WebSearch before answering; an answer given without searching is discarded.\n" +
-    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}\n` +
+    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparables}\n` +
     `Lens: ${lens}. ${LENS_GUIDE[lens]}\n${EVIDENCE_RULE}\n` +
     `Report facts only; do not give a verdict. Respond with ONLY a JSON object matching this JSON schema, with "lens" set to "${lens}", no prose:\n${jsonSchemaFor(LENS_SCHEMAS[lens])}`
   );
@@ -389,7 +407,14 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
         record("propose", "schema-invalid", parsed.detail);
         return [];
       }
-      return parsed.value;
+      for (const d of parsed.value.dropped) {
+        record(
+          "propose",
+          UNGROUNDED_PROPOSAL_CODE,
+          `${d.name}: names ${d.comparables} existing paid comparables, ${MIN_COMPARABLES} needed`,
+        );
+      }
+      return parsed.value.prospects;
     },
     async investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
       const call = `investigate:${lens}:${prospect.name}`;
