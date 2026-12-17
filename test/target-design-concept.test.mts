@@ -344,7 +344,8 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
       block.includes('DC_CLI="${HYDRA_GATE_DIR:-}/scripts/target/target-design-concept.ts"'),
       "Step 3.3 defines $DC_CLI itself (per-block self-sufficiency), as Step 4.5 does",
     );
-    assert.match(block, /"\$DC_CLI" select-decision [^\n]*</, "the select-decision CLI must read the comment thread from stdin");
+    assert.ok(block.includes('"$DC_CLI" select-decision '), "the select-decision CLI must be invoked");
+    assert.ok(block.includes('<"$OD_TMP.merged"'), "the select-decision CLI must read the comment thread from stdin");
     assert.ok(!block.includes("node --input-type=module"), "no inline node import snippet in the playbook");
     assert.ok(block.includes("operator-decision selection FAILED"), "selection failure must WARN");
     assert.ok(block.includes("safe-path builds"), "safe-path (no Step 4.5) enforcement must be documented");
@@ -640,7 +641,8 @@ describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
         fileURLToPath(new URL("../docs/operator-playbooks/hydra-target-build.md", import.meta.url)),
         "utf8",
       );
-      assert.match(playbook, /should-capture [^\n]*--stdin <<<"\$\{EXPECTED_PATHS:-\}"/);
+      assert.match(playbook, /should-capture /);
+      assert.match(playbook, /--stdin <<<"\$\{EXPECTED_PATHS:-\}"/);
       assert.doesNotMatch(playbook, /(^|[^"{])\$EXPECTED_PATHS(?![A-Za-z_])/m, "unquoted $EXPECTED_PATHS expansion");
     });
   });

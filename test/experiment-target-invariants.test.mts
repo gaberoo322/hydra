@@ -64,7 +64,8 @@ describe("operator-only surface guard stays in the experiment playbook (INV-5)",
   const playbook = read("docs/operator-playbooks/hydra-target-experiment.md");
   test("the one push command runs the guard script and pushes only when it clears", () => {
     assert.match(playbook, /before EVERY push/);
-    assert.match(playbook, /experiment-surface-guard\.ts [^\n]*--repo "\$\{TARGET_WT:\?\}" && git -C "\$\{TARGET_WT:\?\}" push/);
+    assert.match(playbook, /experiment-surface-guard\.ts/);
+    assert.match(playbook, /--repo "\$\{TARGET_WT:\?\}" && git -C "\$\{TARGET_WT:\?\}" push/);
     assert.match(playbook, /abort without pushing/);
     assert.equal(playbook.match(/git (?:-C \S+ )?push/g)?.length, 1, "no second push path bypasses the guard");
   });

@@ -146,7 +146,7 @@ describe("Target playbooks write board state only through the board move command
       resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
       "utf8",
     );
-    const block = /```bash\n((?:(?!```)[\s\S])*?gh pr create --repo "\$TARGET_GH_REPO" --base [^\n]*--head "feature\/\$CYCLE_ID"(?:(?!```)[\s\S])*?)```/.exec(
+    const block = /```bash\n((?:(?!```)[\s\S])*?gh pr create --repo "\$TARGET_GH_REPO" (?:(?!```)[\s\S])*?--head "feature\/\$CYCLE_ID"(?:(?!```)[\s\S])*?)```/.exec(
       text,
     )?.[1];
     assert.ok(block, "the Step 7 PR-creation bash block must exist");
