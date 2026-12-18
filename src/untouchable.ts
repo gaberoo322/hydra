@@ -5,13 +5,12 @@
  * The Verifier Core is mostly the files that define and enforce the
  * verification machinery itself: the CI workflows, the deploy workflow,
  * the T4 deep-QA gate, the tier classifier, the tier-classify CLI wrapper,
- * and this protected-paths list. A change to one of these alters how every other
- * change is verified. The operator-set allocation file is listed for authority
- * rather than verification (see its entry below). Every entry carries the
- * most verification depth (T4) and,
- * under the current gate, still requires the `operator-approved` GitHub
- * label. The `tier-gate` CI job in `.github/workflows/ci.yml` enforces
- * this; merging without the label requires admin override (operator-only).
+ * and this protected-paths list. A change to one of these alters how every
+ * other change is verified. The operator-set allocation file is the exception:
+ * it is listed for authority rather than verification (see its entry below).
+ * Every entry carries the deepest verification (T4) and auto-merges once it
+ * passes Deep-QA (ADR-0015); only an exhausted Deep-QA remediation loop
+ * reaches the operator.
  *
  * Renumbering note (ADR-0015 / issue #737): the tiers were renumbered to
  * the monotonic ladder T1 (shallowest) → T4 (deepest). The Verifier Core
