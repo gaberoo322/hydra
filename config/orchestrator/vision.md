@@ -37,7 +37,7 @@ Every cycle, every self-modification, every dispatch decision should advance at 
 # Constraints
 
 - **Verifier Core (T4) requires the deepest verification.** A deep-QA pass marker gates T4 auto-merge (ADR-0020); the only operator route is an exhausted Deep-QA Remediation Loop (#740). The path list lives in `src/untouchable.ts`.
-- **Outcome Holdback requires functioning outcome instrumentation.** No holdback runs until `config/direction/outcomes.yaml` has at least one leading outcome that the source adapters can read. Holdback carries up the ladder — T2, T3, and T4 merges all enroll (#741).
+- **Outcome Holdback requires functioning outcome instrumentation.** No holdback runs until the active Target's `.hydra/direction/outcomes.yaml` has at least one leading outcome that the source adapters can read. Holdback carries up the ladder — T2, T3, and T4 merges all enroll (#741).
 - **Operator-Required Intervention is a closed list.** Adding categories is itself a vision-level change (operator decision via ADR amendment).
 - **One target per orchestrator instance.** A second target means a second instance, not multi-tenancy.
 - **Session-generality is out of scope.** Hydra builds one Target deeply; it is not a general agent that builds arbitrary software in one run — that is the harness layer's game (see ADR-0013). Reject work that only makes sense if Hydra could build anything. Generality is delivered by the swap (ADR-0002), not by the session.

@@ -46,36 +46,6 @@
       "title": "Hydra"
     },
     {
-      "path": "config/direction/architecture-review.md",
-      "tier": "living",
-      "route": "/docs/system/vision/architecture-review",
-      "title": "Hydra Architecture Review — 2026-08-19"
-    },
-    {
-      "path": "config/direction/priorities.md",
-      "tier": "living",
-      "route": "/docs/system/vision/priorities",
-      "title": "Current state"
-    },
-    {
-      "path": "config/direction/proposal-policy.md",
-      "tier": "living",
-      "route": "/docs/system/vision/proposal-policy",
-      "title": "Proposal Auto-Approval Policy"
-    },
-    {
-      "path": "config/direction/tech-preferences.md",
-      "tier": "living",
-      "route": "/docs/system/vision/tech-preferences",
-      "title": "Tech Preferences"
-    },
-    {
-      "path": "config/direction/vision.md",
-      "tier": "living",
-      "route": "/docs/system/vision/vision",
-      "title": "Vision"
-    },
-    {
       "path": "config/orchestrator/vision.md",
       "tier": "living",
       "route": "/docs/system/vision",

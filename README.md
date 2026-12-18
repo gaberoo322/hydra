@@ -50,7 +50,7 @@ Three layers:
 
 Terms in **bold** are defined precisely in [`CONTEXT.md`](./CONTEXT.md); [`CONTEXT-MAP.md`](./CONTEXT-MAP.md) maps domain language to code areas.
 
-- **Two-Vision Steering** — [`config/direction/vision.md`](./config/direction/vision.md) describes what the *target product* should become; [`config/orchestrator/vision.md`](./config/orchestrator/vision.md) describes what good autonomous building looks like and how Hydra resolves ambiguous trade-offs. [`config/direction/outcomes.yaml`](./config/direction/outcomes.yaml) declares the **Target Outcomes** — the terminal success signal ("outcome signal over cycle metrics").
+- **Two-Vision Steering** — the Target's own `.hydra/direction/vision.md` describes what the *target product* should become; [`config/orchestrator/vision.md`](./config/orchestrator/vision.md) describes what good autonomous building looks like and how Hydra resolves ambiguous trade-offs. the Target's `.hydra/direction/outcomes.yaml` declares the **Target Outcomes** — the terminal success signal ("outcome signal over cycle metrics").
 - **Self-Modification Tiers** — every PR, regardless of author, is classified by blast radius on a monotonic ladder T1→T4; the tier names required *verification depth*, not merge authority ([ADR-0004](./docs/adr/0004-self-modification-tiers.md), [ADR-0015](./docs/adr/0015-verification-depth-replaces-merge-authority.md)). See [Safety Model](#safety-model).
 - **Verifier Core** — the files that prove the work shipped (CI workflows, the tier classifier, the protected-paths list itself, `src/untouchable.ts`; the exact list is `VERIFIER_CORE_PATHS` in that file). Hydra cannot quietly modify its own brakes ([ADR-0001](./docs/adr/0001-untouchable-core-and-gate-extraction.md)).
 - **Outcome Holdback** — Tier-2 changes auto-merge but enter a multi-cycle watch against the pre-merge outcome baseline; regressions auto-revert. Reversibility over speed.
@@ -75,9 +75,9 @@ Operator escalation is a **closed list** ([ADR-0005](./docs/adr/0005-operator-es
 
 The intended rhythm: the autopilot runs unattended (overnight operation is the design point), and the operator periodically reviews a small queue of genuine decisions and adjusts direction. Steering levers, in order of leverage:
 
-- **Vision documents** — edit `config/direction/vision.md` (target) or `config/orchestrator/vision.md` (builder trade-offs)
-- **Outcomes** — declare named metrics in `config/direction/outcomes.yaml` (role, direction, baseline, target); consumed by the dashboard and the Outcome Holdback producer and chores
-- **Priorities** — curate `config/direction/priorities.md`; for "do this next", label the issue `ready-for-agent` — `hydra-dev` self-selects from that label (there is no queue endpoint)
+- **Vision documents** — edit the Target's `.hydra/direction/vision.md` (target) or `config/orchestrator/vision.md` (builder trade-offs)
+- **Outcomes** — declare named metrics in the Target's `.hydra/direction/outcomes.yaml` (role, direction, baseline, target); consumed by the dashboard and the Outcome Holdback producer and chores
+- **Priorities** — curate the Target's `.hydra/direction/priorities.md`; for "do this next", label the issue `ready-for-agent` — `hydra-dev` self-selects from that label (there is no queue endpoint)
 - **Review skills** — `/hydra-review` drains the decision queue, `/hydra-hitl-grill` drains the parked-idea lane, `/hydra-digest` summarizes activity, `/hydra-doctor` diagnoses health
 
 The dashboard (React + Vite, served by Express from `dashboard/dist/` — gitignored build output) names its sidebar entries by label: the journey group is Today, Health, Work, Runs, Builder and Now, and a separate reference group holds Docs (the cockpit that renders this documentation corpus, [ADR-0034](./docs/adr/0034-orchestrator-dashboard-page-inventory.md) §10). Run and transcript detail views and legacy redirects sit outside the nav. The page list is generated into [`docs/generated/pages.json`](./docs/generated/pages.json). `/now` is an in-nav journey-group page.

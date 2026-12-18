@@ -21,9 +21,9 @@ Full research cycle for the Hydra autonomous orchestrator. Output drives what Hy
 ## Phase 1: Load Context (parallel)
 
 Files:
-1. `~/hydra/config/direction/vision.md`
-2. `~/hydra/config/direction/priorities.md`
-3. `$TARGET_WS/CONTEXT.md` and `$TARGET_WS/direction/vision.md` (only if present; some targets lack a `direction/` tree, tracked in #5498) — the target's OWN domain framing; the researcher prompts below deliberately carry no domain vocabulary of their own (issue #4411, INV-8) — read these first for what this target's domain, technical stack, and market actually are.
+1. `$TARGET_WS/.hydra/direction/vision.md`
+2. `$TARGET_WS/.hydra/direction/priorities.md`
+3. `$TARGET_WS/CONTEXT.md` (only if present; some targets lack a `.hydra/direction/` tree, tracked in #5498) — the target's OWN domain framing; the researcher prompts below deliberately carry no domain vocabulary of their own (issue #4411, INV-8) — read these first for what this target's domain, technical stack, and market actually are.
 
 Live state (parallel):
 ```bash
@@ -66,12 +66,12 @@ If `$focus` provided, pass it to ALL researcher agents.
 Spawn **5 researchers in parallel**:
 - **Claude:** ONE message with 5 `Agent` tool calls (parallel).
 
-Each gets: full vision, current priorities, "What's been completed", recently merged titles, backlog gap, focus, and instruction to output JSON arrays. Each ALSO gets `$TARGET_WS/CONTEXT.md` and `$TARGET_WS/direction/vision.md` — the domain specifics (what market/product/protocol this target operates in, which vendor APIs it integrates, what "edge" or "quality" means for it) live there, not in this playbook (INV-8, issue #4411): a target-neutral research framework hardcoding one target's domain vocabulary is exactly the swap-readiness defect #4411 fixes.
+Each gets: full vision, current priorities, "What's been completed", recently merged titles, backlog gap, focus, and instruction to output JSON arrays. Each ALSO gets `$TARGET_WS/CONTEXT.md` and `$TARGET_WS/.hydra/direction/vision.md` — the domain specifics (what market/product/protocol this target operates in, which vendor APIs it integrates, what "edge" or "quality" means for it) live there, not in this playbook (INV-8, issue #4411): a target-neutral research framework hardcoding one target's domain vocabulary is exactly the swap-readiness defect #4411 fixes.
 
 ### Agent 1: Domain Researcher
 ```
 Research the target's OWN domain for new opportunities. Read $TARGET_WS/CONTEXT.md
-and $TARGET_WS/direction/vision.md FIRST for what this target's domain actually is
+and $TARGET_WS/.hydra/direction/vision.md FIRST for what this target's domain actually is
 (the product/market/protocol it operates in, its data sources, its notion of
 "edge" or competitive advantage) — do not assume a domain; this prompt is
 target-neutral by design (issue #4411).
@@ -107,7 +107,7 @@ Output: [{"title","category":"technical","priority","description","why_now","don
 ### Agent 3: Market Researcher
 ```
 External changes bearing on the target's domain (read $TARGET_WS/CONTEXT.md /
-direction/vision.md first for which vendors/platforms/regulators are relevant —
+.hydra/direction/vision.md first for which vendors/platforms/regulators are relevant —
 this prompt names none, by design, issue #4411):
 - API changelogs / new endpoints for any vendor the target integrates
 - Regulatory or policy changes relevant to the target's domain
@@ -165,7 +165,7 @@ Remove exact/near duplicates. Merge same-work-different-angle. Keep version with
 5. Protect the operation
 6. Close the learning loop
 
-Multi-vector items rank higher. Read the target's own `direction/vision.md` for which category of opportunity it weights highest within its domain.
+Multi-vector items rank higher. Read the target's own `.hydra/direction/vision.md` for which category of opportunity it weights highest within its domain.
 
 ### 3c. Filter completed
 Drop anything matching "What's been completed" or recently merged.
@@ -178,23 +178,23 @@ Drop anything matching "What's been completed" or recently merged.
 
 ## Phase 4: Write outputs
 
-The two direction docs live at `$TARGET_WS/direction/priorities.md` and
-`$TARGET_WS/direction/roadmap.md`. They are **git-tracked** files in the
+The two direction docs live at `$TARGET_WS/.hydra/direction/priorities.md` and
+`$TARGET_WS/.hydra/direction/roadmap.md`. They are **git-tracked** files in the
 target repo with an established `research(direction):` PR history — write
 them there, never to a scratch location, and never gitignore them.
 
 ### 1. `priorities.md`
-Full replacement of `$TARGET_WS/direction/priorities.md`, frontmatter `updated`, `refreshedBy: claude-research`, `tags`. Include current state summary, top 7, "What's been completed" (carry forward + add new), "What NOT to work on", regulatory awareness if relevant.
+Full replacement of `$TARGET_WS/.hydra/direction/priorities.md`, frontmatter `updated`, `refreshedBy: claude-research`, `tags`. Include current state summary, top 7, "What's been completed" (carry forward + add new), "What NOT to work on", regulatory awareness if relevant.
 
 ### 2. `roadmap.md`
-Update existing `$TARGET_WS/direction/roadmap.md` — check off completed epics, add new ones, add milestones.
+Update existing `$TARGET_WS/.hydra/direction/roadmap.md` — check off completed epics, add new ones, add milestones.
 
 ### 3. Commit the direction docs — branch + PR, NEVER leave them uncommitted (issue #1913)
 
 The target's web service **builds and deploys from the `$TARGET_WS` main
 checkout** (per the manifest's `verify.build`), and the deploy path
 fast-forward-merges `main → origin/main` against that same checkout. If a
-research cycle writes `direction/{priorities,roadmap}.md` and **stops without
+research cycle writes `.hydra/direction/{priorities,roadmap}.md` and **stops without
 committing**, the main checkout is left dirty and the ff-merge **aborts on the
 dirty tree** — forcing a manual `stash → ff-merge → pop → restart` dance every
 cycle (a documented recurrence on a prior Target).
@@ -209,11 +209,11 @@ orchestrator reads as live state, with a deliberate commit history).
 ```bash
 cd "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}"
 # Only proceed if a direction doc actually changed this cycle.
-if [ -n "$(git status --porcelain -- direction/priorities.md direction/roadmap.md)" ]; then
+if [ -n "$(git status --porcelain -- .hydra/direction/priorities.md .hydra/direction/roadmap.md)" ]; then
   DATE_TAG=$(date +%Y-%m-%d)
   BRANCH="research/direction-${DATE_TAG}-$(date +%s)"
   git checkout -b "$BRANCH"
-  git add direction/priorities.md direction/roadmap.md
+  git add .hydra/direction/priorities.md .hydra/direction/roadmap.md
   git commit -m "research(direction): refresh priorities + roadmap (${DATE_TAG})"
   git push -u origin "$BRANCH"
   # Open the PR (emulated auto-merge: poll-to-green then merge per the target's
@@ -223,7 +223,7 @@ if [ -n "$(git status --porcelain -- direction/priorities.md direction/roadmap.m
     --body-file /dev/stdin <<'PRBODY'
 Automated `/hydra-target-research` direction-doc refresh.
 
-Updates `direction/priorities.md` and `direction/roadmap.md` with this cycle's
+Updates `.hydra/direction/priorities.md` and `.hydra/direction/roadmap.md` with this cycle's
 re-prioritised top-7 + roadmap milestones.
 
 Committing on a branch + PR (not leaving the docs uncommitted in the main
@@ -236,9 +236,9 @@ else
 fi
 ```
 
-After this step, `git -C "$TARGET_WS" status --porcelain -- direction/` MUST
+After this step, `git -C "$TARGET_WS" status --porcelain -- .hydra/direction/` MUST
 be empty. The deploy path then sees a clean tree and the ff-merge succeeds with
-no manual stash dance. Leaving `direction/{priorities,roadmap}.md` uncommitted
+no manual stash dance. Leaving `.hydra/direction/{priorities,roadmap}.md` uncommitted
 in the main checkout is the exact regression this step exists to prevent — do
 not skip it, and do not "fix" a dirty tree later by gitignoring or stashing the
 docs (that orphans their tracked history / silently discards a cycle's output).
