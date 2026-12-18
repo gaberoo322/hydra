@@ -289,7 +289,7 @@ describe("subagent friction capture (issue #512)", () => {
     });
 
     test("an orchestrator-scope skill keeps the bare key and never touches the ledger", async () => {
-      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "orch-cue", workaround: "w" });
+      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "orch-cue", workaround: "w", context: "c" });
       assert.ok(result.ok);
       assert.equal(result.targetId, null);
       assert.equal((await loadFrictionPatterns("hydra-dev")).length, 1);
@@ -332,7 +332,7 @@ describe("subagent friction capture (issue #512)", () => {
     });
 
     test("a Target id sent with an orchestrator-scope skill is refused as not applicable", async () => {
-      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "c", workaround: "w", target: "alpha" });
+      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "c", workaround: "w", context: "c", target: "alpha" });
       assert.equal(result.ok === false && result.code, "target-not-applicable");
       assert.deepEqual(await redis.keys("hydra:*"), []);
     });
