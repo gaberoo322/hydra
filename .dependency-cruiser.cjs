@@ -88,7 +88,7 @@ module.exports = {
       severity: "warn",
       from: { path: "^src/cost/(token-math|token-breakdown|types|oauth-meter-shape)\\.ts$" },
       to: {
-        path: "^src/cost/(config|eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-by-issue|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate|index)\\.ts$",
+        path: "^src/cost/(config|eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|index)\\.ts$",
       },
     },
     {
@@ -99,7 +99,7 @@ module.exports = {
       severity: "warn",
       from: { path: "^src/cost/(config)\\.ts$" },
       to: {
-        path: "^src/cost/(eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-by-issue|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate|index)\\.ts$",
+        path: "^src/cost/(eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|index)\\.ts$",
       },
     },
     {
@@ -110,7 +110,7 @@ module.exports = {
       severity: "warn",
       from: { path: "^src/cost/(eligibility|snapshot-assembly)\\.ts$" },
       to: {
-        path: "^src/cost/(oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-by-issue|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate|index)\\.ts$",
+        path: "^src/cost/(oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|index)\\.ts$",
       },
     },
     {
@@ -120,10 +120,10 @@ module.exports = {
         "test/cost-layers.test.mts (ADR-0042 Decision 1).",
       severity: "warn",
       from: {
-        path: "^src/cost/(oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-by-issue)\\.ts$",
+        path: "^src/cost/(oauth-usage|oauth-read-cache|transcript-scan|surrogate)\\.ts$",
       },
       to: {
-        path: "^src/cost/(usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate|index)\\.ts$",
+        path: "^src/cost/(usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|index)\\.ts$",
       },
     },
     {
@@ -134,7 +134,7 @@ module.exports = {
       severity: "warn",
       from: { path: "^src/cost/(usage-tracker|eligibility-usage)\\.ts$" },
       to: {
-        path: "^src/cost/(cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate|index)\\.ts$",
+        path: "^src/cost/(cost-by-class|cost-per-merged-pr|class-cost-efficiency|index)\\.ts$",
       },
     },
     {
@@ -144,7 +144,7 @@ module.exports = {
         "test/cost-layers.test.mts (ADR-0042 Decision 1).",
       severity: "warn",
       from: {
-        path: "^src/cost/(cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate)\\.ts$",
+        path: "^src/cost/(cost-by-class|cost-per-merged-pr|class-cost-efficiency)\\.ts$",
       },
       to: { path: "^src/cost/(index)\\.ts$" },
     },
@@ -158,7 +158,7 @@ module.exports = {
       severity: "warn",
       from: { path: "^src/", pathNot: "^src/cost/" },
       to: {
-        path: "^src/cost/(eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-by-issue|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency|weighted-quota-estimate)\\.ts$",
+        path: "^src/cost/(eligibility|snapshot-assembly|oauth-usage|oauth-read-cache|transcript-scan|surrogate|usage-tracker|eligibility-usage|cost-by-class|cost-per-merged-pr|class-cost-efficiency)\\.ts$",
       },
     },
   ],

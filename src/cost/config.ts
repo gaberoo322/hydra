@@ -16,8 +16,7 @@
  *
  * Each reader's parse/fallback/fail-loud semantics are moved VERBATIM from
  * `usage-tracker.ts` (and, for `getWeeklyPaceCeiling`, from `eligibility.ts`):
- * unset/empty → default; non-empty-but-bad → `logger.error` + default; the
- * quota/weight family is all-or-nothing (0 unless explicitly set positive). The
+ * unset/empty → default; non-empty-but-bad → `logger.error` + default. The
  * env-var meanings are documented at length in the `usage-tracker.ts` header.
  */
 

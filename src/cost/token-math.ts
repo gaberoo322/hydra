@@ -161,7 +161,7 @@ const DEFAULT_FOREIGN_PROVIDER_MODEL_PREFIXES: readonly string[] = Object.freeze
  * 94% → 95%, against a 90% hard-stop cap.
  *
  * Note this is deliberately NOT a {@link ModelFamily} value. A family is a
- * Quota-Weight bucket WITHIN the Anthropic meter; a foreign model is not on
+ * bucket WITHIN the Anthropic meter; a foreign model is not on
  * that meter at all, so representing it as a fourth family would put it back
  * into every fold that sums `MODEL_FAMILIES`. The distinction is provider, one
  * level above family.

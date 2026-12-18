@@ -1,6 +1,6 @@
 # `src/cost/` — Cost module map
 
-*A module map, not a glossary — **Cost**, **Subscription Usage Tracker**, **Quota Weight**,
+*A module map, not a glossary — **Cost**, **Subscription Usage Tracker**,
 **Pace Gate**, **Pacing Curve**, **Weekly Reset Anchor** are defined in the root
 [`CONTEXT.md`](../../CONTEXT.md).*
 
@@ -34,10 +34,9 @@ advisory-only. Edit the test's `COST_LAYERS` const and this table together.
 | | `oauth-read-cache.ts` | Cached/backed-off meter reads |
 | | `transcript-scan.ts` | The `~/.claude/projects` JSONL walk + parse memo |
 | | `surrogate.ts` | Per-day subagent token counters (Redis) |
-| | `usage-by-issue.ts` | Dispatch cost join by issue (Redis) |
 | L5 coordinators | `usage-tracker.ts` | `getUsage`: scan + meter + assembly + weekly snapshot |
 | | `eligibility-usage.ts` | `getEligibilityUsage`: meter-only admission input (never scans) |
-| L6 derived reads | `cost-by-class.ts`, `class-cost-efficiency.ts`, `cost-per-merged-pr.ts`, `weighted-quota-estimate.ts` | Rollups over the snapshot + surrogate counters |
+| L6 derived reads | `cost-by-class.ts`, `class-cost-efficiency.ts`, `cost-per-merged-pr.ts` | Rollups over the snapshot + surrogate counters |
 | barrel | `index.ts` | Re-exports only |
 
 Layers are ordered by purity, not pipeline stage (ADR-0042 Decision 1): `deriveHardStop` stays in
