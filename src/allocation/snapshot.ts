@@ -9,7 +9,7 @@
 import { CLASS_STATS_WINDOW_MS } from "../autopilot/class-stats-math.ts";
 import { loadAllocation, type LoadAllocationResult } from "../allocation.ts";
 import { logger } from "../logger.ts";
-import { listActiveLineTurns, ACTIVE_LINE_RETENTION_DAYS, type ActiveLineTurn } from "../redis/allocation.ts";
+import { listActiveLineTurns, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn } from "../redis/allocation.ts";
 import { listDispatchAgents, type DispatchAgentRecord } from "../redis/dispatch-agents.ts";
 import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
 import { listOtelUsage } from "../redis/otel-usage.ts";
@@ -17,8 +17,6 @@ import { OTEL_RETENTION_DAYS, normalizeAgentId, type ApiRequestRow } from "../sc
 import type { AllocationSnapshot } from "../schemas/allocation-query.ts";
 import { loadTargetRegistry, type LoadTargetRegistryResult } from "../target-registry.ts";
 import { computeAllocation, type RegistryRead, type UsageRead } from "./deficit.ts";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface AllocationDeps {
   now: () => number;
@@ -98,7 +96,7 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
 
   let turns: ActiveLineTurn[] = [];
   try {
-    turns = await deps.listActiveLineTurns(nowMs - ACTIVE_LINE_RETENTION_DAYS * DAY_MS, nowMs);
+    turns = await deps.listActiveLineTurns(nowMs - ACTIVE_LINE_MAX_AGE_DAYS * DAY_MS, nowMs);
   } catch (err) {
     logger.error({ err }, "[allocation] active-line record read failed; every deficit reads 0");
   }

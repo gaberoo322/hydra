@@ -15,10 +15,16 @@ import { getRedisConnection } from "./connection.ts";
 import { InvalidArgumentError } from "../errors.ts";
 import { logger } from "../logger.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Days the record outlives the end of its turn's UTC day. */
 export const ACTIVE_LINE_RETENTION_DAYS = 8;
+
+/**
+ * Oldest age a stored record can have: it expires ACTIVE_LINE_RETENTION_DAYS after
+ * the end of its UTC day, so up to one day longer than the retention itself.
+ */
+export const ACTIVE_LINE_MAX_AGE_DAYS = ACTIVE_LINE_RETENTION_DAYS + 1;
 
 export interface ActiveLineTurn {
   turnMs: number;

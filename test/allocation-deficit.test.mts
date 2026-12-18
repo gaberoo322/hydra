@@ -216,9 +216,37 @@ describe("computeAllocation — degraded inputs", () => {
     assert.deepEqual(snap.lines.map((l) => [l.line, l.setShare]), [[ORCHESTRATOR_LINE, 100], ["alpha", 0], ["beta", 0]]);
   });
 
-  test("the window is a hard edge of CLASS_STATS_WINDOW_MS", () => {
+  test("windowMs reports CLASS_STATS_WINDOW_MS", () => {
     const snap = computeAllocation({ ...base, usage: usage([event(ORCH, 5, NOW - 1000)]) });
     assert.equal(snap.windowMs, CLASS_STATS_WINDOW_MS);
+  });
+
+  test("the window is [nowMs - window, nowMs): an event at the lower edge counts, one before it and one at nowMs do not", () => {
+    const snap = computeAllocation({
+      nowMs: NOW,
+      allocation: file([[ORCHESTRATOR_LINE, 50], ["csb", 50]]),
+      registry: registry([["csb", "active"]]),
+      usage: usage([
+        event(ORCH, 10, NOW - CLASS_STATS_WINDOW_MS),
+        event(ORCH, 1000, NOW - CLASS_STATS_WINDOW_MS - 1),
+        event(ORCH, 2000, NOW),
+      ]),
+      // The seed record sits before the window start and still governs its first interval.
+      turns: [{ turnMs: NOW - CLASS_STATS_WINDOW_MS - DAY, lines: [ORCHESTRATOR_LINE, "csb"] }],
+    });
+    assert.equal(lineOf(snap, ORCHESTRATOR_LINE).expectedMicros, 5);
+    assert.equal(lineOf(snap, "csb").expectedMicros, 5);
+  });
+
+  test("usage before the first recorded turn contributes nothing", () => {
+    const snap = computeAllocation({
+      nowMs: NOW,
+      allocation: file([[ORCHESTRATOR_LINE, 50], ["csb", 50]]),
+      registry: registry([["csb", "active"]]),
+      usage: usage([event(ORCH, 100, NOW - 3 * DAY)]),
+      turns: [{ turnMs: NOW - DAY, lines: [ORCHESTRATOR_LINE, "csb"] }],
+    });
+    assert.equal(lineOf(snap, ORCHESTRATOR_LINE).expectedMicros, 0);
   });
 });
 
@@ -258,6 +286,14 @@ describe("readAllocation — the assembler", () => {
     );
     assert.equal(snap.metered, false);
     assert.equal(snap.unmeteredReason, "allocation-invalid");
+  });
+
+  test("the newest turn record older than 8 days still seeds the window's first interval", async () => {
+    const seed = { turnMs: NOW - 8.5 * DAY, lines: [ORCHESTRATOR_LINE, "csb"] };
+    const snap = await readAllocation(
+      fakeDeps({ listActiveLineTurns: async (sinceMs: number, untilMs: number) => [seed].filter((t) => t.turnMs >= sinceMs && t.turnMs < untilMs) }),
+    );
+    assert.equal(snap.lines.find((l) => l.line === "csb")?.expectedMicros, 150);
   });
 
   test("a healthy read is metered and validates against the strict response schema", async () => {
