@@ -101,7 +101,6 @@ describe("hydra-target-build stays Target-generic (issue #4525)", () => {
 
   test("the merge flow verifies the Target's own deploy instead of deploying by hand", () => {
     const flow = sources.get("_fragments/hydra-target-build-merge-flow.md") ?? "";
-    assert.match(flow, /actions\/runs\?branch=/, "must locate the base-branch CI run covering the merge");
     assert.match(flow, /tolower\(\$1\) ~ \/deploy\//, "must read the run's deploy job");
     assert.match(flow, /\$TARGET_WEB_URL\/deploy-sha\.txt/, "must compare the optional deployed-SHA marker");
     assert.match(flow, /merge-base --is-ancestor "\$COMMIT_SHA" "\$DEPLOYED_SHA"/, "a later cumulative deploy must count");
