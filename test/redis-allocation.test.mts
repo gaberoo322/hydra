@@ -15,7 +15,7 @@ const { recordActiveLines, listActiveLineTurns, activeLinesDayKey, activeLinesEx
 const { createAllocationRouter } = await import("../src/api/allocation.ts");
 
 const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
-let testRedis: Redis | undefined;
+let testRedis: any;
 const redis = () => (testRedis ??= new Redis(process.env.REDIS_URL as string));
 
 beforeEach(async () => {
@@ -35,7 +35,7 @@ describe("active-line record accessor", () => {
 
   test("the day key expires at the end of the turn's UTC day plus the retention", async () => {
     await recordActiveLines({ turnMs: T0, lines: ["orchestrator"] });
-    const expireAt = Number(await redis().call("EXPIRETIME", activeLinesDayKey(T0)));
+    const expireAt = Number(await redis().expiretime(activeLinesDayKey(T0)));
     const dayEnd = (Math.floor(T0 / DAY_MS) + 1) * DAY_MS;
     assert.equal(expireAt, activeLinesExpireAtSec(T0));
     assert.equal(expireAt, (dayEnd + ACTIVE_LINE_RETENTION_DAYS * DAY_MS) / 1000);
