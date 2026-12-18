@@ -1355,6 +1355,7 @@
       "readWhen": "Anything touching Target identity, more than one Target, usage attribution or allocation, the capacity floor, or why self-work has a share.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "CONTEXT.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",
         "docs/adr/0013-swappable-single-target-builder.md",
