@@ -26,16 +26,16 @@ import {
   type PausableClass,
 } from "../autopilot/control-schemas.ts";
 
-const UNREADABLE_REASON = "the stored pause record is unreadable; POST the pause again or clear it";
+export const UNREADABLE_REASON = "the stored pause record is unreadable; POST the pause again or clear it";
 
 /** Read ONE key as a pause state. A Redis error propagates; a corrupt blob reads as paused. */
-async function readPauseKey(key: string, cls: string): Promise<ClassPauseState> {
+export async function readPauseKey(key: string, label: string): Promise<ClassPauseState> {
   const raw = await getRedisConnection().get(key);
   if (raw === null) return { paused: false };
   try {
     return ClassPauseRecordSchema.parse(JSON.parse(raw));
   } catch (err) {
-    logger.error({ err, cls, key }, "[autopilot-class-pause] unreadable pause record, treating as paused");
+    logger.error({ err, label, key }, "[autopilot-pause] unreadable pause record, treating as paused");
     return { paused: true, reason: UNREADABLE_REASON, since: 0 };
   }
 }

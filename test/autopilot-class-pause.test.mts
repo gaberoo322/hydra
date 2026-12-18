@@ -10,7 +10,7 @@ import { after, afterEach, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
 
-import { clearClassPause, getClassPause, setClassPause } from "../src/redis/autopilot-class-pause.ts";
+import { UNREADABLE_REASON, clearClassPause, getClassPause, setClassPause } from "../src/redis/autopilot-class-pause.ts";
 import { clearTargetPause, getTargetPause, setTargetPause } from "../src/redis/target-pause.ts";
 import { __resetTargetRegistryForTests, TARGET_REGISTRY_PATH_ENV } from "../src/target-registry.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -264,6 +264,13 @@ describe("Target pause (#6067)", () => {
       assert.ok(ClassPauseStateSchema.safeParse(state).success);
     });
   }
+
+  test("a corrupt Target record reports the one shared unreadable reason, same as the class pause", async () => {
+    await redis.set(TARGET_KEY("alpha"), "{not json");
+    const state = await getTargetPause("alpha");
+    assert.equal((state as { reason: string }).reason, UNREADABLE_REASON);
+    assert.equal(state.paused, true);
+  });
 
   test("the route round-trips: POST pause, GET it, POST resume", async () => {
     const posted = await callTarget("post", "alpha", { paused: true, reason: "  operator ruling  " });

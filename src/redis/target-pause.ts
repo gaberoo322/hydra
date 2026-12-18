@@ -19,21 +19,12 @@
 
 import { redisKeys } from "./keys.ts";
 import { getRedisConnection } from "./connection.ts";
-import { logger } from "../logger.ts";
-import { ClassPauseRecordSchema, type ClassPauseRecord, type ClassPauseState } from "../autopilot/control-schemas.ts";
-
-const UNREADABLE_REASON = "the stored pause record is unreadable; POST the pause again or clear it";
+import { readPauseKey } from "./autopilot-class-pause.ts";
+import type { ClassPauseRecord, ClassPauseState } from "../autopilot/control-schemas.ts";
 
 /** Read one Target's pause. A Redis error propagates; a corrupt blob reads as paused. */
 export async function getTargetPause(targetId: string): Promise<ClassPauseState> {
-  const raw = await getRedisConnection().get(redisKeys.autopilotTargetPause(targetId));
-  if (raw === null) return { paused: false };
-  try {
-    return ClassPauseRecordSchema.parse(JSON.parse(raw));
-  } catch (err) {
-    logger.error({ err, targetId }, "[target-pause] unreadable pause record, treating as paused");
-    return { paused: true, reason: UNREADABLE_REASON, since: 0 };
-  }
+  return readPauseKey(redisKeys.autopilotTargetPause(targetId), `target:${targetId}`);
 }
 
 /** Pause one Target. Re-pausing replaces the reason and refreshes `since`. */
