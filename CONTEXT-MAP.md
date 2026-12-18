@@ -15,7 +15,7 @@ Where the domain language lives. Read this to find the glossary entries and ADRs
 | `src/host-probe/` | Host-Probe Adapter | — | — | — |
 | `src/redis/` | Redis Adapters | — | ADR-0009, ADR-0017 | [Redis Keys](docs/reference.md#redis-keys), [Event Bus](docs/reference.md#event-bus) |
 | `src/schemas/` | Schemas | — | ADR-0011, ADR-0022 | — |
-| `src/cost/` | Cost, Subscription Usage Tracker, Quota Weight, Pace Gate (admission verdict) | [`src/cost/CONTEXT.md`](./src/cost/CONTEXT.md) | ADR-0021, ADR-0042 | — |
+| `src/cost/` | Cost, Subscription Usage Tracker, Pace Gate (admission verdict) | [`src/cost/CONTEXT.md`](./src/cost/CONTEXT.md) | ADR-0021, ADR-0042 | — |
 | `src/autopilot/` | Autopilot Run, Autopilot Turn | [`src/autopilot/CONTEXT.md`](./src/autopilot/CONTEXT.md) | ADR-0006, ADR-0007, ADR-0012, ADR-0016, ADR-0043 | [Model Tiers](docs/reference.md#model-tiers), [Learning System](docs/reference.md#learning-system-operational) |
 | `src/prospecting/` | — | [`src/prospecting/CONTEXT.md`](./src/prospecting/CONTEXT.md) | ADR-0002, ADR-0005, ADR-0013 | — |
 | `src/taxonomy/` | Dispatch-Class Taxonomy | — | ADR-0012, ADR-0030 | — |
@@ -24,7 +24,7 @@ Where the domain language lives. Read this to find the glossary entries and ADRs
 | `src/notification/`, `src/operator-channel/` | Operator Channel, Page, Morning Brief | — | ADR-0045 | — |
 | `src/pattern-memory/` | Pattern Memory | — | — | [Ineffective promoted patterns](docs/operations/ineffective-promoted-patterns.md), [Learning System](docs/reference.md#learning-system-operational) |
 | `src/reflections/` | Reflections | — | ADR-0023 | — |
-| `src/metrics/`, `src/aggregators/` | Cost, Quota Weight | — | ADR-0016, ADR-0028, ADR-0039 | — |
+| `src/metrics/`, `src/aggregators/` | Cost | — | ADR-0016, ADR-0028, ADR-0039 | — |
 | `src/api/`, `src/api.ts` | — (see `docs/generated/routes.json`) | n/a | ADR-0011, ADR-0022, ADR-0024 | [API Endpoints](docs/reference.md#api-endpoints-port-4000-all-under-api) |
 | `src/logger.ts` | — | n/a | ADR-0027 | — |
 | `src/target-config.ts` | Target Manifest | n/a | ADR-0026, ADR-0048 | [Target swap runbook](docs/target-swap-runbook.md), [ADR-0002 target swap](docs/reference.md#adr-0002-target-swap-issue-258--259) |

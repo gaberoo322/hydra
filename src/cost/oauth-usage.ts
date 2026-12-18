@@ -32,7 +32,7 @@
  * result/window TYPES moved into the type-vocabulary root `./types.ts`. This
  * file remains the I/O shell around {@link readOAuthUsage} and re-exports every
  * moved symbol at the old name (the #3513 precedent), so `test/oauth-usage.test.mts`,
- * `src/cost/index.ts`, and `scripts/cost/weighted-quota-report.ts` keep
+ * and `src/cost/index.ts` keep
  * resolving unchanged.
  *
  * Account auto-follow: the credentials file (`~/.claude/.credentials.json`)
@@ -71,7 +71,7 @@ import type { OAuthUsageResult, OAuthUsageErrorCode } from "./types.ts";
 // Re-export the relocated pure surface at the SAME names this module used to
 // own (ADR-0042 Decision 5, issue #4781 — the #3513 precedent), so existing
 // importers of `./oauth-usage.ts` — `src/cost/index.ts` (the barrel's
-// `OAuthUsageResult` re-export), `scripts/cost/weighted-quota-report.ts`, and
+// `OAuthUsageResult` re-export) and
 // `test/oauth-usage.test.mts` / `test/extra-usage-gate.test.mts` — keep
 // resolving unchanged. The canonical owners are now `./oauth-meter-shape.ts`
 // (values) and `./types.ts` (types); new code should import directly from there.

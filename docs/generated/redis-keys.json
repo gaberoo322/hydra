@@ -162,9 +162,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -189,13 +187,11 @@
         "GET /api/health",
         "GET /api/health/deep",
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
         "POST /api/autopilot/target-pause/:targetId",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/api/autopilot/class-pause/:class",
@@ -214,9 +210,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -284,9 +278,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -331,9 +323,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -877,14 +867,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"
@@ -900,14 +884,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"
@@ -923,14 +901,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"

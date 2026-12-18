@@ -133,7 +133,7 @@
 # --ab-report mode (issue #4127, ADR-0032 epic #4123 slice delta; approved
 # design-concept artifact on record for issue-4127): additive-only per-arm
 # analysis over the randomized GLM-vs-Opus A/B populated by slice beta
-# (#4125, PR #4281) and joined to cost by slice gamma (#4126, PR #4295). The
+# (#4125, PR #4281). The
 # NO-ARGUMENT invocation above is completely untouched -- this mode is reached
 # ONLY via the explicit `--ab-report` flag, so hydra-review's existing
 # single-line consumer contract stays byte-identical. Hard invariant carried
@@ -155,19 +155,19 @@
 # no randomization), so including it would silently defeat the whole
 # experiment's reason for existing.
 #
-# Missing-input discipline (the issue's "not comparable" reporting rule): a
-# FAILED per-issue fetch is never folded into a figure as a zero. A cost-join
-# fetch that fails (orchestrator unreachable) counts toward the arm's
-# cost-join-missing gap and suppresses the primary endpoint figure -- an
-# unreachable orchestrator silently zeroing every GLM-arm issue would read as
-# maximal quota relief, exactly the "silent drop reads as relief that did not
-# happen" failure the reporting rules forbid. A pr-view fetch that fails
-# counts as merge-outcome unknown and keeps the issue out of every figure --
-# folding it out silently would fabricate a smaller merged-n. Both gap
-# counters print on the arm line. A SUCCESSFUL response with empty content is
-# a different, legitimate outcome (no cost-join records yet; PR closed but
-# unmerged) and shows up in the attributed fraction / cohort-vs-merged n
-# instead -- never suppressed, never a gap.
+# Cost arm (ADR-0048 Decision 4): the per-issue dispatch-cost join this report
+# used to read was retired with the Quota Weights, and no per-issue cost read
+# exists on the usage-event ledger yet (GLM-arm work charges zero under
+# ADR-0048, so the comparison itself must be redefined). Each arm line says so
+# explicitly -- it never prints a zero or a blank in place of a cost. The
+# quality arm (merge / QA outcomes) is unchanged.
+#
+# Missing-input discipline: a pr-view fetch that fails counts as merge-outcome
+# unknown and keeps the issue out of every figure -- folding it out silently
+# would fabricate a smaller merged-n. The gap counter prints on the arm line. A
+# SUCCESSFUL response with empty content (PR closed but unmerged) is a
+# different, legitimate outcome and shows up in the cohort-vs-merged n instead
+# -- never suppressed, never a gap.
 #
 # Bounce rate: first Automated-QA verdict FAIL, OR a re-review (>= 2
 # `> *Automated QA` comments on the PR). The issue text's "reframe" half is
@@ -192,12 +192,8 @@
 #                                         beta's PR #4281 merge instant --
 #                                         labels applied before this predate
 #                                         the randomized coin flip)
-#   HYDRA_GLM_AB_MIN_N                   default 10 (an arm below this many
-#                                         merged issues prints under-powered
-#                                         in place of a primary-endpoint figure)
 #   HYDRA_GLM_AB_POOL_LIMIT              default 300 (gh issue list --limit
 #                                         for each of the two label queries)
-#   HYDRA_GLM_AB_USAGE_BY_ISSUE_URL      default http://localhost:4000/api/usage/by-issue
 #
 # Sourceable for tests (test/glm-beachhead-report.test.mts) without running main.
 
@@ -240,9 +236,7 @@ GLM_LABEL_AB_CONTROL="glm-ab-control"
 # from the already-fetched events timeline via label_added_at.
 GLM_LABEL_WITHHOLD="glm-withhold"
 AB_COHORT_START="${HYDRA_GLM_AB_COHORT_START:-2026-08-29T19:03:38Z}"
-AB_MIN_N="${HYDRA_GLM_AB_MIN_N:-10}"
 AB_POOL_LIMIT="${HYDRA_GLM_AB_POOL_LIMIT:-300}"
-AB_USAGE_BY_ISSUE_URL="${HYDRA_GLM_AB_USAGE_BY_ISSUE_URL:-http://localhost:4000/api/usage/by-issue}"
 
 log() {
   # STDERR, deliberately — several functions below return a value via stdout
@@ -521,58 +515,9 @@ elapsed_hours() {
   }'
 }
 
-# issue_weighted_tokens <usage_by_issue_json> -> "<sum>|<all_calibrated>|<dispatch_count>"
-# Folds `GET /api/usage/by-issue?issue=N`'s `byIssue[0].records[]` client-side
-# (design-concept artifact: the composer in src/cost/usage-by-issue.ts only
-# rolls up the RAW totalDispatchTokensEstimate, never the quota-weighted
-# figure #4123/#4127 ask for, and extending it is out of this issue's file
-# scope). `all_calibrated` is "true" only when EVERY contributing record's
-# quotaWeightCalibrated is true (vacuously true for zero records) -- a single
-# uncalibrated record must not silently blend into a falsely-precise figure.
-issue_weighted_tokens() {
-  local json="$1"
-  jq -r '
-    (.byIssue[0]) as $e
-    | if $e == null then "0|true|0" else
-        ([$e.records[]?.weightedQuotaTokensEstimate // 0] | add // 0) as $sum
-        | (([$e.records[]?.quotaWeightCalibrated] | all) ) as $cal
-        | "\($sum)|\($cal)|\($e.dispatchCount // 0)"
-      end
-  ' <<<"$json" 2>/dev/null || echo "0|true|0"
-}
-
-# format_arm_primary <merged_n> <min_n> <weighted_sum> <all_calibrated> \
-#                    [<cost_missing_n>] ->
-# the primary-endpoint figure for one arm, or the reason it cannot be
-# printed. Order matters: zero merged issues -> nothing to measure yet;
-# cost-join input missing for >=1 merged issue -> not comparable (the figure
-# cannot be computed at any n while an input is missing -- validity before
-# power); under the configurable minimum -> under-powered (raw n still
-# visible to the caller separately); uncalibrated Quota-Weight -> not
-# comparable (a per-family split built from an identity pass-through is not
-# the figure #4123 asks for). Never a fabricated number on any of these
-# paths. <cost_missing_n> defaults to 0 so four-arg callers (the pre-#4127
-# helper contract) behave exactly as before.
-format_arm_primary() {
-  local merged_n="$1" min_n="$2" sum="$3" cal="$4" cost_missing="${5:-0}"
-  if [[ "$merged_n" -eq 0 ]]; then
-    echo "no merged issues yet"
-    return 0
-  fi
-  if [[ "$cost_missing" -gt 0 ]]; then
-    echo "not comparable (cost-join input missing for ${cost_missing}/${merged_n} merged issues)"
-    return 0
-  fi
-  if [[ "$merged_n" -lt "$min_n" ]]; then
-    echo "under-powered (n=${merged_n} < ${min_n})"
-    return 0
-  fi
-  if [[ "$cal" != "true" ]]; then
-    echo "not comparable (uncalibrated Quota-Weight)"
-    return 0
-  fi
-  awk -v s="$sum" -v n="$merged_n" 'BEGIN{printf "%.0f weighted-quota tokens/merged-issue (n=%d)", s/n, n}'
-}
+# The cost arm's fixed text: no per-issue cost read exists on the usage-event
+# ledger, so the cost comparison is unavailable -- never a zero or a blank.
+AB_COST_ARM_UNAVAILABLE="unavailable (no per-issue cost read on the usage-event ledger yet)"
 
 # format_rate <numerator> <denominator> -> "<pct>% (<num>/<den>)", or
 # "n/a (0)" when the denominator is 0 (never divide by zero, never fabricate
@@ -996,22 +941,6 @@ fetch_pr_view() {
   gh pr view "$pr" --repo "$REPO" --json number,mergedAt,additions,deletions,comments,headRefName 2>/dev/null || echo "{}"
 }
 
-# fetch_usage_by_issue <issue> -> raw JSON from `GET /api/usage/by-issue?issue=N`
-# on success; NO output and a non-zero exit when the fetch failed. A failed
-# fetch is a MISSING INPUT, not an empty ledger: masking it as "{}" would let
-# an unreachable orchestrator silently contribute a zero-cost issue to an
-# arm's weighted sum -- a fabricated zero on the GLM side is the strongest
-# false keep/expand signal there is ("a silent drop reads as relief that did
-# not happen"). The caller counts it per arm (cost-join missing) and
-# format_arm_primary prints "not comparable" over any figure built on it. A
-# SUCCESSFUL response with an empty byIssue (no cost-join records for this
-# issue yet) is a different, legitimate outcome: it contributes zero tokens
-# but stays visible in the attributed fraction, never suppressed.
-fetch_usage_by_issue() {
-  local issue="$1"
-  curl -fsS --max-time 10 "${AB_USAGE_BY_ISSUE_URL}?issue=${issue}" 2>/dev/null
-}
-
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
@@ -1163,31 +1092,28 @@ main() {
 # main_ab_report — --ab-report mode (issue #4127)
 # ---------------------------------------------------------------------------
 
-# print_arm_line <label> <pool_n> <merged_n> <weighted_sum> <calibrated> \
-#                <attributed_n> <pass_rate> <pass_n> <fail_n> <churn_avg> \
-#                <wallclock_avg> <bounce_n> <cost_missing_n> <outcome_unknown_n>
-# One arm's full line: cohort n, merged n, the primary endpoint (or its
-# under-powered/not-comparable reason), the cohort-scoped attributed
-# fraction, all four secondary endpoints, and the input-gap counters that
-# keep every missing input VISIBLE instead of silently folded into a figure
-# (see the file header's missing-input discipline note). Never a verdict
-# beyond the primary-endpoint slot -- every other figure is a plain computed
-# value or "n/a", per the existing not-comparable discipline.
+# print_arm_line <label> <pool_n> <merged_n> <pass_rate> <pass_n> <fail_n> \
+#                <churn_avg> <wallclock_avg> <bounce_n> <outcome_unknown_n>
+# One arm's full line: cohort n, merged n, the cost arm (always its
+# unavailable text), all four secondary endpoints, and the input-gap counter
+# that keeps a missing merge outcome VISIBLE instead of silently folded into a
+# figure (see the file header's missing-input discipline note). Never a verdict
+# -- every figure is a plain computed value or "n/a", per the existing
+# not-comparable discipline.
 print_arm_line() {
-  local label="$1" pool_n="$2" merged_n="$3" weighted_sum="$4" calibrated="$5" \
-    attributed_n="$6" pass_rate="$7" pass_n="$8" fail_n="$9"
+  local label="$1" pool_n="$2" merged_n="$3" pass_rate="$4" pass_n="$5" fail_n="$6" \
+    churn_avg="$7" wallclock_avg="$8" bounce_n="$9"
   shift 9
-  local churn_avg="$1" wallclock_avg="$2" bounce_n="$3" cost_missing="$4" outcome_unknown="$5"
+  local outcome_unknown="$1"
   local excluded_n=$((merged_n - pass_n - fail_n))
-  printf '  %s: cohort n=%s, merged n=%s | primary: %s | attributed %s | QA PASS-rate %s (%s pass, %s fail, %s excluded no-verdict, of %s merged) | churn avg %s | wall-clock avg %sh | bounce rate %s | input gaps: cost-join missing %s/%s merged, merge-outcome unknown %s\n' \
+  printf '  %s: cohort n=%s, merged n=%s | cost: %s | QA PASS-rate %s (%s pass, %s fail, %s excluded no-verdict, of %s merged) | churn avg %s | wall-clock avg %sh | bounce rate %s | input gaps: merge-outcome unknown %s\n' \
     "$label" "$pool_n" "$merged_n" \
-    "$(format_arm_primary "$merged_n" "$AB_MIN_N" "$weighted_sum" "$calibrated" "$cost_missing")" \
-    "$(format_rate "$attributed_n" "$merged_n")" \
+    "$AB_COST_ARM_UNAVAILABLE" \
     "$(display "$pass_rate")" "$pass_n" "$fail_n" "$excluded_n" "$merged_n" \
     "$(display "$churn_avg")" \
     "$(display "$wallclock_avg")" \
     "$(format_rate "$bounce_n" "$merged_n")" \
-    "$cost_missing" "$merged_n" "$outcome_unknown"
+    "$outcome_unknown"
 }
 
 # main_ab_report — per-arm A/B analysis (issue #4127). READ-ONLY: no
@@ -1215,12 +1141,8 @@ main_ab_report() {
   local t_withheld=0
   local t_merged=() c_merged=()
   local t_churn_rows="[]" c_churn_rows="[]"
-  local t_weighted_sum=0 c_weighted_sum=0
-  local t_calibrated="true" c_calibrated="true"
-  local t_attributed=0 c_attributed=0
   local t_wallclock=() c_wallclock=()
   local t_bounce=0 c_bounce=0
-  local t_cost_missing=0 c_cost_missing=0
   local t_outcome_unknown=0 c_outcome_unknown=0
 
   local numbers
@@ -1276,19 +1198,6 @@ main_ab_report() {
     additions=$(jq -r '.additions // 0' <<<"$pr_json" 2>/dev/null)
     deletions=$(jq -r '.deletions // 0' <<<"$pr_json" 2>/dev/null)
 
-    local usage_json wt_line wt_sum wt_cal wt_dispatch cost_missing=0
-    if usage_json=$(fetch_usage_by_issue "$issue"); then
-      wt_line=$(issue_weighted_tokens "$usage_json")
-      IFS='|' read -r wt_sum wt_cal wt_dispatch <<<"$wt_line"
-    else
-      # Missing cost input (see fetch_usage_by_issue): contributes nothing to
-      # the weighted sum and never to the attributed count, and suppresses
-      # the arm's primary figure via the cost-missing counter -- never a
-      # fabricated zero-cost issue.
-      wt_sum=0 wt_cal="true" wt_dispatch=0 cost_missing=1
-      log "usage by-issue fetch failed for issue ${issue} -- counted as a missing cost input, not a zero-cost issue (issue #4127)"
-    fi
-
     local labeled_at label_epoch merge_epoch hours
     if [[ "$arm" == "treatment" ]]; then
       labeled_at=$(label_added_at "$events" "$GLM_LABEL_ELIGIBLE")
@@ -1313,21 +1222,13 @@ main_ab_report() {
     if [[ "$arm" == "treatment" ]]; then
       t_merged+=("$pr_number")
       t_churn_rows=$(jq -c --argjson a "$additions" --argjson d "$deletions" '. + [{additions:$a, deletions:$d}]' <<<"$t_churn_rows")
-      t_weighted_sum=$(awk -v s="$t_weighted_sum" -v w="$wt_sum" 'BEGIN{printf "%.4f", s+w}')
-      [[ "$wt_cal" == "false" ]] && t_calibrated="false"
-      [[ "${wt_dispatch:-0}" -gt 0 ]] && t_attributed=$((t_attributed + 1))
       [[ -n "$hours" ]] && t_wallclock+=("$hours")
       [[ "$bounced" -eq 1 ]] && t_bounce=$((t_bounce + 1))
-      [[ "$cost_missing" -eq 1 ]] && t_cost_missing=$((t_cost_missing + 1))
     else
       c_merged+=("$pr_number")
       c_churn_rows=$(jq -c --argjson a "$additions" --argjson d "$deletions" '. + [{additions:$a, deletions:$d}]' <<<"$c_churn_rows")
-      c_weighted_sum=$(awk -v s="$c_weighted_sum" -v w="$wt_sum" 'BEGIN{printf "%.4f", s+w}')
-      [[ "$wt_cal" == "false" ]] && c_calibrated="false"
-      [[ "${wt_dispatch:-0}" -gt 0 ]] && c_attributed=$((c_attributed + 1))
       [[ -n "$hours" ]] && c_wallclock+=("$hours")
       [[ "$bounced" -eq 1 ]] && c_bounce=$((c_bounce + 1))
-      [[ "$cost_missing" -eq 1 ]] && c_cost_missing=$((c_cost_missing + 1))
     fi
   done <<<"$numbers"
 
@@ -1351,9 +1252,9 @@ main_ab_report() {
   c_wallclock_avg=$(avg "${c_wallclock[@]}")
 
   echo "GLM A/B delta (issue #4127): cohort start ${AB_COHORT_START} (slice beta #4125 PR #4281 merge instant)"
-  print_arm_line "treatment" "$t_pool_n" "${#t_merged[@]}" "$t_weighted_sum" "$t_calibrated" \
-    "$t_attributed" "$t_pass_rate" "$t_pass_n" "$t_fail_n" \
-    "$t_churn_avg" "$t_wallclock_avg" "$t_bounce" "$t_cost_missing" "$t_outcome_unknown"
+  print_arm_line "treatment" "$t_pool_n" "${#t_merged[@]}" \
+    "$t_pass_rate" "$t_pass_n" "$t_fail_n" \
+    "$t_churn_avg" "$t_wallclock_avg" "$t_bounce" "$t_outcome_unknown"
   # Intention-to-treat sub-count (issue #4692): the treatment arm line just
   # above keeps every coin-flip-assigned issue -- a glm-withhold hand-back
   # included -- and this line makes the hand-back volume visible instead of
@@ -1362,9 +1263,9 @@ main_ab_report() {
   # zero, same explicit-counters convention as the input-gap counters ("no
   # hand-backs yet" must be observable, not implied).
   echo "  withheld: ${t_withheld}/${t_pool_n}"
-  print_arm_line "control  " "$c_pool_n" "${#c_merged[@]}" "$c_weighted_sum" "$c_calibrated" \
-    "$c_attributed" "$c_pass_rate" "$c_pass_n" "$c_fail_n" \
-    "$c_churn_avg" "$c_wallclock_avg" "$c_bounce" "$c_cost_missing" "$c_outcome_unknown"
+  print_arm_line "control  " "$c_pool_n" "${#c_merged[@]}" \
+    "$c_pass_rate" "$c_pass_n" "$c_fail_n" \
+    "$c_churn_avg" "$c_wallclock_avg" "$c_bounce" "$c_outcome_unknown"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

@@ -37,16 +37,8 @@ import { InvariantViolationError } from "../errors.ts";
 // only on the pure leaves + transcript-scan), so no cycle.
 import type { UsageSnapshot } from "./types.ts";
 import { getUsage } from "./usage-tracker.ts";
-// Quota-Weight env readers (issue #691) — the comprehensive fold's per-class
-// Quota-Weight axis. Pure config leaf, no cycle.
-import {
-  getQuotaWeightOpus,
-  getQuotaWeightSonnet,
-  getQuotaWeightHaiku,
-} from "./config.ts";
-// Per-family Quota-Weight + the canonical family list (issue #1909). Pure math
-// leaf; imported one-way.
-import { familyWeight, MODEL_FAMILIES } from "./token-math.ts";
+// Canonical family list (issue #1909). Pure math leaf; imported one-way.
+import { MODEL_FAMILIES } from "./token-math.ts";
 import type { TokenBreakdown, ModelFamily } from "./token-math.ts";
 // The residual `INTERACTIVE_SKILL` constant (issue #2402) lives in the pure
 // token-breakdown leaf; the `interactive` cost class below maps it.
@@ -164,19 +156,9 @@ interface CostByClassEntry {
    * `dispatch-surrogate` arm every entry is all-zero (the counter is
    * model-blind); on the `transcript-24h` arm it is populated from the per-skill
    * × per-family cross-tab. Lets a consumer weight a Haiku-heavy class against an
-   * Opus-heavy one on raw tokens before applying {@link quotaWeight}.
+   * Opus-heavy one on raw tokens.
    */
   byModel: Record<ModelFamily, number>;
-  /**
-   * Quota-Weight burn attributed to this class: `Σ_family byModel[f] *
-   * familyWeight(f)` — the same raw-total × per-family-weight figure the snapshot
-   * reports as `quotaWeightLast7d`, scoped to this class's window tokens. Exactly
-   * 0 when the Quota-Weight env is uncalibrated OR on the model-blind surrogate
-   * arm. Deliberately NOT a USD figure (CONTEXT.md 'Quota Weight'). Lets a
-   * consumer rank classes on quota burn so a cheap-Haiku class can never outrank
-   * an expensive-Opus class on raw tokens alone (issue #3752 INV-4).
-   */
-  quotaWeight: number;
 }
 
 /**
@@ -187,8 +169,7 @@ interface CostByClassEntry {
  *   - `"transcript-24h"` — the comprehensive arm: sourced ONLY from the
  *     already-memoized transcript-scan snapshot; per-class tokens sum to the same
  *     snapshot's `tokensLast24h`, so `fraction` is a true share of real burn and
- *     {@link CostByClassEntry.byModel} / {@link CostByClassEntry.quotaWeight} are
- *     populated. This is the read the digest's per-class cost ranking consumes.
+ *     {@link CostByClassEntry.byModel} is populated. This is the read the digest's per-class cost ranking consumes.
  *   - `"dispatch-surrogate"` — the historical arm: sourced ONLY from the
  *     dispatch-observed Redis counter (autopilot-reaped subagents); model-blind
  *     and covering only what the autopilot dispatched, so the model fields are
@@ -235,7 +216,6 @@ function emptyClassEntries(): Record<CostClass, CostByClassEntry> {
       fraction: 0,
       skills: [],
       byModel: { opus: 0, sonnet: 0, haiku: 0, unknown: 0 },
-      quotaWeight: 0,
     };
   }
   return out;
@@ -250,7 +230,7 @@ function emptyClassEntries(): Record<CostClass, CostByClassEntry> {
  *
  * This is the `dispatch-surrogate` fold (issue #3752 INV-8): it stays a pure,
  * Redis-free fold over a `(skill, tokens)` list. The model fields
- * ({@link CostByClassEntry.byModel} / {@link CostByClassEntry.quotaWeight}) are
+ * ({@link CostByClassEntry.byModel}) is
  * zeroed because the surrogate is model-blind; re-sourcing the comprehensive arm
  * to the transcript scan changes a DIFFERENT fold (`projectCostByClassFromTranscript`),
  * so the existing pure-fold tests keep applying unchanged.
@@ -300,16 +280,15 @@ export async function getCostByClass(dateOverride?: string): Promise<CostByClass
 /**
  * Pure projection: fold the transcript-scan's per-skill × per-family 24h
  * cross-tab (`UsageSnapshot.bySkillByModel24h`) into per-class totals, model
- * breakdowns, Quota-Weight figures, and fractions — the **comprehensive**
+ * breakdowns, and fractions — the **comprehensive**
  * cost-by-class arm (issue #3752).
  *
  * DISTINCT from {@link projectCostByClass} (the surrogate fold): this one folds
- * a per-FAMILY cross-tab, so it can emit a per-model breakdown and a per-class
- * Quota-Weight, and its per-class tokens sum to `tokensLast24h` by construction
+ * a per-FAMILY cross-tab, so it can emit a per-model breakdown, and its per-class tokens sum to `tokensLast24h` by construction
  * — `fraction` becomes a true share of REAL burn, not a share of the partial
  * dispatch-observed surrogate. The surrogate fold stays pure over
  * `(skill, tokens)`; THIS fold stays pure over `(bySkillByModel24h,
- * tokensLast24h, weights)` — both Redis-free (ADR-0014).
+ * tokensLast24h)` — both Redis-free (ADR-0014).
  *
  * HEADLINE COVERAGE INVARIANT (issue #3752 INV-1): the per-class `tokens` sum
  * over {@link COST_CLASS_ORDER} equals `totalTokens`, and `totalTokens` equals
@@ -330,12 +309,8 @@ export function projectCostByClassFromTranscript(input: {
   date: string;
   /** Human-readable window label (the caller composes the source/timestamp). */
   window: string;
-  /** Per-family Quota-Weight env values {opus, sonnet, haiku}. */
-  weights: { opus: number; sonnet: number; haiku: number };
-  /** True only when all three HYDRA_QUOTA_WEIGHT_* env vars are positive. */
-  quotaWeightCalibrated: boolean;
 }): CostByClassResult {
-  const { bySkillByModel24h, date, window, weights, quotaWeightCalibrated } = input;
+  const { bySkillByModel24h, date, window } = input;
   // `tokensLast24h` (input.tokensLast24h) is the trusted 24h meter the cross-tab
   // reconciles against; the regression test asserts `totalTokens === tokensLast24h`
   // on a reconciling fixture (INV-1 clause 2). It is not consumed for the total
@@ -372,15 +347,6 @@ export function projectCostByClassFromTranscript(input: {
     const entry = byClass[cls];
     entry.fraction = totalTokens > 0 ? Math.round((entry.tokens / totalTokens) * 100) / 100 : 0;
     entry.skills.sort((a, b) => b.tokens - a.tokens);
-    // Per-class Quota-Weight: raw .total per family × the family weight (the
-    // same Axis-B figure the snapshot reports as quotaWeightLast7d), 0 when the
-    // env is uncalibrated. Deliberately NOT a USD figure (INV-7).
-    if (quotaWeightCalibrated) {
-      entry.quotaWeight = MODEL_FAMILIES.reduce(
-        (sum, f) => sum + entry.byModel[f] * familyWeight(f, weights),
-        0,
-      );
-    }
   }
 
   // `tokensLast24h` is the trusted meter the cross-tab reconciles against; see
@@ -421,18 +387,10 @@ export async function getRollingCostByClass(
   opts: { snapshot?: UsageSnapshot } = {},
 ): Promise<CostByClassResult> {
   const snapshot = opts.snapshot ?? (await getUsage({ now }));
-  const weights = {
-    opus: getQuotaWeightOpus(),
-    sonnet: getQuotaWeightSonnet(),
-    haiku: getQuotaWeightHaiku(),
-  };
-  const quotaWeightCalibrated = weights.opus > 0 && weights.sonnet > 0 && weights.haiku > 0;
   return projectCostByClassFromTranscript({
     bySkillByModel24h: snapshot.bySkillByModel24h,
     tokensLast24h: snapshot.tokensLast24h,
     date: todayDateString(now),
     window: `last 24h (transcript) · ${snapshot.generatedAt}`,
-    weights,
-    quotaWeightCalibrated,
   });
 }

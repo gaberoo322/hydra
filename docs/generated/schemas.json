@@ -492,19 +492,6 @@
       }
     },
     {
-      "name": "DispatchCostJoinBodySchema",
-      "file": "src/schemas/usage.ts",
-      "importedBy": [
-        "src/api/usage.ts"
-      ],
-      "routes": [
-        "POST /api/usage/dispatch-cost"
-      ],
-      "source": {
-        "path": "src/schemas/usage.ts"
-      }
-    },
-    {
       "name": "DispatchPrBodySchema",
       "file": "src/schemas/builder-health.ts",
       "importedBy": [
@@ -1351,19 +1338,6 @@
       "routes": [],
       "source": {
         "path": "src/schemas/allocation-query.ts"
-      }
-    },
-    {
-      "name": "UsageByIssueQuerySchema",
-      "file": "src/schemas/usage.ts",
-      "importedBy": [
-        "src/api/usage.ts"
-      ],
-      "routes": [
-        "GET /api/usage/by-issue"
-      ],
-      "source": {
-        "path": "src/schemas/usage.ts"
       }
     },
     {

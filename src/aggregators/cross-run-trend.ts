@@ -116,8 +116,7 @@ interface CrossRunClassRow {
   dispatches: number;
   /**
    * Sum of raw `tokens` over the class's records (null tokens contribute 0).
-   * Raw token counts — NOT the CONTEXT.md `Quota Weight` (a distinct,
-   * model-weighted metric); do not conflate the two.
+   * Raw token counts.
    */
   tokens: number;
   /**
@@ -210,7 +209,7 @@ interface CrossRunCoverage {
   classAttributedRecords: number;
   /**
    * Sum of raw `tokens` over class-attributed records (non-null `className`).
-   * Raw token counts, NOT the CONTEXT.md `Quota Weight`.
+   * Raw token counts.
    */
   classAttributedTokens: number;
   /** Sum of raw `tokens` over ALL records in the window (attributed + unattributable). */

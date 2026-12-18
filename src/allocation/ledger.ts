@@ -136,6 +136,13 @@ export interface LineChargeEvent {
 
 export interface EventAttribution {
   charged: LineChargeEvent[];
+  /**
+   * Charged micros per root dispatch agent id: every first-party event that
+   * resolves to a recorded root, overhead-class roots included, in first-seen
+   * order. The one event-to-root resolution both {@link chargeUsage} and the
+   * class scoreboard read.
+   */
+  rootMicros: Map<string, number>;
   overhead: AllocationCharges["overhead"];
   nonAnthropic: AllocationCharges["nonAnthropic"];
 }
@@ -159,6 +166,7 @@ export function attributeEvents(input: Pick<ChargeInput, "events" | "records">):
   };
   const nonAnthropic = { micros: 0, requests: 0 };
   const charged: LineChargeEvent[] = [];
+  const rootMicros = new Map<string, number>();
 
   const addOverhead = (reason: OverheadReason, micros: number, targetId: string | null): void => {
     overhead.totalMicros += micros;
@@ -183,22 +191,34 @@ export function attributeEvents(input: Pick<ChargeInput, "events" | "records">):
       addOverhead("unresolved", e.costUsdMicros, null);
       continue;
     }
+    rootMicros.set(res.root.agentId, (rootMicros.get(res.root.agentId) ?? 0) + e.costUsdMicros);
     if (ALLOCATION_OVERHEAD_CLASSES.includes(res.root.class)) {
       addOverhead("overhead-class", e.costUsdMicros, res.root.targetId);
       continue;
     }
     charged.push({ tsMs: e.tsMs, line: lineOf(res.root), micros: e.costUsdMicros, rootAgentId: res.root.agentId });
   }
-  return { charged, overhead, nonAnthropic };
+  return { charged, rootMicros, overhead, nonAnthropic };
+}
+
+/**
+ * Actual charged micros per root dispatch (keyed by root agent id) over `events`:
+ * the single event-to-root resolution. Overhead-class roots are included (the
+ * class scoreboard reports their cost; only the allocation ledger treats them as
+ * overhead). Non-first-party, agent-less and unresolved events charge no root. Pure.
+ */
+export function microsByRootDispatch(input: Pick<ChargeInput, "events" | "records">): Map<string, number> {
+  return attributeEvents(input).rootMicros;
 }
 
 export function chargeUsage(input: ChargeInput): AllocationCharges {
   const byId = new Map(input.records.map((r) => [r.agentId, r] as const));
-  const { charged: chargedEvents, overhead, nonAnthropic } = attributeEvents(input);
-  /** Charged micros per root dispatch (keyed by root agentId). */
+  const { rootMicros, overhead, nonAnthropic } = attributeEvents(input);
+  /** Charged micros per root dispatch (keyed by root agentId); overhead-class roots excluded. */
   const actualByRoot = new Map<string, number>();
-  for (const c of chargedEvents) {
-    actualByRoot.set(c.rootAgentId, (actualByRoot.get(c.rootAgentId) ?? 0) + c.micros);
+  for (const [rootId, micros] of rootMicros) {
+    const rec = byId.get(rootId);
+    if (rec && !ALLOCATION_OVERHEAD_CLASSES.includes(rec.class)) actualByRoot.set(rootId, micros);
   }
 
   // Completed-dispatch samples inside the lookback window, for the in-flight median.

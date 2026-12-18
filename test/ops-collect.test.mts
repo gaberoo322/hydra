@@ -527,14 +527,13 @@ describe("reframe-saves, cost-by-class, today, architecture", () => {
         totalTokens: 300,
         byClass: {
           small: { tokens: 100, fraction: 0.3333, skills: [{ skill: "s1", tokens: 1 }] },
-          big: { tokens: 200, fraction: 0.6667, quotaWeight: 2, skills: [{ skill: "lo", tokens: 1 }, { skill: "hi", tokens: 9 }] },
+          big: { tokens: 200, fraction: 0.6667, skills: [{ skill: "lo", tokens: 1 }, { skill: "hi", tokens: 9 }] },
         },
       }),
     );
     assert.deepEqual(d.classes.map((c) => c.class), ["big", "small"]);
     assert.equal(d.classes[0].sharePct, 66.7);
     assert.deepEqual(d.classes[0].topSkills, ["hi", "lo"]);
-    assert.equal(d.classes[1].quotaWeight, null);
     assert.equal(d.source, "transcript-24h");
     assert.equal(failure(collectCostByClass({})).code, "bad-input");
   });

@@ -27,6 +27,8 @@ import {
 } from "../src/api/class-stats.ts";
 import {
   computeClassScoreboard,
+  DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE,
+  DEV_WEAK_MERGE_RATE,
   type ClassScoreboard,
 } from "../src/autopilot/class-stats-math.ts";
 import type { DispatchOutcomeRecord } from "../src/redis/dispatch-outcomes.ts";
@@ -150,55 +152,8 @@ describe("GET /api/autopilot/class-stats (issue #2943)", () => {
     assert.ok(res._body.error, "500 carries an error body");
   });
 
-  test("serializes the weightedQuota cost axis on each ClassStat (issue #3548)", async () => {
-    // Build a board WITH weighted-quota inputs so dev_orch carries a computed
-    // axis; assert the API passes it through the JSON body verbatim.
-    const records: DispatchOutcomeRecord[] = [];
-    for (let i = 0; i < 10; i++) {
-      records.push({
-        cycleId: "worktree-agent-277e4476-t4-dev_orch",
-        anchorReference: null,
-        runIdPrefix: "277e4476",
-        turn: 4,
-        className: "dev_orch",
-        skill: "hydra-dev",
-        outcome: i < 6 ? "merged" : "failed",
-        tokens: 40_000,
-        durationMs: 60_000,
-        escalationAttempt: null,
-        escalatedModel: null,
-        recordedAt: NOW - (i + 1) * 60_000,
-      });
-    }
-    const board = computeClassScoreboard(records, { metrics: [] }, {
-      now: NOW,
-      weightedQuota: {
-        byClassBreakdown: {
-          dev_orch: {
-            opus: { input: 250_000, output: 0, cacheCreation: 0, cacheRead: 0, total: 250_000 },
-            sonnet: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-            haiku: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-            unknown: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-          },
-        },
-        cacheReadWeight: 1.0,
-        burnWeights: { opus: 1, sonnet: 1, haiku: 1 },
-      },
-    });
-    const res = await callRoute(async () => board);
-    assert.equal(res._status, 200);
-    const dev = res._body.scoreboard.classes.find((c: any) => c.className === "dev_orch");
-    assert.ok(dev, "dev_orch row serialized");
-    assert.equal(dev.weightedQuota, 250_000, "weightedQuota serialized verbatim");
-    // A class whose skill produced no tokens (absent breakdown) serializes null.
-    const qa = res._body.scoreboard.classes.find((c: any) => c.className === "qa_orch");
-    assert.ok(qa);
-    assert.equal(qa.weightedQuota, null);
-  });
-
-  test("serializes weightedQuotaPerMerge alongside the preserved tokensPerMerge (issue #3549)", async () => {
-    // 10 dispatches, 6 merged @ 60k output tokens each; skill burned 300k
-    // weighted quota in-window → per-merge = 300k / 6 = 50k.
+  /** 10 dispatches of dev_orch, the first 6 merged. */
+  function devRecords(): DispatchOutcomeRecord[] {
     const records: DispatchOutcomeRecord[] = [];
     for (let i = 0; i < 10; i++) {
       records.push({
@@ -216,33 +171,40 @@ describe("GET /api/autopilot/class-stats (issue #2943)", () => {
         recordedAt: NOW - (i + 1) * 60_000,
       });
     }
-    const board = computeClassScoreboard(records, { metrics: [] }, {
+    return records;
+  }
+
+  test("serializes costUsdMicros on each ClassStat, null for a class with no cost", async () => {
+    const board = computeClassScoreboard(devRecords(), { metrics: [] }, {
       now: NOW,
-      weightedQuota: {
-        byClassBreakdown: {
-          dev_orch: {
-            opus: { input: 300_000, output: 0, cacheCreation: 0, cacheRead: 0, total: 300_000 },
-            sonnet: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-            haiku: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-            unknown: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 },
-          },
-        },
-        cacheReadWeight: 1.0,
-        burnWeights: { opus: 1, sonnet: 1, haiku: 1 },
-      },
+      costByClass: { dev_orch: 250_000 },
     });
     const res = await callRoute(async () => board);
     assert.equal(res._status, 200);
     const dev = res._body.scoreboard.classes.find((c: any) => c.className === "dev_orch");
     assert.ok(dev, "dev_orch row serialized");
-    // The weighted (subscription-cost) figure and the output-based figure both
-    // serialize, and are distinct — never conflated.
-    assert.equal(dev.weightedQuotaPerMerge, 50_000, "weighted-quota-per-merge serialized");
-    assert.equal(dev.tokensPerMerge, 60_000, "output-based tokensPerMerge preserved unchanged");
-    // A non-dev class carries no per-merge cost (null when inputs are injected).
+    assert.equal(dev.costUsdMicros, 250_000, "costUsdMicros serialized verbatim");
     const qa = res._body.scoreboard.classes.find((c: any) => c.className === "qa_orch");
     assert.ok(qa);
-    assert.equal(qa.weightedQuotaPerMerge, null);
+    assert.equal(qa.costUsdMicros, null);
+  });
+
+  test("serializes costUsdMicrosPerMerge for dev classes and drops the retired token fields", async () => {
+    const board = computeClassScoreboard(devRecords(), { metrics: [] }, {
+      now: NOW,
+      costByClass: { dev_orch: 300_000 },
+    });
+    const res = await callRoute(async () => board);
+    assert.equal(res._status, 200);
+    const dev = res._body.scoreboard.classes.find((c: any) => c.className === "dev_orch");
+    assert.ok(dev, "dev_orch row serialized");
+    assert.equal(dev.costUsdMicrosPerMerge, 50_000, "300_000 micros over 6 merges");
+    for (const retired of ["tokensPerMerge", "weightedQuota", "weightedQuotaPerMerge"]) {
+      assert.equal(retired in dev, false, `${retired} is gone from the row`);
+    }
+    const qa = res._body.scoreboard.classes.find((c: any) => c.className === "qa_orch");
+    assert.ok(qa);
+    assert.equal(qa.costUsdMicrosPerMerge, null);
   });
 });
 
@@ -381,9 +343,9 @@ describe("GET /api/autopilot/class-stats — 10-minute memo (issue #4637)", () =
     const h = memoHarness();
     const res = await h.get();
     assert.deepEqual(res._body.scoreboard.thresholds, {
-      devWeakMergeRate: 0.1,
+      devWeakMergeRate: DEV_WEAK_MERGE_RATE,
       producerWeakBeta: 0,
-      devExpensiveWeightedQuotaPerMerge: 5_000_000,
+      devExpensiveCostUsdMicrosPerMerge: DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE,
     });
   });
 });

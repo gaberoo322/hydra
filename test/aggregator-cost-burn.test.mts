@@ -5,7 +5,7 @@
  * retired in #885, and the structurally-$0 token-to-USD display interface
  * (getTokenUsdRate / tokensToUsdPerMillion / HYDRA_TOKEN_USD_RATE) was
  * honest-deleted in #1413 — under the Claude Code subscription a USD
- * attribution is a fiction (see CONTEXT.md Quota Weight). The aggregator now
+ * attribution is a fiction. The aggregator now
  * ships only the token-denominated burn-rate pair the Subscription Usage
  * Tracker actually measures.
  *

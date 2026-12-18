@@ -65,18 +65,17 @@ Every number comes from a collector field; the only arithmetic left is cost per 
 | Cost per merge | $X.XX |
 
 ### Per-class cost (24h)
-| Class | Tokens | Share | Quota weight |
-|--------|--------|-------|--------------|
-| dev-orch | N | X% | N |
-| qa | N | X% | N |
-| interactive | N | X% | N |
-| research | N | X% | N |
-| cleanup | N | X% | N |
+| Class | Tokens | Share |
+|--------|--------|-------|
+| dev-orch | N | X% |
+| qa | N | X% |
+| interactive | N | X% |
+| research | N | X% |
+| cleanup | N | X% |
 <Render from `classes`, which arrives sorted by tokens. Include the `interactive`
 row only when non-zero. With `source` reading `transcript-24h`, `Share` is a true
 fraction of real burn across every session. If `source` reads `dispatch-surrogate`,
-coverage is partial: do NOT rank classes on it. `Quota weight` is 0 when the
-per-family weight is uncalibrated; read the table as a raw-token ranking then.>
+coverage is partial: do NOT rank classes on it.>
 
 ### Test Suite
 | Metric | Value |

@@ -13,7 +13,7 @@
  * rolling 5h / 24h token windows by re-scanning Claude Code JSONL
  * transcripts. That is the real, live metric: under the Claude Code
  * subscription the orchestrator pays no per-call charge, so tokens — not
- * dollars — are what's actually consumed (see CONTEXT.md **Quota Weight**).
+ * dollars — are what's actually consumed.
  *
  * We derive two averaged token rates — the last-5h hourly average and the
  * last-24h hourly average — so the dashboard can render a tiny "is the burn
