@@ -78,17 +78,21 @@ describe("AllocationSchema", () => {
   });
 
   test("a share above the maximum fails", () => {
-    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: 125 }, { line: "csb", share: -25 }] });
+    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: ALLOCATION_SHARE_TOTAL + 1 }, { line: "csb", share: 0 }] });
     const r = AllocationSchema.safeParse(input);
     assert.equal(r.success, false);
-    assert.ok(!r.success && r.error.issues.some((i) => i.path.join(".") === "lines.0.share"));
+    assert.ok(
+      !r.success && r.error.issues.some((i) => i.code === "too_big" && i.path.join(".") === "lines.0.share"),
+    );
   });
 
   test("a negative share fails", () => {
-    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: 125 }, { line: "csb", share: -25 }] });
+    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: ORCHESTRATOR_MIN_SHARE }, { line: "csb", share: -1 }] });
     const r = AllocationSchema.safeParse(input);
     assert.equal(r.success, false);
-    assert.ok(!r.success && r.error.issues.some((i) => i.path.join(".") === "lines.1.share"));
+    assert.ok(
+      !r.success && r.error.issues.some((i) => i.code === "too_small" && i.path.join(".") === "lines.1.share"),
+    );
   });
 
   test("a duplicate line name fails", () => {

@@ -1,12 +1,14 @@
 /**
- * Verifier Core — the self-referential paths that classify as T4, the
- * deepest Modification Tier (ADR-0001 / ADR-0004 / ADR-0015).
+ * Verifier Core — the paths that classify as T4, the deepest Modification
+ * Tier (ADR-0001 / ADR-0004 / ADR-0015).
  *
- * The Verifier Core is the set of files that define and enforce the
+ * The Verifier Core is mostly the files that define and enforce the
  * verification machinery itself: the CI workflows, the deploy workflow,
  * the T4 deep-QA gate, the tier classifier, the tier-classify CLI wrapper,
  * and this protected-paths list. A change to one of these alters how every other
- * change is verified, so it carries the most verification depth (T4) and,
+ * change is verified. The operator-set allocation file is listed for authority
+ * rather than verification (see its entry below). Every entry carries the
+ * most verification depth (T4) and,
  * under the current gate, still requires the `operator-approved` GitHub
  * label. The `tier-gate` CI job in `.github/workflows/ci.yml` enforces
  * this; merging without the label requires admin override (operator-only).
@@ -67,7 +69,8 @@ export const VERIFIER_CORE_PATHS: readonly string[] = Object.freeze([
   "src/untouchable.ts",
 
   // Operator-set usage shares (allocation). T4 so a change to a share needs
-  // a Deep-QA PASS (still auto-mergeable, not operator-only). Keep this a literal: this file stays import-free because
+  // a Deep-QA PASS (still auto-mergeable, not operator-only).
+  // Keep this a literal: this file stays import-free because
   // scripts/ci/live-gate.sh extracts it from the base ref on its own.
   "config/fleet/allocation.yaml",
 ]);
