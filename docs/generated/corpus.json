@@ -664,12 +664,6 @@
       "title": "Hydra Target Research Cycle (Parallel)"
     },
     {
-      "path": "docs/operator-playbooks/hydra-target-retro.md",
-      "tier": "playbook",
-      "route": "/docs/skill/hydra-target-retro",
-      "title": "Hydra Target Retro"
-    },
-    {
       "path": "docs/operator-playbooks/hydra-target-sweep.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-target-sweep",

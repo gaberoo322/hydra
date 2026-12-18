@@ -57,6 +57,7 @@ import { isGhFailure } from "../github/exec.ts";
 import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { advance, defaultSeamDeps, fileWorkItem } from "../lifecycle/index.ts";
 import { logger } from "../logger.ts";
+import { fromTargetLabel } from "../board-labels.ts";
 // Issue #3850 / #4073 — the rate-vs-baseline gate for steady-rate cues is
 // composed of a pure parser/decision pair in the zero-IO cue-policy leaf
 // (parseEscalationBumpSeries / shouldRateEscalate) plus the rate-gated-cue
@@ -110,6 +111,12 @@ export type EscalationInput = {
    * operator can jump back to the originating run.
    */
   lastReference?: string;
+  /**
+   * ADR-0048 D8 — set when the pattern came from a `<skill>@<targetId>` friction
+   * store. An issue CREATED for it carries the `from-target:<id>` flag label;
+   * comment-bump and reopen of an existing issue add none.
+   */
+  targetId?: string;
 };
 
 export type EscalationResult =
@@ -301,17 +308,29 @@ async function fetchIssueHistory(issueNumber: number): Promise<IssueHistory | nu
   return { createdAt: data.createdAt, body: data.body, comments };
 }
 
-async function ensureLabel(): Promise<void> {
+const FROM_TARGET_LABEL_DESCRIPTION =
+  "Filed from Target work (ADR-0048 D8); the id names the Target";
+
+/**
+ * Ensure a label exists on the Hydra repo. Exported so the retro promotion and
+ * builder-lesson filing share the ONE best-effort `gh label create --force`
+ * path for `from-target:<id>` rather than re-spelling it.
+ */
+export async function ensureLabel(
+  name: string = META_FRICTION_LABEL,
+  description: string = "Auto-escalated friction or lesson pattern from the learning system (issue #512)",
+  color: string = "FBCA04",
+): Promise<void> {
   const result = await ghExec([
     "label",
     "create",
-    META_FRICTION_LABEL,
+    name,
     "--repo",
     resolveGithubRepo(),
     "--description",
-    "Auto-escalated friction or lesson pattern from the learning system (issue #512)",
+    description,
     "--color",
-    "FBCA04",
+    color,
     "--force",
   ]);
   // `--force` makes gh treat "exists" as success on modern gh; older gh
@@ -325,16 +344,29 @@ async function ensureLabel(): Promise<void> {
 }
 
 /**
+ * Ensure the `from-target:<id>` label exists, then return its name. The one
+ * path every Orchestrator issue filed from Target work takes (real-time
+ * escalation, the retro promotion check, a Target sub-pass builder lesson).
+ */
+export async function ensureFromTargetLabel(targetId: string): Promise<string> {
+  const label = fromTargetLabel(targetId);
+  await ensureLabel(label, FROM_TARGET_LABEL_DESCRIPTION, "C5DEF5");
+  return label;
+}
+
+/**
  * File a new escalation issue with its first state (needs-triage) through the
  * lifecycle seam. A refused first state still reports `created`: the issue
  * exists, and the refusal is logged with its number.
  */
 async function createIssue(input: EscalationInput): Promise<EscalationResult> {
   await ensureLabel();
+  const flagLabels = [META_FRICTION_LABEL];
+  if (input.targetId) flagLabels.push(await ensureFromTargetLabel(input.targetId));
   const filed = await fileWorkItem({
     title: buildTitle(input),
     body: buildBody(input),
-    flagLabels: [META_FRICTION_LABEL],
+    flagLabels,
     actor: "escalation",
   });
   if (filed.ok === true) return { status: "created", issueNumber: filed.issue };

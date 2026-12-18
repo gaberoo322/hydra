@@ -33,6 +33,7 @@
  */
 
 import { logger } from "../logger.ts";
+import { scanPatternGroupsRaw } from "../redis/agent-memory.ts";
 // Issue #2987 — the shared pattern-store seam (`loadPatterns`/`savePatterns`,
 // the `MemoryPattern` type, and the `PatternNamespace` selector) was hoisted out
 // of this module into the `pattern-store.ts` leaf. Both this module and the
@@ -271,6 +272,12 @@ export async function recordPattern(
     source?: "codex-cycle" | "subagent";
     namespace?: PatternNamespace;
     /**
+     * ADR-0048 D8 — the Target id when `agentName` is a composed
+     * `<skill>@<targetId>` friction store. Threaded onto the escalation intent
+     * so an issue CREATED from this store carries its `from-target:<id>` label.
+     */
+    targetId?: string;
+    /**
      * Issue #823 — injected escalation dependency. Defaults to the real
      * `escalateIfNeeded`. Override with a spy/no-op in tests to assert the
      * escalation intent without dispatching. Production callers leave it unset
@@ -391,6 +398,7 @@ export async function recordPattern(
         skills: [agentName],
         workarounds: pattern.examples.filter(e => typeof e === "string" && e.trim().length > 0),
         lastReference: pattern.lastCycleId,
+        ...(details.targetId ? { targetId: details.targetId } : {}),
       }
     : null;
 
@@ -461,6 +469,19 @@ export async function listFrictionPatterns(
   skill: string,
 ): Promise<MemoryPattern[]> {
   return loadPatterns(skill, "friction");
+}
+
+/**
+ * Every friction store name currently holding patterns, read off the store
+ * itself: bare skills (`hydra-dev`) AND per-Target stores
+ * (`hydra-target-build@<id>`, ADR-0048 D8). Derived from what exists rather than
+ * hand-listed, so a renamed or newly learning class, or a new Target, is seen by
+ * every reader (demotion, the retro bundle, the friction-patterns diagnostic)
+ * without a lock-step edit. A store with no patterns key is absent from the scan.
+ */
+export async function listFrictionStoreNames(): Promise<string[]> {
+  const groups = await scanPatternGroupsRaw("friction");
+  return groups.map((g) => g.name);
 }
 
 // ===========================================================================
