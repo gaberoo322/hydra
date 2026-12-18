@@ -1,0 +1,1 @@
+- feat: the Turn Snapshot reads every active Target into a per-Target `targets` map, keeping the flat Target signals for one Target (#6066)

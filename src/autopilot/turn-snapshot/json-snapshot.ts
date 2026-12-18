@@ -48,7 +48,10 @@ import type { RetroValue, WayfinderValue } from "./afk-frontier.ts";
 import {
   ALL_DEGRADED_SIGNALS,
   TURN_SNAPSHOT_SCHEMA_VERSION,
+  TARGET_SIGNAL_KEYS,
   TurnSnapshotSchema,
+  type TargetFleetEntry,
+  type TargetSignals,
   type TurnSnapshotDoc,
   type TurnSnapshotPin,
   type TurnSnapshotSignals,
@@ -87,6 +90,16 @@ export interface TurnSnapshotValues {
 /** A degraded field, attributed to the collector that reported it. */
 export interface SnapshotDegraded extends DegradedMarker {
   readonly collector: string;
+}
+
+/** One active Target's typed collector values and its own degraded markers (ADR-0048 D1, #6066). */
+export interface FleetTargetValues {
+  readonly id: string;
+  readonly targetBoard: TargetBoardSnapshot;
+  readonly targetScan: TargetScanSnapshot;
+  readonly targetRiskSurface: TargetRiskSurfaceSnapshot;
+  readonly targetExperiment?: TargetExperimentSnapshot;
+  readonly degraded: readonly SnapshotDegraded[];
 }
 
 /** The document plus the raw JSON text of each spliced blob. */
@@ -234,7 +247,51 @@ function blobText(b: Classified<string>, fallback: string): string {
   return b.ok ? b.value : fallback;
 }
 
-export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; degraded?: readonly SnapshotDegraded[] }): BuiltTurnSnapshot {
+/**
+ * The ONE mapping from a Target's collector values to its signals (ADR-0048 D1,
+ * #6066): used for the legacy flat projection and for every `targets[<id>]`
+ * entry, so the two can never disagree. Returns exactly {@link TARGET_SIGNAL_KEYS}.
+ */
+export function targetSignals(
+  v: Pick<TurnSnapshotValues, "targetBoard" | "targetScan">,
+  experiment: TargetExperimentSnapshot,
+): TargetSignals {
+  const wip = v.targetBoard.wip.ok ? v.targetBoard.wip.value : null;
+  const scan = v.targetScan.signals.ok ? v.targetScan.signals.value : null;
+  return {
+    target_board_work_available: targetCount(v.targetBoard, "target_ready_for_agent") > 0,
+    target_board_research_due: targetCount(v.targetBoard, "target_ready_for_agent") === 0,
+    target_wip_saturated: wip?.saturated ?? false,
+    target_ready_issue_numbers: v.targetBoard.readyNumbers === null ? null : [...v.targetBoard.readyNumbers], // #5957
+    target_open_pr_numbers: v.targetBoard.openPrNumbers === null ? null : [...v.targetBoard.openPrNumbers], // #5957
+    needs_qa_target: targetCount(v.targetBoard, "target_needs_qa") > 0 && v.targetBoard.needsQaPr.allSkipped !== true, // #4796: every needs-qa issue fully PASSed at head (unknown/truncated → kept)
+    target_needs_qa_pr_ref: v.targetBoard.needsQaPr.ref,
+    target_needs_qa_pr_head: v.targetBoard.needsQaPr.head,
+    target_dev_resume_pick: pin(v.targetBoard.devResumePick.ok ? v.targetBoard.devResumePick.value : null),
+    needs_triage_target: targetCount(v.targetBoard, "target_needs_triage") > 0,
+    target_needs_triage_items: scan ? [...scan.needsTriageItems] : [],
+    target_stale_in_progress_items: [...(v.targetBoard.staleInProgress ?? [])], // #5167
+    target_blocked_items: [...(scan?.blockedItems ?? [])], // #5167
+    target_backfill_idle: scan?.backfillIdle ?? false,
+    target_cleanup_board_saturated: scan?.cleanupSaturated ?? true,
+    wire_or_retire_target_available: (scan?.wireOrRetireTriage ?? 0) > 0,
+    design_qa_target_due: scan ? !scan.designQaSaturated && v.targetScan.adrPresent : false,
+    design_qa_target_saturated: scan?.designQaSaturated ?? true,
+    experiment_target_due: experiment.due,
+    experiment_target_escalation_drift: experiment.escalationDrift,
+    experiment_target_operator_paused: experiment.operatorPause.paused,
+  };
+}
+
+/** The legacy flat Target signals when several Targets are active: every key at its all-degraded value. */
+function ambiguousTargetSignals(): TargetSignals {
+  return Object.fromEntries(TARGET_SIGNAL_KEYS.map((k) => [k, structuredClone(ALL_DEGRADED_SIGNALS[k])])) as TargetSignals;
+}
+
+/** The legacy `target_risk_surface` blob when several Targets are active. */
+const AMBIGUOUS_RISK_SURFACE = { ok: false, errors: [`target_risk_surface_json: ${DEGRADE.AMBIGUOUS_ACTIVE_TARGET}`] };
+
+export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; degraded?: readonly SnapshotDegraded[]; fleet?: readonly FleetTargetValues[] }): BuiltTurnSnapshot {
   const degraded: SnapshotDegraded[] = [...(opts.degraded ?? [])];
   const anchor = (collector: string, field: string, raw: string | number | null): number | null => {
     if (raw === null) return null;
@@ -245,8 +302,6 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
   };
 
   const dirtyFix = v.prGate.dirtyFix.ok ? v.prGate.dirtyFix.value : { pick: null, surface: [] };
-  const wip = v.targetBoard.wip.ok ? v.targetBoard.wip.value : null;
-  const scan = v.targetScan.signals.ok ? v.targetScan.signals.value : null;
   const board = v.archBoards.board.ok ? v.archBoards.board.value : BOARD_SIGNALS_SUPPRESSED;
   const hitl = v.hitlGrill.ok ? v.hitlGrill.value : { open: 0, saturated: true };
   const ticketsPick = v.tickets.ok ? v.tickets.value : null;
@@ -261,6 +316,10 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     share = Number(tie && /[13579]$/.test(fixed) ? `${fixed.slice(0, -1)}${Number(fixed.slice(-1)) - 1}` : fixed);
   }
   const experiment = v.targetExperiment ?? targetExperimentFallbackSnapshot();
+  const fleet = opts.fleet;
+  // Several active Targets and decide.py names no Target id yet: the flat Target signals fail closed (#6066 INV-3).
+  const ambiguous = fleet !== undefined && fleet.length > 1;
+  const t: TargetSignals = ambiguous ? ambiguousTargetSignals() : targetSignals(v, experiment);
   const lastWalk = v.scout.lastWalkIso.ok ? (v.scout.lastWalkIso.value ?? "").replaceAll('"', "") : "";
 
   const signals: TurnSnapshotSignals = {
@@ -275,19 +334,19 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     orch_stale_blocked_items: orchStaleList(v.orchBoard, "stale_blocked"), // #5344
     untriaged_orphans_orch: (v.untriagedOrphans.ok ? v.untriagedOrphans.value : 0) > 0,
 
-    target_board_work_available: targetCount(v.targetBoard, "target_ready_for_agent") > 0,
-    target_board_research_due: targetCount(v.targetBoard, "target_ready_for_agent") === 0,
-    target_wip_saturated: wip?.saturated ?? false,
-    target_ready_issue_numbers: v.targetBoard.readyNumbers === null ? null : [...v.targetBoard.readyNumbers], // #5957
-    target_open_pr_numbers: v.targetBoard.openPrNumbers === null ? null : [...v.targetBoard.openPrNumbers], // #5957
-    needs_qa_target: targetCount(v.targetBoard, "target_needs_qa") > 0 && v.targetBoard.needsQaPr.allSkipped !== true, // #4796: every needs-qa issue fully PASSed at head (unknown/truncated → kept)
-    target_needs_qa_pr_ref: v.targetBoard.needsQaPr.ref,
-    target_needs_qa_pr_head: v.targetBoard.needsQaPr.head,
-    target_dev_resume_pick: pin(v.targetBoard.devResumePick.ok ? v.targetBoard.devResumePick.value : null),
-    needs_triage_target: targetCount(v.targetBoard, "target_needs_triage") > 0,
-    target_needs_triage_items: scan ? [...scan.needsTriageItems] : [],
-    target_stale_in_progress_items: [...(v.targetBoard.staleInProgress ?? [])], // #5167
-    target_blocked_items: [...(scan?.blockedItems ?? [])], // #5167
+    target_board_work_available: t.target_board_work_available,
+    target_board_research_due: t.target_board_research_due,
+    target_wip_saturated: t.target_wip_saturated,
+    target_ready_issue_numbers: t.target_ready_issue_numbers,
+    target_open_pr_numbers: t.target_open_pr_numbers,
+    needs_qa_target: t.needs_qa_target,
+    target_needs_qa_pr_ref: t.target_needs_qa_pr_ref,
+    target_needs_qa_pr_head: t.target_needs_qa_pr_head,
+    target_dev_resume_pick: t.target_dev_resume_pick,
+    needs_triage_target: t.needs_triage_target,
+    target_needs_triage_items: t.target_needs_triage_items,
+    target_stale_in_progress_items: t.target_stale_in_progress_items,
+    target_blocked_items: t.target_blocked_items,
 
     health_fail: healthFail(v.health),
     scout_walk_due: staleDays(lastWalk, 7, opts.nowMs),
@@ -300,14 +359,14 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     orch_board_signals_degraded: v.archBoards.orchBoardDegraded === "1",
     cleanup_board_saturated: board.cleanupSaturated,
     skill_prune_board_saturated: board.skillPruneSaturated,
-    target_backfill_idle: scan?.backfillIdle ?? false,
-    target_cleanup_board_saturated: scan?.cleanupSaturated ?? true,
-    wire_or_retire_target_available: (scan?.wireOrRetireTriage ?? 0) > 0,
-    design_qa_target_due: scan ? !scan.designQaSaturated && v.targetScan.adrPresent : false,
-    design_qa_target_saturated: scan?.designQaSaturated ?? true,
-    experiment_target_due: experiment.due,
-    experiment_target_escalation_drift: experiment.escalationDrift,
-    experiment_target_operator_paused: experiment.operatorPause.paused,
+    target_backfill_idle: t.target_backfill_idle,
+    target_cleanup_board_saturated: t.target_cleanup_board_saturated,
+    wire_or_retire_target_available: t.wire_or_retire_target_available,
+    design_qa_target_due: t.design_qa_target_due,
+    design_qa_target_saturated: t.design_qa_target_saturated,
+    experiment_target_due: t.experiment_target_due,
+    experiment_target_escalation_drift: t.experiment_target_escalation_drift,
+    experiment_target_operator_paused: t.experiment_target_operator_paused,
     retro_run_available: v.retro.runs.ok && v.retro.runs.value.available,
     retro_run_drillable: v.retro.drillable === true,
     review_retro_due: v.retro.reviewDue === true,
@@ -370,12 +429,26 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
   addBlob(
     "target_risk_surface",
     "target-risk-surface",
-    JSON.stringify(targetRiskSurfaceBlob(v.targetRiskSurface), (_k, x: unknown) => (x === undefined ? null : x), 1)
+    JSON.stringify(ambiguous ? AMBIGUOUS_RISK_SURFACE : targetRiskSurfaceBlob(v.targetRiskSurface), (_k, x: unknown) => (x === undefined ? null : x), 1)
       .replace(/,\n */g, ", ")
       .replace(/\n */g, "")
       .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`),
   );
   blobs.candidate_exclusions = v.picks.candidateExclusions.map((r) => ({ ...r }));
+
+  if (ambiguous) degraded.push({ collector: "turn-snapshot", field: "targets", reason: DEGRADE.AMBIGUOUS_ACTIVE_TARGET });
+  // #6066: the per-Target facts, one entry per active Target; emitted only when the caller passes a fleet.
+  let targets: NonNullable<TurnSnapshotDoc["targets"]> | undefined;
+  if (fleet !== undefined) {
+    targets = {};
+    for (const f of fleet) {
+      targets[f.id] = {
+        signals: targetSignals(f, f.targetExperiment ?? targetExperimentFallbackSnapshot()),
+        risk_surface: targetRiskSurfaceBlob(f.targetRiskSurface),
+        degraded: f.degraded.map((d) => ({ ...d })),
+      };
+    }
+  }
 
   const doc: TurnSnapshotDoc = {
     schema_version: TURN_SNAPSHOT_SCHEMA_VERSION,
@@ -385,6 +458,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     degraded,
     validation: { ok: true },
     allocation: v.allocation,
+    ...(targets === undefined ? {} : { targets }),
     observability: observability(v, experiment),
   };
   return { doc, rawBlobs };
@@ -461,6 +535,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
   const rawDropped = new Set<string>();
   let obs = doc.observability;
   let alloc = doc.allocation;
+  let targetsObj: Record<string, TargetFleetEntry> | undefined = doc.targets === undefined ? undefined : { ...doc.targets };
   const mark = (field: string, message: string) => markers.push({ collector: "turn-snapshot", field, reason: degradeDetail(`schema-invalid: ${message}`) });
   for (const issue of issues) {
     const [head, key] = issue.path;
@@ -493,6 +568,41 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
       dropDegraded.add(key);
       continue;
     }
+    if (head === "targets") {
+      // #6066: per-field repair stays local to one Target. A bad signal takes its all-degraded value with a
+      // marker in THAT Target's list; anything structural drops that one entry (one top-level marker).
+      if (targetsObj === undefined) return null;
+      if (key === undefined) {
+        targetsObj = undefined;
+        mark("targets", issue.message);
+        continue;
+      }
+      const id = String(key);
+      const entry = targetsObj[id];
+      if (entry === undefined) {
+        if (issue.code === "invalid_key") continue;
+        return null;
+      }
+      const [, , section, sig] = issue.path;
+      const own = (field: string) => ({ collector: "turn-snapshot", field, reason: degradeDetail(`schema-invalid: ${issue.message}`) });
+      if (section === "signals" && typeof sig === "string" && sig in ALL_DEGRADED_SIGNALS) {
+        targetsObj[id] = {
+          ...entry,
+          signals: { ...entry.signals, [sig]: structuredClone((ALL_DEGRADED_SIGNALS as Record<string, unknown>)[sig]) } as TargetSignals,
+          degraded: [...entry.degraded, own(`signals.${sig}`)],
+        };
+        continue;
+      }
+      if (section === "signals" && sig === undefined && issue.code === "unrecognized_keys") {
+        const kept = { ...(entry.signals as Record<string, unknown>) };
+        for (const k of issue.keys ?? []) delete kept[k];
+        targetsObj[id] = { ...entry, signals: kept as TargetSignals, degraded: [...entry.degraded, own("signals")] };
+        continue;
+      }
+      delete targetsObj[id];
+      mark(`targets.${id}`, issue.message);
+      continue;
+    }
     if (head === "allocation") {
       alloc = undefined;
       mark("allocation", issue.message);
@@ -506,7 +616,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
     return null;
   }
   if (dropDegraded.size > 0) markers.push({ collector: "turn-snapshot", field: "degraded", reason: DEGRADE.MALFORMED_ENTRY_DROPPED });
-  const { observability: _o, allocation: _a, ...rest } = doc;
+  const { observability: _o, allocation: _a, targets: _t, ...rest } = doc;
   return {
     doc: {
       ...rest,
@@ -515,6 +625,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
       degraded: [...doc.degraded.filter((_, i) => !dropDegraded.has(i)), ...markers],
       validation: { ok: true },
       ...(alloc === undefined ? {} : { allocation: alloc }),
+      ...(targetsObj === undefined ? {} : { targets: targetsObj }),
       ...(obs === undefined ? {} : { observability: obs }),
     },
     rawDropped,

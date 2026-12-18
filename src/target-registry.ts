@@ -151,11 +151,26 @@ export function lookupTarget(id: string, path?: string): LookupTargetResult {
   return { ok: true, target };
 }
 
-/** The single `active` Target, for a caller that names no id. Never throws. */
-export function resolveCurrentTarget(path?: string): CurrentTargetResult {
+export type ListActiveTargetsResult =
+  | { ok: true; targets: ResolvedTarget[] }
+  | RegistryFailure<RegistryLoadFailureCode>;
+
+/**
+ * Every `active` Target, in registry-file order, or the loader's failure
+ * unchanged. The one home of the `lifecycle === "active"` filter: `onboarding`
+ * and `retired` entries are never in the list. Never throws.
+ */
+export function listActiveTargets(path?: string): ListActiveTargetsResult {
   const loaded = loadTargetRegistry(path);
   if (loaded.ok === false) return loaded;
-  const active = loaded.targets.filter((t) => t.lifecycle === "active");
+  return { ok: true, targets: loaded.targets.filter((t) => t.lifecycle === "active") };
+}
+
+/** The single `active` Target, for a caller that names no id. Never throws. */
+export function resolveCurrentTarget(path?: string): CurrentTargetResult {
+  const listed = listActiveTargets(path);
+  if (listed.ok === false) return listed;
+  const active = listed.targets;
   if (active.length === 0) {
     return { ok: false, code: "no-active-target", errors: ["the registry holds no active Target"] };
   }
