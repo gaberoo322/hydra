@@ -120,6 +120,8 @@ function isWriteMethod(method: string): boolean {
 export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/autopilot/class-pause/:class":
     "the operator's own curl call (recipe in docs/reference.md \"Class pause\") — a rare operator-only pause; no dashboard control (#5936)",
+  "POST /api/autopilot/target-pause/:targetId":
+    "the operator's own curl call (recipe in docs/reference.md \"Target pause\") — a rare operator-only pause; no dashboard control (#6067)",
   "POST /api/webhooks/sentry": "Sentry's outbound webhook (external) — alert ingestion",
   "POST /api/autopilot/cycle-record": "scripts/autopilot/dispatch.sh + hydra-target-build merge flow — cycle lifecycle record",
   "POST /api/metrics/record": "scripts/autopilot/reap.py + bin/hydra — cycle-metrics ingestion",
@@ -282,6 +284,7 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
 export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/allocation": "Turn Snapshot allocation collector (src/autopilot/turn-snapshot/passthrough.ts) — the one allocation object (ADR-0048 Decision 6)",
   "GET /api/autopilot/class-pause/:class": "Turn Snapshot collectTargetExperiment (the experiment_target operator pause) + docs/reference.md operator curl",
+  "GET /api/autopilot/target-pause/:targetId": "Turn Snapshot target-pause read (scripts/autopilot/turn-snapshot.ts, the per-Target `paused` flag) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
   "GET /api/autopilot/slot-events": "hydra-autopilot ops reference — slot-event diagnostics",
   "GET /api/config/:section/:name": "agent skills (hydra-architect, hydra-discover, hydra-research, hydra-target-build)",

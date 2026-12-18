@@ -21,7 +21,7 @@ The git-tracked config (`config/fleet/targets.yaml`) that is the single source o
 The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
 
 **Mothballed**:
-An `active` **Target** whose share in the allocation file (`config/fleet/allocation.yaml`) is 0 or which has no line there. It stays registered and is resumable by setting a share above 0. Distinct from `retired` (see **Target lifecycle**) and from an emergency runtime pause.
+An `active` **Target** whose share in the allocation file (`config/fleet/allocation.yaml`) is 0 or which has no line there. It stays registered and is resumable by setting a share above 0. Distinct from `retired` (see **Target lifecycle**) and from a **Target pause** (the emergency runtime stop).
 
 **Readiness check**:
 The deterministic, read-only five-point check that gates a **Target**'s move from `onboarding` to `active`: repo and checkout, **Target Manifest**, **Target Vision** and **Target Outcomes**, the board's label set, and CI with a required test check, branch protection, auto-merge and its dedicated runner online. Its verdict is a script's exit code, never an agent's claim.
@@ -315,6 +315,10 @@ _Avoid_: scheduler (that's the observability **Heartbeat**), autopilot launcher 
 
 **Autopilot pause**:
 The operator-only, durable switch that pauses `hydra-autopilot` with a **drain** — it stops the loop from both *launching* (the **Pace Gate** skips the run) and *dispatching* (`decide.py` emits no new dispatches), while letting in-flight subagents finish their atomic unit (open PR / post verdict). A single Redis flag (`hydra:autopilot:paused`, JSON `{paused, since}`, no TTL, fail-safe to running); the SOLE write path is the API route (`POST /api/autopilot/paused`), so the autopilot has no code path to set or clear it. Surfaced as a HEALTHY/expected state on `/health` and `/api/scheduler/status`, and folded into `/api/usage/eligibility` (`reasons.paused`) — the single projection both readers consume. _Contrast the **Emergency brake**_ (`hydra:autopilot:emergency-brake`): the brake only blocks **auto-merge** while the loop keeps running, whereas pause stops launch+dispatch; the two flags are independent and compose.
+
+**Target pause**:
+The operator-only, durable switch that drains ONE **Target**: no new dispatch is launched for it, while its in-flight subagents finish their atomic unit and are reaped normally. Every other Target and the orchestrator classes keep running, and the **Autopilot pause**, the **Emergency brake** and the usage stops still stop everything. A single Redis flag per Target (`hydra:autopilot:target-pause:<target id>`, JSON `{paused, reason, since}`, no TTL, no auto-resume); the SOLE write path is `POST /api/autopilot/target-pause/:targetId`, which refuses an id that is not a non-retired registry entry, so the autopilot has no code path to set or clear it. An unreadable record reads as paused. Distinct from **Mothballed** (a standing 0% share, set in the allocation file) and from the class pause, which holds one dispatch class across Targets. Defined by ADR-0048.
+_Avoid_: freeze, suspend (a paused Target still finishes what it started)
 
 ## Relationships
 

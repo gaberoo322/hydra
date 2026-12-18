@@ -28,26 +28,40 @@ import {
 
 const UNREADABLE_REASON = "the stored pause record is unreadable; POST the pause again or clear it";
 
-/** Read one class's pause. A Redis error propagates; a corrupt blob reads as paused. */
-export async function getClassPause(cls: PausableClass): Promise<ClassPauseState> {
-  const raw = await getRedisConnection().get(redisKeys.autopilotClassPause(cls));
+/** Read ONE key as a pause state. A Redis error propagates; a corrupt blob reads as paused. */
+async function readPauseKey(key: string, cls: string): Promise<ClassPauseState> {
+  const raw = await getRedisConnection().get(key);
   if (raw === null) return { paused: false };
   try {
     return ClassPauseRecordSchema.parse(JSON.parse(raw));
   } catch (err) {
-    logger.error({ err, cls }, "[autopilot-class-pause] unreadable pause record, treating as paused");
+    logger.error({ err, cls, key }, "[autopilot-class-pause] unreadable pause record, treating as paused");
     return { paused: true, reason: UNREADABLE_REASON, since: 0 };
   }
 }
 
-/** Pause one class. Re-pausing replaces the reason and refreshes `since`. */
-export async function setClassPause(cls: PausableClass, reason: string): Promise<ClassPauseRecord> {
+/**
+ * Read one class's pause. With a `targetId` the answer is that Target's: paused
+ * when EITHER its own key OR the class-wide key is set (ADR-0048 D1 expand, so a
+ * pause already in Redis keeps holding every Target; its own record wins the
+ * reported reason). Without one, only the class-wide key is read.
+ */
+export async function getClassPause(cls: PausableClass, targetId?: string): Promise<ClassPauseState> {
+  if (targetId !== undefined) {
+    const own = await readPauseKey(redisKeys.autopilotClassPause(cls, targetId), cls);
+    if (own.paused) return own;
+  }
+  return readPauseKey(redisKeys.autopilotClassPause(cls), cls);
+}
+
+/** Pause one class (class-wide, or for one Target). Re-pausing replaces the reason and refreshes `since`. */
+export async function setClassPause(cls: PausableClass, reason: string, targetId?: string): Promise<ClassPauseRecord> {
   const record: ClassPauseRecord = { paused: true, reason, since: Date.now() };
-  await getRedisConnection().set(redisKeys.autopilotClassPause(cls), JSON.stringify(record));
+  await getRedisConnection().set(redisKeys.autopilotClassPause(cls, targetId), JSON.stringify(record));
   return record;
 }
 
-/** Clear one class's pause — remove the key. Idempotent. */
-export async function clearClassPause(cls: PausableClass): Promise<void> {
-  await getRedisConnection().del(redisKeys.autopilotClassPause(cls));
+/** Clear one class's pause (class-wide, or for one Target) — remove that key only. Idempotent. */
+export async function clearClassPause(cls: PausableClass, targetId?: string): Promise<void> {
+  await getRedisConnection().del(redisKeys.autopilotClassPause(cls, targetId));
 }

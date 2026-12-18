@@ -1255,6 +1255,7 @@
       "name": "TargetIdSchema",
       "file": "src/schemas/target-registry.ts",
       "importedBy": [
+        "src/autopilot/control-schemas.ts",
         "src/schemas/turn-snapshot.ts"
       ],
       "routes": [],

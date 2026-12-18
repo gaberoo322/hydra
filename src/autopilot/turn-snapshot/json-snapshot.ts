@@ -99,6 +99,8 @@ export interface FleetTargetValues {
   readonly targetScan: TargetScanSnapshot;
   readonly targetRiskSurface: TargetRiskSurfaceSnapshot;
   readonly targetExperiment?: TargetExperimentSnapshot;
+  /** The Target's operator pause (#6067); true also when the read failed (fail closed). */
+  readonly paused: boolean;
   readonly degraded: readonly SnapshotDegraded[];
 }
 
@@ -445,6 +447,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
       targets[f.id] = {
         signals: targetSignals(f, f.targetExperiment ?? targetExperimentFallbackSnapshot()),
         risk_surface: targetRiskSurfaceBlob(f.targetRiskSurface),
+        paused: f.paused,
         degraded: f.degraded.map((d) => ({ ...d })),
       };
     }
@@ -591,6 +594,11 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
           signals: { ...entry.signals, [sig]: structuredClone((ALL_DEGRADED_SIGNALS as Record<string, unknown>)[sig]) } as TargetSignals,
           degraded: [...entry.degraded, own(`signals.${sig}`)],
         };
+        continue;
+      }
+      if (section === "paused" && sig === undefined) {
+        // #6067: an invalid pause flag fails CLOSED (paused), marked in that Target's own list.
+        targetsObj[id] = { ...entry, paused: true, degraded: [...entry.degraded, own("paused")] };
         continue;
       }
       if (section === "signals" && sig === undefined && issue.code === "unrecognized_keys") {

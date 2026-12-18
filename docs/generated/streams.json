@@ -42,6 +42,7 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "GET /api/events/:stream",
         "GET /api/usage",
         "GET /api/usage/by-issue",
@@ -49,6 +50,7 @@
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId",
         "POST /api/events/publish",
         "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"

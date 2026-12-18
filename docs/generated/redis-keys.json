@@ -127,11 +127,12 @@
     },
     {
       "builder": "autopilotClassPause",
-      "pattern": "hydra:autopilot:class-pause:{cls}",
+      "pattern": "hydra:autopilot:class-pause:{cls}:{targetId}",
       "params": [
-        "cls"
+        "cls",
+        "targetId"
       ],
-      "callSites": 3,
+      "callSites": 4,
       "accessors": [
         "src/redis/autopilot-class-pause.ts"
       ],
@@ -139,9 +140,11 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
-        "POST /api/autopilot/paused"
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
       ],
       "home": "/api/autopilot/class-pause/:class",
       "retired": false,
@@ -182,6 +185,7 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "GET /api/health",
         "GET /api/health/deep",
         "GET /api/usage",
@@ -190,6 +194,7 @@
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId",
         "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
@@ -285,6 +290,32 @@
         "POST /api/usage/session-block"
       ],
       "home": "/",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
+      "builder": "autopilotTargetPause",
+      "pattern": "hydra:autopilot:target-pause:{targetId}",
+      "params": [
+        "targetId"
+      ],
+      "callSites": 3,
+      "accessors": [
+        "src/redis/target-pause.ts"
+      ],
+      "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
+        "GET /api/autopilot/emergency-brake",
+        "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
+        "POST /api/autopilot/class-pause/:class",
+        "POST /api/autopilot/emergency-brake",
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
+      ],
+      "home": "/api/autopilot/class-pause/:class",
       "retired": false,
       "source": {
         "path": "src/redis/keys.ts"
@@ -616,11 +647,13 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "GET /api/health",
         "GET /api/health/deep",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
-        "POST /api/autopilot/paused"
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
       ],
       "home": "/api/autopilot/class-pause/:class",
       "retired": false,
