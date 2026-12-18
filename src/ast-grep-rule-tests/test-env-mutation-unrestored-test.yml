@@ -1,0 +1,55 @@
+# Rule tests for src/ast-grep-rules/test-env-mutation-unrestored.yml (issue #6109).
+# Run: npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+id: test-env-mutation-unrestored
+valid:
+  - |
+    describe("suite", () => {
+      beforeEach(() => { delete process.env.FOO; });
+      test("a", () => { process.env.FOO = "1"; });
+    });
+  - |
+    afterEach(() => { delete process.env.FOO; });
+    describe("suite", () => {
+      test("a", () => { process.env.FOO = "1"; });
+    });
+  - |
+    test("a", () => {
+      try {
+        process.env.FOO = "1";
+      } finally {
+        delete process.env.FOO;
+      }
+    });
+  - |
+    test("a", () => {
+      process.env.FOO = "1";
+      try {
+        run();
+      } finally {
+        delete process.env.FOO;
+      }
+    });
+  - |
+    test("a", (t) => {
+      process.env.FOO = "1";
+      t.after(() => { delete process.env.FOO; });
+    });
+  - |
+    function setEnv() { process.env.FOO = "1"; }
+    describe("suite", () => {
+      test("a", () => { setEnv(); });
+    });
+invalid:
+  - |
+    describe("suite", () => {
+      before(() => {});
+      after(() => { delete process.env.FOO; });
+      test("a", () => { process.env.FOO = "1"; });
+    });
+  - |
+    describe("suite", () => {
+      after(() => {});
+      it("a", () => { delete process.env[KEY]; });
+    });
+  - |
+    test("a", () => { process.env[KEY] = "1"; });

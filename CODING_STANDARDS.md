@@ -100,7 +100,7 @@ enforced-by: reviewer
 
 State that a case mutates and a sibling case reads is reset in `beforeEach`, never `before`. Reserve `before` and `after` for suite-lifetime setup such as opening and closing a connection.
 
-enforced-by: reviewer
+enforced-by: src/ast-grep-rules/test-env-mutation-unrestored.yml (advisory), src/ast-grep-rules/test-reset-helper-not-beforeeach.yml (advisory), reviewer
 
 ## Design
 

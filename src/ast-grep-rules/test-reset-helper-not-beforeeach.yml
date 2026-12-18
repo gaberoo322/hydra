@@ -1,0 +1,75 @@
+# ast-grep rule — hand-called reset helper instead of beforeEach (issue #6109,
+# STD-TEST-BEFOREEACH-RESET).
+#
+# Flags a zero-arg `$R()` that is the FIRST statement of a `test(...)` / `it(...)`
+# callback when `$R` is a zero-arg arrow/function declared in the enclosing `describe`
+# (which has no `beforeEach`) AND a sibling case (loop-generated ones included) also
+# opens with `$R()`. A new case that forgets the call inherits the previous case's
+# state; register the helper once with `beforeEach($R)`. A lone case calling a local
+# helper stays quiet.
+#
+# Known limit: `nthChild: 1` counts named nodes, so a leading comment can hide a call.
+#
+# Enforcement: ADVISORY (whole-repo `ast-grep scan` in advisory-checks.yml); no
+# ratchet, no baseline file. Run on a file list with:
+#   npx tsx scripts/ast-search.ts --rule test-reset-helper-not-beforeeach --text --path <file>
+# Rule tests: src/ast-grep-rule-tests/test-reset-helper-not-beforeeach-test.yml
+#   npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+
+id: test-reset-helper-not-beforeeach
+language: TypeScript
+severity: warning
+message: >-
+  Case opens by hand-calling a reset helper that its siblings also call
+  (STD-TEST-BEFOREEACH-RESET). Register it once with `beforeEach(reset)` and drop the
+  per-case calls, so a new case cannot forget it.
+note: >-
+  Advisory lint (issue #6109).
+files:
+  - "test/**/*.test.mts"
+utils:
+  first-stmt-reset:
+    kind: expression_statement
+    nthChild: 1
+    has: { pattern: $R() }
+    inside:
+      kind: statement_block
+      inside:
+        any:
+          - kind: arrow_function
+          - kind: function_expression
+        inside:
+          kind: arguments
+          inside:
+            any:
+              - pattern: test($$$)
+              - pattern: it($$$)
+rule:
+  all:
+    - matches: first-stmt-reset
+    - inside:
+        stopBy: end
+        any:
+          - kind: for_in_statement
+          - kind: for_statement
+          - pattern: $L.forEach($$$)
+          - follows:
+              stopBy: end
+              kind: expression_statement
+              has: { stopBy: end, matches: first-stmt-reset }
+          - precedes:
+              stopBy: end
+              kind: expression_statement
+              has: { stopBy: end, matches: first-stmt-reset }
+    - inside:
+        stopBy: end
+        pattern: describe($$$)
+        has:
+          stopBy: end
+          any:
+            - pattern: const $R = () => $B
+            - pattern: "function $R() { $$$ }"
+        not:
+          has:
+            stopBy: end
+            pattern: beforeEach($$$)

@@ -402,6 +402,10 @@ esac
     process.env.HYDRA_GH_BIN = bin;
   });
 
+  beforeEach(() => {
+    delete process.env.FAKE_SYNC;
+  });
+
   after(async () => {
     if (savedBin === undefined) delete process.env.HYDRA_GH_BIN;
     else process.env.HYDRA_GH_BIN = savedBin;
