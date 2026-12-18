@@ -44,6 +44,7 @@ import {
 import { ghExec } from "../../src/github/gh.ts";
 import { isGhFailure } from "../../src/github/exec.ts";
 import { parseIssueNumber } from "../../src/lifecycle/file.ts";
+import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
 import { loadTargetRegistry, lookupTarget } from "../../src/target-registry.ts";
 import { ensureFromTargetLabel } from "../../src/pattern-memory/escalation.ts";
 import { canonicalizeCue } from "../../src/pattern-memory/cue-policy.ts";
@@ -351,8 +352,8 @@ function productionPorts(): RecordEmitPorts {
       if (loaded.ok === false) return null;
       return loaded.targets.filter((t) => t.lifecycle === "active").map((t) => ({ id: t.id, repo: t.repo }));
     },
-    fileTargetIssue: async (repo, title, body) => {
-      const res = await ghExec(["issue", "create", "--repo", repo, "--label", "needs-triage", "--title", title, "--body", body]);
+    fileTargetIssue: async (targetRepo, title, body) => {
+      const res = await ghExec(["issue", "create", "--repo", targetRepo, "--label", TARGET_BOARD_LABELS.needs_triage, "--title", title, "--body", body]);
       if (isGhFailure(res)) return { ok: false, code: res.code };
       const issue = parseIssueNumber(res.data.stdout);
       return issue === null ? { ok: false, code: "gh-url-unparseable" } : { ok: true, issue };

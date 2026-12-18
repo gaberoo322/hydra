@@ -326,7 +326,7 @@ never share arms, seen cues (`review:<rung>:target-<slug>`) or caps. Resolve
 
 Runs after the run pass on a drillable run or a weekly override, never on a
 review-only dispatch. It is the Target analogue of the run pass, folded in from
-the retired `hydra-target-retro`: one loop over every `active` registry Target,
+the retired Target retro skill: one loop over every `active` registry Target,
 each with its own cap and its own seen cues. List the Targets with
 `npx tsx scripts/retro/record-emit.ts targets` (prints `{ok, targets: [{id, repo}]}`;
 exit 1 means the registry is unreadable, so note `target-pass: registry
