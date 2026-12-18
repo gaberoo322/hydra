@@ -191,7 +191,7 @@ Leave every `OTEL_LOG_*` content switch unset (user prompts, tool details, tool 
 
 ## Allocation deficit (issue #6065, ADR-0048 Decisions 5-6)
 
-`GET /api/allocation` (`src/api/allocation.ts`) serves the one allocation object, always with HTTP 200 (a degraded read is `metered: false` plus an `unmeteredReason`). It takes no query parameters. `src/allocation/snapshot.ts` reads the inputs and `src/allocation/deficit.ts` computes the object; the Turn Snapshot's `allocation` field carries the same body unchanged. `POST /api/allocation/turns` takes `{ activeLines: string[] }` and records the lines active this turn; the server stamps the turn time. The per-turn record lives in the hash `hydra:allocation:active-lines:day:{YYYY-MM-DD}` (field = turn time in epoch ms, value = JSON list of line ids) through `src/redis/allocation.ts`, and expires 8 days after the end of the turn's UTC day.
+`GET /api/allocation` (`src/api/allocation.ts`) serves the one allocation object, always with HTTP 200 (a degraded read is `metered: false` plus an `unmeteredReason`). It takes no query parameters. `src/allocation/snapshot.ts` reads the inputs and `src/allocation/deficit.ts` computes the object; the Turn Snapshot's `allocation` field carries the same body unchanged. `POST /api/allocation/turns` takes `{ activeLines: string[] }` and records the lines active this turn; the server stamps the turn time. The per-turn record is one hash per UTC day (field = turn time in epoch ms, value = JSON list of line ids) written and read only through `src/redis/allocation.ts`, and expires 8 days after the end of the turn's UTC day.
 
 ## GitHub API rate-limit handling (issue #3137)
 
