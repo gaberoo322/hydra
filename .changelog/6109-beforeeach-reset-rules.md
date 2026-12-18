@@ -1,0 +1,1 @@
+- chore: add advisory ast-grep rules for per-case env mutation and hand-called reset helpers in tests (#6109)
