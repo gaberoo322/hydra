@@ -1221,6 +1221,17 @@
       }
     },
     {
+      "name": "TARGET_SIGNAL_KEYS",
+      "file": "src/schemas/turn-snapshot.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/json-snapshot.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/turn-snapshot.ts"
+      }
+    },
+    {
       "name": "TURN_SNAPSHOT_SCHEMA_VERSION",
       "file": "src/schemas/turn-snapshot.ts",
       "importedBy": [
@@ -1235,6 +1246,17 @@
       "name": "TargetEntrySchema",
       "file": "src/schemas/target-registry.ts",
       "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
+      "name": "TargetIdSchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/schemas/turn-snapshot.ts"
+      ],
       "routes": [],
       "source": {
         "path": "src/schemas/target-registry.ts"

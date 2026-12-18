@@ -267,7 +267,7 @@ print(json.dumps(decide_base._normalize_target_fleet(raw)))
     for (const id of ["failed", "empty", "missing", "junk"]) assert.deepEqual(out[id].risk_surface, { ok: false, surface: null }, id);
   });
 
-  test("a missing or non-object `targets` normalizes to {} and the reader never raises, replay mode included", () => {
+  test("a missing or non-object targets value normalizes to {} and the reader never raises, replay mode included", () => {
     const out = py(
       `
 import json, decide_base, turn_snapshot as ts
