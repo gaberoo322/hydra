@@ -1,13 +1,13 @@
 {
-  "name": "capacity-http-fail",
-  "source": "synthetic fixture (ADR-0043 D4 — every read path incl. failures)",
-  "capturedFrom": "scripts/autopilot/collect-state.sh @ b8405e59da6ad2c41362a88a9b9b2065992a2b98 (collect_capacity)",
+  "name": "allocation-http-fail",
+  "source": "synthetic fixture (ADR-0043 D4 \u2014 every read path incl. failures)",
+  "capturedFrom": "the allocation collector (#6065)",
   "collectors": [
-    "capacity"
+    "allocation"
   ],
   "env": {},
   "http": {
-    "/capacity": {
+    "/allocation": {
       "network": "error"
     }
   },
@@ -20,10 +20,10 @@
   "expected": {
     "stderrNotes": [],
     "httpCalls": [
-      "/capacity"
+      "/allocation"
     ],
     "values": {
-      "capacity": {
+      "allocation": {
         "ok": false,
         "reason": "transport: socket hang up"
       }

@@ -281,6 +281,14 @@ _Avoid_: budget bucket, cost center, Target quota (a line is the thing charged; 
 Usage that belongs to no **Allocation line** and is reported beside the lines instead: the autopilot brain's own turns and its recovery, the health probe, Target incident response, interactive operator sessions, and any usage that cannot be traced to a recorded dispatch. The list is closed; nothing else is silently dropped or spread across lines. Defined by ADR-0048.
 _Avoid_: unattributed, other, misc (the overhead list is named and closed, and an untraceable event is reported as such, not hidden)
 
+**Active line**:
+An **Allocation line** that, at an autopilot turn, had a dispatch in flight or eligible work that turn did not serve. A paused Target, a line at 0% and an `onboarding` Target are never active. Only active lines share a turn's usage: a line's expected share of that turn is its set weight over the sum of the active lines' weights, so the share of an idle line flows to the active ones in proportion. Defined by ADR-0048.
+_Avoid_: busy line, running line (a line can be active with nothing running when its eligible work was not served)
+
+**Deficit**:
+How far an **Allocation line** is behind its fair share over the trailing seven days: the sum, over the turns it was active, of its expected charge minus its actual charge. Positive means under-served. A turn where the line was not active adds nothing, so an idle line banks neither credit nor debt. Normalized deficit is the deficit divided by the expected charge, and orders the lines when they contend for a slot. Defined by ADR-0048.
+_Avoid_: debt, backlog, shortfall (a deficit is relative to the current set shares and never banks across idle time)
+
 **list-price usage unit**:
 The measure of how much a request used: the request's cost at the model's published list price, as reported by the harness on each request, in whole millionths of a dollar. It replaces the operator-calibrated **Quota Weight** as the unit allocation is charged in. It is a comparable unit, not money paid: under the subscription nothing is billed per request. Defined by ADR-0048.
 _Avoid_: dollars spent, billed cost (nothing is billed per request)

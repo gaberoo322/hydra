@@ -30,7 +30,7 @@
  *                          in the SAME run (it takes the in-flight sets in-process)
  *     <passthrough>        health, direction-drift, realm-share,
  *                          usage-eligibility, emergency-brake, class-stats,
- *                          capacity, scheduler, recommendations, slot-events;
+ *                          allocation, scheduler, recommendations, slot-events;
  *                          a consecutive run of them reads concurrently
  *     <5B>                 scout, arch-cleanup-boards, hitl-grill,
  *                          retro, wayfinder-frontier, tickets; a consecutive
@@ -471,7 +471,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   degraded.push(...ts.degraded);
   // 8. the data-plane passthroughs
   const tail = await runPassthroughCollectors(
-    ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "capacity", "scheduler", "recommendations", "slot-events"],
+    ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"],
     passthroughDeps,
   );
   note(tail.notes);
@@ -500,7 +500,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     usageEligibility: pv["usage-eligibility"],
     emergencyBrake: pv["emergency-brake"],
     classStats: pv["class-stats"],
-    capacity: pv.capacity,
+    allocation: pv.allocation,
     scheduler: pv.scheduler,
     recommendations: pv.recommendations,
     slotEvents: pv["slot-events"],

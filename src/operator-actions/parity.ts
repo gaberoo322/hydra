@@ -146,6 +146,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/merge/lock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/merge/unlock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/metrics/tokens": "scripts/autopilot/reap.py — token-metric ingestion",
+  "POST /api/allocation/turns": "per-turn active-line record; the autopilot decide step lands as the caller in #6068 (ADR-0048 Decision 5)",
   "POST /api/otel/v1/logs": "Claude Code OTLP api_request log exporter (HYDRA_OTEL_INGEST_KEY-gated) — per-request usage ledger (#6058)",
   "POST /api/memory/:agent/pattern": "no playbook caller since #5493; retirement is ADR-0024 inventory work, a separate slice",
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",
@@ -279,6 +280,7 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
 
 /** GETs with no dashboard consumer but a live non-dashboard caller. Value = the caller. */
 export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
+  "GET /api/allocation": "Turn Snapshot allocation collector (src/autopilot/turn-snapshot/passthrough.ts) — the one allocation object (ADR-0048 Decision 6)",
   "GET /api/autopilot/class-pause/:class": "Turn Snapshot collectTargetExperiment (the experiment_target operator pause) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
   "GET /api/autopilot/slot-events": "hydra-autopilot ops reference — slot-event diagnostics",

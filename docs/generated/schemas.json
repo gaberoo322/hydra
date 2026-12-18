@@ -8,6 +8,15 @@
   ],
   "rows": [
     {
+      "name": "ACTIVE_LINES_MAX",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
+      }
+    },
+    {
       "name": "ADMISSION_LINE_KEYS",
       "file": "src/schemas/operator-actions.ts",
       "importedBy": [
@@ -61,12 +70,34 @@
       }
     },
     {
+      "name": "ActiveLinesBodySchema",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [
+        "src/api/allocation.ts"
+      ],
+      "routes": [
+        "POST /api/allocation/turns"
+      ],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
+      }
+    },
+    {
       "name": "AllocationLineSchema",
       "file": "src/schemas/allocation.ts",
       "importedBy": [],
       "routes": [],
       "source": {
         "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
+      "name": "AllocationLineStateSchema",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
       }
     },
     {
@@ -78,6 +109,18 @@
       "routes": [],
       "source": {
         "path": "src/schemas/allocation.ts"
+      }
+    },
+    {
+      "name": "AllocationSnapshotSchema",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/passthrough.ts",
+        "src/schemas/turn-snapshot.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
       }
     },
     {
@@ -723,6 +766,7 @@
       "name": "OTEL_RETENTION_DAYS",
       "file": "src/schemas/otel.ts",
       "importedBy": [
+        "src/allocation/snapshot.ts",
         "src/redis/dispatch-agents.ts",
         "src/redis/otel-usage.ts"
       ],
@@ -1000,6 +1044,7 @@
       "name": "SLUG_PATTERN",
       "file": "src/schemas/target-registry.ts",
       "importedBy": [
+        "src/schemas/allocation-query.ts",
         "src/schemas/allocation.ts"
       ],
       "routes": [],
@@ -1167,7 +1212,9 @@
     {
       "name": "TARGET_LIFECYCLES",
       "file": "src/schemas/target-registry.ts",
-      "importedBy": [],
+      "importedBy": [
+        "src/schemas/allocation-query.ts"
+      ],
       "routes": [],
       "source": {
         "path": "src/schemas/target-registry.ts"
@@ -1272,6 +1319,15 @@
       "routes": [],
       "source": {
         "path": "src/schemas/turn-snapshot.ts"
+      }
+    },
+    {
+      "name": "UNMETERED_REASONS",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
       }
     },
     {

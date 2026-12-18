@@ -125,7 +125,27 @@ function median(values: readonly number[]): number {
   return s.length % 2 === 1 ? s[mid] : Math.floor((s[mid - 1] + s[mid]) / 2);
 }
 
-export function chargeUsage(input: ChargeInput): AllocationCharges {
+/** One usage event charged to an Allocation line (the per-event half of {@link chargeUsage}). */
+export interface LineChargeEvent {
+  tsMs: number;
+  line: string;
+  micros: number;
+  /** Root dispatch agent id the event resolved to (the in-flight and median bookkeeping key). */
+  rootAgentId: string;
+}
+
+export interface EventAttribution {
+  charged: LineChargeEvent[];
+  overhead: AllocationCharges["overhead"];
+  nonAnthropic: AllocationCharges["nonAnthropic"];
+}
+
+/**
+ * Attribute every usage event: a line charge, Allocation overhead, or
+ * non-Anthropic spend. One resolution pass over the whole event set, so the
+ * parent-agent walk sees every ancestor. Pure.
+ */
+export function attributeEvents(input: Pick<ChargeInput, "events" | "records">): EventAttribution {
   const byId = new Map(input.records.map((r) => [r.agentId, r] as const));
   const parentOf = new Map<string, string>();
   for (const e of input.events) {
@@ -138,8 +158,7 @@ export function chargeUsage(input: ChargeInput): AllocationCharges {
     byTarget: {},
   };
   const nonAnthropic = { micros: 0, requests: 0 };
-  /** Charged micros per root dispatch (keyed by root agentId). */
-  const actualByRoot = new Map<string, number>();
+  const charged: LineChargeEvent[] = [];
 
   const addOverhead = (reason: OverheadReason, micros: number, targetId: string | null): void => {
     overhead.totalMicros += micros;
@@ -168,7 +187,18 @@ export function chargeUsage(input: ChargeInput): AllocationCharges {
       addOverhead("overhead-class", e.costUsdMicros, res.root.targetId);
       continue;
     }
-    actualByRoot.set(res.root.agentId, (actualByRoot.get(res.root.agentId) ?? 0) + e.costUsdMicros);
+    charged.push({ tsMs: e.tsMs, line: lineOf(res.root), micros: e.costUsdMicros, rootAgentId: res.root.agentId });
+  }
+  return { charged, overhead, nonAnthropic };
+}
+
+export function chargeUsage(input: ChargeInput): AllocationCharges {
+  const byId = new Map(input.records.map((r) => [r.agentId, r] as const));
+  const { charged: chargedEvents, overhead, nonAnthropic } = attributeEvents(input);
+  /** Charged micros per root dispatch (keyed by root agentId). */
+  const actualByRoot = new Map<string, number>();
+  for (const c of chargedEvents) {
+    actualByRoot.set(c.rootAgentId, (actualByRoot.get(c.rootAgentId) ?? 0) + c.micros);
   }
 
   // Completed-dispatch samples inside the lookback window, for the in-flight median.
