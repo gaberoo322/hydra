@@ -14,6 +14,7 @@ This session then runs the child prompt itself, under these four rules:
      \"cycleId\":\"inline-$(date -u +%Y-%m-%d-%H%M)\"
    }"
    ```
+   The POST resolves its Target as described in the merge-flow post-flight.
 3. **Context-budget discipline.** The one session must survive every later step (verify, merge, deploy, state sync), so the inline build spends context as if the saturation it causes lands on itself — because it does:
    - Targeted reads only: read specific files/line ranges you immediately need; never dump large files or broad directory listings into context.
    - Filter command output at the source (`--jq`, `grep`, `head`); never page raw test-suite or journal output into context — capture to a file and grep the failure lines.

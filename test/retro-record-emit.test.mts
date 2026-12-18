@@ -232,6 +232,25 @@ describe("retro record-emit", () => {
       assert.equal(recorded[0].cue, "target:alpha:some-cue");
     });
 
+    test("--quirk with an id the registry does not resolve files nothing", async () => {
+      const { ports, calls, recorded } = fakePorts();
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "ghost", "--quirk"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "unknown-target");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("issue --target answers a parse-stage filing failure with its code and the raw stdout, recording nothing", async () => {
+      const { ports, recorded } = fakePorts({
+        gh: async () => ({ ok: true, data: { stdout: "not a url" } }),
+      });
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.stdout, "not a url");
+      assert.deepEqual(recorded, []);
+    });
+
     test("issue --target for an id the registry does not resolve files nothing", async () => {
       const { ports, calls, recorded } = fakePorts();
       const out = await runRecordEmit([...ISSUE_ARGV, "--target", "ghost"], ports);
@@ -326,6 +345,40 @@ describe("retro record-emit", () => {
       const out = await runRecordEmit(PROMOTE_ARGV, ports);
       assert.equal(out.code, 1);
       assert.deepEqual(recorded, []);
+    });
+
+    test("both modes answer with the same fields", async () => {
+      const dry = await runRecordEmit([...PROMOTE_ARGV, "--dry-run"], fakePorts({ getTargetLedger: async () => TWO_TARGETS }).ports);
+      const applied = await runRecordEmit(PROMOTE_ARGV, fakePorts({ getTargetLedger: async () => TWO_TARGETS }).ports);
+      assert.deepEqual(Object.keys(applied.result).sort(), Object.keys(dry.result).sort());
+      assert.deepEqual(applied.result.candidates, dry.result.candidates);
+      assert.deepEqual(applied.result.promoted, [{ cue: "shared-gotcha", issue: 77 }]);
+      assert.deepEqual(dry.result.promoted, []);
+    });
+
+    test("a ledger read failure exits 1 with ledger-failed and files nothing", async () => {
+      const { ports, calls } = fakePorts({
+        getTargetLedger: async () => {
+          throw new Error("redis down");
+        },
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "ledger-failed");
+      assert.deepEqual(calls, []);
+    });
+
+    test("a seen-cue write failure after filing reports record-failed with the filed issue, and promotes nothing", async () => {
+      const { ports } = fakePorts({
+        getTargetLedger: async () => TWO_TARGETS,
+        recordSeen: async () => {
+          throw new Error("redis down");
+        },
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.deepEqual(out.result.promoted, []);
+      assert.deepEqual(out.result.failures, [{ cue: "shared-gotcha", code: "record-failed", issue: 77 }]);
     });
 
     test("a cue whose promote cue is already seen files nothing", async () => {

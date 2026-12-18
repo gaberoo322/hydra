@@ -257,7 +257,7 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
   if (dryRun) {
     return {
       code: 0,
-      result: { ok: true, dryRun: true, candidates: plan.candidates.map(summary), skipped: plan.skipped, promoted: [] },
+      result: { ok: true, dryRun: true, candidates: plan.candidates.map(summary), skipped: plan.skipped, promoted: [], failures: [] },
     };
   }
 
@@ -298,7 +298,14 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
     }
     promoted.push({ cue: candidate.cue, issue: filed.issue });
   }
-  const result = { ok: failures.length === 0, dryRun: false, promoted, failures, skipped: plan.skipped };
+  const result = {
+    ok: failures.length === 0,
+    dryRun: false,
+    candidates: plan.candidates.map(summary),
+    skipped: plan.skipped,
+    promoted,
+    failures,
+  };
   return { code: failures.length === 0 ? 0 : 1, result };
 }
 

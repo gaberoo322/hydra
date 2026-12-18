@@ -599,6 +599,12 @@ hydra raw POST /memory/subagent-friction "{
 }"
 ```
 
+Friction lands in the store of the Target the build ran against. The POST
+resolves that Target on its own while exactly one Target is active; add a
+`target` field naming the Target id when the build ran against another one.
+A POST the registry cannot resolve is refused with a 400 and records nothing —
+the `target` field's contract lives in `src/schemas/pattern-memory.ts`.
+
 Idempotent on `(skill, cue)`. When the same cue crosses the
 `PROMOTION_THRESHOLD` (`src/pattern-memory/escalation.ts`), a `meta-friction` GitHub issue is
 auto-opened (or comment-bumped). Failure to POST is logged but never
