@@ -599,8 +599,6 @@ hydra raw POST /memory/subagent-friction "{
 }"
 ```
 
-Name the Target in a `target` field when more than one is active.
-
 Idempotent on `(skill, cue)`. When the same cue crosses the
 `PROMOTION_THRESHOLD` (`src/pattern-memory/escalation.ts`), a `meta-friction` GitHub issue is
 auto-opened (or comment-bumped). Failure to POST is logged but never
