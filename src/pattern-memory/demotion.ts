@@ -57,31 +57,18 @@ import { isGhFailure } from "../github/exec.ts";
 import { resolveGithubRepo } from "../github/repo-handle.ts";
 import { PROMOTION_THRESHOLD } from "./constants.ts";
 import { logger } from "../logger.ts";
+import { listFrictionStoreNames } from "./agent-memory.ts";
 import {
   loadPatterns as loadPatternsReal,
   savePatterns as savePatternsReal,
   type MemoryPattern,
 } from "./pattern-store.ts";
 import {
-  scanPatternGroupsRaw,
   getDemotedIssueMarker as getDemotedIssueMarkerReal,
   setDemotedIssueMarker as setDemotedIssueMarkerReal,
 } from "../redis/agent-memory.ts";
 
 const META_FRICTION_LABEL = "meta-friction";
-
-/**
- * Every friction store name currently holding patterns, read off the store
- * itself: bare skills (`hydra-dev`) AND per-Target stores
- * (`hydra-target-build@<id>`, ADR-0048 D8). Derived from what exists rather than
- * hand-listed, so a renamed or newly learning class, or a new Target, is
- * demoted without a lock-step edit here. A store with no patterns key is simply
- * absent from the scan.
- */
-async function listFrictionStoreNames(): Promise<string[]> {
-  const groups = await scanPatternGroupsRaw("friction");
-  return groups.map((g) => g.name);
-}
 
 /** How many recently-closed meta-friction issues to inspect per run. */
 const CLOSED_ISSUE_LIMIT = 30;

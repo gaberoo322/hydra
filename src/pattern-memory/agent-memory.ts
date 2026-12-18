@@ -33,6 +33,7 @@
  */
 
 import { logger } from "../logger.ts";
+import { scanPatternGroupsRaw } from "../redis/agent-memory.ts";
 // Issue #2987 — the shared pattern-store seam (`loadPatterns`/`savePatterns`,
 // the `MemoryPattern` type, and the `PatternNamespace` selector) was hoisted out
 // of this module into the `pattern-store.ts` leaf. Both this module and the
@@ -468,6 +469,19 @@ export async function listFrictionPatterns(
   skill: string,
 ): Promise<MemoryPattern[]> {
   return loadPatterns(skill, "friction");
+}
+
+/**
+ * Every friction store name currently holding patterns, read off the store
+ * itself: bare skills (`hydra-dev`) AND per-Target stores
+ * (`hydra-target-build@<id>`, ADR-0048 D8). Derived from what exists rather than
+ * hand-listed, so a renamed or newly learning class, or a new Target, is seen by
+ * every reader (demotion, the retro bundle, the friction-patterns diagnostic)
+ * without a lock-step edit. A store with no patterns key is absent from the scan.
+ */
+export async function listFrictionStoreNames(): Promise<string[]> {
+  const groups = await scanPatternGroupsRaw("friction");
+  return groups.map((g) => g.name);
 }
 
 // ===========================================================================

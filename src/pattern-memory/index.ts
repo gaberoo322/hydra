@@ -38,6 +38,7 @@ export {
   recordPattern,
   loadAgentMemory,
   listFrictionPatterns,
+  listFrictionStoreNames,
   backfillPatternPromotionMetadata,
   consolidateAgentPatterns,
 } from "./agent-memory.ts";

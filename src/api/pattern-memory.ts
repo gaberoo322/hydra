@@ -3,6 +3,7 @@ import {
   recordPattern,
   loadAgentMemory,
   listFrictionPatterns,
+  listFrictionStoreNames,
   getIneffectivePromotedPatterns,
   captureSubagentLesson,
   captureSubagentFriction,
@@ -17,11 +18,6 @@ import {
 import { getLastDemotionCount } from "../redis/agent-memory.ts";
 import { logger } from "../logger.ts";
 import { isolateAggregator } from "./route-helpers.ts";
-
-// The friction-patterns diagnostic aggregates over the same skills the
-// subagent-capture write routes above accept (issue #3006, relocated with the
-// three pattern-memory read diagnostics out of src/api/learning.ts).
-const FRICTION_SKILLS = ["hydra-dev", "hydra-target-build", "hydra-qa"] as const;
 
 /**
  * Pattern Memory router (issue #2280; read-side diagnostics added #3006).
@@ -245,7 +241,7 @@ export function createPatternMemoryRouter() {
     try {
       const out: Record<string, unknown[]> = {};
       let total = 0;
-      for (const skill of FRICTION_SKILLS) {
+      for (const skill of await listFrictionStoreNames()) {
         const patterns = await listFrictionPatterns(skill);
         out[skill] = patterns;
         total += patterns.length;

@@ -347,6 +347,64 @@ describe("subagent friction capture (issue #512)", () => {
       assert.equal(isTargetScopeSkill("hydra-dev"), false);
     });
 
+    describe("HTTP route", () => {
+      let server: import("node:http").Server;
+      let base = "";
+
+      before(async () => {
+        const { default: express } = await import("express");
+        const { createPatternMemoryRouter } = await import("../src/api/pattern-memory.ts");
+        const app = express();
+        app.use(express.json());
+        app.use("/api", createPatternMemoryRouter());
+        await new Promise<void>((resolve) => {
+          server = app.listen(0, "127.0.0.1", () => resolve());
+        });
+        base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+      });
+
+      after(async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      });
+
+      async function post(payload: Record<string, unknown>) {
+        const res = await fetch(`${base}/memory/subagent-friction`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cue: "route-cue", workaround: "w", context: "c", ...payload }),
+        });
+        return { status: res.status, json: (await res.json()) as any };
+      }
+
+      for (const [name, payload, code] of [
+        ["an unknown Target", { skill: "hydra-target-build", target: "nope" }, "unknown-target"],
+        ["a retired Target", { skill: "hydra-target-build", target: "gamma" }, "retired-target"],
+        ["a Target id on an orchestrator-scope skill", { skill: "hydra-dev", target: "alpha" }, "target-not-applicable"],
+      ] as const) {
+        test(`${name} answers 400 with the registry code and records nothing`, async () => {
+          const { status, json } = await post(payload);
+          assert.equal(status, 400);
+          assert.equal(json.code, code);
+          assert.deepEqual(await redis.keys("hydra:friction:*"), []);
+        });
+      }
+
+      test("an accepted Target capture answers 200 and is listed under its per-Target store by friction-patterns", async () => {
+        const accepted = await post({ skill: "hydra-target-build", target: "alpha" });
+        assert.equal(accepted.status, 200);
+        const listed = await (await fetch(`${base}/learning/friction-patterns`)).json() as any;
+        assert.equal(listed["hydra-target-build@alpha"].length, 1);
+        assert.equal(listed.totalPatterns, 1);
+      });
+
+      test("an orchestrator-scope capture answers 200 under its bare store", async () => {
+        const accepted = await post({ skill: "hydra-dev" });
+        assert.equal(accepted.status, 200);
+        const listed = await (await fetch(`${base}/learning/friction-patterns`)).json() as any;
+        assert.equal(listed["hydra-dev"].length, 1);
+      });
+    });
+
     test("an escalation intent from a Target store carries the Target id and the composed store name", async () => {
       const { recordPattern } = await import("../src/pattern-memory/agent-memory.ts");
       const { PROMOTION_THRESHOLD } = await import("../src/pattern-memory/constants.ts");

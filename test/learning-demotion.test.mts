@@ -310,11 +310,13 @@ describe("cue demotion: default deps round-trip Redis (issue #3340)", () => {
   beforeEach(async () => {
     // Fresh state per case (this suite mutates a shared friction key).
     await redis.del("hydra:friction:hydra-dev:patterns");
+    await redis.del("hydra:friction:hydra-target-build@alpha:patterns");
     await redis.del("hydra:learning:demoted-issues");
   });
 
   after(async () => {
     await redis.del("hydra:friction:hydra-dev:patterns");
+    await redis.del("hydra:friction:hydra-target-build@alpha:patterns");
     await redis.del("hydra:learning:demoted-issues");
     redis.disconnect();
   });
@@ -353,5 +355,20 @@ describe("cue demotion: default deps round-trip Redis (issue #3340)", () => {
     const raw2 = await redis.get("hydra:friction:hydra-dev:patterns");
     const stored2 = JSON.parse(raw2);
     assert.equal(stored2[0].hitCount, 13 % PROMOTION_THRESHOLD); // unchanged
+  });
+
+  test("the default store scan demotes a cue held in a per-Target store and in a bare store", async () => {
+    await redis.set("hydra:friction:hydra-target-build@alpha:patterns", JSON.stringify([pattern("scanned-cue", 13)]));
+    await redis.set("hydra:friction:hydra-dev:patterns", JSON.stringify([pattern("scanned-cue", 7)]));
+
+    const result = await runCueDemotion({
+      fetchClosedIssues: async () => [
+        { number: 4343, title: "meta(friction): scanned-cue hit 13 times across hydra-target-build@alpha" },
+      ],
+    });
+
+    assert.deepEqual(result.demotions.map((d) => d.skill).sort(), ["hydra-dev", "hydra-target-build@alpha"]);
+    const target = JSON.parse((await redis.get("hydra:friction:hydra-target-build@alpha:patterns"))!);
+    assert.equal(target[0].demoted, true);
   });
 });

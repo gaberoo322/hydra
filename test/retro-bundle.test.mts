@@ -1660,6 +1660,40 @@ describe("assembleRetroBundle — never-throw contract", () => {
     assert.ok(bundle.errors.some((e) => e.source === "run-record" && /redis down/.test(e.detail)));
   });
 
+  test("with no explicit friction skills the bundle reads every store the scan lists, per-Target stores included", async () => {
+    const read: string[] = [];
+    const bundle = await assembleRetroBundle("run-1", baseDeps({
+      frictionSkills: undefined,
+      listFrictionStores: async () => ["hydra-dev", "hydra-target-build@alpha"],
+      readFrictionPatterns: async (skill: string) => (read.push(skill), []),
+    }));
+    assert.deepEqual(read, ["hydra-dev", "hydra-target-build@alpha"]);
+    assert.deepEqual(bundle.errors, []);
+  });
+
+  test("an explicit friction skill list is read as given and skips the store scan", async () => {
+    const read: string[] = [];
+    await assembleRetroBundle("run-1", baseDeps({
+      frictionSkills: ["hydra-qa"],
+      listFrictionStores: async () => {
+        throw new Error("scan must not run");
+      },
+      readFrictionPatterns: async (skill: string) => (read.push(skill), []),
+    }));
+    assert.deepEqual(read, ["hydra-qa"]);
+  });
+
+  test("a failing store scan records a friction error and the bundle still returns", async () => {
+    const bundle = await assembleRetroBundle("run-1", baseDeps({
+      frictionSkills: undefined,
+      listFrictionStores: async () => {
+        throw new Error("scan boom");
+      },
+    }));
+    assert.equal(bundle.frictionPatterns.length, 0);
+    assert.ok(bundle.errors.some((e) => e.source === "friction"));
+  });
+
   test("a not-found run is a clean empty bundle, not an error", async () => {
     const deps = baseDeps({
       readRun: async () => ({ ok: false, code: "not-found", detail: "unknown run_id" }) as any,
