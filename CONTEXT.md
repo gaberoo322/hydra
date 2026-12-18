@@ -142,7 +142,7 @@ The once-daily 07:30 local-time summary the **Operator Channel** sends, even whe
 _Avoid_: digest (the retired cadence it replaces), daily report, heartbeat
 
 **Pattern Memory**:
-The Redis-backed per-agent / per-skill pattern store (`hydra:memory:{agent}:patterns`, `hydra:friction:{skill}:patterns`) that captures recurring lessons and friction from cycle outcomes. Promotion at the 3-hit threshold stamps `promoted` / `promotedAt` on the Redis pattern record only (#2962) — no prompt file is written — and recurring friction is dispatched to GitHub issues via the **Escalation** seam at the same threshold (+ every multiple of 10 thereafter). Lives in `src/pattern-memory/`.
+The Redis-backed per-agent / per-skill pattern store (`hydra:memory:{agent}:patterns`, `hydra:friction:{store}:patterns` where `{store}` is the bare skill, or `<skill>@<target-id>` for a Target-scope skill so each Target keeps its own friction; ADR-0048 D8) that captures recurring lessons and friction from cycle outcomes. Promotion at the 3-hit threshold stamps `promoted` / `promotedAt` on the Redis pattern record only (#2962) — no prompt file is written — and recurring friction is dispatched to GitHub issues via the **Escalation** seam at the same threshold (+ every multiple of 10 thereafter). A separate counting ledger keyed by (Target id, canonical cue) feeds the retro's cross-Target promotion check. Lives in `src/pattern-memory/`.
 _Avoid_: agent memory (one of several Redis keys it manages, not the whole concept), lessons (only one of the namespaces — `memory` vs `friction`)
 
 **Feedback File** — **RETIRED** ([[ADR-0006]], #2975):

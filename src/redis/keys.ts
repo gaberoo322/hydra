@@ -70,6 +70,12 @@ export const redisKeys = {
   retroSeen: () => "hydra:retro:seen",
   retroRecurrence: () => "hydra:retro:recurrence",
 
+  // Cross-Target promotion ledger (ADR-0048 D8, issue #6075): hash,
+  // field=`<targetId>:<canonical cue>`, value=INT-string hit count. Bumped once
+  // per accepted Target friction capture; read by the retro promotion check. No
+  // TTL and never demoted: it is cumulative evidence, and holds no lesson text.
+  frictionCueTargetHits: () => "hydra:friction:cue-target-hits",
+
   // ---------------------------------------------------------------------------
   // Dispatch registries (issue #618 operator namespace; issue #692 subagent
   // namespace). The key builders for both namespaces are inlined in

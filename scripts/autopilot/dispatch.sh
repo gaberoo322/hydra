@@ -58,7 +58,7 @@ resolve_anchor_type_from_skill() {
     hydra-discover|hydra-target-discover) echo "discover" ;;
     hydra-tool-scout) echo "scout" ;;
     hydra-architect|hydra-architecture-scan) echo "architecture" ;;
-    hydra-retro|hydra-target-retro) echo "retro" ;;
+    hydra-retro) echo "retro" ;;
     hydra-wire-or-retire) echo "wire-or-retire" ;;
     hydra-design-qa) echo "design-qa" ;;
     hydra-doctor) echo "health" ;;

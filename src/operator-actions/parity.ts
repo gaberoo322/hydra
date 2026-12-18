@@ -371,7 +371,6 @@ export const DOCS_ONLY: Readonly<Record<string, string>> = Object.freeze({
   "hydra-prospect": "operator-invoked Prospecting run (epic #5881); never an autopilot class, no feed line recommends it",
   "hydra-research": "orchestrator-self research the operator starts by hand; not a dispatch class",
   "hydra-target-incident": "triggered by a Target regression, not a feed row",
-  "hydra-target-retro": "Target retrospective the operator or a cadence starts; no admission line names it",
   "hydra-wayfinder": "interactive planning for a large initiative; operator-driven, not an autopilot class",
   "thermo-nuclear-code-quality-review": "operator-invoked full-repo review for ideation; never recommended by a row",
   "zoom-out": "a conversational prompt for broader context; carries no action",

@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 
 import { runRecordEmit, main, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
 import type { RetroSeenEntry } from "../src/redis/retro-seen.ts";
+import { fromTargetLabel } from "../src/board-labels.ts";
+import { PROMOTION_THRESHOLD } from "../src/pattern-memory/constants.ts";
+import { promoteSeenCue } from "../src/pattern-memory/cross-target-promotion.ts";
 import { fileWorkItem, type AdvanceResult, type FileWorkItemDeps } from "../src/lifecycle/index.ts";
 
 const OK_ADVANCE = { ok: true, issue: 77, from: null, to: "needs-triage", observed: { state: "needs-triage", labels: [] } } as unknown as AdvanceResult;
@@ -50,6 +53,22 @@ function fakePorts(
     },
     async getRecurrence() {
       return { a: 2 };
+    },
+    async ensureFromTargetLabel(id) {
+      calls.push(`label:${id}`);
+      return fromTargetLabel(id);
+    },
+    targetRepo: (id) => (id === "alpha" || id === "beta" ? `acme/${id}` : null),
+    activeTargets: () => [{ id: "alpha", repo: "acme/alpha" }],
+    async fileTargetIssue(repo) {
+      calls.push(`target-issue:${repo}`);
+      return { ok: true, issue: 31 };
+    },
+    async getTargetLedger() {
+      return [];
+    },
+    async exampleLines(id) {
+      return [`example from ${id}`];
     },
     now: () => "2026-11-25T00:00:00.000Z",
     readFile: (p) => files[p] ?? "body",
@@ -189,5 +208,194 @@ describe("retro record-emit", () => {
     const { ports } = fakePorts();
     assert.equal((await runRecordEmit(["issue"], ports)).code, 2);
     assert.equal((await runRecordEmit(["nope"], ports)).code, 2);
+  });
+
+  describe("Target sub-pass (ADR-0048 D8)", () => {
+    test("issue --target files a builder lesson on the Hydra repo with the from-target label and a Target-scoped seen cue", async () => {
+      const filedWith: unknown[] = [];
+      const { ports, recorded } = fakePorts({
+        fileWorkItem: async (input) => (filedWith.push(input), { ok: true, issue: 77, url: "u", state: "needs-triage", raced: false }),
+      });
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha"], ports);
+      assert.equal(out.code, 0);
+      assert.deepEqual((filedWith[0] as { flagLabels: string[] }).flagLabels, [fromTargetLabel("alpha")]);
+      assert.equal(recorded[0].cue, "target:alpha:some-cue");
+    });
+
+    test("issue --target --quirk files on the Target's own repo and not on the Hydra repo", async () => {
+      const { ports, calls, recorded } = fakePorts();
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha", "--quirk"], ports);
+      assert.equal(out.code, 0);
+      assert.ok(calls.includes("target-issue:acme/alpha"));
+      assert.ok(!calls.includes("gh"), "a quirk must not create a Hydra-repo issue");
+      assert.equal(recorded[0].ref, "31");
+      assert.equal(recorded[0].cue, "target:alpha:some-cue");
+    });
+
+    test("--quirk with an id the registry does not resolve files nothing", async () => {
+      const { ports, calls, recorded } = fakePorts();
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "ghost", "--quirk"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "unknown-target");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("issue --target answers a parse-stage filing failure with its code and the raw stdout, recording nothing", async () => {
+      const { ports, recorded } = fakePorts({
+        gh: async () => ({ ok: true, data: { stdout: "not a url" } }),
+      });
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.stdout, "not a url");
+      assert.deepEqual(recorded, []);
+    });
+
+    test("issue --target for an id the registry does not resolve files nothing", async () => {
+      const { ports, calls, recorded } = fakePorts();
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "ghost"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "unknown-target");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("--quirk without --target is a usage error", async () => {
+      const { ports, calls } = fakePorts();
+      const out = await runRecordEmit([...ISSUE_ARGV, "--quirk"], ports);
+      assert.equal(out.code, 2);
+      assert.deepEqual(calls, []);
+    });
+
+    test("a Target quirk refused by its repo leaves the cue unrecorded", async () => {
+      const { ports, recorded } = fakePorts({ fileTargetIssue: async () => ({ ok: false, code: "gh-auth-failed" }) });
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha", "--quirk"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "gh-auth-failed");
+      assert.deepEqual(recorded, []);
+    });
+
+    test("ledger --target returns only that Target's seen cues, stripped to the bare cue", async () => {
+      const entry = {} as RetroSeenEntry;
+      const { ports } = fakePorts({
+        getSeen: async () => ({ "target:alpha:one": entry, "target:beta:two": entry, "plain-cue": entry }),
+      });
+      const out = await runRecordEmit(["ledger", "--cues-file", "c.json", "--target", "alpha"], {
+        ...ports,
+        readFile: () => "[]",
+      });
+      assert.deepEqual(out.result.seenCues, ["one"]);
+    });
+
+    test("ledger without --target keeps every seen cue", async () => {
+      const entry = {} as RetroSeenEntry;
+      const { ports } = fakePorts({ getSeen: async () => ({ "target:alpha:one": entry, "plain-cue": entry }) });
+      const out = await runRecordEmit(["ledger", "--cues-file", "c.json"], { ...ports, readFile: () => "[]" });
+      assert.deepEqual(out.result.seenCues, ["target:alpha:one", "plain-cue"]);
+    });
+
+    test("targets lists the active registry Targets and fails when the registry is unreadable", async () => {
+      const ok = await runRecordEmit(["targets"], fakePorts().ports);
+      assert.deepEqual(ok.result, { ok: true, targets: [{ id: "alpha", repo: "acme/alpha" }] });
+      const bad = await runRecordEmit(["targets"], fakePorts({ activeTargets: () => null }).ports);
+      assert.equal(bad.code, 1);
+      assert.equal(bad.result.code, "registry-unreadable");
+    });
+  });
+
+  describe("promote", () => {
+    const TWO_TARGETS = [
+      { targetId: "alpha", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
+      { targetId: "beta", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
+    ];
+    const PROMOTE_ARGV = ["promote", "--run-id", "run-1"];
+
+    test("--dry-run plans but files and records nothing", async () => {
+      const { ports, calls, recorded } = fakePorts({ getTargetLedger: async () => TWO_TARGETS });
+      const out = await runRecordEmit([...PROMOTE_ARGV, "--dry-run"], ports);
+      assert.equal(out.code, 0);
+      assert.equal(out.result.dryRun, true);
+      assert.equal((out.result.candidates as unknown[]).length, 1);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("without --dry-run it files one issue carrying a from-target label per Target, then records the promote cue", async () => {
+      const filedWith: { title: string; flagLabels: string[] }[] = [];
+      const { ports, recorded } = fakePorts({
+        getTargetLedger: async () => TWO_TARGETS,
+        fileWorkItem: async (input) => (
+          filedWith.push(input as never),
+          { ok: true, issue: 90, url: "u", state: "needs-triage", raced: false }
+        ),
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 0);
+      assert.equal(filedWith.length, 1);
+      assert.deepEqual(filedWith[0].flagLabels, [fromTargetLabel("alpha"), fromTargetLabel("beta")]);
+      assert.equal(filedWith[0].title, "promote(cross-target): shared-gotcha on alpha, beta");
+      assert.deepEqual(recorded.map((r) => r.cue), [promoteSeenCue("shared-gotcha")]);
+    });
+
+    test("a refused filing leaves the promote cue unrecorded and exits 1", async () => {
+      const { ports, recorded } = fakePorts({
+        getTargetLedger: async () => TWO_TARGETS,
+        fileWorkItem: async () => ({ ok: false, stage: "create", code: "gh-auth-failed" }),
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("both modes answer with the same fields", async () => {
+      const dry = await runRecordEmit([...PROMOTE_ARGV, "--dry-run"], fakePorts({ getTargetLedger: async () => TWO_TARGETS }).ports);
+      const applied = await runRecordEmit(PROMOTE_ARGV, fakePorts({ getTargetLedger: async () => TWO_TARGETS }).ports);
+      assert.deepEqual(Object.keys(applied.result).sort(), Object.keys(dry.result).sort());
+      assert.deepEqual(applied.result.candidates, dry.result.candidates);
+      assert.deepEqual(applied.result.promoted, [{ cue: "shared-gotcha", issue: 77 }]);
+      assert.deepEqual(dry.result.promoted, []);
+    });
+
+    test("a ledger read failure exits 1 with ledger-failed and files nothing", async () => {
+      const { ports, calls } = fakePorts({
+        getTargetLedger: async () => {
+          throw new Error("redis down");
+        },
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "ledger-failed");
+      assert.deepEqual(calls, []);
+    });
+
+    test("a seen-cue write failure after filing reports record-failed with the filed issue, and promotes nothing", async () => {
+      const { ports } = fakePorts({
+        getTargetLedger: async () => TWO_TARGETS,
+        recordSeen: async () => {
+          throw new Error("redis down");
+        },
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.deepEqual(out.result.promoted, []);
+      assert.deepEqual(out.result.failures, [{ cue: "shared-gotcha", code: "record-failed", issue: 77 }]);
+    });
+
+    test("a cue whose promote cue is already seen files nothing", async () => {
+      const filed: unknown[] = [];
+      const { ports } = fakePorts({
+        getTargetLedger: async () => TWO_TARGETS,
+        getSeen: async () => ({ [promoteSeenCue("shared-gotcha")]: {} as RetroSeenEntry }),
+        fileWorkItem: async (input) => (filed.push(input), { ok: true, issue: 1, url: "u", state: "needs-triage", raced: false }),
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.code, 0);
+      assert.deepEqual(filed, []);
+    });
+
+    test("promote requires --run-id", async () => {
+      const out = await runRecordEmit(["promote"], fakePorts().ports);
+      assert.equal(out.code, 2);
+    });
   });
 });
