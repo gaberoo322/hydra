@@ -182,6 +182,14 @@ export function chargeUsage(input: ChargeInput): AllocationCharges {
     }
   }
 
+  // An open dispatch with no usage events yet still owes the median (charges max(0, median)).
+  for (const openId of input.openAgentIds) {
+    const rec = byId.get(openId);
+    if (rec && !actualByRoot.has(openId) && !ALLOCATION_OVERHEAD_CLASSES.includes(rec.class)) {
+      actualByRoot.set(openId, 0);
+    }
+  }
+
   const lines: Record<string, LineCharge> = {};
   const lineFor = (id: string): LineCharge => (lines[id] ??= { settledMicros: 0, inFlightMicros: 0, totalMicros: 0, dispatches: 0 });
   const inFlight: InFlightCharge[] = [];

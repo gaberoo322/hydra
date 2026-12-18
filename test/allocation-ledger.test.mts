@@ -125,13 +125,23 @@ describe("chargeUsage — Allocation overhead", () => {
     assert.equal(out.overhead.byReason.unresolved, 30);
   });
 
-  test("a chain deeper than MAX_PARENT_DEPTH is unresolved overhead", () => {
-    const events = [];
-    for (let i = 1; i <= MAX_PARENT_DEPTH + 2; i++) events.push(event(aid(i), 1, { parentAgentId: aid(i + 1) }));
-    const root = aid(MAX_PARENT_DEPTH + 3);
-    events.push(event(aid(MAX_PARENT_DEPTH + 2), 0, { parentAgentId: root }));
-    const out = chargeUsage({ events, records: [record(root, "dev_orch")], openAgentIds: none, nowMs: NOW });
-    assert.equal(out.overhead.byReason.unresolved >= 1, true);
+  /** A child agent whose root dispatch record sits `hops` parent links above it. */
+  function chainOf(hops: number) {
+    const events = [event(aid(1), 7, { parentAgentId: aid(2) })];
+    for (let i = 2; i <= hops; i++) events.push(event(aid(i), 0, { parentAgentId: aid(i + 1) }));
+    return chargeUsage({ events, records: [record(aid(hops + 1), "dev_orch")], openAgentIds: none, nowMs: NOW });
+  }
+
+  test("a chain of exactly MAX_PARENT_DEPTH hops resolves to the root line", () => {
+    const out = chainOf(MAX_PARENT_DEPTH);
+    assert.equal(out.lines[ORCHESTRATOR_LINE].settledMicros, 7);
+    assert.equal(out.overhead.byReason.unresolved, 0);
+  });
+
+  test("a chain one hop longer than MAX_PARENT_DEPTH is unresolved overhead", () => {
+    const out = chainOf(MAX_PARENT_DEPTH + 1);
+    assert.equal(out.overhead.byReason.unresolved, 7);
+    assert.equal(out.lines[ORCHESTRATOR_LINE], undefined);
   });
 
   test("an event with no agent id is no-agent-id overhead", () => {
@@ -194,6 +204,29 @@ describe("chargeUsage — in-flight charge", () => {
     });
     assert.deepEqual(out.inFlight, [{ agentId: OPEN, line: ORCHESTRATOR_LINE, actualMicros: 100, chargedMicros: 1000, basis: "class-target-median" }]);
     assert.equal(out.lines[ORCHESTRATOR_LINE].inFlightMicros, 1000);
+  });
+
+  test("an open dispatch with a record but no events yet is charged the median", () => {
+    const c = completed(CLASS_STATS_MIN_SAMPLE, 1000, null, 200);
+    const out = chargeUsage({
+      events: c.events,
+      records: [...c.records, record(OPEN, "dev_orch")],
+      openAgentIds: new Set([OPEN]),
+      nowMs: NOW,
+    });
+    assert.deepEqual(out.inFlight, [{ agentId: OPEN, line: ORCHESTRATOR_LINE, actualMicros: 0, chargedMicros: 1000, basis: "class-target-median" }]);
+  });
+
+  test("a closed dispatch with a record but no events charges nothing", () => {
+    const c = completed(CLASS_STATS_MIN_SAMPLE, 1000, null, 200);
+    const out = chargeUsage({
+      events: c.events,
+      records: [...c.records, record(OPEN, "dev_orch")],
+      openAgentIds: none,
+      nowMs: NOW,
+    });
+    assert.deepEqual(out.inFlight, []);
+    assert.equal(out.lines[ORCHESTRATOR_LINE].dispatches, CLASS_STATS_MIN_SAMPLE);
   });
 
   test("an open dispatch charges its actual when that is higher than the median", () => {
