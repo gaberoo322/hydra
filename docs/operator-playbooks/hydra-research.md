@@ -15,8 +15,8 @@ Research improvement opportunities for the Hydra orchestrator (`~/hydra`). Produ
 ## Phase 1: Load Context (inline, parallel)
 
 1. `~/hydra/CLAUDE.md` — architecture, conventions
-2. `~/hydra/config/direction/architecture-review.md` — known issues, scores
-3. `~/hydra/config/direction/priorities.md` — target project needs
+2. `~/hydra/config/orchestrator/architecture-review.md` — known issues, scores
+3. `$TARGET_WS/.hydra/direction/priorities.md` — target project needs
 4. Recurring problems: the open `needs-triage` / `blocked` issues on `gaberoo322/hydra` and the retro seen-list
 
 Then live state (parallel):

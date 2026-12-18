@@ -111,9 +111,6 @@
           "path": "scripts/autopilot/status.sh"
         },
         {
-          "path": "scripts/autopilot/turn-snapshot.ts"
-        },
-        {
           "path": "scripts/ci/check-skill-playbook-drift.sh"
         },
         {
@@ -165,9 +162,6 @@
           "path": "src/api/recommendations.ts"
         },
         {
-          "path": "src/config/roadmap.ts"
-        },
-        {
           "path": "src/health/deployed-sha.ts"
         },
         {
@@ -175,9 +169,6 @@
         },
         {
           "path": "src/outcomes.ts"
-        },
-        {
-          "path": "src/project-goals.ts"
         },
         {
           "path": "src/scheduler/chores/wiring-liveness-timer.ts"
@@ -1122,22 +1113,7 @@
       "name": "HYDRA_CONFIG_PATH",
       "readSites": [
         {
-          "path": "scripts/autopilot/turn-snapshot.ts"
-        },
-        {
           "path": "src/api/config.ts"
-        },
-        {
-          "path": "src/api/recommendations.ts"
-        },
-        {
-          "path": "src/config/roadmap.ts"
-        },
-        {
-          "path": "src/outcomes.ts"
-        },
-        {
-          "path": "src/project-goals.ts"
         },
         {
           "path": "src/scheduler/chores/wiring-liveness-timer.ts"
@@ -1145,7 +1121,7 @@
       ],
       "inEnvExample": false,
       "source": {
-        "path": "scripts/autopilot/turn-snapshot.ts"
+        "path": "src/api/config.ts"
       }
     },
     {

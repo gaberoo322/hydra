@@ -31,7 +31,7 @@ import {
   type ShareResult,
 } from "../capacity-floor.ts";
 import { logger } from "../logger.ts";
-import { DEFAULT_OUTCOMES_FILE, loadOutcomes } from "../outcomes.ts";
+import { loadOutcomes } from "../outcomes.ts";
 import type { LoadOutcomesResult } from "../outcomes-types.ts";
 import { getTargetWebUrl } from "../target-config.ts";
 
@@ -40,7 +40,7 @@ const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hy
 /**
  * Default on-disk path for the orchestrator-self-improvement-share metric.
  * Matches `query: metrics/orchestrator-share.txt` in
- * `config/direction/outcomes.yaml`. Relative paths are resolved against
+ * the Target's `.hydra/direction/outcomes.yaml`. Relative paths are resolved against
  * HYDRA_ROOT so the same code works under systemd or `npx tsx`.
  */
 const ORCHESTRATOR_SHARE_METRIC_QUERY = "metrics/orchestrator-share.txt";
@@ -204,7 +204,7 @@ export type TargetOutcomesPublishResult =
     };
 
 export interface TargetOutcomesPublishDeps {
-  /** Outcomes loader. Defaults to `loadOutcomes(DEFAULT_OUTCOMES_FILE)`. */
+  /** Outcomes loader. Defaults to `loadOutcomes()`. */
   loadOutcomes?: () => Promise<LoadOutcomesResult>;
   /** Base URL of the Target web service. Defaults to `getTargetWebUrl()`. */
   baseUrl?: string;
@@ -274,7 +274,7 @@ function failSample(
 export async function publishTargetOutcomeMetrics(
   deps: TargetOutcomesPublishDeps = {},
 ): Promise<TargetOutcomesPublishResult> {
-  const load = deps.loadOutcomes ?? (() => loadOutcomes(DEFAULT_OUTCOMES_FILE));
+  const load = deps.loadOutcomes ?? (() => loadOutcomes());
   const root = deps.root ?? HYDRA_ROOT;
 
   let loaded: LoadOutcomesResult;

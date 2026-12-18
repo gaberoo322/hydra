@@ -133,7 +133,7 @@ export interface WiringLivenessDeps {
   loadManifest?: (filePath?: string) => Promise<LoadManifestResult>;
   /**
    * Path to the manifest; defaults to `DEFAULT_LIVENESS_FILE`
-   * (`config/direction/liveness.yaml`, owned by `wiring-liveness-timer.ts`).
+   * (`config/orchestrator/liveness.yaml`, owned by `wiring-liveness-timer.ts`).
    */
   manifestPath?: string;
   /** Injectable clock for the stale boundary; defaults to `Date.now`. */

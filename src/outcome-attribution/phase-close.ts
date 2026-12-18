@@ -41,7 +41,7 @@ export interface CloseWindowsCtx {
   snapshot: (filePath?: string) => Promise<LeadingOutcomeSample[]>;
   listWindowsFn: typeof listOpenWindows;
   closeWindowFn: typeof closeWindow;
-  outcomesFile: string;
+  outcomesFile: string | undefined;
   nowMs: number;
   result: AttributionRecordResult;
 }

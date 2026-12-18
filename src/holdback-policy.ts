@@ -47,7 +47,7 @@ export const HOLDBACK_WINDOW_CYCLES = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES",
  * override can never make a deeper tier watch for *less* time).
  *
  * Defaults: T2=5 (floor), T3=7, T4=10. All env-overridable (ADR-0005 — named,
- * not magic literals), documented in `config/direction/outcomes.yaml`.
+ * not magic literals), documented in the Target's `.hydra/direction/outcomes.yaml`.
  */
 export const HOLDBACK_WINDOW_CYCLES_T3 = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES_T3", 7);
 const HOLDBACK_WINDOW_CYCLES_T4 = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES_T4", 10);

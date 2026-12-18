@@ -44,8 +44,8 @@ function rowFor(outcome: Outcome, reading: { value: number; ts: string } | null)
 
 /**
  * @param outcomesFile  Optional explicit path (used by tests). When omitted,
- *                      defaults to `config/direction/outcomes.yaml` resolved
- *                      from `HYDRA_CONFIG_PATH` at call-time.
+ *                      defaults to the active Target's `.hydra/direction/outcomes.yaml`,
+ *                      resolved through the Target Registry at call-time.
  */
 export function createOutcomesRouter(outcomesFile?: string) {
   const router = Router();

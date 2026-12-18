@@ -77,7 +77,7 @@ export interface OpenWindowsCtx {
   loadOutcomesFn: typeof loadOutcomes;
   openWindowFn: typeof openWindow;
   listWindowsFn: typeof listOpenWindows;
-  outcomesFile: string;
+  outcomesFile: string | undefined;
   nowMs: number;
   result: AttributionRecordResult;
 }
@@ -188,7 +188,7 @@ async function openWindowsForOneMerge(
  */
 async function loadMetricWindowMs(
   loadOutcomesFn: typeof loadOutcomes,
-  outcomesFile: string,
+  outcomesFile: string | undefined,
   result: AttributionRecordResult,
 ): Promise<Map<string, number | undefined>> {
   const map = new Map<string, number | undefined>();

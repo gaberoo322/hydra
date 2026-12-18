@@ -104,7 +104,7 @@ const defaultDeps: CycleCompletedReactorDeps = {
  * `src/scheduler/chores/holdback-merge-watch.ts` — not by this event path.)
  *
  * Issue #315: publish the current self-improvement share to disk so the
- * outcomes file adapter (config/direction/outcomes.yaml ->
+ * outcomes file adapter (the Target's `.hydra/direction/outcomes.yaml` ->
  * metrics/orchestrator-share.txt) has a real value to read. Without this, the
  * only seeded Target Outcome is permanently unobservable. (The stuckness
  * detector + 25% capacity floor that originally consumed this signal were

@@ -2148,7 +2148,8 @@
       "home": "/api/recommendations",
       "areas": [
         "src/logger.ts",
-        "src/scheduler/"
+        "src/scheduler/",
+        "src/target/"
       ],
       "source": {
         "path": "src/api/recommendations.ts"

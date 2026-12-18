@@ -30,7 +30,7 @@ The deterministic, read-only five-point check that gates a **Target**'s move fro
 A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
 **Target Vision**:
-The prose document declaring what the target product is for and how it wins.
+The prose document declaring what the target product is for and how it wins. Lives in the target repo at `.hydra/direction/vision.md`.
 _Avoid_: vision (unqualified)
 
 **Orchestrator Vision**:
@@ -38,11 +38,11 @@ The prose document declaring what good autonomous building looks like and the tr
 _Avoid_: vision (unqualified)
 
 **Target Outcomes**:
-The structured config declaring the named metrics the orchestrator optimizes the target against. The contract between target vision prose and orchestrator behavior — if these metrics aren't moving, the prose is fiction.
+The structured config declaring the named metrics the orchestrator optimizes the target against. The contract between target vision prose and orchestrator behavior — if these metrics aren't moving, the prose is fiction. Lives in the target repo at `.hydra/direction/outcomes.yaml`, read fresh through the **Target Registry** with no orchestrator-side copy.
 _Avoid_: metrics, KPIs, success criteria
 
 **Target Manifest**:
-The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
+The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (the Target's direction docs are read the same way, from `<workspace>/.hydra/direction/`, ADR-0048 D2). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
 _Avoid_: config (unqualified), target config, settings
 
 **Risk-Critical Surface**:
@@ -218,7 +218,7 @@ Retired (#5768). Former name for a **Cap Arm** that parked while the lifecycle s
 _Avoid_: a caller-side park (a script that writes `parked` itself; only the seam parks), "enforced cap" (every cap is enforced)
 
 **Roadmap Milestone** — **RETIRED** (#4479):
-A timeline grouping once kept in config/direction/roadmap.md, naming the **Epics** intended to ship in the same window. The roadmap file was deleted with the claw-street-bets target swap (#4479) and nothing replaced it. Retained here only so the term resolves when it appears in older issues and prose.
+A timeline grouping once kept in the roadmap direction doc, naming the **Epics** intended to ship in the same window. The roadmap file was deleted with the claw-street-bets target swap (#4479) and nothing replaced it. Retained here only so the term resolves when it appears in older issues and prose.
 _Avoid_: using this term for anything live, "milestone" (unqualified — GitHub also has a Milestone object; we don't use that), "sprint" (we don't sprint)
 
 **Focus Label**:

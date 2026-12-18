@@ -25,7 +25,9 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import { join, resolve, isAbsolute } from "node:path";
+import { resolve, isAbsolute } from "node:path";
+import { logger } from "./logger.ts";
+import { resolveDirectionPath } from "./target/direction.ts";
 import { parseOutcomesYaml, type YamlScalar } from "./outcomes-yaml.ts";
 import type {
   OutcomeKind,
@@ -38,13 +40,6 @@ import type {
 } from "./outcomes-types.ts";
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hydra");
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
-/**
- * Default path to `config/direction/outcomes.yaml`. Exported so the sibling
- * Outcome Regression Policy module (`src/outcome-regression.ts`) can reuse the
- * same default when sampling leading outcomes through this loader.
- */
-export const DEFAULT_OUTCOMES_FILE = join(CONFIG_PATH, "direction", "outcomes.yaml");
 
 // ---------------------------------------------------------------------------
 // Types
@@ -202,25 +197,47 @@ function validateOutcome(
 // ---------------------------------------------------------------------------
 
 /**
- * Load and validate `config/direction/outcomes.yaml`.
+ * Load and validate the Target Outcomes (`outcomes.yaml`).
+ *
+ * With no `filePath`, reads `<active Target workspace>/.hydra/direction/outcomes.yaml`
+ * fresh on every call, resolved through the Target Registry (ADR-0048 D2); there
+ * is no fallback to `config/direction/`. An explicit `filePath` is the
+ * fixture/test seam.
  *
  * Never throws. Returns:
  *   - `{ ok: true, outcomes }` on success
- *   - `{ ok: false, errors }` on parse or schema violations
+ *   - `{ ok: false, errors }` on parse or schema violations, an unresolvable
+ *     Target, or (default path only) a missing `outcomes.yaml` in a resolved
+ *     Target — Target Outcomes are mandatory for an active Target, so that is
+ *     never a silent empty set
  *
- * Missing file is treated as `{ ok: true, outcomes: [] }` per the
- * acceptance criterion ("missing file returns empty array, not crash").
+ * An explicit `filePath` that does not exist is `{ ok: true, outcomes: [] }`.
  */
-export async function loadOutcomes(filePath: string = DEFAULT_OUTCOMES_FILE): Promise<LoadOutcomesResult> {
+export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResult> {
+  let resolvedPath = filePath;
+  if (resolvedPath === undefined) {
+    const dir = resolveDirectionPath("outcomes.yaml");
+    if (dir.ok === false) {
+      const errors = dir.errors.map((e) => `[outcomes] target unresolvable (${dir.code}): ${e}`);
+      for (const e of errors) console.error(e);
+      return { ok: false, errors };
+    }
+    resolvedPath = dir.path;
+  }
   let raw: string;
   try {
-    raw = await readFile(filePath, "utf-8");
+    raw = await readFile(resolvedPath, "utf-8");
   } catch (err: any) {
     if (err && err.code === "ENOENT") {
+      if (filePath === undefined) {
+        const msg = `[outcomes] direction-outcomes-missing: ${resolvedPath} does not exist`;
+        logger.error(msg);
+        return { ok: false, errors: [msg] };
+      }
       return { ok: true, outcomes: [] };
     }
-    const msg = `[outcomes] failed to read ${filePath}: ${err?.message || String(err)}`;
-    console.error(msg);
+    const msg = `[outcomes] failed to read ${resolvedPath}: ${err?.message || String(err)}`;
+    logger.error(msg);
     return { ok: false, errors: [msg] };
   }
 

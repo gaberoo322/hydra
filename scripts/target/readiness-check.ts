@@ -25,6 +25,7 @@ import { normaliseRemoteRepo } from "../../src/github/remote-url.ts";
 import { DEFAULT_LABEL_LIMIT } from "../../src/github/labels.ts";
 import { loadOutcomes } from "../../src/outcomes.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
+import { DIRECTION_DIR } from "../../src/target/direction.ts";
 import { TARGET_STATES } from "../../src/target/board-move.ts";
 import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
 import { lookupTarget, type ResolvedTarget } from "../../src/target-registry.ts";
@@ -37,8 +38,6 @@ export type ReadinessCheckId = (typeof READINESS_CHECK_IDS)[number];
 /** The required status check every Target's CI must expose; mirrors Hydra's own required `test` job. */
 export const REQUIRED_CI_CHECK = "test";
 
-/** Where a Target keeps its Vision and Outcomes, relative to its workspace. */
-export const DIRECTION_DIR = join(".hydra", "direction");
 
 export interface ReadinessCheckResult {
   id: ReadinessCheckId;
