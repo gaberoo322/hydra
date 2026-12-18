@@ -428,50 +428,6 @@ function runAbReport(env: Record<string, string>): Promise<{ status: number; std
   });
 }
 
-/**
- * Serve `GET /api/usage/by-issue?issue=N` on an ephemeral port (issue #4127).
- * `byIssue` maps issue number (as a string key) to the `records[]` array the
- * real route's composer would carry — the fixture returns exactly one
- * `byIssue[]` entry (matching the real route's `?issue=` narrowing) built
- * from those records, or an empty `byIssue` when the queried issue has no
- * entry in the map (mirrors "no cost-join record for this issue yet").
- * `failIssues` (issue numbers as strings) get an HTTP 500 instead — the
- * per-issue MISSING cost input the not-comparable discipline guards, as
- * distinct from a successful empty response.
- */
-function usageByIssueServer(
-  byIssue: Record<string, Array<{ weightedQuotaTokensEstimate: number; quotaWeightCalibrated: boolean }>>,
-  failIssues: string[] = [],
-): Promise<{ url: string; close: () => void }> {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const url = new URL(req.url ?? "", "http://127.0.0.1");
-      const issue = url.searchParams.get("issue") ?? "";
-      if (failIssues.includes(issue)) {
-        res.statusCode = 500;
-        res.end("internal error");
-        return;
-      }
-      const records = byIssue[issue];
-      res.setHeader("content-type", "application/json");
-      res.end(
-        JSON.stringify({
-          byIssue: records ? [{ issue: Number(issue), records, dispatchCount: records.length }] : [],
-          totalAttributedTokensEstimate: 0,
-          residualTokensEstimate: 0,
-          residualDispatchCount: 0,
-          attributedPercent: 0,
-          generatedAt: new Date().toISOString(),
-        }),
-      );
-    });
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address() as any;
-      resolve({ url: `http://127.0.0.1:${addr.port}/api/usage/by-issue`, close: () => server.close() });
-    });
-  });
-}
-
 const AUTOMATED_QA_PREFIX = "> *Automated QA";
 
 /** Unix seconds for an ISO instant (feeds HYDRA_GLM_BEACHHEAD_NOW_EPOCH). */
@@ -1716,9 +1672,9 @@ describe("glm-beachhead-report.sh — fail-loud on failed gh queries (issue #412
 // discovery is GitHub-label-based (glm-eligible / glm-ab-control), filtered
 // to labels applied AT OR AFTER slice beta's (#4125) merge instant so a
 // pre-randomization forced-treatment issue can never leak into the
-// comparison. The primary endpoint folds `records[].weightedQuotaTokensEstimate`
-// client-side (the by-issue composer only rolls up the raw figure); QA
-// PASS-rate and churn reuse the EXISTING computation unmodified.
+// comparison. The cost arm is reported unavailable (ADR-0048 Decision 4: the
+// per-issue dispatch-cost join was retired); QA PASS-rate and churn reuse the
+// EXISTING computation unmodified.
 // ---------------------------------------------------------------------------
 
 describe("glm-beachhead-report.sh --ab-report — pure helpers (issue #4127)", () => {
@@ -1787,49 +1743,10 @@ describe("glm-beachhead-report.sh --ab-report — pure helpers (issue #4127)", (
     assert.equal(r.stdout.trim(), "[][]");
   });
 
-  test("format_arm_primary: zero merged issues -> 'no merged issues yet', never a fabricated figure", () => {
-    const r = callHelper("format_arm_primary 0 10 0 true");
-    assert.equal(r.stdout.trim(), "no merged issues yet");
-  });
-
-  test("format_arm_primary: merged n below the minimum -> under-powered, not a verdict", () => {
-    const r = callHelper("format_arm_primary 5 10 50000 true");
-    assert.equal(r.stdout.trim(), "under-powered (n=5 < 10)");
-  });
-
-  test("format_arm_primary: n exactly AT the minimum is comparable (guard is >=, not >)", () => {
-    const r = callHelper("format_arm_primary 10 10 10000 true");
-    assert.equal(r.stdout.trim(), "1000 weighted-quota tokens/merged-issue (n=10)");
-  });
-
-  test("format_arm_primary: an uncalibrated contributing record -> not comparable, never silently blended", () => {
-    const r = callHelper("format_arm_primary 12 10 12000 false");
-    assert.equal(r.stdout.trim(), "not comparable (uncalibrated Quota-Weight)");
-  });
-
-  test("format_arm_primary: a missing cost-join input -> not comparable, never a fabricated zero-cost figure", () => {
-    const r = callHelper("format_arm_primary 12 10 0 true 3");
-    assert.equal(r.stdout.trim(), "not comparable (cost-join input missing for 3/12 merged issues)");
-  });
-
-  test("format_arm_primary: the cost-missing guard is checked BEFORE under-powered (validity before power)", () => {
-    // Below the minimum AND a missing cost input -- the figure is uncomputable
-    // at any n while an input is missing, so the cost-missing reason wins over
-    // "wait for more n".
-    const r = callHelper("format_arm_primary 5 10 0 true 2");
-    assert.equal(r.stdout.trim(), "not comparable (cost-join input missing for 2/5 merged issues)");
-  });
-
-  test("format_arm_primary: the under-powered guard is checked BEFORE calibration (order matters)", () => {
-    // Below the minimum AND uncalibrated -- under-powered wins, since a tiny
-    // sample is disqualifying regardless of calibration state.
-    const r = callHelper("format_arm_primary 3 10 3000 false");
-    assert.equal(r.stdout.trim(), "under-powered (n=3 < 10)");
-  });
-
-  test("format_arm_primary: four-arg (pre-cost-missing) call shape still behaves exactly as before", () => {
-    const r = callHelper("format_arm_primary 10 10 10000 true");
-    assert.equal(r.stdout.trim(), "1000 weighted-quota tokens/merged-issue (n=10)");
+  test("the cost arm prints a fixed unavailable text, never a zero or a blank (ADR-0048 Decision 4)", () => {
+    const r = callHelper('print_arm_line treatment 2 2 1.00 2 0 125.00 30.00 0 0');
+    assert.match(r.stdout, /cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/);
+    assert.doesNotMatch(r.stdout, /cost: (0|\s*\|)/);
   });
 
   test("first_automated_qa_body: earliest '> *Automated QA' comment body across an unsorted array", () => {
@@ -1882,42 +1799,6 @@ describe("glm-beachhead-report.sh --ab-report — pure helpers (issue #4127)", (
     assert.deepEqual(JSON.parse(r.stdout), []);
   });
 
-  test("issue_weighted_tokens: folds records[].weightedQuotaTokensEstimate, all-calibrated true", () => {
-    const json = JSON.stringify({
-      byIssue: [
-        {
-          dispatchCount: 2,
-          records: [
-            { weightedQuotaTokensEstimate: 400, quotaWeightCalibrated: true },
-            { weightedQuotaTokensEstimate: 600, quotaWeightCalibrated: true },
-          ],
-        },
-      ],
-    });
-    const r = callHelper(`issue_weighted_tokens '${json}'`);
-    assert.equal(r.stdout.trim(), "1000|true|2");
-  });
-
-  test("issue_weighted_tokens: a single uncalibrated record makes the whole issue uncalibrated", () => {
-    const json = JSON.stringify({
-      byIssue: [
-        {
-          dispatchCount: 2,
-          records: [
-            { weightedQuotaTokensEstimate: 400, quotaWeightCalibrated: true },
-            { weightedQuotaTokensEstimate: 600, quotaWeightCalibrated: false },
-          ],
-        },
-      ],
-    });
-    const r = callHelper(`issue_weighted_tokens '${json}'`);
-    assert.equal(r.stdout.trim(), "1000|true|2".replace("true|2", "false|2"));
-  });
-
-  test("issue_weighted_tokens: no cost-join record for this issue yet -> zero, vacuously calibrated", () => {
-    const r = callHelper(`issue_weighted_tokens '{"byIssue":[]}'`);
-    assert.equal(r.stdout.trim(), "0|true|0");
-  });
 });
 
 describe("glm-beachhead-report.sh --ab-report — read-only invariant (issue #4127)", () => {
@@ -1933,7 +1814,6 @@ describe("glm-beachhead-report.sh --ab-report — read-only invariant (issue #41
 
   test("running --ab-report never creates baseline.json, even when the path is unset", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-readonly-"));
-    const usage = await usageByIssueServer({});
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -1945,13 +1825,11 @@ describe("glm-beachhead-report.sh --ab-report — read-only invariant (issue #41
       const baselineFile = join(tmp, "baseline.json");
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: baselineFile,
       });
       assert.equal(r.status, 0);
       assert.equal(existsSync(baselineFile), false);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -1979,7 +1857,6 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
 
   test("a failed glm-eligible issue-list fetch fails the whole --ab-report loud (issue #4128 convention), never a fabricated empty cohort", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-4128-"));
-    const usage = await usageByIssueServer({});
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -1991,20 +1868,17 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
       });
       assert.equal(r.status, 1);
       assert.match(r.stdout, /GLM A\/B delta: ERROR gh query failed/);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  test("an empty cohort on both arms (e.g. glm-ab-control never assigned yet) renders 'no merged issues yet' for both, not a crash", async () => {
+  test("an empty cohort on both arms (e.g. glm-ab-control never assigned yet) renders the unavailable cost arm for both, not a crash", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-empty-"));
-    const usage = await usageByIssueServer({});
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -2015,27 +1889,18 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
-        HYDRA_GLM_AB_MIN_N: "2",
       });
       assert.equal(r.status, 0);
-      assert.match(r.stdout, /treatment: cohort n=0, merged n=0 \| primary: no merged issues yet/);
-      assert.match(r.stdout, /control\s*: cohort n=0, merged n=0 \| primary: no merged issues yet/);
+      assert.match(r.stdout, /treatment: cohort n=0, merged n=0 \| cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/);
+      assert.match(r.stdout, /control\s*: cohort n=0, merged n=0 \| cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  test("full per-arm comparison: primary endpoint + all four secondary endpoints, pre-beta issue excluded, unmerged PR excluded, uncalibrated control blocks its primary figure", async () => {
+  test("full per-arm comparison: the cost arm is unavailable and all four secondary endpoints compute, pre-beta issue excluded, unmerged PR excluded", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-happy-"));
-    const usage = await usageByIssueServer({
-      "1001": [{ weightedQuotaTokensEstimate: 1000, quotaWeightCalibrated: true }],
-      "1002": [{ weightedQuotaTokensEstimate: 2000, quotaWeightCalibrated: true }],
-      "3001": [{ weightedQuotaTokensEstimate: 500, quotaWeightCalibrated: false }],
-      "3002": [{ weightedQuotaTokensEstimate: 800, quotaWeightCalibrated: true }],
-    });
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -2082,29 +1947,26 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
         HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
       });
       assert.equal(r.status, 0);
 
-      // Treatment: pool n=2 (1003 excluded, pre-cohort), merged n=2, primary
-      // = (1000+2000)/2 = 1500 tokens/merged-issue, fully attributed.
+      // Treatment: pool n=2 (1003 excluded, pre-cohort), merged n=2; the cost
+      // arm is the fixed unavailable text, never a figure.
       assert.match(
         r.stdout,
-        /treatment: cohort n=2, merged n=2 \| primary: 1500 weighted-quota tokens\/merged-issue \(n=2\) \| attributed 100% \(2\/2\)/,
+        /treatment: cohort n=2, merged n=2 \| cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/,
       );
       // QA: 1 pass (#2001) + 1 fail (#2002) -> 0.50, 0 excluded, of 2 merged.
       assert.match(r.stdout, /QA PASS-rate 0\.50 \(1 pass, 1 fail, 0 excluded no-verdict, of 2 merged\)/);
       // Churn: (150+100)/2 = 125.00. Wall-clock: (24h+36h)/2 = 30.00h.
       assert.match(r.stdout, /churn avg 125\.00 \| wall-clock avg 30\.00h \| bounce rate 50% \(1\/2\)/);
 
-      // Control: pool n=3 (3003 in cohort but unmerged), merged n=2, primary
-      // is NOT comparable because 3001's record is uncalibrated.
+      // Control: pool n=3 (3003 in cohort but unmerged), merged n=2.
       assert.match(
         r.stdout,
-        /control\s*: cohort n=3, merged n=2 \| primary: not comparable \(uncalibrated Quota-Weight\) \| attributed 100% \(2\/2\)/,
+        /control\s*: cohort n=3, merged n=2 \| cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/,
       );
       // QA: both PASS -> 1.00.
       assert.match(r.stdout, /QA PASS-rate 1\.00 \(2 pass, 0 fail, 0 excluded no-verdict, of 2 merged\)/);
@@ -2112,24 +1974,19 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       assert.match(r.stdout, /churn avg 25\.00 \| wall-clock avg 36\.00h \| bounce rate 0% \(0\/2\)/);
       // Zero input gaps print too (explicit zeros, not an omitted segment) --
       // a clean run must still show the counters so "no gaps" is observable.
-      assert.match(r.stdout, /treatment:.*input gaps: cost-join missing 0\/2 merged, merge-outcome unknown 0/);
-      assert.match(r.stdout, /control\s*:.*input gaps: cost-join missing 0\/2 merged, merge-outcome unknown 0/);
+      assert.match(r.stdout, /treatment:.*input gaps: merge-outcome unknown 0/);
+      assert.match(r.stdout, /control\s*:.*input gaps: merge-outcome unknown 0/);
       // The withheld sub-count (issue #4692) prints its explicit zero too --
       // "no hand-backs yet" must be observable, not implied by an absent line
       // -- and the treatment-arm totals above are UNCHANGED by its addition.
       assert.match(r.stdout, /withheld: 0\/2/);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
   test("a re-review (>= 2 Automated-QA comments) counts as a bounce even when the first QA verdict passed", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-rereview-"));
-    const usage = await usageByIssueServer({
-      "5001": [{ weightedQuotaTokensEstimate: 100, quotaWeightCalibrated: true }],
-      "5002": [{ weightedQuotaTokensEstimate: 100, quotaWeightCalibrated: true }],
-    });
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -2159,10 +2016,8 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
         HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
       });
       assert.equal(r.status, 0);
       // Both PRs' first QA verdict PASSED (QA PASS-rate 1.00), yet 6001's
@@ -2173,14 +2028,12 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       assert.match(r.stdout, /QA PASS-rate 1\.00 \(2 pass, 0 fail, 0 excluded no-verdict, of 2 merged\)/);
       assert.match(r.stdout, /bounce rate 50% \(1\/2\)/);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
   test("a glm-withhold issue stays in the treatment arm (intention-to-treat) and the withheld: sub-count makes it visible (issue #4692)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-withheld-"));
-    const usage = await usageByIssueServer({});
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -2207,15 +2060,13 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
         HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
       });
       assert.equal(r.status, 0);
       // Treatment-arm total UNCHANGED by the hand-back: the withheld issue is
       // still counted (cohort n=2, not 1) -- intention-to-treat.
-      assert.match(r.stdout, /treatment: cohort n=2, merged n=0 \| primary: no merged issues yet/);
+      assert.match(r.stdout, /treatment: cohort n=2, merged n=0 \| cost: unavailable \(no per-issue cost read on the usage-event ledger yet\)/);
       assert.match(r.stdout, /control\s*: cohort n=1, merged n=0/);
       // The sub-count line itself, denominator = the treatment COHORT --
       // printed directly after the treatment line and before the control line.
@@ -2224,141 +2075,12 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
         /treatment: [^\n]*\n\s*withheld: 1\/2\n\s*control\s*:/,
       );
     } finally {
-      usage.close();
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  test("an unreachable usage-by-issue endpoint yields not comparable, never a fabricated zero-cost arm (issue #4127 regression)", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "glm-ab-costmissing-"));
-    // Port 1 refuses connections -- every cost fetch fails, so the WRONG
-    // behaviour would be a confident "0 weighted-quota tokens/merged-issue"
-    // reading as maximal quota relief.
-    try {
-      const binDir = makeGhStub(tmp, {
-        mergedBaselinePrs: [],
-        glmAuthoredPrs: [],
-        commentsByPr: {
-          "2001": [{ createdAt: "2026-08-06T01:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-          "2002": [{ createdAt: "2026-08-11T13:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-        },
-        eligibleIssues: [
-          { number: 1001, createdAt: "2026-08-04T00:00:00Z", closedByPullRequestsReferences: [{ number: 2001 }] },
-          { number: 1002, createdAt: "2026-08-09T00:00:00Z", closedByPullRequestsReferences: [{ number: 2002 }] },
-        ],
-        controlIssues: [],
-        eventsByIssue: {
-          "1001": [{ event: "labeled", created_at: "2026-08-05T00:00:00Z", label: { name: "glm-eligible" } }],
-          "1002": [{ event: "labeled", created_at: "2026-08-10T00:00:00Z", label: { name: "glm-eligible" } }],
-        },
-        prDetailsByNumber: {
-          "2001": { mergedAt: "2026-08-06T00:00:00Z", additions: 100, deletions: 50 },
-          "2002": { mergedAt: "2026-08-11T12:00:00Z", additions: 60, deletions: 40 },
-        },
-      });
-      const r = await runAbReport({
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: "http://127.0.0.1:1/api/usage/by-issue",
-        HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
-        HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
-      });
-      assert.equal(r.status, 0);
-      // The primary endpoint is suppressed with the reason, both merged
-      // issues counted as missing inputs, and the attributed fraction shows
-      // the honest 0/2 -- never a zero figure.
-      assert.match(
-        r.stdout,
-        /treatment: cohort n=2, merged n=2 \| primary: not comparable \(cost-join input missing for 2\/2 merged issues\)/,
-      );
-      assert.match(r.stdout, /attributed 0% \(0\/2\)/);
-      assert.match(r.stdout, /input gaps: cost-join missing 2\/2 merged, merge-outcome unknown 0/);
-      // Secondary endpoints still compute -- they read GitHub, not the cost API.
-      assert.match(r.stdout, /QA PASS-rate 1\.00/);
-      assert.match(r.stdout, /churn avg 125\.00/);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  test("a PARTIALLY missing cost input suppresses the figure and prints the k/n gap, while the other arm still computes", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "glm-ab-partialcost-"));
-    const usage = await usageByIssueServer(
-      {
-        "1001": [{ weightedQuotaTokensEstimate: 1000, quotaWeightCalibrated: true }],
-        "1002": [{ weightedQuotaTokensEstimate: 2000, quotaWeightCalibrated: true }],
-        "3001": [{ weightedQuotaTokensEstimate: 500, quotaWeightCalibrated: true }],
-        "3002": [{ weightedQuotaTokensEstimate: 800, quotaWeightCalibrated: true }],
-      },
-      ["1002"], // one treatment issue's cost fetch 500s
-    );
-    try {
-      const binDir = makeGhStub(tmp, {
-        mergedBaselinePrs: [],
-        glmAuthoredPrs: [],
-        commentsByPr: {
-          "2001": [{ createdAt: "2026-08-06T01:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-          "2002": [{ createdAt: "2026-08-11T13:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-          "4001": [{ createdAt: "2026-08-04T01:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-          "4002": [{ createdAt: "2026-08-08T01:00:00Z", body: `${AUTOMATED_QA_PREFIX}*\n\n**Verdict:** \`PASS\`` }],
-        },
-        eligibleIssues: [
-          { number: 1001, createdAt: "2026-08-04T00:00:00Z", closedByPullRequestsReferences: [{ number: 2001 }] },
-          { number: 1002, createdAt: "2026-08-09T00:00:00Z", closedByPullRequestsReferences: [{ number: 2002 }] },
-        ],
-        controlIssues: [
-          { number: 3001, createdAt: "2026-08-02T00:00:00Z", closedByPullRequestsReferences: [{ number: 4001 }] },
-          { number: 3002, createdAt: "2026-08-05T00:00:00Z", closedByPullRequestsReferences: [{ number: 4002 }] },
-        ],
-        eventsByIssue: {
-          "1001": [{ event: "labeled", created_at: "2026-08-05T00:00:00Z", label: { name: "glm-eligible" } }],
-          "1002": [{ event: "labeled", created_at: "2026-08-10T00:00:00Z", label: { name: "glm-eligible" } }],
-          "3001": [{ event: "labeled", created_at: "2026-08-03T00:00:00Z", label: { name: "glm-ab-control" } }],
-          "3002": [{ event: "labeled", created_at: "2026-08-06T00:00:00Z", label: { name: "glm-ab-control" } }],
-        },
-        prDetailsByNumber: {
-          "2001": { mergedAt: "2026-08-06T00:00:00Z", additions: 100, deletions: 50 },
-          "2002": { mergedAt: "2026-08-11T12:00:00Z", additions: 60, deletions: 40 },
-          "4001": { mergedAt: "2026-08-04T00:00:00Z", additions: 20, deletions: 10 },
-          "4002": { mergedAt: "2026-08-08T00:00:00Z", additions: 10, deletions: 10 },
-        },
-      });
-      const r = await runAbReport({
-        PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
-        HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
-        HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
-      });
-      assert.equal(r.status, 0);
-      // Treatment: one of two cost inputs missing -> figure suppressed with
-      // the 1/2 reason and the gap printed; the attributed fraction shows
-      // the one issue that did resolve. A silently-blended figure would have
-      // read 500 tokens/merged-issue (1000/2) -- relief that did not happen.
-      assert.match(
-        r.stdout,
-        /treatment: cohort n=2, merged n=2 \| primary: not comparable \(cost-join input missing for 1\/2 merged issues\)/,
-      );
-      assert.match(r.stdout, /treatment:.*attributed 50% \(1\/2\)/);
-      assert.match(r.stdout, /treatment:.*input gaps: cost-join missing 1\/2 merged, merge-outcome unknown 0/);
-      // Control: untouched by the treatment-side failure -- still computes.
-      assert.match(
-        r.stdout,
-        /control\s*: cohort n=2, merged n=2 \| primary: 650 weighted-quota tokens\/merged-issue \(n=2\)/,
-      );
-      assert.match(r.stdout, /control\s*:.*input gaps: cost-join missing 0\/2 merged, merge-outcome unknown 0/);
-    } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
 
   test("a failed gh pr view counts as merge-outcome unknown and keeps the issue out of every figure (never a smaller merged-n)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "glm-ab-outcomeunknown-"));
-    const usage = await usageByIssueServer({
-      "1001": [{ weightedQuotaTokensEstimate: 1000, quotaWeightCalibrated: true }],
-      "1002": [{ weightedQuotaTokensEstimate: 3000, quotaWeightCalibrated: true }],
-    });
     try {
       const binDir = makeGhStub(tmp, {
         mergedBaselinePrs: [],
@@ -2384,23 +2106,17 @@ describe("glm-beachhead-report.sh --ab-report — end-to-end (issue #4127)", () 
       });
       const r = await runAbReport({
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
-        HYDRA_GLM_AB_USAGE_BY_ISSUE_URL: usage.url,
         HYDRA_GLM_BEACHHEAD_BASELINE_FILE: join(tmp, "baseline.json"),
         HYDRA_GLM_AB_COHORT_START: "2026-08-01T00:00:00Z",
-        HYDRA_GLM_AB_MIN_N: "2",
       });
       assert.equal(r.status, 0);
       // Cohort n=2 (both issues assigned), merged n=1 (only 2002's view
       // resolved), the unknown outcome PRINTED as an input gap. Under the
       // minimum, the arm reports under-powered rather than a verdict.
-      assert.match(
-        r.stdout,
-        /treatment: cohort n=2, merged n=1 \| primary: under-powered \(n=1 < 2\)/,
-      );
-      assert.match(r.stdout, /treatment:.*input gaps: cost-join missing 0\/1 merged, merge-outcome unknown 1/);
+      assert.match(r.stdout, /treatment: cohort n=2, merged n=1 \|/);
+      assert.match(r.stdout, /treatment:.*input gaps: merge-outcome unknown 1/);
       assert.match(r.stderr, /pr view fetch failed for PR 2001/);
     } finally {
-      usage.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });
