@@ -36,6 +36,7 @@ Any non-state label is a flag. The ones `ORCH_BOARD_LABELS` (`src/board-labels.t
 | `glm-ab-control` | A/B control-arm marker assigned by the randomiser (ADR-0032, #4124) |
 | `cleanup-scan` | Mechanical, self-checking dead-code removal (grill-exempt) |
 | `needs-design-concept` | Forces a design-concept grill even on a T1-stamped issue |
+| `from-target:<id>` | Orchestrator issue filed from Target work (ADR-0048 D8); one per Target the evidence names. Built by `fromTargetLabel` in `src/board-labels.ts` |
 
 Other flags in use outside that vocabulary: `wontfix` (closed without implementation), `operator-approved` (Tier-0 PR approval marker, ADR-0004, operator only), and the `enhancement` / `bug` / `refactor` classification labels.
 

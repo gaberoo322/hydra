@@ -163,6 +163,8 @@ export interface CueDemotionDeps {
    * leaves it unset and scans every store the friction namespace holds.
    */
   frictionSkills?: readonly string[];
+  /** Test override for the default store scan (every friction store name). */
+  listFrictionStores?: () => Promise<string[]>;
   /** Clock (defaults to `Date.now`). */
   now?: () => number;
 }
@@ -263,7 +265,7 @@ export async function runCueDemotion(
 
   let frictionSkills: readonly string[];
   try {
-    frictionSkills = deps.frictionSkills ?? (await listFrictionStoreNames());
+    frictionSkills = deps.frictionSkills ?? (await (deps.listFrictionStores ?? listFrictionStoreNames)());
   } catch (err: any) {
     logger.error({ err }, "demotion: listing friction stores failed");
     result.errors.push(err?.message || String(err));

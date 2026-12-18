@@ -629,6 +629,23 @@
       }
     },
     {
+      "builder": "frictionCueTargetHits",
+      "pattern": "hydra:friction:cue-target-hits",
+      "params": [],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/retro-seen.ts"
+      ],
+      "servedBy": [
+        "GET /api/qa/review-retro"
+      ],
+      "home": "/api/qa/review-retro",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
       "builder": "frictionPatterns",
       "pattern": "hydra:friction:{skill}:patterns",
       "params": [

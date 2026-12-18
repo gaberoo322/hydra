@@ -337,6 +337,16 @@ describe("subagent friction capture (issue #512)", () => {
       assert.deepEqual(await redis.keys("hydra:*"), []);
     });
 
+    test("Target-scope skills come from the dispatch-class taxonomy", async () => {
+      const { isTargetScopeSkill } = await import("../src/pattern-memory/subagent-capture.ts");
+      const { DISPATCH_CLASSES } = await import("../src/taxonomy/classes.ts");
+      for (const row of DISPATCH_CLASSES) {
+        assert.equal(isTargetScopeSkill(row.skill), DISPATCH_CLASSES.some((r) => r.skill === row.skill && r.scope === "target"));
+      }
+      assert.equal(isTargetScopeSkill("hydra-target-build"), true);
+      assert.equal(isTargetScopeSkill("hydra-dev"), false);
+    });
+
     test("an escalation intent from a Target store carries the Target id and the composed store name", async () => {
       const { recordPattern } = await import("../src/pattern-memory/agent-memory.ts");
       const { PROMOTION_THRESHOLD } = await import("../src/pattern-memory/constants.ts");

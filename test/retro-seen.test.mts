@@ -34,8 +34,12 @@ import {
   getRetroSeen,
   getRetroRecurrence,
   recordRetroSeen,
+  bumpFrictionCueTargetHit,
+  getFrictionCueTargetLedger,
   type RetroSeenEntry,
 } from "../src/redis/retro-seen.ts";
+import { redisKeys } from "../src/redis/keys.ts";
+import Redis from "ioredis";
 
 describe("redis/retro-seen — slice-A seen/recurrence accessors restored (#1041)", () => {
   test("the four accessors are exported as functions", () => {
@@ -68,5 +72,45 @@ describe("redis/retro-seen — slice-A seen/recurrence accessors restored (#1041
     };
     assert.equal(entry.decision, "issue");
     assert.equal(entry.ref, "1041");
+  });
+});
+
+describe("redis/retro-seen — cross-Target promotion ledger (ADR-0048 D8)", () => {
+  async function withLedger<T>(fn: (redis: Redis) => Promise<T>): Promise<T> {
+    const redis = new Redis(process.env.REDIS_URL || "redis://localhost:6379/1");
+    try {
+      await redis.del(redisKeys.frictionCueTargetHits());
+      return await fn(redis);
+    } finally {
+      await redis.del(redisKeys.frictionCueTargetHits());
+      redis.disconnect();
+    }
+  }
+
+  test("each bump adds one to the (Target, cue) row and reads back parsed", async () => {
+    await withLedger(async () => {
+      assert.equal(await bumpFrictionCueTargetHit("alpha", "some-cue"), 1);
+      assert.equal(await bumpFrictionCueTargetHit("alpha", "some-cue"), 2);
+      await bumpFrictionCueTargetHit("beta", "some-cue");
+      const rows = (await getFrictionCueTargetLedger()).sort((a, b) => a.targetId.localeCompare(b.targetId));
+      assert.deepEqual(rows, [
+        { targetId: "alpha", cue: "some-cue", count: 2 },
+        { targetId: "beta", cue: "some-cue", count: 1 },
+      ]);
+    });
+  });
+
+  test("a malformed ledger field is skipped without hiding the good rows", async () => {
+    await withLedger(async (redis) => {
+      await bumpFrictionCueTargetHit("alpha", "good-cue");
+      await redis.hset(redisKeys.frictionCueTargetHits(), "no-separator", "5", "alpha:bad-count", "many");
+      assert.deepEqual(await getFrictionCueTargetLedger(), [{ targetId: "alpha", cue: "good-cue", count: 1 }]);
+    });
+  });
+
+  test("an empty ledger reads as no rows", async () => {
+    await withLedger(async () => {
+      assert.deepEqual(await getFrictionCueTargetLedger(), []);
+    });
   });
 });

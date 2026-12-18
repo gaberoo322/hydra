@@ -165,6 +165,24 @@ describe("cue demotion: runCueDemotion with injected deps (issue #3340)", () => 
     assert.ok(markers["501"]);
   });
 
+  test("a closed cue is demoted in every store holding it, including per-Target stores", async () => {
+    const { store, deps } = makeStore({
+      "hydra-target-build@alpha": [pattern("shared-cue", 13)],
+      "hydra-target-build@beta": [pattern("shared-cue", 6)],
+    });
+    const result = await runCueDemotion({
+      ...deps,
+      frictionSkills: undefined,
+      listFrictionStores: async () => ["hydra-target-build@alpha", "hydra-target-build@beta"],
+      fetchClosedIssues: async () => [
+        { number: 610, title: "meta(friction): shared-cue hit 13 times across hydra-target-build@alpha" },
+      ],
+    });
+    assert.deepEqual(result.demotions.map((d) => d.skill), ["hydra-target-build@alpha", "hydra-target-build@beta"]);
+    assert.equal(store["hydra-target-build@alpha"][0].demoted, true);
+    assert.equal(store["hydra-target-build@beta"][0].demoted, true);
+  });
+
   test("OPEN issue does not demote (never appears in the closed set)", async () => {
     const { store, deps } = makeStore({
       "hydra-dev": [pattern("open-cue", 9)],

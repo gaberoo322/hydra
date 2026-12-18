@@ -922,16 +922,15 @@ describe("TS projections read the taxonomy (slice #1671)", () => {
   });
 
   // ADR-0030 delta seam (issue #3423, epic #3419, Decision 5). The learning loop
-  // must not be silently severed when the stage identities move. The two
-  // hand-enumerated learning seams — subagent-capture.ts's SubagentSkill union
-  // (which learningAgent rows train pattern-memory) and demotion.ts's
-  // DEFAULT_FRICTION_SKILLS (which skills' resolved cues get demoted) — are the
-  // "break silently on a rename" surfaces Decision 5 flags. The tickets-stage
-  // producer (`tickets_orch` → `hydra-tickets`) is a NON-learning producer
-  // (learningAgent null; it renders issues, POSTs no /memory/subagent-friction),
-  // so it is CORRECTLY excluded from BOTH seams — the learning-capture pathway is
-  // untouched for the classes that DO learn.
-  test("ADR-0030: hydra-tickets is a non-learning producer, absent from both learning seams (#3423)", async () => {
+  // must not be silently severed when the stage identities move. The
+  // hand-enumerated learning seam — subagent-capture.ts's SubagentSkill union
+  // (which learningAgent rows train pattern-memory) — is the "break silently on
+  // a rename" surface Decision 5 flags. Demotion's store list is no longer
+  // hand-enumerated (ADR-0048 D8): it scans the friction namespace. The
+  // tickets-stage producer (`tickets_orch` → `hydra-tickets`) is a NON-learning
+  // producer (learningAgent null; it renders issues, POSTs no
+  // /memory/subagent-friction), so it is CORRECTLY excluded from the union.
+  test("ADR-0030: hydra-tickets is a non-learning producer, absent from the learning seam (#3423)", async () => {
     const cap = await import("../src/pattern-memory/subagent-capture.ts");
     // Learning seam #1 — subagent-capture.ts: hydra-tickets is NOT a valid
     // lesson-producing skill (learningAgent null → isValidSkill false).
@@ -947,30 +946,6 @@ describe("TS projections read the taxonomy (slice #1671)", () => {
       null,
       "the tickets producer trains no pattern-memory agent",
     );
-    // Learning seam #2 — demotion.ts DEFAULT_FRICTION_SKILLS mirrors the friction
-    // producers (the skills that POST /memory/subagent-friction). Read the source
-    // list and confirm hydra-tickets is absent (renders issues, emits no friction)
-    // and every learning-class fork skill is still present (not silently dropped).
-    const demotionSrc = readFileSync(
-      join(REPO_ROOT, "src", "pattern-memory", "demotion.ts"),
-      "utf-8",
-    );
-    const listMatch = demotionSrc.match(
-      /DEFAULT_FRICTION_SKILLS\s*=\s*\[([^\]]*)\]/,
-    );
-    assert.ok(listMatch, "DEFAULT_FRICTION_SKILLS array literal must be present");
-    const frictionSkills = listMatch[1];
-    assert.equal(
-      /["']hydra-tickets["']/.test(frictionSkills),
-      false,
-      "hydra-tickets emits no friction — it must not be in DEFAULT_FRICTION_SKILLS",
-    );
-    for (const forkSkill of ["hydra-dev", "hydra-qa", "hydra-target-build"]) {
-      assert.ok(
-        new RegExp(`["']${forkSkill}["']`).test(frictionSkills),
-        `${forkSkill} friction capture must not be silently severed (#3423)`,
-      );
-    }
   });
 
   test("scout CLASS_COOLDOWN_DAYS equals the scout_orch row's cooldownSeconds", async () => {
