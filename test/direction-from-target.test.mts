@@ -15,6 +15,7 @@ import { loadOutcomes } from "../src/outcomes.ts";
 import { loadProjectGoals } from "../src/project-goals.ts";
 import { getCurrentMilestoneProgress } from "../src/config/roadmap.ts";
 import { createRecommendationsRouter } from "../src/api/recommendations.ts";
+import { CONFIG_SECTIONS } from "../src/api/config-io.ts";
 
 const OUTCOMES_YAML = `outcomes:
   - name: widget-pnl
@@ -176,5 +177,11 @@ describe("direction readers read the active Target's .hydra/direction", () => {
       if (saveCfg === undefined) delete process.env.HYDRA_CONFIG_PATH;
       else process.env.HYDRA_CONFIG_PATH = saveCfg;
     }
+  });
+});
+
+describe("the config API never exposes direction docs", () => {
+  test("the config section registry has no direction section", () => {
+    assert.equal("direction" in CONFIG_SECTIONS, false);
   });
 });
