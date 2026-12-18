@@ -34,7 +34,6 @@
 import {
   loadOutcomes,
   getOutcomeValue,
-  DEFAULT_OUTCOMES_FILE,
   type Outcome,
   type OutcomeDirection,
 } from "./outcomes.ts";
@@ -86,7 +85,7 @@ export interface SnapshotLeadingOutcomesOptions {
  * holdback policy.
  */
 export async function snapshotLeadingOutcomes(
-  filePath: string = DEFAULT_OUTCOMES_FILE,
+  filePath?: string,
   opts: SnapshotLeadingOutcomesOptions = {},
 ): Promise<LeadingOutcomeSample[]> {
   const result = await loadOutcomes(filePath);

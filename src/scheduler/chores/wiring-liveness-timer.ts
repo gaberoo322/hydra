@@ -41,10 +41,10 @@ const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hy
 const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
 
 /**
- * Default path to `config/direction/liveness.yaml`. Module-private — tests point
+ * Default path to `config/orchestrator/liveness.yaml`. Module-private — tests point
  * the loader at a fixture via the injected `loadManifest`/`manifestPath` deps.
  */
-const DEFAULT_LIVENESS_FILE = join(CONFIG_PATH, "direction", "liveness.yaml");
+const DEFAULT_LIVENESS_FILE = join(CONFIG_PATH, "orchestrator", "liveness.yaml");
 
 /** Epoch-microseconds → milliseconds (systemd reports timer times in micros). */
 const MICROS_PER_MS = 1000;

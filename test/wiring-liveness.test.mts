@@ -639,7 +639,7 @@ describe("wiring-liveness: runWiringLiveness (dark-outcome integration)", () => 
 // + two output checks were retired with it, so wiring-liveness stops reporting
 // a deliberate shutdown as MISSING / BELOW-FLOOR every hour (the same
 // false-flag mode #3613/#2519 documented for earlier ADR-0002 retirements).
-// These load the REAL config/direction/liveness.yaml (not a fixture) so a
+// These load the REAL config/orchestrator/liveness.yaml (not a fixture) so a
 // future edit that re-adds a dead entry — or breaks the bare `entries:` key
 // shape the hand-rolled parser requires — is caught by the suite.
 // ===========================================================================
@@ -651,7 +651,7 @@ describe("wiring-liveness: shipped manifest declares zero entries after the bett
     dirname(fileURLToPath(import.meta.url)),
     "..",
     "config",
-    "direction",
+    "orchestrator",
     "liveness.yaml",
   );
 

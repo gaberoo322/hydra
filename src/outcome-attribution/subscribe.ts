@@ -64,7 +64,7 @@ import {
   snapshotLeadingOutcomes,
   type LeadingOutcomeSample,
 } from "../outcome-regression.ts";
-import { loadOutcomes, DEFAULT_OUTCOMES_FILE } from "../outcomes.ts";
+import { loadOutcomes } from "../outcomes.ts";
 import {
   redisAttributionLedger,
   type AttributionLedger,
@@ -164,7 +164,7 @@ export async function runAttributionRecord(
   const closeWindowFn = deps.closeWindowFn ?? closeWindow;
   const listRevertedFn = deps.listRevertedFn ?? listRevertedMerges;
   const removeRevertedFn = deps.removeRevertedFn ?? removeRevertedMerge;
-  const outcomesFile = deps.outcomesFile ?? DEFAULT_OUTCOMES_FILE;
+  const outcomesFile = deps.outcomesFile;
   const nowMs = deps.nowMs ?? Date.now();
 
   const result: AttributionRecordResult = {

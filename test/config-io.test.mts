@@ -29,7 +29,7 @@ function fakeFs(opts: {
 // --- Config-section registry + file I/O (issue #3104) ---
 
 test("CONFIG_SECTIONS — the four registered sections map to {dir, ext}", () => {
-  assert.deepEqual(Object.keys(CONFIG_SECTIONS).sort(), ["agents", "direction", "feedback", "research"]);
+  assert.deepEqual(Object.keys(CONFIG_SECTIONS).sort(), ["agents", "feedback", "research"]);
   assert.deepEqual(CONFIG_SECTIONS.agents, { dir: "agents", ext: ".md" });
 });
 

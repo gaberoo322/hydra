@@ -107,7 +107,6 @@ const productionEnv = (): NodeJS.ProcessEnv => {
 function healthyValues(): TurnSnapshotValues {
   return {
     health: { service: ok({ status: "ok", redis: true }), failedServices: 0 },
-    directionDrift: false,
     orchBoard: {
       counts: {
         source: "service",
@@ -188,7 +187,6 @@ function healthyValues(): TurnSnapshotValues {
 function fallbackValues(): TurnSnapshotValues {
   return {
     health: { service: FAILED, failedServices: 0 },
-    directionDrift: false,
     orchBoard: orchBoardFallbackSnapshot("collector-crashed"),
     targetBoard: targetBoardFallbackSnapshot("collector-crashed"),
     untriagedOrphans: FAILED,
@@ -450,7 +448,7 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
 
   test("the observability section carries the collector values no decide.py rule reads", () => {
     const doc = JSON.parse(readFileSync(join(PARITY_DIR, "golden-healthy.json"), "utf-8"));
-    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "direction_drift", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
+    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
     assert.equal(doc.observability.scheduler.stall, "ok");
     assert.equal(typeof doc.observability.active_dev_orch, "number");
     assert.deepEqual(Object.keys(doc.observability.retro).sort(), ["candidate", "drillable", "drillableReason"]);
@@ -946,7 +944,7 @@ describe("turn snapshot JSON: the CLI's --format json (#4934)", () => {
         now: () => NOW_MS,
         sleep: async () => {},
         env: {},
-        passthrough: { host: down(), env: {}, taxonomyPath: "/nonexistent/classes.json", targetWorkspace: () => "/nonexistent" },
+        passthrough: { host: down(), env: {}, taxonomyPath: "/nonexistent/classes.json" },
         remaining: { redis: down() },
         target: () => ({ github: down(), hydra: down(), workspace: () => "/nonexistent", facts: () => ({ ok: false, errors: ["down"] }), now: () => NOW_MS }),
       },
