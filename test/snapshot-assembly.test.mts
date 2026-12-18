@@ -11,7 +11,7 @@ import { strict as assert } from "node:assert";
 // + a mocked OAuth reader.
 import {
   assembleSnapshot,
-  weightedQuotaBurn,
+  rawBurn,
   deriveAttributedPercent,
   derivePacingState,
   deriveWindowPace,
@@ -19,15 +19,10 @@ import {
   deriveSinceReset,
   detectCalibrationDrift,
   detectEstimateOAuthDivergence,
-  deriveWeightedBurns,
+  deriveQuotaBurns,
   deriveEstimatePercents,
-  deriveQuotaWeightTotals,
   deriveBySkillWoW,
 } from "../src/cost/snapshot-assembly.ts";
-// The same fold re-exported on the public barrel (issue #3548): assert the two
-// paths reference the identical function so consumers (the Class Yield
-// Scoreboard) and `assembleSnapshot` share ONE weighting definition.
-import { weightedQuotaBurn as weightedQuotaBurnBarrel } from "../src/cost/index.ts";
 import {
   EMPTY_BREAKDOWN,
   emptyByModel,
@@ -116,12 +111,8 @@ function makeScan(overrides: Partial<ScanResult> = {}): ScanResult {
 const QUOTA_ENV_KEYS = [
   "HYDRA_USAGE_WEEKLY_QUOTA_TOKENS",
   "HYDRA_USAGE_WEEKLY_RESET_ANCHOR",
-  "HYDRA_USAGE_CACHE_READ_WEIGHT",
   "HYDRA_USAGE_DRIFT_REFERENCE_PERCENT",
   "HYDRA_USAGE_DRIFT_FACTOR",
-  "HYDRA_QUOTA_WEIGHT_OPUS",
-  "HYDRA_QUOTA_WEIGHT_SONNET",
-  "HYDRA_QUOTA_WEIGHT_HAIKU",
 ] as const;
 
 describe("assembleSnapshot (direct, no-IO)", () => {
@@ -245,40 +236,23 @@ describe("assembleSnapshot (direct, no-IO)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// weightedQuotaBurn — the now-exported two-axis fold (issue #873, #3548)
+// rawBurn — the quota-burn numerator fold
 // ---------------------------------------------------------------------------
-describe("weightedQuotaBurn (exported fold — issue #3548)", () => {
+describe("rawBurn (quota-burn numerator)", () => {
   function famBreakdown(family: ModelFamily, over: Partial<TokenBreakdown>): Record<ModelFamily, TokenBreakdown> {
     const acc = emptyByModel();
     acc[family] = { ...EMPTY_BREAKDOWN, ...over };
     return acc;
   }
 
-  test("the snapshot-assembly export and the cost/index barrel export are the SAME fn", () => {
-    // One weighting definition, two consumers — assert reference identity.
-    assert.equal(weightedQuotaBurn, weightedQuotaBurnBarrel);
-  });
-
-  test("identity weights + cacheReadWeight 1.0 reduce to the raw cache-weighted sum", () => {
+  test("sums each family's honest .total with no per-category or per-family weight", () => {
     const byModel = famBreakdown("opus", { input: 100, cacheRead: 900, total: 1000 });
-    // input 100 + 1.0×cacheRead 900 = 1000, opus weight 1.
-    assert.equal(weightedQuotaBurn(byModel, 1.0, { opus: 1, sonnet: 1, haiku: 1 }), 1000);
-  });
-
-  test("cacheReadWeight (Axis A) discounts cacheRead tokens inside a family", () => {
-    const byModel = famBreakdown("opus", { input: 100, cacheRead: 900, total: 1000 });
-    // input 100 + 0.1×cacheRead 900 = 190.
-    assert.equal(weightedQuotaBurn(byModel, 0.1, { opus: 1, sonnet: 1, haiku: 1 }), 190);
-  });
-
-  test("per-family burn weight (Axis B) scales the family total; axes compose", () => {
-    const byModel = famBreakdown("opus", { input: 100, cacheRead: 900, total: 1000 });
-    // opus weight 5 × (100 + 0.1×900) = 5 × 190 = 950.
-    assert.equal(weightedQuotaBurn(byModel, 0.1, { opus: 5, sonnet: 1, haiku: 1 }), 950);
+    byModel.sonnet = { ...EMPTY_BREAKDOWN, output: 50, total: 50 };
+    assert.equal(rawBurn(byModel), 1050);
   });
 
   test("an all-zero breakdown folds to 0 (a genuine computed zero)", () => {
-    assert.equal(weightedQuotaBurn(emptyByModel(), 1.0, { opus: 1, sonnet: 1, haiku: 1 }), 0);
+    assert.equal(rawBurn(emptyByModel()), 0);
   });
 });
 
@@ -645,8 +619,6 @@ describe("deriveSinceReset (pure fixed-window helper, issue #2188)", () => {
     mostRecentObservedResetMs: null as number | null,
     nowMs: NOW,
     sinceResetEntries: [] as { tsMs: number; tokens: TokenBreakdown; family: ModelFamily }[],
-    cacheReadWeight: 1,
-    burnWeights: { opus: 1, sonnet: 1, haiku: 1 },
     calibrated: true,
     weeklyQuota: 1000,
   };
@@ -740,7 +712,6 @@ describe("detectCalibrationDrift (pure fail-loud detector, issue #2188)", () => 
     driftFactor: 2,
     calibrated: true,
     anchorEnvMs: 1_700_000_000_000,
-    cacheReadWeight: 1,
     weeklyQuota: 1000,
   };
 
@@ -797,47 +768,18 @@ function byModelWith(over: Partial<Record<ModelFamily, TokenBreakdown>> = {}): R
   return { opus: bd(), sonnet: bd(), haiku: bd(), unknown: bd(), ...over };
 }
 
-describe("deriveWeightedBurns (pure burn-numerator triple, issue #2247)", () => {
-  const IDENTITY = { opus: 1, sonnet: 1, haiku: 1 };
-
-  test("identity weights (w_cache=1, all families 1.0) reduce to raw .total sums", () => {
-    // weightedTokens at w_cache=1 == input+output+cacheCreation+cacheRead == .total.
-    const m7 = byModelWith({ sonnet: bd({ total: 250, output: 250 }) });
+describe("deriveQuotaBurns (pure burn-numerator pair, issue #2247)", () => {
+  test("each window's burn is the raw .total sum of its per-family accumulator", () => {
+    const m7 = byModelWith({ sonnet: bd({ total: 250, output: 250 }), opus: bd({ total: 10, input: 10 }) });
     const m24 = byModelWith({ haiku: bd({ total: 40, input: 40 }) });
-    const r = deriveWeightedBurns(m7, m24, 1, IDENTITY);
-    assert.equal(r.weightedBurn7d, 250);
-    assert.equal(r.weightedBurn24h, 40);
-  });
-
-  test("per-family Quota Weight (Axis B) scales OUTSIDE each family", () => {
-    const m = byModelWith({
-      opus: bd({ total: 10, input: 10 }),
-      sonnet: bd({ total: 10, input: 10 }),
-      haiku: bd({ total: 10, input: 10 }),
-    });
-    const r = deriveWeightedBurns(m, m, 1, { opus: 5, sonnet: 2, haiku: 1 });
-    // 10*5 + 10*2 + 10*1 + unknown(0)*1 = 80 for every window.
-    assert.equal(r.weightedBurn7d, 80);
-    assert.equal(r.weightedBurn24h, 80);
-  });
-
-  test("cache-read weight (Axis A) reshapes the mix INSIDE the family", () => {
-    // 100 input + 100 cacheRead; at w_cache=0.1 the burn is 100 + 0.1*100 = 110.
-    const m = byModelWith({ opus: bd({ input: 100, cacheRead: 100, total: 200 }) });
-    const r = deriveWeightedBurns(m, m, 0.1, IDENTITY);
-    assert.equal(r.weightedBurn24h, 110);
-  });
-
-  test("composes both axes (familyWeight * weightedTokens) without double-counting", () => {
-    // opus: input 100 + cacheRead 100 -> weightedTokens(0.1)=110; *w_opus=5 => 550.
-    const m = byModelWith({ opus: bd({ input: 100, cacheRead: 100, total: 200 }) });
-    const r = deriveWeightedBurns(m, m, 0.1, { opus: 5, sonnet: 2, haiku: 3 });
-    assert.equal(r.weightedBurn7d, 550);
+    const r = deriveQuotaBurns(m7, m24);
+    assert.equal(r.burn7d, 260);
+    assert.equal(r.burn24h, 40);
   });
 });
 
 describe("deriveEstimatePercents (pure estimate %, issue #2247)", () => {
-  const burns = { weightedBurn7d: 200, weightedBurn24h: 100 };
+  const burns = { burn7d: 200, burn24h: 100 };
 
   test("uncalibrated short-circuits both to 0", () => {
     const r = deriveEstimatePercents(burns, 1000, false);
@@ -854,7 +796,7 @@ describe("deriveEstimatePercents (pure estimate %, issue #2247)", () => {
   test("projectedWeeklyPercent crosses 100 when the 24h rate would overrun the week", () => {
     // 24h burn 200 -> *7 = 1400 over a 1000 quota -> 140%.
     const r = deriveEstimatePercents(
-      { weightedBurn7d: 0, weightedBurn24h: 200 },
+      { burn7d: 0, burn24h: 200 },
       1000,
       true,
     );
@@ -863,43 +805,6 @@ describe("deriveEstimatePercents (pure estimate %, issue #2247)", () => {
     // and that feeds derivePacingState 'over' via the no-window-reference
     // legacy fallback (issue #4121 INV-4)
     assert.equal(derivePacingState(true, 0, null, r.projectedWeeklyPercent), "over");
-  });
-});
-
-describe("deriveQuotaWeightTotals (pure Quota-Weight totals, issue #2247)", () => {
-  const weights = { opus: 5, sonnet: 2, haiku: 1 };
-
-  test("uncalibrated (gate false) returns both totals as exactly 0", () => {
-    const m = byModelWith({ opus: bd({ total: 1000 }) });
-    const r = deriveQuotaWeightTotals(m, m, weights, false);
-    assert.equal(r.quotaWeightLast5h, 0);
-    assert.equal(r.quotaWeightLast7d, 0);
-  });
-
-  test("calibrated: sums raw .total per family scaled by familyWeight (no cache axis)", () => {
-    const m5 = byModelWith({
-      opus: bd({ total: 10 }),
-      sonnet: bd({ total: 10 }),
-      haiku: bd({ total: 10 }),
-      unknown: bd({ total: 10 }), // unknown is implicit 1.0
-    });
-    const m7 = byModelWith({ opus: bd({ total: 100 }) });
-    const r = deriveQuotaWeightTotals(m5, m7, weights, true);
-    // 10*5 + 10*2 + 10*1 + 10*1(unknown implicit) = 90
-    assert.equal(r.quotaWeightLast5h, 90);
-    // 100*5 = 500
-    assert.equal(r.quotaWeightLast7d, 500);
-  });
-
-  test("ignores the cache-read axis — uses .total verbatim, not a cache-weighted mix", () => {
-    // A family with a heavy cacheRead share but the SAME .total as a plain one
-    // produces the same Quota-Weight total (Axis A does not apply here).
-    const heavy = byModelWith({ opus: bd({ cacheRead: 90, input: 10, total: 100 }) });
-    const plain = byModelWith({ opus: bd({ input: 100, total: 100 }) });
-    const rHeavy = deriveQuotaWeightTotals(heavy, heavy, weights, true);
-    const rPlain = deriveQuotaWeightTotals(plain, plain, weights, true);
-    assert.equal(rHeavy.quotaWeightLast5h, rPlain.quotaWeightLast5h);
-    assert.equal(rHeavy.quotaWeightLast5h, 500); // 100 * 5
   });
 });
 
@@ -992,13 +897,9 @@ describe("assembleSnapshot calibration argument (issue #4793)", () => {
   const ZERO: SnapshotCalibration = {
     weeklyQuotaTokens: 0,
     weeklyResetAnchorMs: null,
-    cacheReadWeight: 1,
     driftReferencePercent: null,
     driftFactor: 2,
     oauthEstimateDivergenceFactor: 1.5,
-    quotaWeightOpus: 0,
-    quotaWeightSonnet: 0,
-    quotaWeightHaiku: 0,
   };
 
   test("a calibrated record overrides an uncalibrated env", () => {

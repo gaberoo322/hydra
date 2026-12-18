@@ -45,8 +45,8 @@ function collect(): OpsCollectOutput {
         data: {
           date: "2026-12-14", window: null, source: "transcript-24h", totalTokens: 3000,
           classes: [
-            { class: "dev-orch", tokens: 3000, sharePct: 100, quotaWeight: 0, topSkills: ["hydra-dev", "hydra-qa"] },
-            { class: "research", tokens: 0, sharePct: 0, quotaWeight: 0, topSkills: [] },
+            { class: "dev-orch", tokens: 3000, sharePct: 100, topSkills: ["hydra-dev", "hydra-qa"] },
+            { class: "research", tokens: 0, sharePct: 0, topSkills: [] },
           ],
         },
       },
