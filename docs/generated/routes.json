@@ -75,6 +75,38 @@
     },
     {
       "method": "GET",
+      "path": "/api/allocation",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/allocation",
+      "areas": [
+        "src/allocation/",
+        "src/redis/",
+        "src/schemas/"
+      ],
+      "source": {
+        "path": "src/api/allocation.ts"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/allocation/turns",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/allocation/turns",
+      "areas": [
+        "src/allocation/",
+        "src/redis/",
+        "src/schemas/"
+      ],
+      "source": {
+        "path": "src/api/allocation.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/architecture",
       "stability": "stable",
       "stabilityNote": null,

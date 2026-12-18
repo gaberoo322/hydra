@@ -38,11 +38,12 @@
  *   - `degraded` lists every field a collector could not read, with why —
  *     explicit, never a silent default (ADR-0043 Decision 4).
  *   - `observability` carries the collector values no decide.py rule reads
- *     (service health detail, direction drift, capacity, the scheduler and its
+ *     (service health detail, direction drift, the scheduler and its
  *     stall band, recommendations, the Redis queue depths) — the operator's
  *     per-turn record. Unvalidated inner shape; decide.py never reads it.
  */
 import { z } from "zod";
+import { AllocationSnapshotSchema } from "./allocation-query.ts";
 
 /** The one version decide.py's accessor reads; bump it on a breaking shape change. */
 export const TURN_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -297,6 +298,11 @@ const ValidationSchema = z.union([
     .strict(),
 ]);
 
+const AllocationFieldSchema = z.union([
+  z.object({ ok: z.literal(true), value: AllocationSnapshotSchema }).strict(),
+  z.object({ ok: z.literal(false), reason: z.string() }).strict(),
+]);
+
 export const TurnSnapshotSchema = z
   .object({
     schema_version: z.literal(TURN_SNAPSHOT_SCHEMA_VERSION),
@@ -305,6 +311,11 @@ export const TurnSnapshotSchema = z
     blobs: BlobsSchema,
     degraded: z.array(DegradedSchema),
     validation: ValidationSchema,
+    /**
+     * #6065: the allocation object `GET /api/allocation` serves, carried unchanged
+     * (a Classified: the object, or the reason the read degraded). decide.py-readable.
+     */
+    allocation: AllocationFieldSchema.optional(),
     /** Collector values with no decide.py reader (the operator's per-turn record). */
     observability: z.record(z.string(), z.unknown()).optional(),
   })

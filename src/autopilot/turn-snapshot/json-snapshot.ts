@@ -29,7 +29,6 @@ import {
   SLOT_EVENTS_FALLBACK,
   stallBand,
   USAGE_ELIGIBILITY_FALLBACK,
-  type CapacityValue,
   type HealthValue,
   type RecommendationsValue,
   type SchedulerValue,
@@ -37,6 +36,7 @@ import {
 import { parseJsonRead } from "./github-port.ts";
 import type { PrPick } from "./dev-resume.ts";
 import type { PrGateSnapshot } from "./pr-gate.ts";
+import type { AllocationSnapshot } from "../../schemas/allocation-query.ts";
 import type { PicksSnapshot } from "./picks.ts";
 import type { OrchBoardSnapshot } from "./orch-board.ts";
 import type { TargetBoardSnapshot } from "./target-board.ts";
@@ -78,7 +78,7 @@ export interface TurnSnapshotValues {
   readonly usageEligibility: Classified<string>;
   readonly emergencyBrake: Classified<string>;
   readonly classStats: Classified<string>;
-  readonly capacity: Classified<CapacityValue>;
+  readonly allocation: Classified<AllocationSnapshot>;
   readonly scheduler: SchedulerValue;
   readonly recommendations: Classified<RecommendationsValue>;
   readonly slotEvents: Classified<string>;
@@ -384,6 +384,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     blobs,
     degraded,
     validation: { ok: true },
+    allocation: v.allocation,
     observability: observability(v, experiment),
   };
   return { doc, rawBlobs };
@@ -395,7 +396,6 @@ function observability(v: TurnSnapshotValues, experiment: TargetExperimentSnapsh
   return {
     health: v.health,
     direction_drift: v.directionDrift,
-    capacity: v.capacity,
     scheduler: {
       codex_running: v.scheduler.codexRunning,
       scheduler: sched,
@@ -460,6 +460,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
   const markers: SnapshotDegraded[] = [];
   const rawDropped = new Set<string>();
   let obs = doc.observability;
+  let alloc = doc.allocation;
   const mark = (field: string, message: string) => markers.push({ collector: "turn-snapshot", field, reason: degradeDetail(`schema-invalid: ${message}`) });
   for (const issue of issues) {
     const [head, key] = issue.path;
@@ -492,6 +493,11 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
       dropDegraded.add(key);
       continue;
     }
+    if (head === "allocation") {
+      alloc = undefined;
+      mark("allocation", issue.message);
+      continue;
+    }
     if (head === "observability") {
       obs = undefined;
       mark("observability", issue.message);
@@ -500,7 +506,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
     return null;
   }
   if (dropDegraded.size > 0) markers.push({ collector: "turn-snapshot", field: "degraded", reason: DEGRADE.MALFORMED_ENTRY_DROPPED });
-  const { observability: _o, ...rest } = doc;
+  const { observability: _o, allocation: _a, ...rest } = doc;
   return {
     doc: {
       ...rest,
@@ -508,6 +514,7 @@ function repairFields(doc: TurnSnapshotDoc, issues: readonly { path: readonly Pr
       blobs: blobs as TurnSnapshotDoc["blobs"],
       degraded: [...doc.degraded.filter((_, i) => !dropDegraded.has(i)), ...markers],
       validation: { ok: true },
+      ...(alloc === undefined ? {} : { allocation: alloc }),
       ...(obs === undefined ? {} : { observability: obs }),
     },
     rawDropped,
