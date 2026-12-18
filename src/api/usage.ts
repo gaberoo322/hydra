@@ -20,8 +20,6 @@ import {
   parseExhaustionBlock,
   isModelScopedExhaustionKind,
   CREDITS_EXHAUSTED_BLOCK_MS,
-  getUsageByIssue,
-  getWeightedQuotaTokensEstimate,
   getWeeklyResetAnchorMs,
   projectResetWindow,
   getEligibilityUsage,
@@ -45,13 +43,6 @@ import { STREAMS } from "../event-bus-stream-keys.ts";
 import type { PublishableBus } from "../event-bus-seams.ts";
 import { booleanFlag } from "../schemas/common.ts";
 import {
-  recordDispatchCostJoin,
-  isDispatchCostJoinWriteFailure,
-  type DispatchCostJoinRecord,
-} from "../redis/cost.ts";
-import {
-  DispatchCostJoinBodySchema,
-  UsageByIssueQuerySchema,
   EligibilityQuerySchema,
 } from "../schemas/usage.ts";
 import { isolateAggregator } from "./route-helpers.ts";
@@ -449,90 +440,6 @@ export function createUsageRouter(eventBus?: PublishableBus | null) {
         kind: resolvedKind,
       };
     });
-  });
-
-  /**
-   * POST /api/usage/dispatch-cost — record one dispatch -> issue cost-join
-   * row (issue #4126, ADR-0032 epic #4123 slice gamma — the prerequisite for
-   * the A/B primary endpoint). THE writer is `scripts/autopilot/reap.py`'s
-   * `run_completion`, which POSTs here once per completed dispatch alongside
-   * its existing `_fire_token_record` per-cycle write, for EVERY completed
-   * class (not just code-writing) — including a GLM-arm issue's later
-   * `qa_orch` / `sweep_orch` completions, so that issue's real Anthropic-side
-   * QA/sweep cost lands here even though its own coding dispatch never does
-   * (that dispatch ran on the GLM drainer, outside reap.py entirely).
-   *
-   * `reapedAt` is stamped here (server clock), not accepted from the body —
-   * see `DispatchCostJoinBodySchema`'s docstring. Never blocks a completion:
-   * reap swallows any non-2xx / network error the same way it already does
-   * for `/api/metrics/tokens`.
-   */
-  // Not an isolateAggregator route: both the write-failure branch and the
-  // catch return the specialized { recorded: false, error } envelope, not
-  // the seam's { error } shape.
-  router.post("/usage/dispatch-cost", async (req, res) => {
-    const parsed = DispatchCostJoinBodySchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ code: "schema-validation-failed", issues: parsed.error.issues });
-    }
-    try {
-      const skill = parsed.data.skill ?? null;
-      // Issue #4126 INV-2: split the raw dispatch tokens across model
-      // families using `skill`'s 7-day bySkillByModel mix (from the
-      // already-memoized getUsage() snapshot) and apply the calibrated
-      // per-family Quota-Weight — degrades to the raw identity when
-      // uncalibrated or the skill has no mix yet.
-      const { weightedQuotaTokensEstimate, quotaWeightCalibrated } = await getWeightedQuotaTokensEstimate(
-        parsed.data.dispatchTokensEstimate,
-        skill,
-      );
-      const record: DispatchCostJoinRecord = {
-        issue: parsed.data.issue,
-        class: parsed.data.class,
-        dispatchKind: parsed.data.dispatchKind,
-        dispatchTokensEstimate: parsed.data.dispatchTokensEstimate,
-        skill,
-        weightedQuotaTokensEstimate,
-        quotaWeightCalibrated,
-        reapedAt: new Date().toISOString(),
-      };
-      const result = await recordDispatchCostJoin(record);
-      if (isDispatchCostJoinWriteFailure(result)) {
-        logger.error(
-          { routeLabel: "api/usage/dispatch-cost", err: result.error },
-          "[usage] dispatch-cost record failed",
-        );
-        return res.status(500).json({ recorded: false, error: result.error });
-      }
-      return res.json({ recorded: true, attributed: result.attributed });
-    } catch (err: any) {
-      logger.error({ routeLabel: "api/usage/dispatch-cost", err }, "[usage] dispatch-cost failed");
-      return res.status(500).json({ recorded: false, error: err?.message || String(err) });
-    }
-  });
-
-  /**
-   * GET /api/usage/by-issue — per-issue attributed dispatch cost (issue
-   * #4126). The read surface #4123's A/B primary endpoint is blocked on:
-   * without `?issue=`, returns every attributed issue's rollup PLUS the
-   * unattributable residual and its `attributedPercent` — never a silent
-   * drop, mirroring the `attributedPercent` convention `/api/usage` already
-   * established at the skill level (~90% attributed there). With
-   * `?issue=N`, narrows `byIssue` to just that issue while the residual /
-   * `attributedPercent` stay computed over the WHOLE ledger (a GLM-arm
-   * issue's own residual visibility must not depend on which issue the
-   * caller happened to query).
-   */
-  router.get("/usage/by-issue", async (req, res) => {
-    const parsed = UsageByIssueQuerySchema.safeParse(req.query);
-    if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ code: "schema-validation-failed", issues: parsed.error.issues });
-    }
-    return isolateAggregator(res, "api/usage/by-issue", () => getUsageByIssue(parsed.data.issue));
   });
 
   return router;

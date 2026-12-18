@@ -42,39 +42,16 @@ export interface TokenBreakdown {
 }
 
 /**
- * Per-token-category weights for the {@link weightedTokens} fold (issue #3825).
- * Each of the four billed categories carries its OWN multiplier — relative to
- * one fresh input token on the same model, Anthropic's list prices put cache
- * reads at ~0.1x, cache writes (cacheCreation) at ~1.25x (5-minute TTL) / 2.0x
- * (1-hour TTL), output at ~5.0x, and fresh input at 1.0x. The pre-#3825 fold
- * hardcoded input/output/cacheCreation at 1.0 and exposed only `cacheRead`, so
- * every ranking surface ranked consumers by raw cache-read volume (85% of
- * volume, ~25% of cost) — the inversion this type exists to fix. The list-price
- * DEFAULTS live in the env-reader leaf `./config.ts`
- * (`DEFAULT_BURN_WEIGHT_*`); this pure leaf holds only the SHAPE so the math
- * stays unit-testable without a `process.env` read.
- */
-export interface CategoryWeights {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheCreation: number;
-}
-
-/**
  * Model families recognised by the per-model rollup. `unknown` is the
  * catch-all for any model string that doesn't match a known prefix
- * (synthetic messages, future model names, GPT carry-overs). Its
- * Quota-Weight contribution uses an implicit weight of 1.0 — there is
- * deliberately no `HYDRA_QUOTA_WEIGHT_UNKNOWN` env var because the
- * CONTEXT.md Quota-Weight formula is opus/sonnet/haiku only; an unknown
+ * (synthetic messages, future model names, GPT carry-overs). An unknown
  * bucket above zero signals the family table needs a new prefix, which the
  * once-per-scan `logger.warn` surfaces.
  */
 export type ModelFamily = "opus" | "sonnet" | "haiku" | "unknown";
 
 /**
- * The canonical ordered family list the per-family rollups + Quota-Weight folds
+ * The canonical ordered family list the per-family rollups
  * iterate. Relocated DOWN into this pure leaf (issue #2279) from
  * `usage-tracker.ts` so both `usage-tracker.ts` (the I/O coordinator) and the
  * extracted `snapshot-assembly.ts` leaf import it one-way from here — the same
@@ -83,33 +60,6 @@ export type ModelFamily = "opus" | "sonnet" | "haiku" | "unknown";
  * copy the snapshot-assembly math shares.
  */
 export const MODEL_FAMILIES: readonly ModelFamily[] = ["opus", "sonnet", "haiku", "unknown"];
-
-/**
- * Quota-Weight for a family. opus/sonnet/haiku from env-derived weights; unknown
- * is the implicit 1.0 (the CONTEXT.md Quota-Weight formula is three-family —
- * there is deliberately no `HYDRA_QUOTA_WEIGHT_UNKNOWN`). Relocated DOWN into
- * this pure leaf (issue #2279) so the snapshot-assembly fold can import it
- * one-way without a back-import into the coordinator. Pure + total: the weights
- * object is passed in, no env read here.
- */
-export function familyWeight(
-  family: ModelFamily,
-  weights: { opus: number; sonnet: number; haiku: number },
-): number {
-  switch (family) {
-    case "opus":
-      return weights.opus;
-    case "sonnet":
-      return weights.sonnet;
-    case "haiku":
-      return weights.haiku;
-    case "unknown":
-      // Implicit 1.0 — no HYDRA_QUOTA_WEIGHT_UNKNOWN env var exists; the
-      // formula is three-family. Drift here is surfaced by the
-      // once-per-scan logger.warn, not absorbed by a tunable.
-      return 1;
-  }
-}
 
 export interface ResetWindow {
   /**
@@ -160,14 +110,13 @@ export function projectResetWindow(anchorMs: number, nowMs: number): ResetWindow
 }
 
 /**
- * Classify a model string into a Quota-Weight family by prefix.
+ * Classify a model string into a model family by prefix.
  *
  * Pure prefix matcher: `claude-opus*`/`claude-fable*` → opus,
  * `claude-sonnet*` → sonnet, `claude-haiku*` → haiku, anything else →
  * unknown. The `opus` family is the frontier-tier bucket: Fable 5 replaced
- * Opus as the dispatched frontier model (2026-06-10) and burns at the same
- * HYDRA_QUOTA_WEIGHT_OPUS weight — without this mapping every frontier token
- * would fall into `unknown` (uncalibrated weight 1.0). This is intentionally
+ * Opus as the dispatched frontier model (2026-06-10) — without this mapping
+ * every frontier token would fall into `unknown`. This is intentionally
  * a NEW classifier and NOT `modelToTier` from `attribution.ts` — that
  * function returns legacy tier labels (frontier/codex/mini) keyed on GPT
  * model names and would bucket every real `claude-opus-4-7` string into
@@ -225,29 +174,6 @@ export function isForeignProviderModel(
 ): boolean {
   const l = String(model ?? "").toLowerCase();
   return prefixes.some((p) => l.startsWith(p));
-}
-
-/**
- * The per-token-category weighted token count for one accumulator (issue #3825,
- * generalising #873): `w_input*input + w_output*output + w_cacheCreation*
- * cacheCreation + w_cacheRead*cacheRead`. This is the quota-burn UNIT. ALL FOUR
- * categories carry their own weight (a {@link CategoryWeights}); the pre-#3825
- * form hardcoded input/output/cacheCreation at 1.0 and exposed only a single
- * cache-read knob, which made the fold an identity under the default
- * configuration and ranked every consumer by raw cache-read volume (the single
- * cheapest category). The list-price defaults (cache read 0.1x, cache write
- * 1.25x, output 5.0x, input 1.0x) live in `./config.ts` so they recalibrate
- * without a deploy; callers pass whichever {@link CategoryWeights} their axis
- * needs (the ranked report uses the full list-price set; the live estimate fold
- * passes cache-read-only weights to preserve its byte-identical behaviour).
- *
- * At the all-1.0 weights this reduces exactly to `b.total` — the identity the
- * legacy single-axis knob expressed — so a caller that wants the pre-#3825
- * behaviour passes `{input:1, output:1, cacheRead:1, cacheCreation:1}`. Pure +
- * total — the unit-testable core of the weighted-burn math.
- */
-export function weightedTokens(b: TokenBreakdown, w: CategoryWeights): number {
-  return w.input * b.input + w.output * b.output + w.cacheCreation * b.cacheCreation + w.cacheRead * b.cacheRead;
 }
 
 /**
