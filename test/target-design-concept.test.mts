@@ -13,7 +13,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, symlinkSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -30,10 +30,18 @@ import {
   type TargetIssueComment,
   type OperatorDecision,
 } from "../scripts/target/target-design-concept.ts";
+import { createPlaybookSandbox, mirrorGate, soleBashFence } from "./_helpers/playbook-fence.mts";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 import {
   BETTING_RISK_SURFACE,
   BETTING_APP_SUBDIR,
 } from "./_helpers/betting-risk-surface.mts";
+
+const makeTmpDir = tmpDirTracker();
+const TARGET_BUILD_PLAYBOOK = readFileSync(
+  new URL("../docs/operator-playbooks/hydra-target-build.md", import.meta.url),
+  "utf8",
+);
 
 const NOW = new Date("2026-06-06T12:00:00.000Z");
 
@@ -331,23 +339,60 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
     assert.equal(selectOperatorDecision([at("Operator decisions are logged elsewhere", 7)]), null);
   });
 
-  test("target-build playbook wires Step 3.3 before 3.5, streams comments via stdin, and WARNs on failure paths", () => {
-    const pb = readFileSync(
-      new URL("../docs/operator-playbooks/hydra-target-build.md", import.meta.url),
-      "utf8",
-    );
-    const i33 = pb.indexOf("### 3.3. Operator-decision comment read");
-    assert.ok(i33 >= 0 && i33 < pb.indexOf("### 3.5. Self-declare scope"));
-    const block = pb.slice(i33, pb.indexOf("### 3.5. Self-declare scope"));
-    assert.ok(block.includes('<"$OD_TMP.merged"'), "comment thread must stream via stdin redirect, not argv (ARG_MAX)");
+  describe("the Step 3.3 fence, run against a fake gh and the mirrored CLI", () => {
+    const fence = soleBashFence(TARGET_BUILD_PLAYBOOK, "select-decision");
+    const page1 = [ROUTING_NOTE, DECISION_0923];
+    const page2 = [DECISION_0927, QA_FAIL_VERDICT, HEADER_ONLY_STATUS];
+
+    function runFence(opts: { gh: "pages" | "fail"; gate: "mirror" | "empty" }) {
+      const sb = createPlaybookSandbox(makeTmpDir);
+      const wt = join(sb.dir, "wt");
+      mkdirSync(wt);
+      const gate = opts.gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
+      if (opts.gate === "empty") mkdirSync(gate);
+      writeFileSync(join(sb.dir, "pages.json"), `${JSON.stringify(page1)}\n${JSON.stringify(page2)}\n`);
+      sb.fake("gh", opts.gh === "pages" ? `cat "${join(sb.dir, "pages.json")}"` : "exit 1");
+      const result = sb.run(`${fence}\nprintf 'RESULT:%s' "$OPERATOR_DECISION_JSON"\n`, {
+        ANCHOR_NUM: "119",
+        ANCHOR_REF: "issue-119",
+        TARGET_GH_REPO: "example/target",
+        HYDRA_GATE_DIR: gate,
+        DC_CLI: null,
+        OPERATOR_DECISION_JSON: null,
+      });
+      return { result, decision: result.stdout.slice(result.stdout.indexOf("RESULT:") + "RESULT:".length) };
+    }
+
+    test("a two-page comment thread yields the decision the in-process selector picks", () => {
+      const { result, decision } = runFence({ gh: "pages", gate: "mirror" });
+      assert.equal(result.status, 0, result.stderr);
+      const expected = selectOperatorDecision([...page1, ...page2]);
+      assert.ok(expected, "the fixture thread carries a decision");
+      assert.deepEqual(JSON.parse(decision), expected);
+    });
+
+    test("a failing gh leaves the decision empty, WARNs on stderr and still exits 0", () => {
+      const { result, decision } = runFence({ gh: "fail", gate: "mirror" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(decision, "");
+      assert.match(result.stderr, /WARN/);
+    });
+
+    test("a gate directory without the CLI leaves the decision empty, WARNs on stderr and still exits 0", () => {
+      const { result, decision } = runFence({ gh: "pages", gate: "empty" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(decision, "");
+      assert.match(result.stderr, /WARN/);
+    });
+  });
+
+  test("target-build playbook reads the operator decision (Step 3.3) before it self-declares scope (Step 3.5)", () => {
+    const i33 = TARGET_BUILD_PLAYBOOK.indexOf("### 3.3. Operator-decision comment read");
+    assert.ok(i33 >= 0 && i33 < TARGET_BUILD_PLAYBOOK.indexOf("### 3.5. Self-declare scope"));
     assert.ok(
-      block.includes('DC_CLI="${HYDRA_GATE_DIR:-}/scripts/target/target-design-concept.ts"'),
-      "Step 3.3 defines $DC_CLI itself (per-block self-sufficiency), as Step 4.5 does",
+      TARGET_BUILD_PLAYBOOK.slice(i33, TARGET_BUILD_PLAYBOOK.indexOf("### 3.5. Self-declare scope")).includes("safe-path builds"),
+      "safe-path (no Step 4.5) enforcement must be documented",
     );
-    assert.ok(block.includes('"$DC_CLI" select-decision <'), "the select-decision CLI must read the comment thread from stdin");
-    assert.ok(!block.includes("node --input-type=module"), "no inline node import snippet in the playbook");
-    assert.ok(block.includes("operator-decision selection FAILED"), "selection failure must WARN");
-    assert.ok(block.includes("safe-path builds"), "safe-path (no Step 4.5) enforcement must be documented");
   });
 
   test("non-array / empty input returns null; malformed entries are skipped — never throws", () => {
@@ -635,13 +680,52 @@ describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
       assert.equal(r.stdout, "yes");
     });
 
-    test("the Step 4.5 fence hands EXPECTED_PATHS over --stdin and never as an unquoted argv expansion", () => {
-      const playbook = readFileSync(
-        fileURLToPath(new URL("../docs/operator-playbooks/hydra-target-build.md", import.meta.url)),
-        "utf8",
-      );
-      assert.match(playbook, /should-capture --stdin <<<"\$\{EXPECTED_PATHS:-\}"/);
-      assert.doesNotMatch(playbook, /(^|[^"{])\$EXPECTED_PATHS(?![A-Za-z_])/m, "unquoted $EXPECTED_PATHS expansion");
+    describe("the Step 4.5 fence, run against the fixture manifest and a docker fake", () => {
+      const fence = soleBashFence(TARGET_BUILD_PLAYBOOK, "should-capture");
+
+      function runFence(expectedPaths: string, gate: "mirror" | "empty" = "mirror") {
+        const sb = createPlaybookSandbox(makeTmpDir);
+        const wt = join(sb.dir, "wt");
+        mkdirSync(wt);
+        const ws = join(sb.dir, "ws");
+        cpSync(FIXTURE, ws, { recursive: true });
+        const gateDir = gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
+        if (gate === "empty") mkdirSync(gateDir);
+        sb.fake("docker");
+        const result = sb.run(fence, {
+          HYDRA_GATE_DIR: gateDir,
+          TARGET_WS: ws,
+          TARGET_MANIFEST_ROOT: ws,
+          ANCHOR_REF: "issue-9001",
+          EXPECTED_PATHS: expectedPaths,
+          DC_INPUT_JSON: JSON.stringify(sampleInput()),
+          OPERATOR_DECISION_JSON: null,
+        });
+        return { result, docker: sb.calls("docker") };
+      }
+
+      test("safe-only paths print the safe-path skip line and never invoke docker", () => {
+        const { result, docker } = runFence(SAFE);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /safe-path build/);
+        assert.deepEqual(docker, []);
+      });
+
+      test("a risk-critical path among whitespace- and newline-separated entries persists the artifact", () => {
+        const { result, docker } = runFence(`${SAFE}\n${RISKY} web/src/ui/button.tsx`);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(
+          docker.some((c) => c.startsWith("exec hydra-redis-1 redis-cli SET hydra:target:design-concept:issue-9001 ")),
+          `no SET on the anchor key in: ${docker.join(" | ")}`,
+        );
+      });
+
+      test("a missing CLI fails closed into the capture branch without persisting anything", () => {
+        const { result, docker } = runFence(SAFE, "empty");
+        assert.match(result.stderr, /failing closed/);
+        assert.ok(docker.some((c) => c.includes("redis-cli GET ")), "the capture branch read the persisted artifact");
+        assert.ok(!docker.some((c) => c.includes("redis-cli SET ")), "a missing CLI never persists");
+      });
     });
   });
 
