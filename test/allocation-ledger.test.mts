@@ -141,7 +141,7 @@ describe("chargeUsage — Allocation overhead", () => {
   test("a chain one hop longer than MAX_PARENT_DEPTH is unresolved overhead", () => {
     const out = chainOf(MAX_PARENT_DEPTH + 1);
     assert.equal(out.overhead.byReason.unresolved, 7);
-    assert.equal(out.lines[ORCHESTRATOR_LINE], undefined);
+    assert.equal(out.lines[ORCHESTRATOR_LINE]?.settledMicros, 0);
   });
 
   test("an event with no agent id is no-agent-id overhead", () => {
