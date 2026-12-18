@@ -8,7 +8,7 @@
  *       in one Lua script, so no key is ever without a TTL and a client cannot
  *       extend retention.
  *
- * No module under `src/cost/` reads this accessor in this slice (#6063 will).
+ * The read contract is `src/allocation/ledger.ts` (`chargeUsage`), which joins these rows to the dispatch-agent records.
  * Identity fields never reach this module: `src/schemas/otel.ts` builds the row
  * from an allow-list.
  */

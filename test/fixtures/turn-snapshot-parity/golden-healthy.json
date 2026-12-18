@@ -185,6 +185,44 @@
   "validation": {
     "ok": true
   },
+  "allocation": {
+    "ok": true,
+    "value": {
+      "asOfMs": 1797566102803,
+      "windowMs": 604800000,
+      "metered": true,
+      "unmeteredReason": null,
+      "lastUsageMs": 1797566000000,
+      "concurrencyCap": 4,
+      "lines": [
+        {
+          "line": "orchestrator",
+          "setShare": 100,
+          "lifecycle": null,
+          "active": true,
+          "expectedMicros": 600,
+          "actualMicros": 500,
+          "actualShare": 1,
+          "deficitMicros": 100,
+          "normalizedDeficit": 0.16666666666666666,
+          "inFlight": 1
+        }
+      ],
+      "overhead": {
+        "totalMicros": 0,
+        "byReason": {
+          "overhead-class": 0,
+          "no-agent-id": 0,
+          "unresolved": 0
+        },
+        "byTarget": {}
+      },
+      "nonAnthropic": {
+        "micros": 0,
+        "requests": 0
+      }
+    }
+  },
   "observability": {
     "health": {
       "service": {
@@ -197,15 +235,6 @@
       "failedServices": 0
     },
     "direction_drift": false,
-    "capacity": {
-      "ok": true,
-      "value": {
-        "share": 0.5,
-        "floorMet": true,
-        "floorStatus": "met",
-        "window": 7
-      }
-    },
     "scheduler": {
       "codex_running": {
         "ok": true,

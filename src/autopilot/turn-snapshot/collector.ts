@@ -94,6 +94,8 @@ export const DEGRADE = {
   RESUME_READ_FAILED: "resume-read-failed",
   /** The `pr-refs.py` predicate helper could not be imported. */
   PR_REFS_UNAVAILABLE: "pr-refs-unavailable",
+  /** Several `active` Targets and decide.py names no Target id yet (ADR-0048 D1, #6066): the flat Target signals fail closed. */
+  AMBIGUOUS_ACTIVE_TARGET: "ambiguous-active-target",
   /** The Target facts carry no `manifest`. */
   NO_MANIFEST_FIELD: "no-manifest-field",
   /** The service board response lacks the expected count keys. */

@@ -61,7 +61,9 @@ export const SubagentLessonBodySchema = z.object({
  * POST /memory/subagent-friction
  *
  * Required: skill (string), cue (non-empty string), workaround (non-empty string).
- * Optional: context (string), cycleId (string).
+ * Optional: context (string), cycleId (string), target (non-empty Target id,
+ * ADR-0048 D8 — only meaningful for a Target-scope skill; the capture seam
+ * resolves it against the Target registry).
  *
  * Same skill presence gate as SubagentLessonBodySchema — isValidSkill owns the
  * domain check; this schema owns the presence check.
@@ -72,4 +74,5 @@ export const SubagentFrictionBodySchema = z.object({
   workaround: z.string().min(1),
   context: z.string().optional(),
   cycleId: z.string().optional(),
+  target: z.string().min(1).optional(),
 });

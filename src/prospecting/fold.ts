@@ -1,5 +1,4 @@
-import { checkMeasure, checkSignedMeasure } from "./evidence.ts";
-import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
+import { checked, LENSES, MAX_OPERATOR_HOURS_PER_WEEK, type ResultMap } from "./lenses.ts";
 import type {
   Assessment,
   EvidenceGap,
@@ -23,40 +22,31 @@ export const NO_EVIDENCED_REVENUE_REASON =
   "no evidenced revenue: yield or reach is unevidenced, so month-6 profit range is entirely <= 0";
 
 interface Inputs {
-  yieldPerUnit: Measure | null;
-  reach: Measure | null;
+  /** The effective yield and reach the Lenses recorded (`effectiveYield`, `effectiveReach`); never recomputed here. */
+  yieldPerUnit: Range | null;
+  reach: Range | null;
   runCost: Measure | null;
   buildCostPct: Measure | null;
   operatorHoursPerWeek: Measure | null;
   days: Measure | null;
 }
 
-function evidenced(
-  m: Measure | null | undefined,
-  now: Date,
-  check: typeof checkMeasure = checkMeasure,
-): Measure | null {
-  return m && check(m, now).ok ? m : null;
-}
-
 function inputs(results: ResultMap, now: Date): Inputs {
-  const y = results.yield?.evidence;
-  const r = results.reach?.evidence;
   const c = results["run-cost"]?.evidence;
   const b = results["hydra-fit"]?.evidence;
   const d = results["time-to-first-dollar"]?.evidence;
   return {
-    yieldPerUnit: y?.lens === "yield" ? evidenced(y.yieldPerUnit, now, checkSignedMeasure) : null,
-    reach: r?.lens === "reach" ? evidenced(r.reach, now) : null,
-    runCost: c?.lens === "run-cost" ? evidenced(c.runCost, now) : null,
-    buildCostPct: b?.lens === "hydra-fit" ? evidenced(b.buildCostPct, now) : null,
-    operatorHoursPerWeek: b?.lens === "hydra-fit" ? evidenced(b.operatorHoursPerWeek, now) : null,
-    days: d?.lens === "time-to-first-dollar" ? evidenced(d.days, now) : null,
+    yieldPerUnit: results.yield?.effective ?? null,
+    reach: results.reach?.effective ?? null,
+    runCost: c?.lens === "run-cost" ? checked(c.runCost, now).m : null,
+    buildCostPct: b?.lens === "hydra-fit" ? checked(b.buildCostPct, now).m : null,
+    operatorHoursPerWeek: b?.lens === "hydra-fit" ? checked(b.operatorHoursPerWeek, now).m : null,
+    days: d?.lens === "time-to-first-dollar" ? checked(d.days, now).m : null,
   };
 }
 
 /** True when both revenue-side numbers are evidenced; the one predicate revenue() and the profit-kill reason share. */
-function revenueEvidenced(i: Inputs): i is Inputs & { yieldPerUnit: Measure; reach: Measure } {
+function revenueEvidenced(i: Inputs): i is Inputs & { yieldPerUnit: Range; reach: Range } {
   return i.yieldPerUnit !== null && i.reach !== null;
 }
 

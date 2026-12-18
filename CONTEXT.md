@@ -142,7 +142,7 @@ The once-daily 07:30 local-time summary the **Operator Channel** sends, even whe
 _Avoid_: digest (the retired cadence it replaces), daily report, heartbeat
 
 **Pattern Memory**:
-The Redis-backed per-agent / per-skill pattern store (`hydra:memory:{agent}:patterns`, `hydra:friction:{skill}:patterns`) that captures recurring lessons and friction from cycle outcomes. Promotion at the 3-hit threshold stamps `promoted` / `promotedAt` on the Redis pattern record only (#2962) — no prompt file is written — and recurring friction is dispatched to GitHub issues via the **Escalation** seam at the same threshold (+ every multiple of 10 thereafter). Lives in `src/pattern-memory/`.
+The Redis-backed per-agent / per-skill pattern store (`hydra:memory:{agent}:patterns`, `hydra:friction:{store}:patterns` where `{store}` is the bare skill, or `<skill>@<target-id>` for a Target-scope skill so each Target keeps its own friction; ADR-0048 D8) that captures recurring lessons and friction from cycle outcomes. Promotion at the 3-hit threshold stamps `promoted` / `promotedAt` on the Redis pattern record only (#2962) — no prompt file is written — and recurring friction is dispatched to GitHub issues via the **Escalation** seam at the same threshold (+ every multiple of 10 thereafter). A separate counting ledger keyed by (Target id, canonical cue) feeds the retro's cross-Target promotion check. Lives in `src/pattern-memory/`.
 _Avoid_: agent memory (one of several Redis keys it manages, not the whole concept), lessons (only one of the namespaces — `memory` vs `friction`)
 
 **Feedback File** — **RETIRED** ([[ADR-0006]], #2975):
@@ -272,6 +272,26 @@ _Avoid_: cost module (too generic — capitalize **Cost**), cost-attribution (re
 **Quota Weight**:
 The per-model multiplier that converts raw token counts into a comparable quota-burn unit (`opus * w_opus + sonnet * w_sonnet + haiku * w_haiku`). The operator-facing answer to "which skill / model / class burned the most subscription quota this week," independent of token mix. Lives inside the **Cost** Module family and is consumed by `/api/usage`, the per-class yield scoreboard (`/api/autopilot/class-stats` — a class's total `weightedQuota` and, for dev classes, `weightedQuotaPerMerge`), + dashboard panels. Deliberately **not** a dollar figure — under the Claude Code subscription, the orchestrator pays no per-call charge, so USD attribution would be a fiction. Weight ratios are operator-calibrated (same shape as `HYDRA_USAGE_*_QUOTA_TOKENS`), not derived from any external price API.
 _Avoid_: USD / dollars / spend (subscription model has no per-call cost), price (implies an external rate card), cost-per-token (overloaded — we already have token counts, this is the *weighted* form). The sole sanctioned USD surface is the recommendation-engine daily-spend ledger (direct Anthropic API — real money, live cap gate); every other USD field was retired with the dead attribution plane (#1651).
+
+**Allocation line**:
+One accounting bucket of the usage-share allocation: `orchestrator`, or one **Target** by its **Target id**. Every usage event charged to a dispatch lands on the line of the repo that dispatch was anchored to; a nested subagent's usage charges the line of the root dispatch that launched it. A dispatch still running is charged the larger of what it has used so far and the typical total of its recent completed peers. Defined by ADR-0048.
+_Avoid_: budget bucket, cost center, Target quota (a line is the thing charged; the share is the operator's setting)
+
+**Allocation overhead**:
+Usage that belongs to no **Allocation line** and is reported beside the lines instead: the autopilot brain's own turns and its recovery, the health probe, Target incident response, interactive operator sessions, and any usage that cannot be traced to a recorded dispatch. The list is closed; nothing else is silently dropped or spread across lines. Defined by ADR-0048.
+_Avoid_: unattributed, other, misc (the overhead list is named and closed, and an untraceable event is reported as such, not hidden)
+
+**Active line**:
+An **Allocation line** that, at an autopilot turn, had a dispatch in flight or eligible work that turn did not serve. A paused Target, a line at 0% and an `onboarding` Target are never active. Only active lines share a turn's usage: a line's expected share of that turn is its set weight over the sum of the active lines' weights, so the share of an idle line flows to the active ones in proportion. Defined by ADR-0048.
+_Avoid_: busy line, running line (a line can be active with nothing running when its eligible work was not served)
+
+**Deficit**:
+How far an **Allocation line** is behind its fair share over the trailing seven days: the sum, over the turns it was active, of its expected charge minus its actual charge. Positive means under-served. A turn where the line was not active adds nothing, so an idle line banks neither credit nor debt. Normalized deficit is the deficit divided by the expected charge, and orders the lines when they contend for a slot. Defined by ADR-0048.
+_Avoid_: debt, backlog, shortfall (a deficit is relative to the current set shares and never banks across idle time)
+
+**list-price usage unit**:
+The measure of how much a request used: the request's cost at the model's published list price, as reported by the harness on each request, in whole millionths of a dollar. It replaces the operator-calibrated **Quota Weight** as the unit allocation is charged in. It is a comparable unit, not money paid: under the subscription nothing is billed per request. Defined by ADR-0048.
+_Avoid_: dollars spent, billed cost (nothing is billed per request)
 
 **Weekly Reset Anchor**:
 The fixed wall-clock instant the operator's Claude Code Max-5x *weekly* limit resets — the boundary the **Pacing Curve** targets. Operator-seeded once (env, read from the interactive `/usage` view), projected forward in 7-day multiples, then auto-corrected whenever a real rate-limit reset timestamp is observed in a transcript. Distinct from the **Subscription Usage Tracker**'s rolling 7-day window, which never resets: the Anchor is a *calendar* boundary, the rolling window is a *trailing sum*. Reconciling the two — rolling `percentLast7d` vs a new `percentSinceReset` — is why this term exists.

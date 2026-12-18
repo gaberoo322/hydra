@@ -147,6 +147,43 @@ def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int
     return record
 
 
+RECORD_TIMEOUT_S = 30
+
+
+def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: int) -> list[str]:
+    """argv of the dispatch-agent recorder call (ADR-0048 Decision 4) — pure.
+    Python passes raw facts; the TS `attributeDispatch` decides repo and Target."""
+    argv = [
+        "npx", "tsx", "scripts/autopilot/record-dispatch-agent.ts",
+        "--agent", task_id,
+        "--dispatch", slot_branch(action, run_id, turn, slot),
+        "--class", slot,
+        "--run", run_id,
+    ]
+    anchor = dispatch_anchor(action)
+    if isinstance(anchor, str) and anchor:
+        argv += ["--anchor", anchor]
+    target = action.get("targetId")
+    if isinstance(target, str) and target:
+        argv += ["--target", target]
+    return argv
+
+
+def record_dispatch_agent(action: dict, task_id: str, slot: str, run_id: str, turn: int) -> None:
+    """Best-effort: record agentId -> dispatch for the allocation ledger. A failure
+    prints one stderr line and never changes the stamp's exit code or stdout."""
+    argv = build_record_argv(action, task_id, slot, run_id, turn)
+    repo_root = os.path.dirname(os.path.dirname(SCRIPT_DIR))
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=RECORD_TIMEOUT_S, check=False, cwd=repo_root)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[stamp-slot] dispatch-agent record failed for agent {task_id}: {exc}", file=sys.stderr)
+        return
+    if proc.returncode != 0:
+        detail = (proc.stdout or "").strip().splitlines()[-1:] or [""]
+        print(f"[stamp-slot] dispatch-agent record failed for agent {task_id}: exit {proc.returncode} {detail[0]}", file=sys.stderr)
+
+
 CLAIM_TIMEOUT_S = 60
 _ISSUE_ANCHOR_RE = re.compile(r"^issue-(\d+)$")
 _CLAIM_PURPOSES = {
@@ -281,6 +318,10 @@ def main(argv: list[str]) -> int:
     except OSError as exc:
         print(f"[stamp-slot] cannot write state: {exc}", file=sys.stderr)
         return 2
+
+    record_dispatch_agent(
+        find_dispatch(plan, slot) or {}, task_id, slot, str(state.get("run_id") or ""), int(state.get("turn") or 0)
+    )
 
     skill = record.get("skill") or "?"
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

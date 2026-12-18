@@ -123,7 +123,6 @@ const NON_CLASS_SKILL_COST: Readonly<Record<string, CostClass>> = Object.freeze(
   // research bucket instead of letting them fall to `other`.
   "hydra-research": "research",
   "hydra-architect": "research",
-  "hydra-target-retro": "retro",
   // The `interactive` residual skill (issue #2402) — host activity the autopilot
   // did NOT dispatch (operator sessions, other projects) — maps to its OWN named
   // cost class so it is never folded into `other` and never dropped (issue #3752

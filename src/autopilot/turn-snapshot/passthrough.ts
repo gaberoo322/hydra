@@ -1,7 +1,7 @@
 /**
  * turn-snapshot/passthrough.ts — the HTTP-passthrough Turn Snapshot collectors
  * (ADR-0043 slice 5, #4933): health, direction drift, scout alerts, realm
- * share, usage eligibility, emergency brake, class stats, capacity, scheduler,
+ * share, usage eligibility, emergency brake, class stats, allocation, scheduler,
  * recommendations and slot events.
  *
  * Each was a `collect-state.sh` function that read one or two data-plane
@@ -29,7 +29,8 @@
  *     a non-positive denominator — fail-open, never suppresses dispatch.
  *   - usage eligibility / emergency brake (#744) / class stats (#2943): the
  *     body verbatim, or the documented fail-open literal.
- *   - capacity (#4298): orch share, floor met/status, window — or unmeasured.
+ *   - allocation (#6065): `/allocation` body, validated against the strict response
+ *     schema and carried unchanged (the route is the one computation) — or degraded.
  *   - scheduler: `/cycle/status` `running`, then the scheduler state and
  *     consecutive non-merges ({@link stallBand}: <5 ok / 5-7 alert / >=8 hard-stop).
  *   - recommendations: the count and the first action (sliced to 60).
@@ -49,6 +50,7 @@ import { join } from "node:path";
 import { DEGRADE, degradeDetail, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { parseJsonRead } from "./github-port.ts";
 import { isSet } from "./json-values.ts";
+import { AllocationSnapshotSchema, type AllocationSnapshot } from "../../schemas/allocation-query.ts";
 import type { TurnSnapshotHost } from "./host-port.ts";
 import type { HydraRead, TurnSnapshotHydra } from "./hydra-http.ts";
 
@@ -86,13 +88,6 @@ export interface HealthValue {
   readonly service: Classified<{ readonly status: unknown; readonly redis: unknown }>;
   /** Lines of the failed-unit listing containing `hydra`. */
   readonly failedServices: number;
-}
-
-export interface CapacityValue {
-  readonly share: number;
-  readonly floorMet: unknown;
-  readonly floorStatus: unknown;
-  readonly window: unknown;
 }
 
 export interface SchedulerValue {
@@ -182,16 +177,10 @@ function foldRealmShare(p: Parsed, taxonomy: Parsed): Classified<number> {
   return okv(share);
 }
 
-/** `d['orchestrator']['share']:.2f` + `d.get('floorMet')`, `d.get('floorStatus')`, `o['window']`. */
-function foldCapacity(p: Parsed): Classified<CapacityValue> {
+/** The `/allocation` body: the strict schema decides validity, the parsed value is carried unchanged. */
+function foldAllocation(p: Parsed): Classified<AllocationSnapshot> {
   if ("reason" in p) return fail(p.reason);
-  const d = p.value;
-  if (!isDict(d) || !("orchestrator" in d)) return fail(DEGRADE.NO_ORCHESTRATOR);
-  const o = d.orchestrator;
-  if (!isDict(o) || !("share" in o) || !("window" in o)) return fail(DEGRADE.ORCHESTRATOR_SHAPE);
-  const share = typeof o.share === "boolean" ? Number(o.share) : o.share;
-  if (typeof share !== "number") return fail(DEGRADE.SHARE_NOT_NUMERIC);
-  return okv({ share, floorMet: d.floorMet, floorStatus: d.floorStatus, window: o.window });
+  return AllocationSnapshotSchema.safeParse(p.value).success ? okv(p.value as AllocationSnapshot) : fail(DEGRADE.MALFORMED_PAYLOAD);
 }
 
 /** `'CODEX_ACTIVE' if d.get('running') else 'CODEX_IDLE'`. */
@@ -300,9 +289,9 @@ const collectUsageEligibility = (deps: PassthroughDeps) => collectBody(deps, "us
 const collectEmergencyBrake = (deps: PassthroughDeps) => collectBody(deps, "emergency-brake", "/autopilot/emergency-brake");
 const collectClassStats = (deps: PassthroughDeps) => collectBody(deps, "class-stats", "/autopilot/class-stats");
 
-async function collectCapacity(deps: PassthroughDeps): Promise<CollectorOutcome<Classified<CapacityValue>>> {
-  const capacity = foldCapacity(parseRead(await deps.hydra.get("/capacity")));
-  return outcome("capacity", capacity, marker("capacity", capacity));
+async function collectAllocation(deps: PassthroughDeps): Promise<CollectorOutcome<Classified<AllocationSnapshot>>> {
+  const allocation = foldAllocation(parseRead(await deps.hydra.get("/allocation")));
+  return outcome("allocation", allocation, marker("allocation", allocation));
 }
 
 async function collectScheduler(deps: PassthroughDeps): Promise<CollectorOutcome<SchedulerValue>> {
@@ -337,7 +326,7 @@ export interface PassthroughValueMap {
   "usage-eligibility": Classified<string>;
   "emergency-brake": Classified<string>;
   "class-stats": Classified<string>;
-  capacity: Classified<CapacityValue>;
+  allocation: Classified<AllocationSnapshot>;
   scheduler: SchedulerValue;
   recommendations: Classified<RecommendationsValue>;
   "slot-events": Classified<string>;
@@ -368,7 +357,7 @@ export const PASSTHROUGH_COLLECTORS: { readonly [K in PassthroughName]: Passthro
   "usage-eligibility": entry<"usage-eligibility">(collectUsageEligibility, FAILED),
   "emergency-brake": entry<"emergency-brake">(collectEmergencyBrake, FAILED),
   "class-stats": entry<"class-stats">(collectClassStats, FAILED),
-  capacity: entry<"capacity">(collectCapacity, FAILED),
+  allocation: entry<"allocation">(collectAllocation, FAILED),
   scheduler: entry<"scheduler">(collectScheduler, { codexRunning: FAILED, scheduler: FAILED }),
   recommendations: entry<"recommendations">(collectRecommendations, FAILED),
   "slot-events": entry<"slot-events">(collectSlotEvents, FAILED),

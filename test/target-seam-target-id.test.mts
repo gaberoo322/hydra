@@ -4,7 +4,7 @@
  * export and the fail-closed manifest-root resolver. The CLI cases spawn the
  * real script against per-case temp registries (`HYDRA_TARGET_REGISTRY_PATH`).
  */
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -183,12 +183,16 @@ describe("the manifest-root seam fails closed without an ambient default", () =>
     ws = mkdtempSync(join(tmpdir(), "target-seam-ambient-"));
     writeManifest(ws, ["x/"]);
   });
-  after(() => {
+  const restoreEnv = (): void => {
     for (const k of KEYS) {
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
     }
     __resetTargetRegistryForTests();
+  };
+  beforeEach(restoreEnv);
+  after(() => {
+    restoreEnv();
     rmSync(ws, { recursive: true, force: true });
   });
 
@@ -258,12 +262,16 @@ describe("Target seam caller threading (PR #6103 forward-fix)", () => {
     ffSaved = Object.fromEntries(FF_KEYS.map((k) => [k, process.env[k]]));
     dir = mkdtempSync(join(tmpdir(), "target-seam-ff-"));
   });
-  after(() => {
+  const restoreFfEnv = (): void => {
     for (const k of FF_KEYS) {
       if (ffSaved[k] === undefined) delete process.env[k];
       else process.env[k] = ffSaved[k];
     }
     __resetTargetRegistryForTests();
+  };
+  beforeEach(restoreFfEnv);
+  after(() => {
+    restoreFfEnv();
     rmSync(dir, { recursive: true, force: true });
   });
 

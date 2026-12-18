@@ -60,7 +60,6 @@ describe("skillToCostClass", () => {
     assert.equal(skillToCostClass("hydra-qa"), "qa");
     assert.equal(skillToCostClass("hydra-target-qa"), "qa");
     assert.equal(skillToCostClass("hydra-retro"), "retro");
-    assert.equal(skillToCostClass("hydra-target-retro"), "retro");
     assert.equal(skillToCostClass("hydra-cleanup"), "cleanup");
     assert.equal(skillToCostClass("hydra-research"), "research");
     assert.equal(skillToCostClass("hydra-issue-research"), "research");

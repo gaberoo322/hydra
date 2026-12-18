@@ -3,8 +3,8 @@
  *
  * Split out of the former combined `src/redis/retro.ts` (issue #1914): that
  * file owned two disjoint state domains. This module owns ONLY slice A — the
- * cross-run dedup + recurrence gates that keep the `/hydra-retro` (and
- * `/hydra-target-retro`) emit conservative. The durable per-run retrospective
+ * cross-run dedup + recurrence gates that keep the `/hydra-retro` emit
+ * conservative (its Target sub-pass included, ADR-0048 D8). The durable per-run retrospective
  * ARTIFACTS slice now lives in `src/redis/retro-artifacts.ts`.
  *
  * The `/hydra-retro` skill synthesises a per-run retrospective and emits a
@@ -136,4 +136,44 @@ export async function getRetroRecurrence(): Promise<Record<string, number>> {
  */
 export async function bumpRetroRecurrence(cue: string, delta = 1): Promise<number> {
   return hashIncrBy(redisKeys.retroRecurrence(), cue, delta);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Target promotion ledger (ADR-0048 D8, issue #6075)
+// ---------------------------------------------------------------------------
+
+/** One parsed ledger row: how many accepted captures hit `cue` on `targetId`. */
+export interface FrictionCueTargetHit {
+  targetId: string;
+  cue: string;
+  count: number;
+}
+
+/**
+ * Count one accepted Target friction capture for (`targetId`, `cue`). The field
+ * is `<targetId>:<cue>`; a Target id is a colon-free slug, so the first `:`
+ * splits it. The caller passes the CANONICAL cue. Returns the new count.
+ */
+export async function bumpFrictionCueTargetHit(targetId: string, cue: string): Promise<number> {
+  return hashIncrBy(redisKeys.frictionCueTargetHits(), `${targetId}:${cue}`, 1);
+}
+
+/**
+ * Read the whole promotion ledger as parsed rows. A malformed field or a
+ * non-numeric count is skipped with a logged warning, so one bad write cannot
+ * blind the promotion check. Returns `[]` when empty.
+ */
+export async function getFrictionCueTargetLedger(): Promise<FrictionCueTargetHit[]> {
+  const raw = await hashGetAll(redisKeys.frictionCueTargetHits());
+  const rows: FrictionCueTargetHit[] = [];
+  for (const [field, value] of Object.entries(raw)) {
+    const colon = field.indexOf(":");
+    const count = Number.parseInt(value, 10);
+    if (colon <= 0 || colon === field.length - 1 || !Number.isFinite(count)) {
+      logger.warn({ field, value }, "[retro] skipping malformed promotion-ledger field");
+      continue;
+    }
+    rows.push({ targetId: field.slice(0, colon), cue: field.slice(colon + 1), count });
+  }
+  return rows;
 }

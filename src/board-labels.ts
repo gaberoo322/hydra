@@ -148,6 +148,19 @@ export const ORCH_BOARD_LABELS = {
 } as const;
 
 /**
+ * Prefix of the flag label an Orchestrator issue carries when it was filed from
+ * Target work (ADR-0048 D8): `from-target:<id>`. One home — build the label with
+ * {@link fromTargetLabel}, never by string concatenation. Documented in
+ * `docs/agents/triage-labels.md`.
+ */
+export const FROM_TARGET_LABEL_PREFIX = "from-target:";
+
+/** The `from-target:<id>` flag label for a Target id. */
+export function fromTargetLabel(targetId: string): string {
+  return `${FROM_TARGET_LABEL_PREFIX}${targetId}`;
+}
+
+/**
  * Staleness windows (seconds) — preserved verbatim from the retired collect-state.sh:
  * an `in-progress` issue untouched for 90 min, or a `blocked` issue untouched
  * for 12 h, is "stale" and listed by number so the autopilot can re-route it.

@@ -5,11 +5,14 @@
  */
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createPlaybookSandbox } from "./_helpers/playbook-fence.mts";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 import { FIVE_HOUR_THROTTLE_T1_CLASSES, PACING_SHEDDABLE_CLASSES } from "../src/cost/eligibility.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const makeTmpDir = tmpDirTracker();
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
 describe("experiment_target cost-gate membership (INV-9)", () => {
@@ -62,12 +65,37 @@ describe("Orchestrator carries no Target domain vocabulary (INV-1, INV-10)", () 
 
 describe("operator-only surface guard stays in the experiment playbook (INV-5)", () => {
   const playbook = read("docs/operator-playbooks/hydra-target-experiment.md");
-  test("the one push command runs the guard script and pushes only when it clears", () => {
+  test("the playbook tells the agent to guard before every push and to abort without pushing", () => {
     assert.match(playbook, /before EVERY push/);
-    assert.match(playbook, /experiment-surface-guard\.ts/);
-    assert.match(playbook, /--repo "\$\{TARGET_WT:\?\}" && git -C "\$\{TARGET_WT:\?\}" push/);
     assert.match(playbook, /abort without pushing/);
-    assert.equal(playbook.match(/git (?:-C \S+ )?push/g)?.length, 1, "no second push path bypasses the guard");
+  });
+  describe("the one inline push command, run with a guard fake", () => {
+    // The only inline code span in the playbook that pushes; running it is the assertion.
+    const pushSpans = [...playbook.matchAll(/`([^`\n]*\bgit\b[^`\n]*\bpush\b[^`\n]*)`/g)].map((m) => m[1]);
+    const run = (guardExit: number) => {
+      const sb = createPlaybookSandbox(makeTmpDir);
+      mkdirSync(join(sb.home, "hydra"));
+      sb.fake("npx", `exit ${guardExit}`);
+      sb.fake("git");
+      const wt = join(sb.dir, "target-wt");
+      const result = sb.run(pushSpans[0], { TARGET_WT: wt });
+      return { result, wt, guard: sb.calls("npx"), git: sb.calls("git") };
+    };
+    test("the playbook has exactly one inline command that pushes", () => {
+      assert.equal(pushSpans.length, 1, `inline push commands: ${pushSpans.join(" | ")}`);
+    });
+    test("a guard that exits non-zero records no push", () => {
+      const { guard, git } = run(1);
+      assert.equal(guard.length, 1, "the guard ran");
+      assert.deepEqual(git, []);
+    });
+    test("a guard that exits zero records one push against the worktree the guard was given", () => {
+      const { result, wt, guard, git } = run(0);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(guard[0], new RegExp(`--repo ${wt}$`));
+      assert.equal(git.length, 1);
+      assert.match(git[0], new RegExp(`^-C ${wt} push `));
+    });
   });
   test("the dispatch task text also forbids overlapping the Target surface", () => {
     assert.match(read("scripts/autopilot/render-dispatch.py"), /never push a diff that overlaps the Target Manifest surface/);

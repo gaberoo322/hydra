@@ -13,6 +13,8 @@ export interface Prospect {
   name: string;
   revenueModel: string;
   description?: string;
+  /** Bare names of existing paid products the proposal gave, unsized and uncited; the Reach and Yield Lenses start from them. */
+  comparableNames?: string[];
 }
 
 /** The seven Lenses, in funnel order. */
@@ -38,6 +40,16 @@ export interface EvidenceRecord {
 export interface Measure extends EvidenceRecord {
   low: number;
   high: number;
+}
+
+/** One labelled, separately cited multiplicand of a derived yield (a price, a conversion rate, an ad rate). */
+export interface YieldFactor extends Measure {
+  label: string;
+}
+
+/** A named existing product and its cited size, in the unit reach is counted in. */
+export interface ReachComparable extends Measure {
+  name: string;
 }
 
 export interface ValidationExperiment {
@@ -78,11 +90,15 @@ export type LensEvidence =
       incumbentsOwnResults: boolean;
       aiAnswersAbsorbQuery: boolean;
       reach: Measure | null;
+      /** Sized, cited products. Ignored when `needsAudience` is false, and when `reach` itself is evidenced. */
+      comparables?: ReachComparable[];
     }
   | {
       lens: "yield";
       evidence: EvidenceRecord[];
       yieldPerUnit: Measure | null;
+      /** Multiplied into the yield when `yieldPerUnit` is not evidenced. */
+      factors?: YieldFactor[];
       runCostFloor: Measure | null;
     }
   | { lens: "run-cost"; evidence: EvidenceRecord[]; runCost: Measure | null }
@@ -111,17 +127,24 @@ export interface EvidenceGap {
   reason: string;
 }
 
+export interface Range {
+  low: number;
+  high: number;
+}
+
+/** A revenue-side number as the core uses it: cited directly, or derived from factors or comparables. */
+export interface EffectiveValue extends Range {
+  derived: boolean;
+}
+
 export interface LensResult {
   lens: Lens;
   verdict: Verdict;
   reason: string;
   evidence: LensEvidence | null;
   gaps: EvidenceGap[];
-}
-
-export interface Range {
-  low: number;
-  high: number;
+  /** The effective reach on a Reach result and the effective yield on a Yield result; absent when unevidenced. */
+  effective?: EffectiveValue;
 }
 
 export interface Assessment {

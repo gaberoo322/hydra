@@ -18,6 +18,7 @@
  */
 
 import { InvariantViolationError } from "../../errors.ts";
+import { listActiveTargets, type ResolvedTarget } from "../../target-registry.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
@@ -190,4 +191,55 @@ export async function runTargetCollectors(
     }
   }
   return { values, degraded };
+}
+
+// ---------------------------------------------------------------------------
+// The fleet (ADR-0048 D1, #6066): every active Target, each its own collector run
+// ---------------------------------------------------------------------------
+
+/**
+ * One Target the snapshot reads. `entry` is its registry row; `null` marks the
+ * one transitional env-chain Target (#6074 retires it), keyed by the env name.
+ */
+export interface FleetTarget {
+  readonly id: string;
+  readonly entry: ResolvedTarget | null;
+}
+
+/**
+ * The snapshot's fleet: exactly the registry entries whose lifecycle is `active`,
+ * in registry-file order. A registry that loads with zero active entries, or
+ * fails to load, falls back to the single env-chain Target (the same fallback
+ * `resolveCliTarget` takes). Never empty, never throws.
+ */
+export function resolveFleet(envTargetName: () => string, registryPath?: string): FleetTarget[] {
+  const listed = listActiveTargets(registryPath);
+  if (listed.ok && listed.targets.length > 0) return listed.targets.map((entry) => ({ id: entry.id, entry }));
+  return [{ id: envTargetName(), entry: null }];
+}
+
+/** Tag every stderr line with its Target, so a several-Target run's notes stay attributable. */
+function prefixedIo(io: TargetCliIo, id: string): TargetCliIo {
+  return { stderr: (text) => io.stderr(`target ${id}: ${text}`) };
+}
+
+/**
+ * Run the given Target collectors once per fleet member, SEQUENTIALLY in fleet
+ * order (deterministic notes and markers, no REST burst). Each member gets deps
+ * built from its own entry only, so one Target's reads never reach another's.
+ * With one member the run is the plain {@link runTargetCollectors} call (no
+ * stderr prefix), which keeps the single-Target output byte-identical.
+ */
+export async function runTargetFleet(
+  members: readonly FleetTarget[],
+  names: readonly string[],
+  argsFor: (index: number) => TargetCliArgs,
+  depsFor: (member: FleetTarget) => (() => TargetCliDeps) | undefined,
+  io: TargetCliIo,
+): Promise<TargetCliOutput[]> {
+  const outputs: TargetCliOutput[] = [];
+  for (const [i, member] of members.entries()) {
+    outputs.push(await runTargetCollectors(names, argsFor(i), depsFor(member), members.length > 1 ? prefixedIo(io, member.id) : io));
+  }
+  return outputs;
 }

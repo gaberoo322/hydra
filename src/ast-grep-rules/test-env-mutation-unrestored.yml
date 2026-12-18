@@ -1,0 +1,83 @@
+# ast-grep rule — per-case process.env mutation with no per-case reset (issue #6109,
+# STD-TEST-BEFOREEACH-RESET).
+#
+# Flags an assignment to / `delete` of `process.env.X` or `process.env[X]` inside a
+# `test(...)` / `it(...)` callback when nothing restores it between cases. A value one
+# case sets then leaks into the next case until the suite ends.
+#
+# Quiet when: (a) the mutation sits in a try-with-finally, or the statement directly
+# precedes one (self-restoring case); (b) the case registers `$T.after(...)` cleanup;
+# (c) an enclosing `describe`, or the module scope, registers `beforeEach`/`afterEach`.
+#
+# Known limits (advisory, false negatives only): a mutation held in a module-level helper
+# is invisible to a syntax rule, and `has` with `stopBy: end` lets a nested describe's
+# beforeEach exempt the outer describe.
+#
+# Enforcement: ADVISORY (the whole-repo `ast-grep scan` step in advisory-checks.yml);
+# no ratchet, no baseline file. Run on a file list with:
+#   npx tsx scripts/ast-search.ts --rule test-env-mutation-unrestored --text --path <file>
+# Rule tests: src/ast-grep-rule-tests/test-env-mutation-unrestored-test.yml
+#   npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+
+id: test-env-mutation-unrestored
+language: TypeScript
+severity: warning
+message: >-
+  A test case mutates process.env with no per-case reset (STD-TEST-BEFOREEACH-RESET).
+  Snapshot the keys in `before` and restore or delete them in `beforeEach` (or
+  `afterEach`), so a sibling case never inherits this case's value.
+note: >-
+  Advisory lint (issue #6109). Do not silence with a no-op try/finally or an empty
+  beforeEach; move the reset into the describe's hooks.
+files:
+  - "test/**/*.test.mts"
+rule:
+  all:
+    - any:
+        - pattern: process.env.$X = $V
+        - pattern: process.env[$X] = $V
+        - pattern: delete process.env.$X
+        - pattern: delete process.env[$X]
+    - inside:
+        stopBy: end
+        any:
+          - pattern: test($$$)
+          - pattern: it($$$)
+    - not:
+        any:
+          - inside:
+              stopBy: end
+              kind: try_statement
+              has: { kind: finally_clause }
+          - inside:
+              kind: expression_statement
+              precedes:
+                stopBy: end
+                kind: try_statement
+                has: { kind: finally_clause }
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - pattern: test($$$)
+            - pattern: it($$$)
+          has:
+            stopBy: end
+            pattern: $T.after($$$)
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - pattern: describe($$$)
+              has:
+                stopBy: end
+                any:
+                  - pattern: beforeEach($$$)
+                  - pattern: afterEach($$$)
+            - kind: program
+              has:
+                kind: expression_statement
+                has:
+                  any:
+                    - pattern: beforeEach($$$)
+                    - pattern: afterEach($$$)

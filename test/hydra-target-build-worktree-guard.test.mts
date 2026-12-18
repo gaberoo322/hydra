@@ -35,13 +35,17 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { COLLECTORS } from "../scripts/ops-collect.ts";
+import { createPlaybookSandbox, makeGitOrigin, mirrorGate, sandboxGit, soleBashFence } from "./_helpers/playbook-fence.mts";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
+
+const makeTmpDir = tmpDirTracker();
 
 function readRepoFile(relPath: string): string {
   return readFileSync(join(REPO_ROOT, relPath), "utf-8");
@@ -82,9 +86,46 @@ describe("hydra-target-build playbook — worktree isolation (issue #542)", () =
     assert.doesNotMatch(fragment, /hydra-betting/);
   });
 
-  test("the fragment's worktree base ref defaults to the seam's base branch and is overridable", () => {
-    assert.match(fragment, /TARGET_WT_BASE="\$\{TARGET_WT_BASE:-origin\//);
-    assert.match(fragment, /worktree add -b "feature\/\$\{CYCLE_ID\}" "\$TARGET_WT" "\$TARGET_WT_BASE"/);
+  describe("the create+verify fence, run against a sandbox origin", () => {
+    const createFence = soleBashFence(fragment, "worktree add");
+
+    function runCreate(overrides: Record<string, string | null> = {}) {
+      const sb = createPlaybookSandbox(makeTmpDir);
+      const o = makeGitOrigin(sb);
+      const result = sb.run(
+        `${createFence}\ngit rev-parse HEAD\n`,
+        {
+          TARGET_WS: o.clone,
+          TARGET_APP_DIR: o.clone,
+          TARGET_NAME: "fixture",
+          TARGET_BASE_BRANCH: "main",
+          CYCLE_ID: "cycle-1",
+          TARGET_WT_BASE: null,
+          ...overrides,
+        },
+        o.clone,
+      );
+      return { sb, o, result, tip: result.stdout.trim().split("\n").pop() };
+    }
+
+    test("with TARGET_WT_BASE unset the worktree branches from the origin base-branch tip", () => {
+      const { o, result, tip } = runCreate();
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(tip, o.mainTip);
+      assert.notEqual(tip, o.otherTip);
+    });
+
+    test("with TARGET_WT_BASE set to another origin branch the worktree branches from that tip", () => {
+      const { o, result, tip } = runCreate({ TARGET_WT_BASE: "origin/other" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(tip, o.otherTip);
+    });
+
+    test("an unknown base ref fails the block and leaves no worktree behind", () => {
+      const { o, result } = runCreate({ TARGET_WT_BASE: "origin/does-not-exist" });
+      assert.notEqual(result.status, 0);
+      assert.equal(existsSync(join(o.clone, ".worktrees", "cycle-1")), false);
+    });
   });
 
   test("creates a git worktree under $TARGET_APP_DIR/.worktrees, GC-able and node_modules-symlink-free", () => {
@@ -124,35 +165,51 @@ describe("hydra-target-build playbook — worktree isolation (issue #542)", () =
     );
   });
 
-  test("Step 6's local install is decided by the mirrored leaf, not hand-rolled bash (issues #4177, #4526)", () => {
-    // A Target PR that adds/bumps a dependency needs it installed somewhere
-    // verify can find it — but the worktree must never write into the shared
-    // ancestor node_modules. #4177 gated a JIT local install on whether
-    // package.json/package-lock.json actually changed; #4526 moves the GATE
-    // itself into the pure decision leaf (scripts/target/verify-install-decision.ts,
-    // mirrored to $HYDRA_GATE_DIR) so the same code that owns the new
-    // result-driven trigger also owns the lockfile trigger — the playbook
-    // feeds it facts and reads {action, reason}, never re-derives the call.
-    assert.match(
-      playbook,
-      /-- package\.json package-lock\.json \|\| LOCKFILE_CHANGED=true/,
-      "the lockfile-diff fact must still be computed against the base branch",
-    );
-    assert.match(
-      playbook,
-      /node "\$HYDRA_GATE_DIR\/scripts\/target\/verify-install-decision\.ts" \\\n\s+--app-dir "\$PWD" --lockfile-changed "\$LOCKFILE_CHANGED"/,
-      "the lockfile trigger routes through the decision leaf with --lockfile-changed, BEFORE the verify ladder",
-    );
-    assert.doesNotMatch(
-      playbook,
-      /if ! git diff --quiet origin\/main -- package\.json package-lock\.json; then/,
-      "the install gate is no longer hand-rolled in bash — the leaf owns it (#4526)",
-    );
-    assert.match(
-      playbook,
-      /eval "\$TARGET_VERIFY_INSTALL --no-audit --no-fund"/,
-      "the install-then-retry branch must still run the manifest-declared install command",
-    );
+  describe("Step 6's verify fence, run with recording verify stubs (issues #4177, #4526)", () => {
+    // A Target PR that adds/bumps a dependency needs it installed before verify;
+    // the install decision is the mirrored leaf's, so these runs use the real leaf.
+    const verifyFence = soleBashFence(playbook, "LOCKFILE_CHANGED");
+
+    function runVerify(changePackageJson: boolean) {
+      const sb = createPlaybookSandbox(makeTmpDir);
+      const o = makeGitOrigin(sb);
+      if (changePackageJson) {
+        writeFileSync(join(o.clone, "package.json"), '{"name":"fixture","dependencies":{"left-pad":"1.3.0"}}\n');
+        sandboxGit(sb, o.clone, "commit", "-q", "-am", "bump");
+      }
+      const gate = mirrorGate(sb, o.clone);
+      sb.fake("verify-stub");
+      const result = sb.run(
+        verifyFence,
+        {
+          TARGET_WT: o.clone,
+          TARGET_MANIFEST_ROOT: o.clone,
+          TARGET_APP_SUBDIR: "",
+          TARGET_NAME: "fixture",
+          TARGET_BASE_BRANCH: "main",
+          HYDRA_GATE_DIR: gate,
+          TARGET_VERIFY_LINT: "",
+          TARGET_VERIFY_INSTALL: "verify-stub install",
+          TARGET_VERIFY_TYPECHECK: "verify-stub typecheck",
+          TARGET_VERIFY_TEST: "verify-stub test",
+          TARGET_VERIFY_BUILD: "verify-stub build",
+        },
+        o.clone,
+      );
+      return { result, stubs: sb.calls("verify-stub").map((l) => l.split(" ")[0]) };
+    }
+
+    test("a package.json that differs from origin runs the install before the typecheck", () => {
+      const { result, stubs } = runVerify(true);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(stubs, ["install", "typecheck", "test", "build"]);
+    });
+
+    test("a package.json that matches origin runs the verify ladder with no install", () => {
+      const { result, stubs } = runVerify(false);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(stubs, ["typecheck", "test", "build"]);
+    });
   });
 
   test("verifies isolation with git rev-parse before proceeding", () => {
