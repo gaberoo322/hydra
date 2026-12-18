@@ -58,7 +58,6 @@ const ALLOWLIST: Record<string, number> = {
   "alerts.ts": 1, // POST /alerts/:id/dismiss — success path writes a 404 inside the try.
   "config.ts": 1, // GET /config/:section/:name (text/plain). (DELETE /env/:project/:key retired, #4638.)
   "merge-lock.ts": 1, // POST /merge/lock — success path writes a 409 inside the try.
-  "usage.ts": 2, // POST /usage/dispatch-cost — specialized { recorded: false, error } envelope (write-failure branch + catch).
 
   // Pre-existing bespoke sites #4402 left untouched or only relogged through
   // `logger.error` in place (never migrated — see file-local comments).
