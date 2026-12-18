@@ -5,13 +5,13 @@
  * for several. The CLI cases run `main` against a per-case temp registry
  * (`HYDRA_TARGET_REGISTRY_PATH`) with fake ports keyed by Target id.
  */
-import { after, afterEach, beforeEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main } from "../scripts/autopilot/turn-snapshot.ts";
+import { main, productionTargetDeps } from "../scripts/autopilot/turn-snapshot.ts";
 import { DEGRADE } from "../src/autopilot/turn-snapshot/collector.ts";
 import { createTurnSnapshotHydra, type HydraRead } from "../src/autopilot/turn-snapshot/hydra-http.ts";
 import { resolveFleet, type FleetTarget, type TargetCliDeps } from "../src/autopilot/turn-snapshot/target-cli.ts";
@@ -35,9 +35,6 @@ afterEach(() => {
   if (prevRegistry === undefined) delete process.env[TARGET_REGISTRY_PATH_ENV];
   else process.env[TARGET_REGISTRY_PATH_ENV] = prevRegistry;
   __resetTargetRegistryForTests();
-});
-
-after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -277,5 +274,52 @@ print(json.dumps([decide_base._normalize_target_fleet(ts.targets(s)) for s in st
       { HYDRA_AUTOPILOT_SNAPSHOT_REPLAY: "1" },
     );
     assert.deepEqual(out, [{}, {}, {}, {}, null]);
+  });
+});
+
+describe("productionTargetDeps wires each registry Target's own realm (#6066 INV-5)", () => {
+  /** Two active Targets: `alpha` has a webUrl, `beta` has none. */
+  function twoTargets(): FleetTarget[] {
+    const path = join(dir, "registry-realm.yaml");
+    const row = (id: string, web: string) =>
+      `  - id: ${id}\n    repo: acme/${id}\n    workspace: ${dir}/${id}\n    baseBranch: main\n${web}    ciRunner: runner-${id}\n    lifecycle: active\n`;
+    writeFileSync(path, `targets:\n${row("alpha", "    webUrl: http://localhost:4100\n")}${row("beta", "")}`);
+    process.env[TARGET_REGISTRY_PATH_ENV] = path;
+    return resolveFleet(() => "env-target");
+  }
+
+  test("each Target's github reads name its own repo, its workspace and board-state call carry its own id, and no webUrl means no experiment status reader", async () => {
+    const [alpha, beta] = twoTargets() as [FleetTarget, FleetTarget];
+    const boardReads: string[] = [];
+    const hydra = {
+      get: async (): Promise<HydraRead> => ({ kind: "failed", reason: DEGRADE.READ_FAILED }),
+      targetBoardState: async (id?: string): Promise<HydraRead> => {
+        boardReads.push(String(id));
+        return { kind: "failed", reason: DEGRADE.READ_FAILED };
+      },
+    };
+    const argv: string[][] = [];
+    const transport = async (args: string[]) => {
+      argv.push(args);
+      return { ok: true as const, stdout: "[]", stderr: "" };
+    };
+    const a = productionTargetDeps({ hydra: hydra as never, transport, target: alpha });
+    const b = productionTargetDeps({ hydra: hydra as never, transport, target: beta });
+
+    await a.github.listOpenPrs(1);
+    await b.github.listOpenPrs(1);
+    assert.deepEqual(argv.map((args) => args[args.indexOf("--repo") + 1]), ["acme/alpha", "acme/beta"]);
+    assert.equal(a.workspace(), `${dir}/alpha`);
+    assert.equal(b.workspace(), `${dir}/beta`);
+    await a.hydra?.targetBoardState?.();
+    await b.hydra?.targetBoardState?.();
+    assert.deepEqual(boardReads, ["alpha", "beta"]);
+    assert.equal(typeof a.experimentStatus, "function", "alpha has a webUrl");
+    assert.equal(b.experimentStatus, undefined, "beta has no webUrl");
+  });
+
+  test("the env-chain Target (no registry entry) keeps its experiment status reader", () => {
+    const deps = productionTargetDeps({ target: { id: "env-target", entry: null } });
+    assert.equal(typeof deps.experimentStatus, "function");
   });
 });
