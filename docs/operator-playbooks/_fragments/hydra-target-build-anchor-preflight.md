@@ -63,7 +63,7 @@ fi
 ```
 
 Positive evidence skips the anchor + re-selects (the issue stays open, flagged
-only by the friction cue; its POST resolves the Target as described in the merge-flow post-flight); anything short of it (no merged PR with a closing
+only by the friction cue); anything short of it (no merged PR with a closing
 link, unreachable `gh`, bad payload) keeps the anchor and proceeds.
 
 ### 3.1. Grounding preflight — ledger intersection
