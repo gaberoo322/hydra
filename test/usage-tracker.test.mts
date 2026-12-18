@@ -490,10 +490,6 @@ describe("usage-tracker", () => {
     });
 
     test("byModel buckets tokens per family by prefix, including unknown fallback (always populated)", async () => {
-      delete process.env.HYDRA_QUOTA_WEIGHT_OPUS;
-      delete process.env.HYDRA_QUOTA_WEIGHT_SONNET;
-      delete process.env.HYDRA_QUOTA_WEIGHT_HAIKU;
-
       const root = await mkdtemp(join(tmpdir(), "usage-test-"));
       try {
         const now = new Date("2026-05-25T12:00:00Z");
@@ -522,11 +518,6 @@ describe("usage-tracker", () => {
 
         // Sum of families equals the 7d aggregate.
         assert.equal(snap.tokensLast7d.total, 250 + 30 + 10 + 12);
-
-        // Uncalibrated quota-weight: byModel still populated, weights are 0.
-        assert.equal(snap.quotaWeightCalibrated, false);
-        assert.equal(snap.quotaWeightLast5h, 0);
-        assert.equal(snap.quotaWeightLast7d, 0);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -541,61 +532,6 @@ describe("usage-tracker", () => {
       for (const family of ["opus", "sonnet", "haiku", "unknown"] as const) {
         assert.equal(snap.byModel[family].total, 0);
         assert.equal(snap.byModel[family].input, 0);
-      }
-    });
-
-    test("quotaWeight* stays 0 when only some of the three weights are set", async () => {
-      process.env.HYDRA_QUOTA_WEIGHT_OPUS = "5";
-      process.env.HYDRA_QUOTA_WEIGHT_SONNET = "1";
-      delete process.env.HYDRA_QUOTA_WEIGHT_HAIKU; // missing -> uncalibrated
-
-      const root = await mkdtemp(join(tmpdir(), "usage-test-"));
-      try {
-        const now = new Date("2026-05-25T12:00:00Z");
-        await writeFixture(root, "p/s.jsonl", [
-          assistantLine("2026-05-25T11:00:00Z", { in: 100 }, "claude-opus-4-7"),
-        ]);
-
-        const snap = await getUsage({ now, projectsRoot: root, force: true });
-        assert.equal(snap.quotaWeightCalibrated, false);
-        assert.equal(snap.quotaWeightLast5h, 0);
-        assert.equal(snap.quotaWeightLast7d, 0);
-        // byModel is unaffected by calibration.
-        assert.equal(snap.byModel.opus.total, 100);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
-
-    test("quotaWeight* computes the weighted family total when all three weights are set (unknown weight 1.0)", async () => {
-      process.env.HYDRA_QUOTA_WEIGHT_OPUS = "5";
-      process.env.HYDRA_QUOTA_WEIGHT_SONNET = "1";
-      process.env.HYDRA_QUOTA_WEIGHT_HAIKU = "0.2";
-
-      const root = await mkdtemp(join(tmpdir(), "usage-test-"));
-      try {
-        const now = new Date("2026-05-25T12:00:00Z");
-        const oneHourAgo = "2026-05-25T11:00:00Z"; // inside 5h + 7d
-        const sixHoursAgo = "2026-05-25T06:00:00Z"; // inside 7d only
-        await writeFixture(root, "p/s.jsonl", [
-          assistantLine(oneHourAgo, { in: 1000 }, "claude-opus-4-7"), // opus 1000
-          assistantLine(oneHourAgo, { in: 1000 }, "claude-sonnet-4-6"), // sonnet 1000
-          assistantLine(oneHourAgo, { in: 1000 }, "claude-haiku-4-5"), // haiku 1000
-          assistantLine(oneHourAgo, { in: 1000 }, "<synthetic>"), // unknown 1000
-          assistantLine(sixHoursAgo, { in: 500 }, "claude-opus-4-6"), // opus 500 (7d only)
-        ]);
-
-        const snap = await getUsage({ now, projectsRoot: root, force: true });
-        assert.equal(snap.quotaWeightCalibrated, true);
-
-        // 5h: opus 1000*5 + sonnet 1000*1 + haiku 1000*0.2 + unknown 1000*1.0
-        //   = 5000 + 1000 + 200 + 1000 = 7200
-        assert.equal(snap.quotaWeightLast5h, 7200);
-
-        // 7d: + opus 500*5 = 2500 more -> 9700
-        assert.equal(snap.quotaWeightLast7d, 9700);
-      } finally {
-        await rm(root, { recursive: true, force: true });
       }
     });
 
@@ -794,11 +730,7 @@ describe("usage-tracker", () => {
       }
     });
 
-    test("calibration discipline preserved: uncalibrated still populates raw cross-tab cells, no weighting", async () => {
-      delete process.env.HYDRA_QUOTA_WEIGHT_OPUS;
-      delete process.env.HYDRA_QUOTA_WEIGHT_SONNET;
-      delete process.env.HYDRA_QUOTA_WEIGHT_HAIKU;
-
+    test("an uncalibrated quota still populates raw cross-tab cells, unweighted", async () => {
       const root = await mkdtemp(join(tmpdir(), "usage-test-"));
       try {
         const now = new Date("2026-05-25T12:00:00Z");
@@ -810,11 +742,8 @@ describe("usage-tracker", () => {
 
         const snap = await getUsage({ now, projectsRoot: root, force: true });
 
-        // Raw cross-tab cell populated regardless of weight calibration.
+        // Raw cross-tab cell populated, unweighted.
         assert.equal(snap.bySkillByModel["hydra-dev"].opus.total, 100);
-        // No quota-weight env -> uncalibrated -> no weighted burn.
-        assert.equal(snap.quotaWeightCalibrated, false);
-        assert.equal(snap.quotaWeightLast7d, 0);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -1222,7 +1151,7 @@ describe("usage-tracker", () => {
     });
   });
 
-  describe("weighted quota-burn percentages (issue #873)", () => {
+  describe("quota-burn percentages use raw token totals", () => {
     let restore: () => void;
     beforeEach(() => {
       restore = withEnvSnapshot();
@@ -1233,8 +1162,7 @@ describe("usage-tracker", () => {
       clearUsageCache();
     });
 
-    // A cache-heavy fixture: cacheRead dominates the token mix, mirroring the
-    // real-world regression that motivated #873.
+    // A cache-heavy fixture: cacheRead dominates the token mix.
     async function cacheHeavyRoot(): Promise<string> {
       const root = await mkdtemp(join(tmpdir(), "usage-w873-"));
       await writeFixture(root, "p/s.jsonl", [
@@ -1249,8 +1177,7 @@ describe("usage-tracker", () => {
       return root;
     }
 
-    test("default w_cache (unset) is behaviour-neutral: percent uses raw total", async () => {
-      delete process.env.HYDRA_USAGE_CACHE_READ_WEIGHT;
+    test("percentLast7d divides the raw total, cache reads included, by the weekly quota", async () => {
       process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
       const root = await cacheHeavyRoot();
       try {
@@ -1258,7 +1185,6 @@ describe("usage-tracker", () => {
         const snap = await getUsage({ now, projectsRoot: root, force: true });
         // raw total 10000 / 100000 = 10%
         assert.equal(snap.percentLast7d, 10);
-        // raw .total fields untouched regardless
         assert.equal(snap.tokensLast7d.total, 10000);
         assert.equal(snap.tokensLast7d.cacheRead, 9700);
       } finally {
@@ -1266,101 +1192,45 @@ describe("usage-tracker", () => {
       }
     });
 
-    test("w_cache = 0.1 down-weights the cache-heavy burn ~7x vs raw", async () => {
-      process.env.HYDRA_USAGE_CACHE_READ_WEIGHT = "0.1";
+    test("projectedWeeklyPercent extends the raw 24h burn to a week", async () => {
       process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
       const root = await cacheHeavyRoot();
       try {
         const now = new Date("2026-05-25T12:00:00Z");
         const snap = await getUsage({ now, projectsRoot: root, force: true });
-        // weighted = 100+100+100 + 0.1*9700 = 1270; /100000 = 1.27%
-        assert.ok(Math.abs(snap.percentLast7d - 1.27) < 1e-9, `got ${snap.percentLast7d}`);
-        // raw .total is STILL the honest on-disk count
-        assert.equal(snap.tokensLast7d.total, 10000);
-        // cacheHitRatio (a diagnostic, not a burn figure) is untouched: it uses
-        // raw cacheRead, so 9700/(9700+100+100) = 0.97979...
-        assert.ok(Math.abs(snap.cacheHitRatioLast7d - 9700 / 9900) < 1e-9);
+        // raw 24h burn 10000, *7 / 100000 = 70%
+        assert.equal(snap.projectedWeeklyPercent, 70);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
     });
 
-    test("projectedWeeklyPercent uses the weighted 24h burn", async () => {
-      process.env.HYDRA_USAGE_CACHE_READ_WEIGHT = "0.1";
+    test("percentSinceReset divides the raw since-reset total by the weekly quota", async () => {
       process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
+      process.env.HYDRA_USAGE_WEEKLY_RESET_ANCHOR = "2026-05-25T00:00:00Z"; // boundary earlier the same day
       const root = await cacheHeavyRoot();
       try {
         const now = new Date("2026-05-25T12:00:00Z");
         const snap = await getUsage({ now, projectsRoot: root, force: true });
-        // weighted 24h burn 1270, *7 / 100000 = 8.89%
-        assert.ok(Math.abs(snap.projectedWeeklyPercent - 8.89) < 1e-9, `got ${snap.projectedWeeklyPercent}`);
+        assert.equal(snap.tokensSinceReset.total, 10000);
+        assert.equal(snap.percentSinceReset, 10);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
     });
 
-    test("percentSinceReset uses the weighted unit", async () => {
-      process.env.HYDRA_USAGE_CACHE_READ_WEIGHT = "0.1";
-      process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
-      const anchor = "2026-05-25T00:00:00Z"; // boundary earlier the same day
-      process.env.HYDRA_USAGE_WEEKLY_RESET_ANCHOR = anchor;
-      const root = await cacheHeavyRoot();
-      try {
-        const now = new Date("2026-05-25T12:00:00Z");
-        const snap = await getUsage({ now, projectsRoot: root, force: true });
-        // The single 11:00 line is after the 00:00 boundary; weighted 1270.
-        assert.equal(snap.tokensSinceReset.total, 10000); // raw honest count
-        assert.ok(Math.abs(snap.percentSinceReset - 1.27) < 1e-9, `got ${snap.percentSinceReset}`);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
-
-    test("composition: cache-weight (Axis A) composes with Quota Weight (Axis B) without double-counting", async () => {
-      // Two families, distinct family weights, distinct token mixes. The
-      // weighted-burn numerator must apply cache-weight INSIDE each family and
-      // the family weight OUTSIDE.
-      process.env.HYDRA_USAGE_CACHE_READ_WEIGHT = "0.1";
-      process.env.HYDRA_QUOTA_WEIGHT_OPUS = "2";
-      process.env.HYDRA_QUOTA_WEIGHT_SONNET = "1";
-      process.env.HYDRA_QUOTA_WEIGHT_HAIKU = "1";
+    test("families sum at face value: no per-model-family multiplier", async () => {
       process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
       const root = await mkdtemp(join(tmpdir(), "usage-w873c-"));
       try {
         const now = new Date("2026-05-25T12:00:00Z");
         await writeFixture(root, "p/s.jsonl", [
-          // opus: in:100 cacheRead:1000 -> weighted 100 + 0.1*1000 = 200
-          assistantLine("2026-05-25T11:00:00Z", { in: 100, cacheRead: 1000 }, "claude-opus-4-7"),
-          // sonnet: in:300 cacheRead:0 -> weighted 300
-          assistantLine("2026-05-25T11:00:00Z", { in: 300 }, "claude-sonnet-4-5"),
-        ]);
-        const snap = await getUsage({ now, projectsRoot: root, force: true });
-        // composed burn = 2*200 (opus) + 1*300 (sonnet) = 700; /100000 = 0.7%
-        assert.ok(Math.abs(snap.percentLast7d - 0.7) < 1e-9, `got ${snap.percentLast7d}`);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
-
-    test("composition reduces to single-axis cache-weighted total when family weights are uncalibrated", async () => {
-      // No HYDRA_QUOTA_WEIGHT_* set -> family weights all 1.0 -> the composed
-      // numerator equals Σ_family weightedTokens(family, w_cache).
-      delete process.env.HYDRA_QUOTA_WEIGHT_OPUS;
-      delete process.env.HYDRA_QUOTA_WEIGHT_SONNET;
-      delete process.env.HYDRA_QUOTA_WEIGHT_HAIKU;
-      process.env.HYDRA_USAGE_CACHE_READ_WEIGHT = "0.1";
-      process.env.HYDRA_USAGE_WEEKLY_QUOTA_TOKENS = "100000";
-      const root = await mkdtemp(join(tmpdir(), "usage-w873r-"));
-      try {
-        const now = new Date("2026-05-25T12:00:00Z");
-        await writeFixture(root, "p/s.jsonl", [
           assistantLine("2026-05-25T11:00:00Z", { in: 100, cacheRead: 1000 }, "claude-opus-4-7"),
           assistantLine("2026-05-25T11:00:00Z", { in: 300 }, "claude-sonnet-4-5"),
         ]);
         const snap = await getUsage({ now, projectsRoot: root, force: true });
-        assert.equal(snap.quotaWeightCalibrated, false);
-        // single-axis: (100 + 0.1*1000) + 300 = 200 + 300 = 500; /100000 = 0.5%
-        assert.ok(Math.abs(snap.percentLast7d - 0.5) < 1e-9, `got ${snap.percentLast7d}`);
+        // (100 + 1000) opus + 300 sonnet = 1400; /100000 = 1.4%
+        assert.ok(Math.abs(snap.percentLast7d - 1.4) < 1e-9, `got ${snap.percentLast7d}`);
       } finally {
         await rm(root, { recursive: true, force: true });
       }

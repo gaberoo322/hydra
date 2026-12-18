@@ -312,7 +312,9 @@ describe("structural pins — /builder class yield (issue #4637)", () => {
     assert.match(src, /sourcesOk: false/, "degraded feeds derivePageStatus' unknown arm");
     assert.match(src, /thresholds\.devWeakMergeRate/);
     assert.match(src, /thresholds\.producerWeakBeta/);
-    assert.match(src, /thresholds\.devExpensiveWeightedQuotaPerMerge/);
+    assert.match(src, /thresholds\.devExpensiveCostUsdMicrosPerMerge/);
+    assert.match(src, /stat\.costUsdMicros\b/);
+    assert.match(src, /stat\.costUsdMicrosPerMerge/);
   });
 
   test("ClassYield is read-only — no apiFetch, no POST, no controls (/builder anti-scope)", async () => {

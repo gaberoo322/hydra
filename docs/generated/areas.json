@@ -161,9 +161,7 @@
           "GET /api/scout/dispatches",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "redis-keys": [
           "alerts",
@@ -401,9 +399,7 @@
           "GET /api/today/lessons-overnight",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "schemas": [
           "ACTIVE_LINES_MAX",
@@ -449,7 +445,6 @@
           "DesignConceptInputSchema",
           "DesignConceptListQuerySchema",
           "DismissAttentionRequestSchema",
-          "DispatchCostJoinBodySchema",
           "DispatchPrBodySchema",
           "ESCALATION_KEY_PATTERN",
           "EXEMPT_LOG_DEFAULT_LIMIT",
@@ -523,7 +518,6 @@
           "TranscriptQuerySchema",
           "TurnSnapshotSchema",
           "UNMETERED_REASONS",
-          "UsageByIssueQuerySchema",
           "WORK_QUEUE_LANES",
           "WindowedDaysQuerySchema",
           "WindowedQuerySchema"
@@ -560,10 +554,6 @@
           "anchor": "term-subscription-usage-tracker"
         },
         {
-          "name": "Quota Weight",
-          "anchor": "term-quota-weight"
-        },
-        {
           "name": "Pace Gate",
           "anchor": "term-pace-gate"
         }
@@ -592,9 +582,7 @@
           "GET /api/metrics/session-tokens",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_CLAUDE_CREDENTIALS_PATH",
@@ -606,19 +594,8 @@
           "HYDRA_OAUTH_USAGE_BACKOFF_MAX_MS",
           "HYDRA_OAUTH_USAGE_MAX_STALE_MS",
           "HYDRA_OAUTH_USAGE_TTL_MS",
-          "HYDRA_QUOTA_WEIGHT_HAIKU",
-          "HYDRA_QUOTA_WEIGHT_OPUS",
-          "HYDRA_QUOTA_WEIGHT_SONNET",
           "HYDRA_USAGE_5H_THROTTLE_T1",
           "HYDRA_USAGE_5H_THROTTLE_T2",
-          "HYDRA_USAGE_BURN_FAMILY_HAIKU",
-          "HYDRA_USAGE_BURN_FAMILY_OPUS",
-          "HYDRA_USAGE_BURN_FAMILY_SONNET",
-          "HYDRA_USAGE_BURN_WEIGHT_CACHE_CREATION",
-          "HYDRA_USAGE_BURN_WEIGHT_CACHE_READ",
-          "HYDRA_USAGE_BURN_WEIGHT_INPUT",
-          "HYDRA_USAGE_BURN_WEIGHT_OUTPUT",
-          "HYDRA_USAGE_CACHE_READ_WEIGHT",
           "HYDRA_USAGE_DRIFT_FACTOR",
           "HYDRA_USAGE_DRIFT_REFERENCE_PERCENT",
           "HYDRA_USAGE_EMERGENCY_STOP_PERCENT",
@@ -1117,10 +1094,6 @@
         {
           "name": "Cost",
           "anchor": "term-cost"
-        },
-        {
-          "name": "Quota Weight",
-          "anchor": "term-quota-weight"
         }
       ],
       "moduleMap": null,
@@ -1172,9 +1145,7 @@
           "GET /api/today/lessons-overnight",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_ROLLING_MERGE_RATE_WINDOW"
@@ -1333,9 +1304,7 @@
           "GET /api/taxonomy/classes",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_LOG_DETERMINISTIC",

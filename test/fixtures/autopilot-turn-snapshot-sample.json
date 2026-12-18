@@ -141,11 +141,10 @@
       "dispatches": 42,
       "mergedCount": 42,
       "mergeRate": 1,
-      "tokensPerMerge": 133013,
-      "weightedQuotaPerMerge": 14786601,
+      "costUsdMicrosPerMerge": 150000000,
       "beta": null,
       "betaSuspect": null,
-      "weightedQuota": 621037251,
+      "costUsdMicros": 6300000000,
       "verdict": "expensive"
      },
      {
@@ -154,11 +153,10 @@
       "dispatches": 50,
       "mergedCount": null,
       "mergeRate": null,
-      "tokensPerMerge": null,
-      "weightedQuotaPerMerge": null,
+      "costUsdMicrosPerMerge": null,
       "beta": null,
       "betaSuspect": null,
-      "weightedQuota": 396236775,
+      "costUsdMicros": 396236775,
       "verdict": "not-scored"
      }
     ]

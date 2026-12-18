@@ -152,7 +152,6 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",
   "POST /api/memory/subagent-friction": "hydra-dev / hydra-target-build — pattern-memory write",
   "POST /api/usage/session-block": "scripts/autopilot/bootstrap.sh + hydra-autopilot dispatch reference — usage gate",
-  "POST /api/usage/dispatch-cost": "scripts/autopilot/reap.py — cost ingestion",
 });
 
 /**
@@ -303,7 +302,6 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/scout/stats": "hydra-tool-scout playbook + hydra-autopilot class wiring",
   "GET /api/scout/dispatches": "hydra-tool-scout playbook",
   "GET /api/tier": "hydra-dev / hydra-epic-sprint / hydra-architecture-scan playbooks",
-  "GET /api/usage/by-issue": "scripts/autopilot/reap.py + scripts/glm-beachhead-report.sh",
 });
 
 /**
