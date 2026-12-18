@@ -20,7 +20,7 @@ advisory-only. Edit the test's `COST_LAYERS` const and this table together.
 
 | Layer | Files | Owns |
 |---|---|---|
-| L1 vocabulary + math | `token-math.ts` | Model families, quota weights, token arithmetic, reset-window projection |
+| L1 vocabulary + math | `token-math.ts` | Model families, token arithmetic, reset-window projection |
 | | `token-breakdown.ts` | `TokenBreakdown` folds, the `DispatchKind` vocabulary, skill/dispatch-kind derivation |
 | | `types.ts` | Types-only shapes: `UsageSnapshot`, `ScanResult`, `EligibilityUsageInput`, OAuth meter shapes |
 | | `oauth-meter-shape.ts` | Pure OAuth meter body parse + ok/failure guards + endpoint constants |
