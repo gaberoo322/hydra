@@ -60,6 +60,32 @@ def _normalize_target_risk_surface(raw) -> dict:
     return {"ok": True, "surface": surface}
 
 
+def _normalize_target_fleet(raw) -> dict:
+    """Normalize the Turn Snapshot's per-Target facts (ADR-0048 D1, #6066).
+
+    `raw` is `turn_snapshot.targets(state)`: `{target_id: {signals, risk_surface,
+    degraded}}`. Returns `{target_id: {"signals": dict, "risk_surface":
+    {ok, surface}}}`, running `_normalize_target_risk_surface` UNCHANGED on each
+    entry's risk surface, so the per-Target read keeps the same fail-closed
+    behaviour as the legacy blob (absent, malformed, ok:false or empty means
+    `{ok: False, surface: None}`). A missing or non-dict `raw` is `{}`; an entry
+    that is not a dict reads as fully fail-closed (no signals, closed surface).
+
+    Expand phase: only tests call this until #6067 keys slots by Target id.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    fleet: dict = {}
+    for target_id, entry in raw.items():
+        entry = entry if isinstance(entry, dict) else {}
+        signals = entry.get("signals")
+        fleet[target_id] = {
+            "signals": signals if isinstance(signals, dict) else {},
+            "risk_surface": _normalize_target_risk_surface(entry.get("risk_surface")),
+        }
+    return fleet
+
+
 # The qa_orch per-issue stall cap (#3829) and the red-CI forward-fix cap (#5058)
 # are NOT decide.py policy constants any more (issue #5318, ADR-0047 D6): both
 # are caps in the lifecycle seam (`qa-stall`, `red-ci-forward-fix`), counted
