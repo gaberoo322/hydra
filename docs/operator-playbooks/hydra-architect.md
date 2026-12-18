@@ -79,7 +79,7 @@ fi
 
 ### Context files (parallel)
 - `~/hydra/config/orchestrator/vision.md`
-- `$TARGET_WS/.hydra/direction/priorities.md` (skip when `$TARGET_WS` is unresolved)
+- `$TARGET_WS/.hydra/direction/priorities.md`
 - `~/hydra/CLAUDE.md`
 - `$TARGET_WS/CLAUDE.md` (resolve `$TARGET_WS` via the Target seam above; skip when unresolved)
 

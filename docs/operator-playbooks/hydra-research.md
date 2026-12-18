@@ -16,7 +16,7 @@ Research improvement opportunities for the Hydra orchestrator (`~/hydra`). Produ
 
 1. `~/hydra/CLAUDE.md` — architecture, conventions
 2. `~/hydra/config/orchestrator/architecture-review.md` — known issues, scores
-3. `$TARGET_WS/.hydra/direction/priorities.md` — target project needs (resolve `$TARGET_WS` via the Target seam; skip when unresolved)
+3. `$TARGET_WS/.hydra/direction/priorities.md` — target project needs
 4. Recurring problems: the open `needs-triage` / `blocked` issues on `gaberoo322/hydra` and the retro seen-list
 
 Then live state (parallel):

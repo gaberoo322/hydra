@@ -97,7 +97,7 @@ esac
 - **Adapter outage is no-data, not a regression.** A null reading on either side never counts as a regression.
 - **Fixed event names + payloads.** The producer emits exactly `holdback.reverted` (`payload.commitSha`, `payload.regressedOutcomes`), `holdback.cap-reached` and `holdback.revert_failed`. `holdback.revert_failed` is a Page, the other two are Morning Brief items (ADR-0045); renaming any orphans the consumer.
 - **Per-day cap precedes any revert.** Once `HYDRA_HOLDBACK_MAX_REVERTS_PER_DAY` is reached, the producer emits `holdback.cap-reached` and suppresses further reverts for the UTC day.
-- **No new runtime dependency** (ADR-0005). Window, cap and TTL are named, env-overridable config (defaults in `src/redis/holdback.ts`, documented in the Target's `.hydra/direction/outcomes.yaml`), never magic literals.
+- **No new runtime dependency** (ADR-0005). Window, cap and TTL are named, env-overridable config (defaults in `src/redis/holdback.ts`, documented in `outcomes.yaml`), never magic literals.
 
 ### 9.4 Reviewer commit (class A) and class B (ADR-0046 Decision 2)
 

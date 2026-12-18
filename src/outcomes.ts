@@ -26,6 +26,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { resolve, isAbsolute } from "node:path";
+import { logger } from "./logger.ts";
 import { resolveDirectionPath } from "./target/direction.ts";
 import { parseOutcomesYaml, type YamlScalar } from "./outcomes-yaml.ts";
 import type {
@@ -230,13 +231,13 @@ export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResul
     if (err && err.code === "ENOENT") {
       if (filePath === undefined) {
         const msg = `[outcomes] direction-outcomes-missing: ${resolvedPath} does not exist`;
-        console.error(msg);
+        logger.error(msg);
         return { ok: false, errors: [msg] };
       }
       return { ok: true, outcomes: [] };
     }
     const msg = `[outcomes] failed to read ${resolvedPath}: ${err?.message || String(err)}`;
-    console.error(msg);
+    logger.error(msg);
     return { ok: false, errors: [msg] };
   }
 
