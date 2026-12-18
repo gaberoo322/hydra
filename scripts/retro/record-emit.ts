@@ -5,12 +5,23 @@
  *   npx tsx scripts/retro/record-emit.ts issue --title T --body-file F --cue C --run-id R
  *   npx tsx scripts/retro/record-emit.ts pr --cue C --run-id R --ref N
  *   npx tsx scripts/retro/record-emit.ts recheck --entries-file F.json
- *   npx tsx scripts/retro/record-emit.ts ledger --cues-file F.json
+ *   npx tsx scripts/retro/record-emit.ts ledger --cues-file F.json [--target ID]
+ *   npx tsx scripts/retro/record-emit.ts issue ... --target ID [--quirk]
+ *   npx tsx scripts/retro/record-emit.ts targets
+ *   npx tsx scripts/retro/record-emit.ts promote --run-id R [--dry-run]
  *
  * `issue` is two effects in order: `fileWorkItem` (the lifecycle seam's create
  * plus first state), then `recordRetroSeen`. The record runs only when filing
  * answered ok, so a refused filing leaves the cue UNRECORDED and the next run
  * retries it. A created issue is reported, never deleted.
+ *
+ * Target sub-pass (ADR-0048 D8, issue #6075). `targets` lists the active registry
+ * Targets. `issue --target ID` files a builder lesson on the Hydra repo carrying
+ * `from-target:<ID>`; adding `--quirk` files a `needs-triage` issue on that
+ * Target's own repo instead. Either way the cue is recorded as `target:<ID>:<cue>`
+ * so each Target has its own seen cues, and `ledger --target ID` strips that
+ * prefix back to the bare kebab cue the planner validates. `promote` runs the
+ * cross-Target promotion check and is a dry run only when `--dry-run` is given.
  *
  * Every subcommand prints ONE JSON line. Exit 0 = ok, 1 = refused or a failed
  * effect, 2 = usage. Nothing throws past `main` (STD-VERIFY-NEVER-THROW).
@@ -23,11 +34,30 @@ import { fileWorkItem, type FileWorkItemInput, type FileWorkItemResult } from ".
 import { closeRedisConnections } from "../../src/redis/connection.ts";
 import {
   bumpRetroRecurrence,
+  getFrictionCueTargetLedger,
   getRetroRecurrence,
   getRetroSeen,
   recordRetroSeen,
+  type FrictionCueTargetHit,
   type RetroSeenEntry,
 } from "../../src/redis/retro-seen.ts";
+import { ghExec } from "../../src/github/gh.ts";
+import { isGhFailure } from "../../src/github/exec.ts";
+import { parseIssueNumber } from "../../src/lifecycle/file.ts";
+import { loadTargetRegistry, lookupTarget } from "../../src/target-registry.ts";
+import { ensureFromTargetLabel } from "../../src/pattern-memory/escalation.ts";
+import { canonicalizeCue } from "../../src/pattern-memory/cue-policy.ts";
+import { loadPatterns } from "../../src/pattern-memory/pattern-store.ts";
+import { frictionStoreName } from "../../src/pattern-memory/friction-pattern.ts";
+import { isTargetScopeSkill } from "../../src/pattern-memory/subagent-capture.ts";
+import { DISPATCH_CLASSES } from "../../src/taxonomy/classes.ts";
+import {
+  planCrossTargetPromotion,
+  promoteSeenCue,
+  promotionBody,
+  promotionTitle,
+  type PromotionCandidate,
+} from "../../src/pattern-memory/cross-target-promotion.ts";
 
 export const RETRO_ACTOR = "hydra-retro";
 
@@ -38,6 +68,17 @@ export interface RecordEmitPorts {
   bumpRecurrence(cue: string): Promise<number>;
   getSeen(): Promise<Record<string, RetroSeenEntry>>;
   getRecurrence(): Promise<Record<string, number>>;
+  /** Ensure `from-target:<id>` exists on the Hydra repo; returns the label name. */
+  ensureFromTargetLabel(targetId: string): Promise<string>;
+  /** The Target's registry repo (`owner/name`), or null when the id does not resolve. */
+  targetRepo(targetId: string): string | null;
+  /** The active registry Targets, or null when the registry cannot be read. */
+  activeTargets(): { id: string; repo: string }[] | null;
+  /** File a `needs-triage` issue on a Target's own repo; the issue number or an error code. */
+  fileTargetIssue(repo: string, title: string, body: string): Promise<{ ok: true; issue: number } | { ok: false; code: string }>;
+  getTargetLedger(): Promise<FrictionCueTargetHit[]>;
+  /** Up to a few example lines from a Target's friction stores for a canonical cue. */
+  exampleLines(targetId: string, cue: string): Promise<string[]>;
   now(): string;
   readFile(path: string): string;
 }
@@ -53,12 +94,19 @@ const failed = (code: string, extra: Record<string, unknown> = {}): RecordEmitOu
   result: { ok: false, ...extra, code },
 });
 
-/** Returns null when a flag has no value (absent or another `--flag` follows). */
+/** Flags that take no value; present means "true". */
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["dry-run", "quirk"]);
+
+/** Returns null when a value flag has no value (absent or another `--flag` follows). */
 function parseFlags(argv: readonly string[]): Record<string, string> | null {
   const flags: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) continue;
+    if (BOOLEAN_FLAGS.has(a.slice(2))) {
+      flags[a.slice(2)] = "true";
+      continue;
+    }
     const value = argv[i + 1];
     if (value === undefined || value.startsWith("--")) return null;
     flags[a.slice(2)] = value;
@@ -68,25 +116,53 @@ function parseFlags(argv: readonly string[]): Record<string, string> | null {
 }
 
 async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
-  const { title, "body-file": bodyFile, cue, "run-id": runId } = flags;
+  const { title, "body-file": bodyFile, cue, "run-id": runId, target } = flags;
   if (!title || !bodyFile || !cue || !runId) return usage("issue requires --title, --body-file, --cue and --run-id");
+  if (flags.quirk && !target) return usage("--quirk requires --target");
   const body = ports.readFile(bodyFile);
-  const filed = await ports.fileWorkItem({ title, body, actor: RETRO_ACTOR });
-  if (filed.ok === false) {
-    console.error(`[retro-emit] filing failed at ${filed.stage} (${filed.code}); cue ${cue} left unrecorded`);
-    if (filed.stage === "create") return failed(filed.code);
-    if (filed.stage === "parse") return failed(filed.code, { stdout: filed.stdout });
-    return failed(filed.code, { issue: filed.issue });
+
+  let issue: number;
+  if (target && flags.quirk) {
+    // A Target quirk: its fix lands in the Target repo, so it is filed there.
+    const repo = ports.targetRepo(target);
+    if (repo === null) return failed("unknown-target", { target });
+    const filedOnTarget = await ports.fileTargetIssue(repo, title, body);
+    if (filedOnTarget.ok === false) {
+      console.error(`[retro-emit] Target filing failed (${filedOnTarget.code}); cue ${cue} left unrecorded`);
+      return failed(filedOnTarget.code);
+    }
+    issue = filedOnTarget.issue;
+  } else {
+    // A builder lesson (or an orchestrator finding): filed on the Hydra repo,
+    // carrying `from-target:<id>` when it came from Target work.
+    let flagLabels: string[] | undefined;
+    if (target) {
+      if (ports.targetRepo(target) === null) return failed("unknown-target", { target });
+      flagLabels = [await ports.ensureFromTargetLabel(target)];
+    }
+    const filed = await ports.fileWorkItem({ title, body, actor: RETRO_ACTOR, ...(flagLabels ? { flagLabels } : {}) });
+    if (filed.ok === false) {
+      console.error(`[retro-emit] filing failed at ${filed.stage} (${filed.code}); cue ${cue} left unrecorded`);
+      if (filed.stage === "create") return failed(filed.code);
+      if (filed.stage === "parse") return failed(filed.code, { stdout: filed.stdout });
+      return failed(filed.code, { issue: filed.issue });
+    }
+    issue = filed.issue;
   }
-  const { issue } = filed;
 
   try {
-    await ports.recordSeen({ cue, decision: "issue", runId, ref: String(issue), at: ports.now() });
+    const seenCue = target ? targetSeenCue(target, cue) : cue;
+    await ports.recordSeen({ cue: seenCue, decision: "issue", runId, ref: String(issue), at: ports.now() });
   } catch (err) {
     console.error(`[retro-emit] recordRetroSeen failed for #${issue}:`, err);
     return failed("record-failed", { issue });
   }
   return { code: 0, result: { ok: true, issue, cue } };
+}
+
+/** The seen-list cue a Target sub-pass finding is recorded under. */
+function targetSeenCue(targetId: string, cue: string): string {
+  return `target:${targetId}:${cue}`;
 }
 
 async function runPr(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
@@ -136,11 +212,93 @@ async function runLedger(flags: Record<string, string>, ports: RecordEmitPorts):
     for (const c of cues as string[]) await ports.bumpRecurrence(c);
     const seen = await ports.getSeen();
     const recurrence = await ports.getRecurrence();
+    const target = flags.target;
+    if (target) {
+      // This Target's own seen cues, stripped back to the bare kebab cue.
+      const prefix = targetSeenCue(target, "");
+      const seenCues = Object.keys(seen)
+        .filter((c) => c.startsWith(prefix))
+        .map((c) => c.slice(prefix.length));
+      return { code: 0, result: { seenCues, recurrence } };
+    }
     return { code: 0, result: { seenCues: Object.keys(seen), recurrence } };
   } catch (err) {
     console.error("[retro-emit] ledger read/bump failed:", err);
     return failed("ledger-failed");
   }
+}
+
+function runTargets(ports: RecordEmitPorts): RecordEmitOutcome {
+  const targets = ports.activeTargets();
+  if (targets === null) return failed("registry-unreadable");
+  return { code: 0, result: { ok: true, targets } };
+}
+
+/**
+ * The cross-Target promotion check: plan from the ledger and the seen-list, then
+ * (unless `--dry-run`) file one Hydra-repo issue per candidate and record its
+ * `promote:<cue>` seen cue. A refused filing leaves the cue unrecorded so the
+ * next run retries it.
+ */
+async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
+  const runId = flags["run-id"];
+  if (!runId) return usage("promote requires --run-id");
+  const dryRun = flags["dry-run"] === "true";
+  let plan: ReturnType<typeof planCrossTargetPromotion>;
+  try {
+    const [ledger, seen] = await Promise.all([ports.getTargetLedger(), ports.getSeen()]);
+    plan = planCrossTargetPromotion(ledger, new Set(Object.keys(seen)));
+  } catch (err) {
+    console.error("[retro-emit] promotion ledger read failed:", err);
+    return failed("ledger-failed");
+  }
+  const summary = (c: PromotionCandidate) => ({ cue: c.cue, targets: c.targets });
+  if (dryRun) {
+    return {
+      code: 0,
+      result: { ok: true, dryRun: true, candidates: plan.candidates.map(summary), skipped: plan.skipped, promoted: [] },
+    };
+  }
+
+  const promoted: { cue: string; issue: number }[] = [];
+  const failures: { cue: string; code: string; issue?: number }[] = [];
+  for (const candidate of plan.candidates) {
+    const exampleCache = new Map<string, string[]>();
+    for (const t of candidate.targets) exampleCache.set(t.targetId, await ports.exampleLines(t.targetId, candidate.cue));
+    const evidence = {
+      repoOf: (id: string) => ports.targetRepo(id),
+      examplesOf: (id: string) => exampleCache.get(id) ?? [],
+    };
+    const flagLabels: string[] = [];
+    for (const t of candidate.targets) flagLabels.push(await ports.ensureFromTargetLabel(t.targetId));
+    const filed = await ports.fileWorkItem({
+      title: promotionTitle(candidate),
+      body: promotionBody(candidate, evidence),
+      flagLabels,
+      actor: RETRO_ACTOR,
+    });
+    if (filed.ok === false) {
+      console.error(`[retro-emit] promotion filing failed at ${filed.stage} (${filed.code}); ${candidate.cue} left unrecorded`);
+      failures.push({ cue: candidate.cue, code: filed.code, ...(filed.stage === "create" || filed.stage === "parse" ? {} : { issue: filed.issue }) });
+      continue;
+    }
+    try {
+      await ports.recordSeen({
+        cue: promoteSeenCue(candidate.cue),
+        decision: "issue",
+        runId,
+        ref: String(filed.issue),
+        at: ports.now(),
+      });
+    } catch (err) {
+      console.error(`[retro-emit] recordRetroSeen (promote) failed for #${filed.issue}:`, err);
+      failures.push({ cue: candidate.cue, code: "record-failed", issue: filed.issue });
+      continue;
+    }
+    promoted.push({ cue: candidate.cue, issue: filed.issue });
+  }
+  const result = { ok: failures.length === 0, dryRun: false, promoted, failures, skipped: plan.skipped };
+  return { code: failures.length === 0 ? 0 : 1, result };
 }
 
 /** Decision function: argv + ports in, one outcome out. Never throws. */
@@ -153,11 +311,27 @@ export async function runRecordEmit(argv: readonly string[], ports: RecordEmitPo
     if (verb === "pr") return await runPr(flags, ports);
     if (verb === "recheck") return await runRecheck(flags, ports);
     if (verb === "ledger") return await runLedger(flags, ports);
+    if (verb === "targets") return runTargets(ports);
+    if (verb === "promote") return await runPromote(flags, ports);
   } catch (err) {
     console.error("[retro-emit] unexpected failure:", err);
     return failed("crashed");
   }
-  return usage("usage: issue | pr | recheck | ledger");
+  return usage("usage: issue | pr | recheck | ledger | targets | promote");
+}
+
+/** Example lines from every Target-scope skill's `<skill>@<id>` store whose canonical cue matches. */
+async function exampleLines(targetId: string, cue: string): Promise<string[]> {
+  const skills = [...new Set(DISPATCH_CLASSES.filter((r) => isTargetScopeSkill(r.skill)).map((r) => r.skill))];
+  const lines: string[] = [];
+  for (const skill of skills) {
+    const patterns = await loadPatterns(frictionStoreName(skill, targetId), "friction");
+    for (const p of patterns) {
+      if (canonicalizeCue(p.category) !== cue) continue;
+      for (const example of p.examples) if (example.trim()) lines.push(`${skill}: ${example.trim()}`);
+    }
+  }
+  return lines;
 }
 
 function productionPorts(): RecordEmitPorts {
@@ -167,6 +341,24 @@ function productionPorts(): RecordEmitPorts {
     bumpRecurrence: (cue) => bumpRetroRecurrence(cue),
     getSeen: getRetroSeen,
     getRecurrence: getRetroRecurrence,
+    ensureFromTargetLabel,
+    targetRepo: (id) => {
+      const found = lookupTarget(id);
+      return found.ok ? found.target.repo : null;
+    },
+    activeTargets: () => {
+      const loaded = loadTargetRegistry();
+      if (loaded.ok === false) return null;
+      return loaded.targets.filter((t) => t.lifecycle === "active").map((t) => ({ id: t.id, repo: t.repo }));
+    },
+    fileTargetIssue: async (repo, title, body) => {
+      const res = await ghExec(["issue", "create", "--repo", repo, "--label", "needs-triage", "--title", title, "--body", body]);
+      if (isGhFailure(res)) return { ok: false, code: res.code };
+      const issue = parseIssueNumber(res.data.stdout);
+      return issue === null ? { ok: false, code: "gh-url-unparseable" } : { ok: true, issue };
+    },
+    getTargetLedger: getFrictionCueTargetLedger,
+    exampleLines,
     now: () => new Date().toISOString(),
     readFile: (path) => readFileSync(path, "utf8"),
   };

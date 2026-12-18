@@ -63,6 +63,7 @@ import {
   type MemoryPattern,
 } from "./pattern-store.ts";
 import {
+  scanPatternGroupsRaw,
   getDemotedIssueMarker as getDemotedIssueMarkerReal,
   setDemotedIssueMarker as setDemotedIssueMarkerReal,
 } from "../redis/agent-memory.ts";
@@ -70,24 +71,17 @@ import {
 const META_FRICTION_LABEL = "meta-friction";
 
 /**
- * The friction skills whose pattern sets are scanned for a closed-issue cue
- * match. Mirrors the `FRICTION_SKILLS` list the friction-patterns diagnostic
- * (`src/api/pattern-memory.ts`) and the retro bundle scan — the three
- * autopilot skills that POST `/memory/subagent-friction`.
- *
- * ADR-0030 silent-rename seam (issue #3423, epic #3419, Decision 5). This is one
- * of the four non-derived seams that hardcode skill-name string literals and
- * would break SILENTLY on a stage rename — a renamed friction-producing class
- * dropped from this list without lock-stepping would stop having its resolved
- * cues demoted (they would keep re-escalating a just-closed issue). It is
- * migration-verified: the tickets-stage producer (`tickets_orch` → `to-tickets`,
- * ADR-0030 Decision 2) POSTs no `/memory/subagent-friction` — it RENDERS issues
- * and never runs the verification loop that emits friction — so `to-tickets` is
- * CORRECTLY absent here. The dev/qa fork skill names below stay until the epsilon
- * fork-identity retirement (#3424) and are updated in lock-step with any rename
- * that lands, keeping this list identical to the two mirror lists above.
+ * Every friction store name currently holding patterns, read off the store
+ * itself: bare skills (`hydra-dev`) AND per-Target stores
+ * (`hydra-target-build@<id>`, ADR-0048 D8). Derived from what exists rather than
+ * hand-listed, so a renamed or newly learning class, or a new Target, is
+ * demoted without a lock-step edit here. A store with no patterns key is simply
+ * absent from the scan.
  */
-const DEFAULT_FRICTION_SKILLS = ["hydra-dev", "hydra-target-build", "hydra-qa"] as const;
+async function listFrictionStoreNames(): Promise<string[]> {
+  const groups = await scanPatternGroupsRaw("friction");
+  return groups.map((g) => g.name);
+}
 
 /** How many recently-closed meta-friction issues to inspect per run. */
 const CLOSED_ISSUE_LIMIT = 30;
@@ -164,7 +158,10 @@ export interface CueDemotionDeps {
   getMarker?: (issueNumber: string) => Promise<string | null>;
   /** Write the per-issue idempotency marker. */
   setMarker?: (issueNumber: string, value: string) => Promise<void>;
-  /** The friction skills whose pattern sets are scanned for a cue match. */
+  /**
+   * Test override: the friction store names scanned for a cue match. Production
+   * leaves it unset and scans every store the friction namespace holds.
+   */
   frictionSkills?: readonly string[];
   /** Clock (defaults to `Date.now`). */
   now?: () => number;
@@ -250,7 +247,6 @@ export async function runCueDemotion(
   const savePatterns = deps.savePatterns ?? savePatternsReal;
   const getMarker = deps.getMarker ?? getDemotedIssueMarkerReal;
   const setMarker = deps.setMarker ?? setDemotedIssueMarkerReal;
-  const frictionSkills = deps.frictionSkills ?? DEFAULT_FRICTION_SKILLS;
   const nowFn = deps.now ?? Date.now;
 
   const result: CueDemotionResult = { scanned: 0, demotions: [], errors: [] };
@@ -262,6 +258,15 @@ export async function runCueDemotion(
     const msg = err?.message || String(err);
     logger.error({ err }, "demotion: fetchClosedIssues failed");
     result.errors.push(msg);
+    return result;
+  }
+
+  let frictionSkills: readonly string[];
+  try {
+    frictionSkills = deps.frictionSkills ?? (await listFrictionStoreNames());
+  } catch (err: any) {
+    logger.error({ err }, "demotion: listing friction stores failed");
+    result.errors.push(err?.message || String(err));
     return result;
   }
 
@@ -281,7 +286,7 @@ export async function runCueDemotion(
         continue;
       }
 
-      // Find the friction skill whose pattern set holds this cue (exact category
+      // Demote the cue in every friction store that holds it (exact category
       // match — the canonical cue is what the escalation title carries).
       let demoted = false;
       for (const skill of frictionSkills) {
@@ -303,7 +308,8 @@ export async function runCueDemotion(
           "demotion: cue demoted on issue close",
         );
         demoted = true;
-        break; // one cue lives in one skill's set; stop after the match
+        // No break: the same cue can live in several stores (one per Target for
+        // a Target skill), and a resolved cue is resolved in all of them.
       }
 
       // Mark the issue processed whether or not a pattern matched (a closed issue

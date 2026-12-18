@@ -37,8 +37,13 @@
  */
 
 import { recordPattern } from "./agent-memory.ts";
+import { canonicalizeCue } from "./cue-policy.ts";
+import { frictionStoreName } from "./friction-pattern.ts";
 import { DISPATCH_CLASSES } from "../taxonomy/classes.ts";
 import { InvariantViolationError } from "../errors.ts";
+import { logger } from "../logger.ts";
+import { lookupTarget, resolveCurrentTarget } from "../target-registry.ts";
+import { bumpFrictionCueTargetHit } from "../redis/retro-seen.ts";
 
 /**
  * Skills that produce subagent lessons — exactly the rows of the
@@ -244,7 +249,68 @@ export type SubagentFriction = {
   context: string;
   /** Optional cycle/run ID. Auto-generated if omitted. */
   cycleId?: string;
+  /**
+   * ADR-0048 D8 — Target id. Only meaningful for a Target-scope skill: when
+   * given it is looked up in the Target Registry, else the single active Target
+   * is resolved. An orchestrator-scope skill that sends one is refused.
+   */
+  target?: string;
 };
+
+/**
+ * True for a skill whose dispatch class is Target-scope (a `scope: "target"`
+ * taxonomy row): its friction is recorded per Target. Derived from the
+ * taxonomy, never hand-listed.
+ */
+export function isTargetScopeSkill(skill: string): boolean {
+  return DISPATCH_CLASSES.some((r) => r.skill === skill && r.scope === "target");
+}
+
+/**
+ * A refused friction capture: nothing was recorded. `code` is a Target Registry
+ * failure code, or `target-not-applicable` for a Target id sent with an
+ * orchestrator-scope skill.
+ */
+export type FrictionCaptureRefusal = {
+  ok: false;
+  code: string;
+  errors: string[];
+};
+
+/** An accepted friction capture. `targetId` is null for an orchestrator-scope skill. */
+export type FrictionCaptureSuccess = {
+  ok: true;
+  skill: SubagentSkill;
+  category: string;
+  /** The store the pattern landed in: the bare skill or `<skill>@<targetId>`. */
+  store: string;
+  targetId: string | null;
+};
+
+type TargetResolution =
+  | { ok: true; targetId: string | null }
+  | FrictionCaptureRefusal;
+
+/**
+ * Resolve the Target a friction capture belongs to. Fails closed: a Target
+ * skill whose Target cannot be named by the registry is refused rather than
+ * pooled into the bare key, where it would count as no Target's evidence.
+ */
+function resolveFrictionTarget(skill: SubagentSkill, target: string | undefined): TargetResolution {
+  if (!isTargetScopeSkill(skill)) {
+    if (target) {
+      return {
+        ok: false,
+        code: "target-not-applicable",
+        errors: [`skill '${skill}' is orchestrator-scope and takes no Target id`],
+      };
+    }
+    return { ok: true, targetId: null };
+  }
+  const resolved = target ? lookupTarget(target) : resolveCurrentTarget();
+  if (resolved.ok === false) return { ok: false, code: resolved.code, errors: resolved.errors };
+  return { ok: true, targetId: resolved.target.id };
+}
 
 /**
  * Capture a soft-friction item from a subagent run. Friction items are stamped
@@ -252,13 +318,18 @@ export type SubagentFriction = {
  * crosses the promotion threshold. (Friction patterns never mirrored to a
  * feedback file even before issue #2962 retired that mirror for lessons.)
  *
- * Idempotent on `(skill, cue)` — multiple calls merge into one pattern
- * (hit count increments, workarounds roll into the examples list).
+ * Idempotent on `(store, cue)` — multiple calls merge into one pattern
+ * (hit count increments, workarounds roll into the examples list). The store is
+ * the bare skill, or `<skill>@<targetId>` for a Target-scope skill (ADR-0048
+ * D8); an unresolvable Target returns a refusal and records nothing.
+ *
+ * Every accepted Target capture also bumps the cross-Target promotion ledger,
+ * keyed by the canonical cue. The bump runs after the pattern commits and its
+ * failure is logged, not fatal: the pattern record is primary.
  */
-export async function captureSubagentFriction(item: SubagentFriction): Promise<{
-  skill: SubagentSkill;
-  category: string;
-}> {
+export async function captureSubagentFriction(
+  item: SubagentFriction,
+): Promise<FrictionCaptureSuccess | FrictionCaptureRefusal> {
   if (!isValidSkill(item.skill)) {
     throw new Error(`captureSubagentFriction: invalid skill "${item.skill}"`);
   }
@@ -269,24 +340,39 @@ export async function captureSubagentFriction(item: SubagentFriction): Promise<{
     throw new Error("captureSubagentFriction: workaround is required");
   }
 
+  const resolution = resolveFrictionTarget(item.skill, item.target);
+  if (resolution.ok === false) return resolution;
+  const { targetId } = resolution;
+
   const category = item.cue.trim();
   const cycleId =
     item.cycleId && item.cycleId.trim().length > 0
       ? item.cycleId
       : `friction-${item.skill}-${Date.now()}`;
 
-  // The `agent` slot in the namespace is reused as the skill name — friction
-  // is scoped per-skill, not per-agent-role.
+  // The `agent` slot in the namespace is reused as the store name — friction
+  // is scoped per-skill (and per-Target for a Target skill), not per-agent-role.
   // Issue #823 — recordPattern dispatches the friction escalation internally
-  // (escalationContext = `friction/<skill>/<cue>`). No separate call needed.
-  await recordPattern(item.skill, category, {
+  // (escalationContext = `friction/<store>/<cue>`). No separate call needed.
+  const store = frictionStoreName(item.skill, targetId);
+  await recordPattern(store, category, {
     severity: "prevent",
     action: item.workaround.trim(),
     example: item.context ? item.context.trim() : "",
     cycleId,
     source: "subagent",
     namespace: "friction",
+    ...(targetId ? { targetId } : {}),
   });
 
-  return { skill: item.skill, category };
+  if (targetId) {
+    const cue = canonicalizeCue(category);
+    try {
+      await bumpFrictionCueTargetHit(targetId, cue);
+    } catch (err) {
+      logger.error({ err, targetId, cue }, "captureSubagentFriction: promotion-ledger bump failed");
+    }
+  }
+
+  return { ok: true, skill: item.skill, category, store, targetId };
 }

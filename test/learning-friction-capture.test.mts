@@ -29,8 +29,28 @@ process.env.REDIS_URL = REDIS_URL;
 process.env.HYDRA_ESCALATION_DISABLED = "1"; // never spawn real gh during tests
 
 let tempConfigRoot: string;
+let originalRegistryPath: string | undefined;
 let originalConfigPath: string | undefined;
 let redis: any;
+
+let resetRegistry: () => void = () => {};
+
+/** A Target Registry file with one entry per `<id>:<lifecycle>` spec. */
+function registryYaml(specs: string[]): string {
+  const entries = specs.map((spec, i) => {
+    const [id, lifecycle] = spec.split(":");
+    return [
+      `  - id: ${id}`,
+      `    repo: acme/${id}`,
+      `    workspace: /tmp/${id}`,
+      "    baseBranch: main",
+      `    webUrl: http://localhost:${4100 + i}`,
+      `    ciRunner: runner-${id}`,
+      `    lifecycle: ${lifecycle}`,
+    ].join("\n");
+  });
+  return `targets:\n${entries.join("\n")}\n`;
+}
 
 let captureSubagentFriction: typeof import("../src/pattern-memory/subagent-capture.ts").captureSubagentFriction;
 
@@ -64,9 +84,18 @@ describe("subagent friction capture (issue #512)", () => {
     originalConfigPath = process.env.HYDRA_CONFIG_PATH;
     process.env.HYDRA_CONFIG_PATH = tempConfigRoot;
 
+    // A registry with exactly one ACTIVE Target (alpha), one onboarding (beta) and
+    // one retired (gamma), so a Target skill that names no id resolves to alpha.
+    originalRegistryPath = process.env.HYDRA_TARGET_REGISTRY_PATH;
+    await writeFile(join(tempConfigRoot, "targets.yaml"), registryYaml(["alpha:active", "beta:onboarding", "gamma:retired"]));
+    process.env.HYDRA_TARGET_REGISTRY_PATH = join(tempConfigRoot, "targets.yaml");
+    resetRegistry();
+
     redis = new Redis(REDIS_URL);
     const mod = await import("../src/pattern-memory/subagent-capture.ts");
     captureSubagentFriction = mod.captureSubagentFriction;
+    resetRegistry = (await import("../src/target-registry.ts")).__resetTargetRegistryForTests;
+    resetRegistry();
   });
 
   beforeEach(async () => {
@@ -81,6 +110,9 @@ describe("subagent friction capture (issue #512)", () => {
 
   after(async () => {
     if (redis) { await cleanKeys(); redis.disconnect(); }
+    if (originalRegistryPath === undefined) delete process.env.HYDRA_TARGET_REGISTRY_PATH;
+    else process.env.HYDRA_TARGET_REGISTRY_PATH = originalRegistryPath;
+    resetRegistry();
     if (originalConfigPath === undefined) delete process.env.HYDRA_CONFIG_PATH;
     else process.env.HYDRA_CONFIG_PATH = originalConfigPath;
     await rm(tempConfigRoot, { recursive: true, force: true });
@@ -94,6 +126,7 @@ describe("subagent friction capture (issue #512)", () => {
       context: "git rev-parse origin/master",
     });
 
+    assert.ok(result.ok);
     assert.equal(result.skill, "hydra-dev");
     assert.equal(result.category, "stale-local-master-ref");
 
@@ -144,7 +177,7 @@ describe("subagent friction capture (issue #512)", () => {
       context: "c",
     });
     assert.equal((await loadFrictionPatterns("hydra-dev")).length, 1);
-    assert.equal((await loadFrictionPatterns("hydra-target-build")).length, 1);
+    assert.equal((await loadFrictionPatterns("hydra-target-build@alpha")).length, 1);
   });
 
   test("threshold-cross does NOT write to feedback file (friction stays out of to-{agent}.md)", async () => {
@@ -185,7 +218,7 @@ describe("subagent friction capture (issue #512)", () => {
         cycleId: `c-${i}`,
       });
     }
-    const friction = await loadFrictionPatterns("hydra-target-build");
+    const friction = await loadFrictionPatterns("hydra-target-build@alpha");
     assert.equal(friction[0].promoted, true);
     assert.equal(friction[0].hitsAtPromotion, 3);
   });
@@ -224,5 +257,104 @@ describe("subagent friction capture (issue #512)", () => {
       }),
       /workaround is required/,
     );
+  });
+
+  describe("Target dimension (ADR-0048 D8)", () => {
+    const body = (over: Record<string, unknown> = {}) => ({
+      skill: "hydra-target-build" as const,
+      cue: "target-cue",
+      workaround: "w",
+      context: "c",
+      ...over,
+    });
+
+    async function ledger(): Promise<Record<string, string>> {
+      const { redisKeys } = await import("../src/redis/keys.ts");
+      return redis.hgetall(redisKeys.frictionCueTargetHits());
+    }
+
+    test("a Target skill naming a Target records under <skill>@<id> and never the bare key", async () => {
+      const result = await captureSubagentFriction(body({ target: "beta" }));
+      assert.ok(result.ok);
+      assert.equal(result.store, "hydra-target-build@beta");
+      assert.equal((await loadFrictionPatterns("hydra-target-build@beta")).length, 1);
+      assert.equal((await loadFrictionPatterns("hydra-target-build")).length, 0);
+    });
+
+    test("a Target skill naming no Target resolves the single active Target", async () => {
+      const result = await captureSubagentFriction(body());
+      assert.ok(result.ok);
+      assert.equal(result.targetId, "alpha");
+      assert.equal((await loadFrictionPatterns("hydra-target-build@alpha")).length, 1);
+    });
+
+    test("an orchestrator-scope skill keeps the bare key and never touches the ledger", async () => {
+      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "orch-cue", workaround: "w" });
+      assert.ok(result.ok);
+      assert.equal(result.targetId, null);
+      assert.equal((await loadFrictionPatterns("hydra-dev")).length, 1);
+      assert.deepEqual(await ledger(), {});
+    });
+
+    test("each accepted Target capture bumps the ledger once, by canonical cue", async () => {
+      const { canonicalizeCue } = await import("../src/pattern-memory/cue-policy.ts");
+      const alias = "edit-tool-ghost-writes-to-main-checkout-not-worktree";
+      assert.notEqual(canonicalizeCue(alias), alias, "fixture cue must be an alias of another cue");
+      await captureSubagentFriction(body({ cue: alias, target: "alpha" }));
+      await captureSubagentFriction(body({ cue: canonicalizeCue(alias), target: "alpha" }));
+      assert.deepEqual(await ledger(), { [`alpha:${canonicalizeCue(alias)}`]: "2" });
+    });
+
+    for (const [name, target, code] of [
+      ["an unknown Target", "nope", "unknown-target"],
+      ["a retired Target", "gamma", "retired-target"],
+    ] as const) {
+      test(`${name} is refused with its registry code and records nothing`, async () => {
+        const result = await captureSubagentFriction(body({ target }));
+        assert.equal(result.ok, false);
+        assert.equal(result.ok === false && result.code, code);
+        assert.deepEqual(await redis.keys("hydra:*"), []);
+      });
+    }
+
+    test("two active Targets and no named Target is refused as ambiguous, not pooled", async () => {
+      await writeFile(join(tempConfigRoot, "two.yaml"), registryYaml(["alpha:active", "beta:active"]));
+      process.env.HYDRA_TARGET_REGISTRY_PATH = join(tempConfigRoot, "two.yaml");
+      resetRegistry();
+      try {
+        const result = await captureSubagentFriction(body());
+        assert.equal(result.ok === false && result.code, "ambiguous-active-target");
+        assert.deepEqual(await redis.keys("hydra:*"), []);
+      } finally {
+        process.env.HYDRA_TARGET_REGISTRY_PATH = join(tempConfigRoot, "targets.yaml");
+        resetRegistry();
+      }
+    });
+
+    test("a Target id sent with an orchestrator-scope skill is refused as not applicable", async () => {
+      const result = await captureSubagentFriction({ skill: "hydra-dev", cue: "c", workaround: "w", target: "alpha" });
+      assert.equal(result.ok === false && result.code, "target-not-applicable");
+      assert.deepEqual(await redis.keys("hydra:*"), []);
+    });
+
+    test("an escalation intent from a Target store carries the Target id and the composed store name", async () => {
+      const { recordPattern } = await import("../src/pattern-memory/agent-memory.ts");
+      const { PROMOTION_THRESHOLD } = await import("../src/pattern-memory/constants.ts");
+      const seen: any[] = [];
+      for (let i = 0; i < PROMOTION_THRESHOLD; i++) {
+        await recordPattern("hydra-target-build@alpha", "chronic-cue", {
+          action: "a",
+          example: "e",
+          cycleId: `c-${i}`,
+          namespace: "friction",
+          targetId: "alpha",
+          escalate: async (input) => (seen.push(input), null),
+        });
+      }
+      const fired = seen.filter(Boolean);
+      assert.equal(fired.length, 1);
+      assert.equal(fired[0].targetId, "alpha");
+      assert.deepEqual(fired[0].skills, ["hydra-target-build@alpha"]);
+    });
   });
 });

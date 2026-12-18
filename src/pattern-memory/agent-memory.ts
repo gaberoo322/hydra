@@ -271,6 +271,12 @@ export async function recordPattern(
     source?: "codex-cycle" | "subagent";
     namespace?: PatternNamespace;
     /**
+     * ADR-0048 D8 — the Target id when `agentName` is a composed
+     * `<skill>@<targetId>` friction store. Threaded onto the escalation intent
+     * so an issue CREATED from this store carries its `from-target:<id>` label.
+     */
+    targetId?: string;
+    /**
      * Issue #823 — injected escalation dependency. Defaults to the real
      * `escalateIfNeeded`. Override with a spy/no-op in tests to assert the
      * escalation intent without dispatching. Production callers leave it unset
@@ -391,6 +397,7 @@ export async function recordPattern(
         skills: [agentName],
         workarounds: pattern.examples.filter(e => typeof e === "string" && e.trim().length > 0),
         lastReference: pattern.lastCycleId,
+        ...(details.targetId ? { targetId: details.targetId } : {}),
       }
     : null;
 

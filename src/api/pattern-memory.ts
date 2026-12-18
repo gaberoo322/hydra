@@ -145,7 +145,7 @@ export function createPatternMemoryRouter() {
         issues: parsed.error.issues,
       });
     }
-    const { skill, cue, workaround, context, cycleId } = parsed.data;
+    const { skill, cue, workaround, context, cycleId, target } = parsed.data;
     if (!isValidSkill(skill)) {
       return res.status(400).json({
         error: `Invalid or missing 'skill' — expected a skill whose dispatch class carries a learningAgent in the Dispatch-Class Taxonomy (scripts/autopilot/classes.json)`,
@@ -161,8 +161,15 @@ export function createPatternMemoryRouter() {
         workaround,
         context: typeof context === "string" ? context : "",
         cycleId: typeof cycleId === "string" ? cycleId : undefined,
+        target,
       });
-      return { ok: true, ...result };
+      // A refused capture (unresolvable Target, or a Target id on an
+      // orchestrator-scope skill) recorded nothing: 400 with the registry code.
+      if (result.ok === false) {
+        res.status(400);
+        return { ok: false, code: result.code, errors: result.errors };
+      }
+      return result;
     });
   });
 

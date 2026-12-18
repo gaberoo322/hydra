@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 
 import { runRecordEmit, main, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
 import type { RetroSeenEntry } from "../src/redis/retro-seen.ts";
+import { fromTargetLabel } from "../src/board-labels.ts";
 import { fileWorkItem, type AdvanceResult, type FileWorkItemDeps } from "../src/lifecycle/index.ts";
 
 const OK_ADVANCE = { ok: true, issue: 77, from: null, to: "needs-triage", observed: { state: "needs-triage", labels: [] } } as unknown as AdvanceResult;
@@ -50,6 +51,22 @@ function fakePorts(
     },
     async getRecurrence() {
       return { a: 2 };
+    },
+    async ensureFromTargetLabel(id) {
+      calls.push(`label:${id}`);
+      return fromTargetLabel(id);
+    },
+    targetRepo: (id) => (id === "alpha" || id === "beta" ? `acme/${id}` : null),
+    activeTargets: () => [{ id: "alpha", repo: "acme/alpha" }],
+    async fileTargetIssue(repo) {
+      calls.push(`target-issue:${repo}`);
+      return { ok: true, issue: 31 };
+    },
+    async getTargetLedger() {
+      return [];
+    },
+    async exampleLines(id) {
+      return [`example from ${id}`];
     },
     now: () => "2026-11-25T00:00:00.000Z",
     readFile: (p) => files[p] ?? "body",
