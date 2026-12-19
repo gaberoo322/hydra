@@ -120,7 +120,7 @@ export async function snapshotLeadingOutcomesChecked(
       return {
         name: o.name,
         direction: o.direction,
-        noiseEpsilon: o.noiseEpsilon,
+        noiseEpsilon: o.noise_epsilon,
         value: reading?.value ?? null,
       };
     }),
