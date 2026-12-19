@@ -14,7 +14,10 @@ const { recordActiveLines, listActiveLineTurns, activeLinesDayKey, activeLinesEx
   await import("../src/redis/allocation.ts");
 const { createAllocationRouter } = await import("../src/api/allocation.ts");
 
-const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
+// Anchored to today's UTC date: the day key EXPIREATs at the turn's day end + retention, so a fixed past date
+// would already be expired when the test runs.
+const TODAY_MS = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+const T0 = TODAY_MS + 12 * 3_600_000;
 let testRedis: any;
 const redis = () => (testRedis ??= new Redis(process.env.REDIS_URL as string));
 
@@ -42,8 +45,8 @@ describe("active-line record accessor", () => {
   });
 
   test("a list spanning a UTC day boundary returns both days oldest first and honours [since, until)", async () => {
-    const late = Date.UTC(2026, 11, 10, 23, 59, 0);
-    const early = Date.UTC(2026, 11, 11, 0, 1, 0);
+    const late = TODAY_MS + DAY_MS - 60_000;
+    const early = TODAY_MS + DAY_MS + 60_000;
     await recordActiveLines({ turnMs: early, lines: ["csb"] });
     await recordActiveLines({ turnMs: late, lines: ["orchestrator"] });
     assert.deepEqual((await listActiveLineTurns(late, early + 1)).map((t) => t.turnMs), [late, early]);
