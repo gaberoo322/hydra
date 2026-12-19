@@ -30,7 +30,7 @@
  * `scripts/` outside `src/cost/` may import the pure L1-L2 leaves directly
  * (`token-math`, `token-breakdown`, `types`, `oauth-meter-shape`, `config`).
  * Everything in L3 and above (eligibility, snapshot-assembly, oauth-usage,
- * oauth-read-cache, transcript-scan, transcript-fold, surrogate, usage-by-issue,
+ * oauth-read-cache, transcript-scan, transcript-fold, surrogate,
  * usage-tracker, eligibility-usage, and the L6 derived reads) is reached only
  * through this file. `test/` is exempt.
  */
@@ -64,16 +64,6 @@ export {
   DEFAULT_OAUTH_USAGE_BACKOFF_BASE_MS,
   DEFAULT_OAUTH_USAGE_BACKOFF_MAX_MS,
   getWeeklyResetAnchorMs,
-  getCacheReadWeight,
-  DEFAULT_CACHE_READ_WEIGHT,
-  // Per-model-family Quota Weight readers (issue #691). Re-exported on the public
-  // barrel for the Class Yield Scoreboard's Weighted-Quota Cost Axis (issue #3548):
-  // its composer resolves the SAME calibration gate `assembleSnapshot` uses
-  // (all-three-positive → the env weights, else identity) so the scoreboard and
-  // `/api/usage` weight burn identically — one calibration surface, two consumers.
-  getQuotaWeightOpus,
-  getQuotaWeightSonnet,
-  getQuotaWeightHaiku,
   getDriftReferencePercent,
   getDriftFactor,
   DEFAULT_DRIFT_FACTOR,
@@ -93,18 +83,6 @@ export {
   // name" contract stays true for this pure-leaf reader.
   getGlmAbAssignmentFraction,
   DEFAULT_GLM_AB_ASSIGNMENT_FRACTION,
-  // Ranked-report burn weights (issue #3825). DISTINCT from the live-fold
-  // readers above: these default to LIST-PRICE ratios (cache read 0.1x / cache
-  // write 1.25x / output 5.0x / input 1.0x; family opus 5 / sonnet 3 / haiku 1)
-  // under a separate `HYDRA_USAGE_BURN_WEIGHT_*` / `HYDRA_USAGE_BURN_FAMILY_*`
-  // namespace so the report's calibration never leaks into the identity-by-
-  // default live gate. Only the composed folds (`getBurnCategoryWeights` /
-  // `getBurnFamilyWeights`) are re-exported here — the per-category /
-  // per-family readers and their DEFAULT_* constants are consumed directly
-  // from `./config.ts` (by its own tests), not through this barrel.
-  // Consumed by `scripts/cost/weighted-quota-report.ts`.
-  getBurnCategoryWeights,
-  getBurnFamilyWeights,
   // Launch-model pair (issues #4585, #5103): the env defaults the eligibility
   // route applies when the launcher sends no pair of its own.
   getPrimaryLaunchModel,
@@ -121,12 +99,6 @@ export {
 // is unchanged.
 export {
   parseSessionLimitReset,
-  // `weightedTokens` (issue #3825) — the per-token-category weighted UNIT
-  // (`w_input*input + w_output*output + w_cacheCreation*cacheCreation +
-  // w_cacheRead*cacheRead`). Re-exported on the barrel so the ranked report
-  // (`scripts/cost/weighted-quota-report.ts`) builds per-consumer weighted burn
-  // from the same leaf the live fold uses, not a re-derived formula.
-  weightedTokens,
   // Out-of-usage-credits exhaustion classification (issue #4583) — the second
   // Claude Code exit notice the #1089 session-block guard didn't recognise,
   // which stormed the pace-gate relaunch loop for ~14h. Re-exported so
@@ -149,16 +121,7 @@ export {
 // failure, never throws). Re-exported here so the `/api/metrics` reap-completion
 // backfill imports it through the barrel rather than the deep `transcript-scan.ts`
 // path.
-// `firstUserMessageText` is the first-user-message extractor (attribution
-// signal) reused by `scripts/cost/weighted-quota-report.ts`.
-export {
-  tokensForSession,
-  firstUserMessageText,
-} from "./transcript-scan.ts";
-// `parseTranscriptFile` is the pure per-file fold (message.id de-dup, foreign
-// split, family classification) shared with `scripts/cost/weighted-quota-report.ts`
-// so the report cannot drift from the live scan (issue #5172).
-export { parseTranscriptFile } from "./transcript-fold.ts";
+export { tokensForSession } from "./transcript-scan.ts";
 
 // ---------------------------------------------------------------------------
 // Subscription Usage Tracker — Anthropic-quota projection (PR A #606, B-series)
@@ -179,28 +142,6 @@ export type { UsageSnapshot } from "./types.ts";
 export type {
   SkillResolver,
 } from "./usage-tracker.ts";
-
-// ---------------------------------------------------------------------------
-// Weighted-quota fold — the ONE Quota-Weight definition (issue #873, #3548)
-// ---------------------------------------------------------------------------
-// `weightedQuotaBurn(byModel, cacheReadWeight, burnWeights)` is the two-axis
-// quota-burn numerator that backs `/api/usage`'s `weightedBurn7d`. Promoted from a
-// module-internal `snapshot-assembly.ts` helper onto the public barrel (issue
-// #3548) so the Class Yield Scoreboard's per-class **Weighted-Quota Cost Axis**
-// reuses the IDENTICAL fold on each `bySkillByModel[skill]` breakdown — the
-// scoreboard and the usage snapshot share ONE weighting definition (the CONTEXT.md
-// single-definition-of-Quota-Weight rule) rather than the scoreboard re-deriving a
-// second, divergent formula. The remaining snapshot-assembly folds stay
-// module-internal (test-only exports).
-export {
-  weightedQuotaBurn,
-  // `weightedQuotaBurnByCategory` (issue #3825) — the general four-category
-  // two-axis fold the ranked report uses; the legacy `weightedQuotaBurn` above
-  // now delegates to it with cache-read-only weights, keeping the live gate +
-  // Class Yield Scoreboard byte-identical. Same single-definition-of-Quota-Weight
-  // posture as its sibling.
-  weightedQuotaBurnByCategory,
-} from "./snapshot-assembly.ts";
 
 // ---------------------------------------------------------------------------
 // Eligibility — the pure dispatch-gating fold over UsageSnapshot (issue #1377)
@@ -299,30 +240,3 @@ export {
   projectClassCostEfficiency,
   getClassCostEfficiency,
 } from "./class-cost-efficiency.ts";
-
-// ---------------------------------------------------------------------------
-// Usage by issue — the dispatch -> issue cost join read surface (issue
-// #4126, ADR-0032 epic #4123 slice gamma)
-// ---------------------------------------------------------------------------
-// The prerequisite for the A/B primary endpoint (#4123): joins the per-
-// dispatch token figure recorded at reap time (`src/redis/cost.ts`'s
-// `DispatchCostJoinRecord`, written via `POST /api/usage/dispatch-cost`)
-// back to the anchor issue it worked on. `projectUsageByIssue` is the pure
-// fold; `getUsageByIssue` composes it with the Redis-seam reads.
-// Own file (`./usage-by-issue.ts`) since issue #4347.
-export {
-  projectUsageByIssue,
-  getUsageByIssue,
-} from "./usage-by-issue.ts";
-
-// `weightedQuotaTokensEstimate` (issue #4126 INV-2): the quota-weighted
-// dispatch-cost-join figure `POST /api/usage/dispatch-cost` computes at write
-// time. `projectWeightedQuotaTokensEstimate` is the pure fold (unit-testable
-// on fixtures); `getWeightedQuotaTokensEstimate` composes it with the
-// already-memoized `getUsage()` snapshot + calibrated env weights.
-// Own file (`./weighted-quota-estimate.ts`) since issue #4347.
-export {
-  projectWeightedQuotaTokensEstimate,
-  getWeightedQuotaTokensEstimate,
-} from "./weighted-quota-estimate.ts";
-

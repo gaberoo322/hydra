@@ -30,7 +30,7 @@
  *                          in the SAME run (it takes the in-flight sets in-process)
  *     <passthrough>        health, direction-drift, realm-share,
  *                          usage-eligibility, emergency-brake, class-stats,
- *                          capacity, scheduler, recommendations, slot-events;
+ *                          allocation, scheduler, recommendations, slot-events;
  *                          a consecutive run of them reads concurrently
  *     <5B>                 scout, arch-cleanup-boards, hitl-grill,
  *                          retro, wayfinder-frontier, tickets; a consecutive
@@ -90,10 +90,20 @@ import {
   type PassthroughDeps,
 } from "../../src/autopilot/turn-snapshot/passthrough.ts";
 import { createQaVerdictRunner, createTurnSnapshotHost } from "../../src/autopilot/turn-snapshot/host-port.ts";
-import { getTargetGithubRepo, getTargetWebUrl, getTargetWorkspace } from "../../src/target-config.ts";
-import { isTargetCollector, runTargetCollectors, TARGET_COLLECTORS, type TargetCliDeps } from "../../src/autopilot/turn-snapshot/target-cli.ts";
+import { getTargetGithubRepo, getTargetName, getTargetWebUrl, getTargetWorkspace } from "../../src/target-config.ts";
+import {
+  isTargetCollector,
+  resolveFleet,
+  runTargetCollectors,
+  runTargetFleet,
+  TARGET_COLLECTORS,
+  type FleetTarget,
+  type TargetCliDeps,
+  type TargetCliOutput,
+} from "../../src/autopilot/turn-snapshot/target-cli.ts";
+import { lookupTarget } from "../../src/target-registry.ts";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
-import { currentTargetSelector } from "../target/target-risk-surface.ts";
+import { parseTargetFlags, resolveCliTarget } from "../target/target-risk-surface.ts";
 import { isRemainingCollector, REMAINING_COLLECTORS, runRemainingCollectors } from "../../src/autopilot/turn-snapshot/remaining.ts";
 import { createTurnSnapshotRedis, type TurnSnapshotRedis } from "../../src/autopilot/turn-snapshot/redis-port.ts";
 import { DEGRADE, type Classified, type DegradedMarker } from "../../src/autopilot/turn-snapshot/collector.ts";
@@ -101,12 +111,14 @@ import type { OrchBoardSnapshot } from "../../src/autopilot/turn-snapshot/orch-b
 import {
   allDegradedTurnSnapshot,
   buildTurnSnapshot,
+  type FleetTargetValues,
   serializeTurnSnapshot,
   type SnapshotDegraded,
   type TurnSnapshotValues,
 } from "../../src/autopilot/turn-snapshot/json-snapshot.ts";
 import { TARGET_BOARD_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-board.ts";
 import { fetchExperimentStatus, TARGET_EXPERIMENT_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
+import { TARGET_PAUSE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-pause.ts";
 import { TARGET_RISK_SURFACE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-risk-surface.ts";
 import { TARGET_SCAN_BOARDS_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
@@ -124,6 +136,8 @@ export interface CliArgs {
   boardStateText?: string | null;
   /** `--all-degraded`: print the all-degraded document instead of running any collector (#5083). */
   allDegraded?: boolean;
+  /** `--format values` only: the Target a Target collector reads (`--target <id>`); absent = the registry's single active Target. */
+  target?: string;
   /** `--all-degraded`'s `--reason`: why the collector run failed (the `*` marker's reason). */
   reason?: string;
 }
@@ -147,6 +161,12 @@ export function parseArgs(argv: readonly string[]): CliArgs | { error: string } 
     const flag = argv[i];
     if (flag === "--all-degraded") {
       args.allDegraded = true;
+      continue;
+    }
+    if (flag === "--target" && argv[i + 1] !== undefined) {
+      // A Target id is a registry slug (parseTargetFlags's grammar); the seam validates it against the registry.
+      args.target = argv[i + 1];
+      i++;
       continue;
     }
     const value = argv[i + 1];
@@ -176,10 +196,12 @@ export function parseArgs(argv: readonly string[]): CliArgs | { error: string } 
     // The JSON Turn Snapshot (ADR-0043 Decision 5) is EVERY collector, in one run.
     if (args.collectors.length > 0) return { error: "--format json runs every collector; drop --collectors (or use --format values)" };
     if (args.boardStateFile !== null) return { error: "--format json hands accumulators over in-process; drop --board-state-file" };
+    if (args.target !== undefined) return { error: "--format json reads every active Target; drop --target (or use --format values)" };
     return args;
   }
   if (args.format !== "values") return { error: `unsupported --format ${args.format} (json | values); the kv wire was retired (issue #4934)` };
   if (args.collectors.length === 0) return { error: "--format values needs --collectors" };
+  if (args.target !== undefined && !args.collectors.some(isTargetCollector)) return { error: "--target names the Target a Target collector reads; none was requested" };
   const unknown = args.collectors.filter((c) => !KNOWN_COLLECTORS.has(c));
   if (unknown.length > 0) return { error: `unknown collector(s): ${unknown.join(",")}` };
   if (args.collectors.includes(PICKS_COLLECTOR) && !args.collectors.includes(PR_GATE_COLLECTOR)) {
@@ -207,8 +229,18 @@ export type CliDeps = Omit<PrGateDeps, "ghListLimit" | "github"> & {
   readonly remaining?: {
     readonly redis: TurnSnapshotRedis;
   };
-  /** The Target-board family's deps (slice 4), built lazily — only a Target collector resolves the Target realm. */
-  readonly target?: () => TargetCliDeps;
+  /**
+   * The Target-board family's deps (slice 4), built lazily — only a Target collector resolves the Target realm.
+   * Given the Target to read; `undefined` = the ambient env-chain Target (a deps-less caller).
+   */
+  readonly target?: (target?: FleetTarget) => TargetCliDeps;
+  /**
+   * `--format json`: the active Targets to iterate (ADR-0048 D1, #6066). Absent = one ambient Target and the
+   * document carries no `targets` field (a deps-less caller).
+   */
+  readonly fleet?: () => readonly FleetTarget[];
+  /** `--format values`: resolve the one Target a manual run reads (the seam's manual-run rule); absent = ambient. */
+  readonly manualTarget?: (id: string | undefined) => { ok: true; target: FleetTarget } | { ok: false; errors: readonly string[] };
 };
 
 /** The slice-1/3 block: pr-gate, then picks fed pr-gate's in-flight sets in-process. */
@@ -347,9 +379,18 @@ export async function main(argv: readonly string[], deps: CliDeps, io: CliIo): P
   const values: Record<string, unknown> = {};
   let prGateBlockDone = false;
   // The Target realm resolves at most once per run, and only if a Target collector asked for it.
+  let manual: FleetTarget | undefined;
+  if (args.collectors.some(isTargetCollector) && deps.manualTarget !== undefined) {
+    const picked = deps.manualTarget(args.target);
+    if (picked.ok === false) {
+      io.stderr(`turn-snapshot: ${picked.errors.join("; ")}\n`);
+      return 2;
+    }
+    manual = picked.target;
+  }
   let targetCache: TargetCliDeps | null = null;
   const targetFactory = deps.target;
-  const targetDeps = targetFactory === undefined ? undefined : () => (targetCache ??= targetFactory());
+  const targetDeps = targetFactory === undefined ? undefined : () => (targetCache ??= targetFactory(manual));
   for (let i = 0; i < args.collectors.length; i++) {
     const name = args.collectors[i] as string;
     if (isPassthroughCollector(name)) {
@@ -383,6 +424,7 @@ export async function main(argv: readonly string[], deps: CliDeps, io: CliIo): P
       if (t.values.targetScan !== undefined) values[TARGET_SCAN_BOARDS_COLLECTOR] = t.values.targetScan;
       if (t.values.targetRiskSurface !== undefined) values[TARGET_RISK_SURFACE_COLLECTOR] = t.values.targetRiskSurface;
       if (t.values.targetExperiment !== undefined) values[TARGET_EXPERIMENT_COLLECTOR] = t.values.targetExperiment;
+      if (t.values.targetPause !== undefined) values[TARGET_PAUSE_COLLECTOR] = t.values.targetPause;
     } else if (name === PR_GATE_COLLECTOR || name === PICKS_COLLECTOR) {
       if (prGateBlockDone) continue;
       prGateBlockDone = true;
@@ -415,9 +457,28 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   const note = (notes: readonly string[]) => {
     for (const n of notes) io.stderr(`${n}\n`);
   };
-  let targetCache: TargetCliDeps | null = null;
+  // The fleet (ADR-0048 D1, #6066): each active Target runs its own collectors against its own deps. Without a
+  // fleet dep there is one ambient Target and the document carries no `targets` field.
+  const members: readonly FleetTarget[] = deps.fleet === undefined ? [{ id: "", entry: null }] : deps.fleet();
   const targetFactory = deps.target;
-  const targetDeps = targetFactory === undefined ? undefined : () => (targetCache ??= targetFactory());
+  const depsCache = new Map<FleetTarget, TargetCliDeps>();
+  const targetDeps = (m: FleetTarget) =>
+    targetFactory === undefined
+      ? undefined
+      : () => {
+          let d = depsCache.get(m);
+          if (d === undefined) {
+            d = targetFactory(deps.fleet === undefined ? undefined : m);
+            depsCache.set(m, d);
+          }
+          return d;
+        };
+  // A Target's markers go to its own list; the top-level list carries them only when it is the single Target (the legacy projection).
+  const memberDegraded: SnapshotDegraded[][] = members.map(() => []);
+  const route = (outs: readonly { readonly degraded: readonly SnapshotDegraded[] }[]) => {
+    outs.forEach((o, i) => memberDegraded[i]?.push(...o.degraded));
+    if (members.length === 1) degraded.push(...(outs[0]?.degraded ?? []));
+  };
 
   // 1. health + direction drift
   const head = await runPassthroughCollectors(["health", "direction-drift"], passthroughDeps);
@@ -429,8 +490,8 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   const orchBoard = orch.value as OrchBoardSnapshot;
   let orchBoardDegraded = orchBoard.orchBoardDegraded;
   // 3. Target board — the Target lane accumulator
-  const tb = await runTargetCollectors([TARGET_BOARD_COLLECTOR], args, targetDeps, io);
-  degraded.push(...tb.degraded);
+  const tbs = await runTargetFleet(members, [TARGET_BOARD_COLLECTOR], () => args, targetDeps, io);
+  route(tbs);
   // 4. untriaged orphans + needs-qa numbers
   const orphans = await runSlice2Collector(UNTRIAGED_ORPHANS_COLLECTOR, deps, args.ghListLimit, io);
   const needsQa = await runSlice2Collector(NEEDS_QA_COLLECTOR, deps, args.ghListLimit, io);
@@ -461,17 +522,31 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   degraded.push(...rest.degraded);
   const rv = rest.values as Required<typeof rest.values>;
   // 7. Target scan boards + risk surface, fed the lane accumulator
-  const targetBoard = tb.values.targetBoard as NonNullable<typeof tb.values.targetBoard>;
-  const ts = await runTargetCollectors(
-    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR],
-    { ...args, targetLaneDegraded: targetBoard.laneDegraded },
+  const boardOf = (i: number) => (tbs[i] as (typeof tbs)[number]).values.targetBoard as NonNullable<TargetCliOutput["values"]["targetBoard"]>;
+  const tss = await runTargetFleet(
+    members,
+    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR, TARGET_PAUSE_COLLECTOR],
+    (i) => ({ ...args, targetLaneDegraded: boardOf(i).laneDegraded }),
     targetDeps,
     io,
   );
-  degraded.push(...ts.degraded);
+  route(tss);
+  // The legacy flat projection reads the first member (the only one when the fleet has one Target).
+  const targetBoard = boardOf(0);
+  const ts = tss[0] as (typeof tss)[number];
+  const fleetValues: FleetTargetValues[] = members.map((m, i) => ({
+    id: m.id,
+    targetBoard: boardOf(i),
+    targetScan: (tss[i] as (typeof tss)[number]).values.targetScan as NonNullable<TargetCliOutput["values"]["targetScan"]>,
+    targetRiskSurface: (tss[i] as (typeof tss)[number]).values.targetRiskSurface as NonNullable<TargetCliOutput["values"]["targetRiskSurface"]>,
+    targetExperiment: (tss[i] as (typeof tss)[number]).values.targetExperiment,
+    // #6067: an absent pause value (collector never ran) reads as paused, the fail-closed side.
+    paused: (tss[i] as (typeof tss)[number]).values.targetPause?.paused ?? true,
+    degraded: memberDegraded[i] as SnapshotDegraded[],
+  }));
   // 8. the data-plane passthroughs
   const tail = await runPassthroughCollectors(
-    ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "capacity", "scheduler", "recommendations", "slot-events"],
+    ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"],
     passthroughDeps,
   );
   note(tail.notes);
@@ -500,12 +575,12 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     usageEligibility: pv["usage-eligibility"],
     emergencyBrake: pv["emergency-brake"],
     classStats: pv["class-stats"],
-    capacity: pv.capacity,
+    allocation: pv.allocation,
     scheduler: pv.scheduler,
     recommendations: pv.recommendations,
     slotEvents: pv["slot-events"],
   };
-  const out = serializeTurnSnapshot(buildTurnSnapshot(values, { nowMs: deps.now(), degraded }));
+  const out = serializeTurnSnapshot(buildTurnSnapshot(values, { nowMs: deps.now(), degraded, ...(deps.fleet === undefined ? {} : { fleet: fleetValues }) }));
   if (out.note !== null) io.stderr(`${out.note}\n`);
   io.stdout(out.text);
   return 0;
@@ -555,7 +630,9 @@ export function productionDeps(): CliDeps {
     remaining: {
       redis: createTurnSnapshotRedis(),
     },
-    target: () => productionTargetDeps({ hydra }),
+    target: (target) => productionTargetDeps({ hydra, target }),
+    fleet: () => resolveFleet(quietTargetName),
+    manualTarget: productionManualTarget,
   };
 }
 
@@ -587,19 +664,57 @@ function quietTargetConfig<T>(read: () => T): T {
  * print-target-facts.ts's `collectTargetFacts` — imported, never shelled to.
  * The board-state read goes through the ONE unified hydra client.
  */
-export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: TurnSnapshotHydra } = {}): TargetCliDeps {
+export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: TurnSnapshotHydra; target?: FleetTarget } = {}): TargetCliDeps {
+  const entry = opts.target?.entry ?? null;
+  const baseHydra = opts.hydra ?? createTurnSnapshotHydra();
+  if (entry !== null) {
+    // A registry Target (ADR-0048 D1): every read comes from ITS entry, never the ambient env chain.
+    return {
+      github: createTurnSnapshotGithub({ repo: entry.repo, protectedBranch: REPO_DEFAULT_BRANCH, transport: opts.transport }),
+      // The healthy board-state read names the Target, so two active Targets never share one board.
+      hydra: { get: (path, o) => baseHydra.get(path, o), targetBoardState: () => baseHydra.targetBoardState(entry.id) },
+      targetId: entry.id,
+      workspace: () => entry.workspace,
+      facts: () => quietTargetConfig(() => collectTargetFacts({ targetId: entry.id })),
+      // No webUrl = no status read to make: the collector fails closed on the absent reader.
+      ...(entry.webUrl === undefined ? {} : { experimentStatus: () => fetchExperimentStatus(entry.webUrl as string) }),
+      now: () => Date.now(),
+    };
+  }
+  // The one transitional env-chain Target (#6074 retires it); HYDRA_TARGET_REPO overrides its workspace only.
   return {
     github: createTurnSnapshotGithub({
       repo: quietTargetConfig(getTargetGithubRepo),
       protectedBranch: REPO_DEFAULT_BRANCH,
       transport: opts.transport,
     }),
-    hydra: opts.hydra ?? createTurnSnapshotHydra(),
+    hydra: baseHydra,
     workspace: () => process.env.HYDRA_TARGET_REPO || quietTargetConfig(getTargetWorkspace),
-    facts: () => quietTargetConfig(() => collectTargetFacts(currentTargetSelector())),
+    facts: () => quietTargetConfig(() => collectTargetFacts({ envFallback: true })),
     experimentStatus: () => fetchExperimentStatus(quietTargetConfig(getTargetWebUrl)),
     now: () => Date.now(),
   };
+}
+
+/** The env-chain Target's name with target-config's one-time unset warning muted (same stderr set as the other Target reads). */
+function quietTargetName(): string {
+  return quietTargetConfig(getTargetName);
+}
+
+/**
+ * `--format values`'s Target (the seam's manual-run rule, ADR-0048 D7): `--target <id>` is validated against the
+ * registry; with none, the single active Target; several active abort listing every id.
+ */
+function productionManualTarget(id: string | undefined): { ok: true; target: FleetTarget } | { ok: false; errors: readonly string[] } {
+  const flags = parseTargetFlags(id === undefined ? [] : ["--target", id]);
+  const picked = resolveCliTarget({ targetId: flags.targetId ?? undefined });
+  if (picked.ok === false) return { ok: false, errors: picked.errors };
+  if (picked.selector.targetId !== undefined) {
+    const found = lookupTarget(picked.selector.targetId);
+    if (found.ok === true) return { ok: true, target: { id: found.target.id, entry: found.target } };
+    return { ok: false, errors: found.errors };
+  }
+  return { ok: true, target: { id: quietTargetName(), entry: null } };
 }
 
 /**

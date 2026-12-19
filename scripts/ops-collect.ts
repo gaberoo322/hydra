@@ -401,7 +401,7 @@ export const COLLECTORS: Record<string, Collector> = {
       ),
   },
   "cost-by-class": {
-    help: "/api/metrics/cost-by-class. Fields: date, window, source, totalTokens, classes[{class, tokens, sharePct, quotaWeight, topSkills[3]}] ranked by tokens.",
+    help: "/api/metrics/cost-by-class. Fields: date, window, source, totalTokens, classes[{class, tokens, sharePct, topSkills[3]}] ranked by tokens.",
     run: (ctx) => viaJson(ctx, "/api/metrics/cost-by-class", collectCostByClass),
   },
   today: {

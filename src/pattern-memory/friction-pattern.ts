@@ -40,3 +40,31 @@ export interface FrictionPattern {
   lastSeen: string;
   examples?: string[];
 }
+
+// ---------------------------------------------------------------------------
+// Friction store-name grammar (ADR-0048 D8)
+// ---------------------------------------------------------------------------
+
+/**
+ * Separator between a skill and a Target id in a friction store name. A Target
+ * id is a colon-free lowercase slug, and `@` appears in no skill name, so the
+ * first `@` splits the name unambiguously.
+ */
+const FRICTION_TARGET_SEPARATOR = "@";
+
+/**
+ * The friction store name a pattern is recorded under: the bare skill for an
+ * orchestrator-scope skill, `<skill>@<targetId>` for a Target-scope skill. The
+ * Redis key is `hydra:friction:<store name>:patterns`. The one home of this
+ * grammar; callers compose and split through here and never split on `@`.
+ */
+export function frictionStoreName(skill: string, targetId?: string | null): string {
+  return targetId ? `${skill}${FRICTION_TARGET_SEPARATOR}${targetId}` : skill;
+}
+
+/** The inverse of {@link frictionStoreName}; `targetId` is null for a bare skill. */
+export function parseFrictionStoreName(name: string): { skill: string; targetId: string | null } {
+  const at = name.indexOf(FRICTION_TARGET_SEPARATOR);
+  if (at < 0) return { skill: name, targetId: null };
+  return { skill: name.slice(0, at), targetId: name.slice(at + 1) };
+}

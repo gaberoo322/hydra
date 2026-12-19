@@ -7,7 +7,7 @@
  *    test/fixtures/turn-snapshot/passthrough/ was captured by running the OLD
  *    bash collectors (collect_health, collect_direction_drift,
  *    collect_realm_share, collect_usage_eligibility,
- *    collect_emergency_brake, collect_class_stats, collect_capacity,
+ *    collect_emergency_brake, collect_class_stats, the allocation collector,
  *    collect_scheduler, collect_recommendations, collect_slot_events) at the
  *    slice's base SHA through the real `hydra` CLI against a local HTTP server
  *    serving the fixture — failure paths (HTTP 500, transport error, HTML
@@ -314,7 +314,7 @@ describe("Turn Snapshot passthrough — CLI and fail-open runner", () => {
     const noReasons = (v: unknown): unknown =>
       JSON.parse(JSON.stringify(v), (k, x) => (k === "reason" && typeof x === "string" ? "<reason>" : x));
     const fb = (names: string[]) => noReasons(Object.fromEntries(names.map((n) => [n, PASSTHROUGH_COLLECTORS[n as keyof typeof PASSTHROUGH_COLLECTORS].fallbackValue])));
-    const tailNames = ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "capacity", "scheduler", "recommendations", "slot-events"];
+    const tailNames = ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"];
     assert.deepEqual(fb(["health", "direction-drift"]), noReasons(loadGolden("passthrough-group-head-all-failed.json").expected.values));
     assert.deepEqual(fb(tailNames), noReasons(loadGolden("passthrough-group-tail-all-failed.json").expected.values));
   });

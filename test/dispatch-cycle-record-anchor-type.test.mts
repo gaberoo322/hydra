@@ -15,7 +15,7 @@
  *   hydra-discover / hydra-target-discover → discover     (NEW in #3187)
  *   hydra-tool-scout                      → scout         (NEW in #3187)
  *   hydra-architect / -architecture-scan  → architecture  (NEW in #3187)
- *   hydra-retro / hydra-target-retro      → retro         (NEW in #3187)
+ *   hydra-retro                         → retro         (NEW in #3187)
  *   hydra-cleanup / hydra-target-cleanup  → cleanup       (NEW in #3187)
  *   hydra-wire-or-retire                  → wire-or-retire (NEW in #3187)
  *   hydra-design-qa                       → design-qa      (NEW in #3187)
@@ -193,7 +193,6 @@ describe("dispatch.sh cycle-record → anchorType is always explicit (issue #268
     ["hydra-architect", "architecture"],
     ["hydra-architecture-scan", "architecture"],
     ["hydra-retro", "retro"],
-    ["hydra-target-retro", "retro"],
     ["hydra-cleanup", "cleanup"],
     ["hydra-target-cleanup", "cleanup"],
     ["hydra-wire-or-retire", "wire-or-retire"],

@@ -120,6 +120,8 @@ function isWriteMethod(method: string): boolean {
 export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/autopilot/class-pause/:class":
     "the operator's own curl call (recipe in docs/reference.md \"Class pause\") — a rare operator-only pause; no dashboard control (#5936)",
+  "POST /api/autopilot/target-pause/:targetId":
+    "the operator's own curl call (recipe in docs/reference.md \"Target pause\") — a rare operator-only pause; no dashboard control (#6067)",
   "POST /api/webhooks/sentry": "Sentry's outbound webhook (external) — alert ingestion",
   "POST /api/autopilot/cycle-record": "scripts/autopilot/dispatch.sh + hydra-target-build merge flow — cycle lifecycle record",
   "POST /api/metrics/record": "scripts/autopilot/reap.py + bin/hydra — cycle-metrics ingestion",
@@ -146,12 +148,12 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/merge/lock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/merge/unlock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/metrics/tokens": "scripts/autopilot/reap.py — token-metric ingestion",
+  "POST /api/allocation/turns": "per-turn active-line record; the autopilot decide step lands as the caller in #6068 (ADR-0048 Decision 5)",
   "POST /api/otel/v1/logs": "Claude Code OTLP api_request log exporter (HYDRA_OTEL_INGEST_KEY-gated) — per-request usage ledger (#6058)",
   "POST /api/memory/:agent/pattern": "no playbook caller since #5493; retirement is ADR-0024 inventory work, a separate slice",
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",
   "POST /api/memory/subagent-friction": "hydra-dev / hydra-target-build — pattern-memory write",
   "POST /api/usage/session-block": "scripts/autopilot/bootstrap.sh + hydra-autopilot dispatch reference — usage gate",
-  "POST /api/usage/dispatch-cost": "scripts/autopilot/reap.py — cost ingestion",
 });
 
 /**
@@ -279,7 +281,9 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
 
 /** GETs with no dashboard consumer but a live non-dashboard caller. Value = the caller. */
 export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
+  "GET /api/allocation": "Turn Snapshot allocation collector (src/autopilot/turn-snapshot/passthrough.ts) — the one allocation object (ADR-0048 Decision 6)",
   "GET /api/autopilot/class-pause/:class": "Turn Snapshot collectTargetExperiment (the experiment_target operator pause) + docs/reference.md operator curl",
+  "GET /api/autopilot/target-pause/:targetId": "Turn Snapshot target-pause read (scripts/autopilot/turn-snapshot.ts, the per-Target `paused` flag) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
   "GET /api/autopilot/slot-events": "hydra-autopilot ops reference — slot-event diagnostics",
   "GET /api/config/:section/:name": "agent skills (hydra-architect, hydra-discover, hydra-research, hydra-target-build)",
@@ -301,7 +305,6 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/scout/stats": "hydra-tool-scout playbook + hydra-autopilot class wiring",
   "GET /api/scout/dispatches": "hydra-tool-scout playbook",
   "GET /api/tier": "hydra-dev / hydra-epic-sprint / hydra-architecture-scan playbooks",
-  "GET /api/usage/by-issue": "scripts/autopilot/reap.py + scripts/glm-beachhead-report.sh",
 });
 
 /**
@@ -369,7 +372,6 @@ export const DOCS_ONLY: Readonly<Record<string, string>> = Object.freeze({
   "hydra-prospect": "operator-invoked Prospecting run (epic #5881); never an autopilot class, no feed line recommends it",
   "hydra-research": "orchestrator-self research the operator starts by hand; not a dispatch class",
   "hydra-target-incident": "triggered by a Target regression, not a feed row",
-  "hydra-target-retro": "Target retrospective the operator or a cadence starts; no admission line names it",
   "hydra-wayfinder": "interactive planning for a large initiative; operator-driven, not an autopilot class",
   "thermo-nuclear-code-quality-review": "operator-invoked full-repo review for ideation; never recommended by a row",
   "zoom-out": "a conversational prompt for broader context; carries no action",

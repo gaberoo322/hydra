@@ -3,6 +3,7 @@ import {
   recordPattern,
   loadAgentMemory,
   listFrictionPatterns,
+  listFrictionStoreNames,
   getIneffectivePromotedPatterns,
   captureSubagentLesson,
   captureSubagentFriction,
@@ -17,11 +18,6 @@ import {
 import { getLastDemotionCount } from "../redis/agent-memory.ts";
 import { logger } from "../logger.ts";
 import { isolateAggregator } from "./route-helpers.ts";
-
-// The friction-patterns diagnostic aggregates over the same skills the
-// subagent-capture write routes above accept (issue #3006, relocated with the
-// three pattern-memory read diagnostics out of src/api/learning.ts).
-const FRICTION_SKILLS = ["hydra-dev", "hydra-target-build", "hydra-qa"] as const;
 
 /**
  * Pattern Memory router (issue #2280; read-side diagnostics added #3006).
@@ -145,7 +141,7 @@ export function createPatternMemoryRouter() {
         issues: parsed.error.issues,
       });
     }
-    const { skill, cue, workaround, context, cycleId } = parsed.data;
+    const { skill, cue, workaround, context, cycleId, target } = parsed.data;
     if (!isValidSkill(skill)) {
       return res.status(400).json({
         error: `Invalid or missing 'skill' — expected a skill whose dispatch class carries a learningAgent in the Dispatch-Class Taxonomy (scripts/autopilot/classes.json)`,
@@ -161,8 +157,15 @@ export function createPatternMemoryRouter() {
         workaround,
         context: typeof context === "string" ? context : "",
         cycleId: typeof cycleId === "string" ? cycleId : undefined,
+        target,
       });
-      return { ok: true, ...result };
+      // A refused capture (unresolvable Target, or a Target id on an
+      // orchestrator-scope skill) recorded nothing: 400 with the registry code.
+      if (result.ok === false) {
+        res.status(400);
+        return { ok: false, code: result.code, errors: result.errors };
+      }
+      return result;
     });
   });
 
@@ -238,7 +241,7 @@ export function createPatternMemoryRouter() {
     try {
       const out: Record<string, unknown[]> = {};
       let total = 0;
-      for (const skill of FRICTION_SKILLS) {
+      for (const skill of await listFrictionStoreNames()) {
         const patterns = await listFrictionPatterns(skill);
         out[skill] = patterns;
         total += patterns.length;

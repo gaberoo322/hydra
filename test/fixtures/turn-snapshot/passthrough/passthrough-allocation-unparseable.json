@@ -1,0 +1,33 @@
+{
+  "name": "allocation-unparseable",
+  "source": "synthetic fixture (ADR-0043 D4 \u2014 every read path incl. failures)",
+  "capturedFrom": "the allocation collector (#6065)",
+  "collectors": [
+    "allocation"
+  ],
+  "env": {},
+  "http": {
+    "/allocation": {
+      "status": 200,
+      "body": "not json"
+    }
+  },
+  "systemctl": {
+    "stdout": "",
+    "exitCode": 0
+  },
+  "files": {},
+  "taxonomy": null,
+  "expected": {
+    "stderrNotes": [],
+    "httpCalls": [
+      "/allocation"
+    ],
+    "values": {
+      "allocation": {
+        "ok": false,
+        "reason": "unparseable"
+      }
+    }
+  }
+}

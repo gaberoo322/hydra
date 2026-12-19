@@ -39,50 +39,13 @@
  *     (null/0) and nothing throws — mirroring the uncalibrated quota behaviour.
  *     The Module stays a PURE read-side projection: nothing is persisted.
  *
- * Quota-weight env (issue #691):
- *   - HYDRA_QUOTA_WEIGHT_OPUS    — per-token multiplier for the opus family
- *     (the frontier bucket: claude-opus* AND claude-fable* model strings)
- *   - HYDRA_QUOTA_WEIGHT_SONNET  — per-token multiplier for the sonnet family
- *   - HYDRA_QUOTA_WEIGHT_HAIKU   — per-token multiplier for the haiku family
- * These convert raw per-family token counts into a comparable
- * **Quota Weight** burn unit (`opus*w_opus + sonnet*w_sonnet +
- * haiku*w_haiku`; see CONTEXT.md). All-or-nothing, mirroring the existing
- * percentage gate: `quotaWeightLast5h`/`quotaWeightLast7d` are exactly 0
- * unless ALL THREE weights are set to positive values. `byModel` is always
- * populated regardless. Deliberately NOT a dollar figure — under the Claude
- * Code subscription the orchestrator pays no per-call charge.
- *
- * Cache-read weight env (issue #873):
- *   - HYDRA_USAGE_CACHE_READ_WEIGHT — per-TOKEN-TYPE multiplier applied to
- *     `cacheRead` tokens when computing the quota-burn PERCENTAGES
- *     (`percentLast7d`, `percentSinceReset`, `projectedWeeklyPercent`). This is
- *     a SECOND, orthogonal weighting axis (Axis A: per-token-type) layered
- *     beneath the per-model-family **Quota Weight** (Axis B). Anthropic's real
- *     subscription meter bills a cache read at ~0.1x base input, so summing
- *     `cacheRead` at full weight reads ~6-7x hot on a cache-heavy week and
- *     makes the weekly-quota calibration drift with the cache mix (non-
- *     stationary). The weighted unit is `input + output + cacheCreation +
- *     w_cache*cacheRead`; the two axes COMPOSE as
- *     `Σ_family familyWeight(f) * weightedTokens(family[f], {input:1, output:1,
- *     cacheRead:w_cache, cacheCreation:1})` — the cache weight reshapes the
- *     token-type mix INSIDE each family, the family weight scales OUTSIDE, so
- *     they never double-count (when all family weights are 1.0 this reduces
- *     exactly to the single-axis cache-weighted total). The LIVE fold
- *     (`weightedQuotaBurn` in `snapshot-assembly.ts`) weights ONLY cacheRead and
- *     leaves the other three categories at identity (1.0), so it stays
- *     behaviour-neutral on deploy; the general FOUR-category fold
- *     (`weightedQuotaBurnByCategory`, issue #3825) backs the ranked culprit
- *     report (`scripts/cost/weighted-quota-report.ts`) under a SEPARATE
- *     `HYDRA_USAGE_BURN_WEIGHT_*` list-price namespace, so the report's
- *     calibration never leaks into this identity-by-default gate. Default is
- *     1.0 (identity): unset/empty/<=0/non-finite leaves the
- *     percentages byte-for-byte unchanged, so this PR is behaviour-neutral on
- *     deploy and the principled production value (~0.1) is set in host config,
- *     mirroring the all-or-nothing calibration discipline of the other quota
- *     env vars. Raw `TokenBreakdown.total` is UNTOUCHED — only the burn
- *     percentage NUMERATORS switch to the weighted unit; the honest on-disk
- *     count is still reported verbatim. `cacheHitRatio` (a diagnostic, not a
- *     burn figure) is also untouched.
+ * Burn numerators: the estimate percentages (`percentLast7d`,
+ * `percentSinceReset`, `projectedWeeklyPercent`) divide the RAW per-family token
+ * `.total` (input + output + cacheCreation + cacheRead) by the calibrated weekly
+ * quota. No per-model-family or per-token-category weight is applied; the
+ * authoritative figure is the OAuth meter, and cost is read from the usage-event
+ * ledger (list-price usage units, ADR-0048 Decision 4). `byModel` is always
+ * populated regardless.
  *
  * Drift-detection env (issue #873):
  *   - HYDRA_USAGE_DRIFT_REFERENCE_PERCENT — an operator-seeded reference
@@ -128,7 +91,7 @@ import type { UsageSnapshot } from "./types.ts";
 // imports them directly. `index.ts` re-exports the leaf's public surface so it
 // is unchanged.
 // Pure snapshot-slice leaf (issue #2279, #2988): the snapshot-assembly fold
-// helpers (weighted burns, estimate percents, Quota-Weight totals, pacing state,
+// helpers (burn numerators, estimate percents, pacing state,
 // OAuth headline rebase, since-reset fixed-window math, calibration-drift
 // detection) AND the `assembleSnapshot` coordinator that composes them now BOTH
 // live in `./snapshot-assembly.ts`. `getUsage()` below imports only
@@ -195,11 +158,9 @@ const CACHE_TTL_MS = 60_000;
 // the pure leaf `./token-math.ts` (issue #1909); consumers import all four
 // directly from `./token-math.ts`.
 
-// `MODEL_FAMILIES` (the canonical ordered family list) + `familyWeight` (the
-// per-family Quota-Weight selector) moved DOWN into the pure leaf
-// `./token-math.ts` (issue #2279) so both this coordinator and the extracted
-// `./snapshot-assembly.ts` leaf import them one-way without a back-import cycle.
-// The snapshot-assembly folds that consumed them moved to that leaf too.
+// `MODEL_FAMILIES` (the canonical ordered family list) moved DOWN into the pure
+// leaf `./token-math.ts` (issue #2279) so both this coordinator and the extracted
+// `./snapshot-assembly.ts` leaf import it one-way without a back-import cycle.
 
 // The `UsageSnapshot` interface — the assembled snapshot shape `getUsage()`
 // returns — moved to the pure TYPE-vocabulary leaf `./types.ts` (issue #3071),
@@ -229,7 +190,7 @@ let cache: CacheEntry | null = null;
 // directly; `EMERGENCY_STOP_PERCENT` is also consumed from `./eligibility.ts` by
 // its other callers (and `test/usage-tracker.test.mts`).
 
-// `familyWeight`, `MODEL_FAMILIES`, `weightedQuotaBurn`, the pure
+// `MODEL_FAMILIES`, the pure
 // snapshot-assembly fold helpers (see `./snapshot-assembly.ts` for the current
 // set) + their slice interfaces, AND the `assembleSnapshot`
 // coordinator that composes them, moved to the pure leaves `./token-math.ts` (the

@@ -38,11 +38,13 @@
  *   - `degraded` lists every field a collector could not read, with why —
  *     explicit, never a silent default (ADR-0043 Decision 4).
  *   - `observability` carries the collector values no decide.py rule reads
- *     (service health detail, direction drift, capacity, the scheduler and its
+ *     (service health detail, direction drift, the scheduler and its
  *     stall band, recommendations, the Redis queue depths) — the operator's
  *     per-turn record. Unvalidated inner shape; decide.py never reads it.
  */
 import { z } from "zod";
+import { AllocationSnapshotSchema } from "./allocation-query.ts";
+import { TargetIdSchema } from "./target-registry.ts";
 
 /** The one version decide.py's accessor reads; bump it on a breaking shape change. */
 export const TURN_SNAPSHOT_SCHEMA_VERSION = 1;
@@ -184,6 +186,41 @@ const SignalsSchema = z
   .strict();
 
 /**
+ * The signals that describe ONE Target (ADR-0048 Decisions 1 and 7), declared
+ * once: the per-Target `targets[<id>].signals` object is `SignalsSchema.pick()`
+ * over this list, and the builder's single Target-signal mapping returns
+ * exactly these keys. The flat `signals` carry the same keys as the legacy
+ * projection (decide.py reads them until it is keyed by Target id).
+ */
+export const TARGET_SIGNAL_KEYS = [
+  "target_board_work_available",
+  "target_board_research_due",
+  "target_wip_saturated",
+  "target_ready_issue_numbers",
+  "target_open_pr_numbers",
+  "needs_qa_target",
+  "target_needs_qa_pr_ref",
+  "target_needs_qa_pr_head",
+  "target_dev_resume_pick",
+  "needs_triage_target",
+  "target_needs_triage_items",
+  "target_stale_in_progress_items",
+  "target_blocked_items",
+  "target_backfill_idle",
+  "target_cleanup_board_saturated",
+  "wire_or_retire_target_available",
+  "design_qa_target_due",
+  "design_qa_target_saturated",
+  "experiment_target_due",
+  "experiment_target_escalation_drift",
+  "experiment_target_operator_paused",
+] as const satisfies readonly (keyof z.infer<typeof SignalsSchema>)[];
+export type TargetSignalKey = (typeof TARGET_SIGNAL_KEYS)[number];
+
+const TargetSignalsSchema = SignalsSchema.pick(Object.fromEntries(TARGET_SIGNAL_KEYS.map((k) => [k, true as const])) as Record<TargetSignalKey, true>);
+export type TargetSignals = z.infer<typeof TargetSignalsSchema>;
+
+/**
  * The ALL-DEGRADED signals: what decide.py reads when the turn's facts could
  * not be read at all, and the repair value of one invalid signal.
  * Conservative, never optimistic — no work is available, no board is idle or
@@ -287,6 +324,19 @@ const DegradedSchema = z
   })
   .strict();
 
+/** One active Target's facts (ADR-0048 D1, #6066): its own signals, risk surface and degraded markers. */
+const TargetFleetEntrySchema = z
+  .object({
+    signals: TargetSignalsSchema,
+    /** The Target Manifest risk surface body, same shape as `blobs.target_risk_surface`; normalised by decide_base.py. */
+    risk_surface: z.unknown(),
+    /** The Target's operator pause (#6067). True when paused OR the pause could not be read (fail closed). */
+    paused: z.boolean(),
+    degraded: z.array(DegradedSchema),
+  })
+  .strict();
+export type TargetFleetEntry = z.infer<typeof TargetFleetEntrySchema>;
+
 const ValidationSchema = z.union([
   z.object({ ok: z.literal(true) }).strict(),
   z
@@ -297,6 +347,11 @@ const ValidationSchema = z.union([
     .strict(),
 ]);
 
+const AllocationFieldSchema = z.union([
+  z.object({ ok: z.literal(true), value: AllocationSnapshotSchema }).strict(),
+  z.object({ ok: z.literal(false), reason: z.string() }).strict(),
+]);
+
 export const TurnSnapshotSchema = z
   .object({
     schema_version: z.literal(TURN_SNAPSHOT_SCHEMA_VERSION),
@@ -305,6 +360,17 @@ export const TurnSnapshotSchema = z
     blobs: BlobsSchema,
     degraded: z.array(DegradedSchema),
     validation: ValidationSchema,
+    /**
+     * #6065: the allocation object `GET /api/allocation` serves, carried unchanged
+     * (a Classified: the object, or the reason the read degraded). decide.py-readable.
+     */
+    allocation: AllocationFieldSchema.optional(),
+    /**
+     * #6066: per-Target facts keyed by Target id, one entry per `active` registry
+     * Target. OPTIONAL and additive (schema_version stays 1): a document without
+     * it (the plan-parity corpus, the all-degraded marker) stays valid.
+     */
+    targets: z.record(TargetIdSchema, TargetFleetEntrySchema).optional(),
     /** Collector values with no decide.py reader (the operator's per-turn record). */
     observability: z.record(z.string(), z.unknown()).optional(),
   })

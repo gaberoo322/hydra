@@ -28,6 +28,17 @@ function pct(rate) {
   return typeof rate === "number" ? `${Math.round(rate * 100)}%` : "—";
 }
 
+const MICROS_PER_UNIT = 1_000_000;
+
+/**
+ * A cost in list-price usage units (a comparable unit, not money paid —
+ * CONTEXT.md "list-price usage unit"). `null` is the shared no-data "—",
+ * never a 0.
+ */
+function formatUsageUnits(micros) {
+  return formatTokens(typeof micros === "number" ? micros / MICROS_PER_UNIT : null);
+}
+
 function windowLabel(windowMs) {
   if (typeof windowMs !== "number" || windowMs <= 0) return "window UNKNOWN";
   const days = windowMs / DAY_MS;
@@ -50,8 +61,8 @@ function thresholdLabel(stat, thresholds) {
     if (typeof thresholds.devWeakMergeRate === "number") {
       parts.push(`underperforming ≤ ${pct(thresholds.devWeakMergeRate)} merge`);
     }
-    if (typeof thresholds.devExpensiveWeightedQuotaPerMerge === "number") {
-      parts.push(`expensive > ${formatTokens(thresholds.devExpensiveWeightedQuotaPerMerge)} quota/merge`);
+    if (typeof thresholds.devExpensiveCostUsdMicrosPerMerge === "number") {
+      parts.push(`expensive > ${formatUsageUnits(thresholds.devExpensiveCostUsdMicrosPerMerge)} units/merge`);
     }
     return parts.length > 0 ? parts.join(", ") : null;
   }
@@ -129,8 +140,8 @@ export function ClassYield() {
               <th className="py-2 pr-3 font-normal">Role</th>
               <th className="py-2 pr-3 font-normal text-right">Dispatches</th>
               <th className="py-2 pr-3 font-normal text-right">Merge rate</th>
-              <th className="py-2 pr-3 font-normal text-right">Tokens / merge</th>
-              <th className="py-2 pr-3 font-normal text-right">Weighted quota / merge</th>
+              <th className="py-2 pr-3 font-normal text-right">Usage units</th>
+              <th className="py-2 pr-3 font-normal text-right">Usage units / merge</th>
               <th className="py-2 pr-3 font-normal">β</th>
               <th className="py-2 pr-3 font-normal">Verdict (inputs)</th>
               <th className="py-2 pr-3 font-normal text-right">Shadow ×</th>
@@ -145,9 +156,9 @@ export function ClassYield() {
                   <td className="py-1.5 pr-3 text-zinc-400">{stat.role}</td>
                   <td className="py-1.5 pr-3 text-right font-mono text-zinc-300">{stat.dispatches}</td>
                   <td className="py-1.5 pr-3 text-right font-mono text-zinc-300">{pct(stat.mergeRate)}</td>
-                  <td className="py-1.5 pr-3 text-right font-mono text-zinc-300">{formatTokens(stat.tokensPerMerge)}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono text-zinc-300">{formatUsageUnits(stat.costUsdMicros)}</td>
                   <td className="py-1.5 pr-3 text-right font-mono text-zinc-300">
-                    {formatTokens(stat.weightedQuotaPerMerge)}
+                    {formatUsageUnits(stat.costUsdMicrosPerMerge)}
                   </td>
                   <td className="py-1.5 pr-3 font-mono text-zinc-400">{betaLabel(stat)}</td>
                   <td className="py-1.5 pr-3">

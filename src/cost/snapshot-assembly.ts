@@ -4,8 +4,8 @@
  *
  * Extracted out of `usage-tracker.ts` (issue #2279) so the snapshot-assembly
  * fold helpers — the pure scalar functions that take already-computed scalars /
- * sub-accumulators and return a `UsageSnapshot` slice (weighted burns, estimate
- * percents, Quota-Weight totals, pacing state, OAuth headline rebase, since-reset
+ * sub-accumulators and return a `UsageSnapshot` slice (burn numerators, estimate
+ * percents, pacing state, OAuth headline rebase, since-reset
  * fixed-window math, calibration-drift detection) — live in one focused leaf named
  * after the concept, not buried in the I/O coordinator. Same axis the
  * pure-math leaf `token-math.ts` (#1909), the env-reader leaf `config.ts` (#1896),
@@ -25,13 +25,13 @@
  * `test/cost-layers.test.mts`) and NOTHING from `usage-tracker.ts` (which
  * imports FROM here) — no cycle. The one named in-layer edge is
  * `snapshot-assembly.ts -> eligibility.ts` (`deriveHardStop`, the documented
- * in-L3 edge). The shared primitives `familyWeight` + `MODEL_FAMILIES` live in
- * the `token-math.ts` leaf both modules import downward.
+ * in-L3 edge). The shared primitive `MODEL_FAMILIES` lives in the
+ * `token-math.ts` leaf both modules import downward.
  *
  * Most functions here are VERBATIM relocations (same body, signature,
  * doc-comment) of helpers that previously lived in `usage-tracker.ts`
  * (behaviour byte-for-byte unchanged); later folds were authored in this file
- * (`weightedQuotaBurnByCategory` #3825, `deriveWindowPace` #4121,
+ * (`deriveWindowPace` #4121,
  * `detectEstimateOAuthDivergence` #2832, `deriveBySkillWoW` #2404). They stay exported FOR DIRECT UNIT TEST
  * only and are deliberately NOT added to the `cost/index.ts` public barrel —
  * same module-internal visibility as eligibility.ts's `deriveHardStop`.
@@ -43,20 +43,18 @@ import { logger } from "../logger.ts";
 // it from an L1 leaf instead of edging up into L4 — the old import was one of
 // the four upward edges this relocation clears.
 import { isOAuthUsageOk } from "./oauth-meter-shape.ts";
-// Pure math leaf (issue #1909 / #2279): the weighted-token unit, the reset-window
-// projection, the cache-hit ratio, and the shared family primitives
-// (`familyWeight`, `MODEL_FAMILIES`) live in `./token-math.ts`. The
+// Pure math leaf (issue #1909 / #2279): the reset-window projection, the
+// cache-hit ratio, and the shared family primitive (`MODEL_FAMILIES`) live in
+// `./token-math.ts`. The
 // snapshot-assembly folds below consume them one-way; token-math.ts imports
 // nothing from src/cost/. `cacheHitRatio` joined this import list when the
 // `assembleSnapshot` coordinator moved here (issue #2988).
 import {
-  weightedTokens,
   projectResetWindow,
-  familyWeight,
   MODEL_FAMILIES,
   cacheHitRatio,
 } from "./token-math.ts";
-import type { TokenBreakdown, ModelFamily, CategoryWeights } from "./token-math.ts";
+import type { TokenBreakdown, ModelFamily } from "./token-math.ts";
 // Token-breakdown data-model leaf (issue #3513): the empty-breakdown constant +
 // per-family accumulator helpers + the dispatch-kind vocabulary tuple are PURE
 // primitives, so this pure leaf imports them from the pure `./token-breakdown.ts`
@@ -112,98 +110,33 @@ const WEEKLY_WINDOW_MS = 7 * 86_400_000;
 const LINEAR_PACE_TOLERANCE_PERCENT = 2;
 
 /**
- * The composed two-axis quota-burn numerator over a per-family accumulator,
- * generalised to a full four-category weight set (issue #3825, building on
- * #873). Axis A (per-token-category weight) reshapes the token mix INSIDE each
- * family via {@link weightedTokens} over a {@link CategoryWeights}; Axis B
- * (per-model-family weight) scales OUTSIDE via {@link familyWeight}:
- *
- *   `Σ_family familyWeight(f) * weightedTokens(family[f], category)`
- *
- * The two axes are orthogonal, so they never double-count. The ranked culprit
- * report (`scripts/cost/weighted-quota-report.ts`) passes the list-price
- * `CategoryWeights` (cache read 0.1x / cache write 1.25x / output 5.0x / input
- * 1.0x) so its ranking reflects real burn rather than raw cache-read volume.
- * At the all-1.0 category weights AND all-1.0 family weights this reduces
- * exactly to the raw `Σ_family family[f].total` — the identity the pre-#873
- * fold expressed.
- *
- * Exported + re-exported via the `cost/index.ts` public barrel (issue #3825):
- * the ranked report reuses this exact fold on each per-consumer per-family
- * breakdown so the report and the live `weightedQuotaBurn` share ONE weighting
- * definition (the CONTEXT.md single-definition-of-Quota-Weight rule) rather
- * than the report re-deriving a divergent formula.
+ * Raw quota-burn numerator over a per-family accumulator: the sum of each
+ * family's honest `.total` (input + output + cacheCreation + cacheRead). The
+ * estimate percentages divide this by the weekly quota. Pure, no I/O.
  */
-export function weightedQuotaBurnByCategory(
-  byModel: Record<ModelFamily, TokenBreakdown>,
-  category: CategoryWeights,
-  weights: { opus: number; sonnet: number; haiku: number },
-): number {
-  return MODEL_FAMILIES.reduce(
-    (sum, f) => sum + familyWeight(f, weights) * weightedTokens(byModel[f], category),
-    0,
-  );
+export function rawBurn(byModel: Record<ModelFamily, TokenBreakdown>): number {
+  return MODEL_FAMILIES.reduce((sum, f) => sum + byModel[f].total, 0);
+}
+
+/** The burn numerator pair over the 7d / 24h windows (issue #2247). */
+export interface QuotaBurns {
+  burn7d: number;
+  burn24h: number;
 }
 
 /**
- * The LEGACY single-axis cache-read-weighted quota-burn numerator (issue #873,
- * #3548). Kept as a thin delegator to {@link weightedQuotaBurnByCategory} (issue
- * #3825) so the live estimate/pacing path (`assembleSnapshot` below) and the
- * Class Yield Scoreboard (`src/autopilot/class-stats-math.ts`) keep their
- * byte-identical cache-read-only behaviour — input/output/cacheCreation stay at
- * full weight, only `cacheRead` carries the passed `wCache`. The four-category
- * generalisation is opted into ONLY by callers that pass a full
- * {@link CategoryWeights} via {@link weightedQuotaBurnByCategory} (the ranked
- * report); this signature stays stable so those consumers need no change.
+ * Quota-burn numerators over the 7d / 24h windows (issue #873; extracted to a
+ * named pure helper in #2247). These are the NUMERATORS the estimate
+ * percentages divide by their quotas.
  *
- * Exported + re-exported via the `cost/index.ts` public barrel (issue #3548):
- * the per-class **Weighted-Quota Cost Axis** on the Class Yield Scoreboard reuses
- * this exact fold on each `bySkillByModel[skill]` per-family breakdown. It is the
- * ONE legacy snapshot-assembly fold on the public barrel; the generalised
- * {@link weightedQuotaBurnByCategory} joins it (#3825), and the rest stay
- * module-internal (test-only exports).
+ * Pure: takes the two already-accumulated per-family breakdowns, returns the
+ * pair. Exported for direct unit test, NOT added to the `index.ts` public barrel.
  */
-export function weightedQuotaBurn(
-  byModel: Record<ModelFamily, TokenBreakdown>,
-  wCache: number,
-  weights: { opus: number; sonnet: number; haiku: number },
-): number {
-  return weightedQuotaBurnByCategory(
-    byModel,
-    { input: 1, output: 1, cacheRead: wCache, cacheCreation: 1 },
-    weights,
-  );
-}
-
-/** The weighted-burn numerator triple over the three rolling windows (issue #2247). */
-export interface WeightedBurns {
-  weightedBurn7d: number;
-  weightedBurn24h: number;
-}
-
-/**
- * Weighted quota-burn numerators over the 7d / 24h windows (issue #873;
- * extracted to a named pure helper in #2247). Composes the {@link weightedQuotaBurn}
- * two-axis fold (Axis A cache-read weight INSIDE each family, Axis B per-model-family
- * Quota Weight OUTSIDE) over each window's per-family accumulator. These are the
- * NUMERATORS the estimate percentages divide by their quotas — raw `.total` fields
- * are untouched; only these weighted numerators change with the env weights.
- *
- * Pure: takes the three already-accumulated per-family breakdowns plus the two
- * weighting scalars/objects, returns the triple — the #2041 scalar-input shape, no
- * I/O. Behaviour-neutral with the three inline `weightedQuotaBurn(...)` calls it
- * replaces. Exported for direct unit test, NOT added to the `index.ts` public barrel.
- */
-export function deriveWeightedBurns(
+export function deriveQuotaBurns(
   byModel7d: Record<ModelFamily, TokenBreakdown>,
   byModel24h: Record<ModelFamily, TokenBreakdown>,
-  cacheReadWeight: number,
-  burnWeights: { opus: number; sonnet: number; haiku: number },
-): WeightedBurns {
-  return {
-    weightedBurn7d: weightedQuotaBurn(byModel7d, cacheReadWeight, burnWeights),
-    weightedBurn24h: weightedQuotaBurn(byModel24h, cacheReadWeight, burnWeights),
-  };
+): QuotaBurns {
+  return { burn7d: rawBurn(byModel7d), burn24h: rawBurn(byModel24h) };
 }
 
 /** The three transcript+calibration estimate percentages (issue #2247). */
@@ -215,57 +148,23 @@ export interface EstimatePercents {
 /**
  * Transcript+calibration estimate percentages (the historical headline + fallback
  * path; extracted to a named pure helper in #2247). Each percent divides its
- * weighted burn numerator by the relevant quota; `projectedWeeklyPercent` extends
+ * burn numerator by the relevant quota; `projectedWeeklyPercent` extends
  * the 24h burn to a full 7 days (`* 7`). All three short-circuit to 0 when the quota
  * is uncalibrated — byte-for-byte the inline ternaries they replace, mirroring the
  * all-or-nothing calibration discipline the rest of the tracker follows.
  *
- * Pure: takes the {@link WeightedBurns} triple plus the two quota scalars and the
+ * Pure: takes the {@link QuotaBurns} pair plus the two quota scalars and the
  * `calibrated` flag, returns the three percentages — the #2041 scalar-input shape, no
  * I/O. Exported for direct unit test, NOT added to the `index.ts` public barrel.
  */
 export function deriveEstimatePercents(
-  burns: WeightedBurns,
+  burns: QuotaBurns,
   weeklyQuota: number,
   calibrated: boolean,
 ): EstimatePercents {
   return {
-    estimatePercentLast7d: calibrated ? (burns.weightedBurn7d / weeklyQuota) * 100 : 0,
-    projectedWeeklyPercent: calibrated ? ((burns.weightedBurn24h * 7) / weeklyQuota) * 100 : 0,
-  };
-}
-
-/** The Quota-Weight burn totals over the 5h / 7d windows (issue #2247). */
-export interface QuotaWeightTotals {
-  quotaWeightLast5h: number;
-  quotaWeightLast7d: number;
-}
-
-/**
- * Quota-Weight burn totals over the 5h / 7d windows (issue #691; extracted to a
- * named pure helper in #2247). DISTINCT from the burn NUMERATORS above: this is the
- * raw `.total` per family scaled ONLY by the per-model-family Quota Weight (Axis B) —
- * NO cache-read weight (Axis A), and it sums the honest `.total` (input + output +
- * cacheCreation + cacheRead) rather than the cache-weighted token mix. Exactly 0
- * unless ALL THREE HYDRA_QUOTA_WEIGHT_* env vars are set to positive values
- * (`quotaWeightCalibrated`), mirroring the all-or-nothing percentage gate.
- *
- * Pure: takes the two per-family accumulators, the three family weights, and the
- * `quotaWeightCalibrated` flag, returns the pair — the #2041 scalar-input shape, no
- * I/O. Behaviour-neutral with the inline locally-captured `weightedTotal` arrow it
- * replaces. Exported for direct unit test, NOT added to the `index.ts` public barrel.
- */
-export function deriveQuotaWeightTotals(
-  byModel5h: Record<ModelFamily, TokenBreakdown>,
-  byModel7d: Record<ModelFamily, TokenBreakdown>,
-  weights: { opus: number; sonnet: number; haiku: number },
-  quotaWeightCalibrated: boolean,
-): QuotaWeightTotals {
-  const weightedTotal = (acc: Record<ModelFamily, TokenBreakdown>): number =>
-    MODEL_FAMILIES.reduce((sum, f) => sum + acc[f].total * familyWeight(f, weights), 0);
-  return {
-    quotaWeightLast5h: quotaWeightCalibrated ? weightedTotal(byModel5h) : 0,
-    quotaWeightLast7d: quotaWeightCalibrated ? weightedTotal(byModel7d) : 0,
+    estimatePercentLast7d: calibrated ? (burns.burn7d / weeklyQuota) * 100 : 0,
+    projectedWeeklyPercent: calibrated ? ((burns.burn24h * 7) / weeklyQuota) * 100 : 0,
   };
 }
 
@@ -479,10 +378,8 @@ export interface SinceReset {
  * effect intrinsic to this derivation, not assembly orchestration.
  *
  * Takes the already-computed scalars/sub-accumulators (anchor env ms, the
- * observed-reset ms, the buffered since-reset entries, the two weighting axes,
- * the calibrated flag, and the weekly quota) — no I/O, the #2041 scalar-input
- * shape. The weighted `percentSinceReset` numerator composes both quota-weight
- * axes exactly like `percentLast7d` (#873). Behaviour-neutral with the inline
+ * observed-reset ms, the buffered since-reset entries, the calibrated flag,
+ * and the weekly quota) — no I/O, the #2041 scalar-input shape. Behaviour-neutral with the inline
  * block it replaces. Exported for direct unit test, NOT added to the `index.ts`
  * public barrel.
  */
@@ -491,8 +388,6 @@ export function deriveSinceReset(input: {
   mostRecentObservedResetMs: number | null;
   nowMs: number;
   sinceResetEntries: ScanResult["sinceResetEntries"];
-  cacheReadWeight: number;
-  burnWeights: { opus: number; sonnet: number; haiku: number };
   calibrated: boolean;
   weeklyQuota: number;
 }): SinceReset {
@@ -501,8 +396,6 @@ export function deriveSinceReset(input: {
     mostRecentObservedResetMs,
     nowMs,
     sinceResetEntries,
-    cacheReadWeight,
-    burnWeights,
     calibrated,
     weeklyQuota,
   } = input;
@@ -542,8 +435,7 @@ export function deriveSinceReset(input: {
       addBreakdown(byModelSinceReset[e.family], e.tokens);
     }
   }
-  const weightedBurnSinceReset = weightedQuotaBurn(byModelSinceReset, cacheReadWeight, burnWeights);
-  const percentSinceReset = calibrated ? (weightedBurnSinceReset / weeklyQuota) * 100 : 0;
+  const percentSinceReset = calibrated ? (rawBurn(byModelSinceReset) / weeklyQuota) * 100 : 0;
   const weeklyResetAnchor = new Date(effectiveBoundaryMs).toISOString();
   return { tokensSinceReset, percentSinceReset, weeklyResetAnchor };
 }
@@ -639,7 +531,6 @@ export function detectCalibrationDrift(input: {
   percentSinceReset: number;
   calibrated: boolean;
   anchorEnvMs: number | null;
-  cacheReadWeight: number;
   weeklyQuota: number;
 }): void {
   const { driftReference, driftFactor, percentSinceReset, calibrated, anchorEnvMs } = input;
@@ -652,11 +543,10 @@ export function detectCalibrationDrift(input: {
         percentSinceReset: Number(percentSinceReset.toFixed(2)),
         reference: Number(driftReference.toFixed(2)),
         driftFactor,
-        cacheReadWeight: input.cacheReadWeight,
         weeklyQuota: input.weeklyQuota,
       },
       "[usage-tracker] calibration drift: percentSinceReset diverges from reference by more than driftFactor; " +
-        "re-derive HYDRA_USAGE_WEEKLY_QUOTA_TOKENS / HYDRA_USAGE_CACHE_READ_WEIGHT against a fresh /usage reading",
+        "re-derive HYDRA_USAGE_WEEKLY_QUOTA_TOKENS against a fresh /usage reading",
     );
   }
 }
@@ -724,7 +614,7 @@ export function detectEstimateOAuthDivergence(input: {
 /**
  * The pure snapshot-assembly phase (issue #1971): given the raw {@link
  * ScanResult} from the TranscriptScan seam and the anchor `now`, compute the
- * quota math (weighted burn numerators, estimate percents, pacingState, OAuth
+ * quota math (burn numerators, estimate percents, pacingState, OAuth
  * rebase, drift detection, since-reset derivation) and build the final
  * {@link UsageSnapshot}. NO I/O — every input is in `scan` or read from the
  * pure env-config leaf. Behaviour-neutral with the former inline tail of
@@ -757,7 +647,6 @@ export function assembleSnapshot(
   const {
     acc5h,
     acc7d,
-    byModel5h,
     byModel7d,
     byModel24h,
     bySkillByModel,
@@ -778,43 +667,21 @@ export function assembleSnapshot(
   const weeklyQuota = calibration.weeklyQuotaTokens;
   const calibrated = weeklyQuota > 0;
 
-  const weights = {
-    opus: calibration.quotaWeightOpus,
-    sonnet: calibration.quotaWeightSonnet,
-    haiku: calibration.quotaWeightHaiku,
-  };
-  const quotaWeightCalibrated = weights.opus > 0 && weights.sonnet > 0 && weights.haiku > 0;
-
   // Weekly Reset Anchor env (issue #856): needed by the since-reset math below.
   // The scan already buffered `sinceResetEntries` only when this was set; here
   // we re-read it to gate the since-reset assembly (zero work when unset).
   const anchorEnvMs = calibration.weeklyResetAnchorMs;
 
-  // Quota-burn numerator weighting (issue #873). The burn PERCENTAGES are
-  // computed on the WEIGHTED unit `input + output + cacheCreation +
-  // w_cache*cacheRead`, composed with the per-model-family Quota Weight. When
-  // quota weights are uncalibrated (the default) the family multipliers are all
-  // 1.0 (identity) so the result reduces to the single-axis cache-weighted
-  // total; with `w_cache = 1.0` (the default) it reduces further to the raw
-  // .total — i.e. byte-for-byte the pre-#873 behaviour. Raw `.total` fields are
-  // untouched; only these numerators change.
-  const cacheReadWeight = calibration.cacheReadWeight;
-  const burnWeights = quotaWeightCalibrated ? weights : { opus: 1, sonnet: 1, haiku: 1 };
-  // The weighted-burn NUMERATOR triple — composed pure fold extracted to
-  // {@link deriveWeightedBurns} (issue #2247).
-  const weightedBurns = deriveWeightedBurns(
-    byModel7d,
-    byModel24h,
-    cacheReadWeight,
-    burnWeights,
-  );
+  // The quota-burn numerator pair — raw per-family `.total` sums, extracted to
+  // {@link deriveQuotaBurns} (issue #2247).
+  const quotaBurns = deriveQuotaBurns(byModel7d, byModel24h);
 
   // Transcript+calibration ESTIMATE (the historical headline + fallback path).
   // Pure derivation extracted to {@link deriveEstimatePercents} (issue #2247).
   // `projectedWeeklyPercent` is retained VERBATIM (a forward-looking burst
   // projection) — #4121 decoupled `pacingState` from it, not its meaning.
   const { estimatePercentLast7d, projectedWeeklyPercent } = deriveEstimatePercents(
-    weightedBurns,
+    quotaBurns,
     weeklyQuota,
     calibrated,
   );
@@ -871,17 +738,6 @@ export function assembleSnapshot(
     usageSource,
   });
 
-  // Quota-Weight burn totals (issue #691). Raw `.total` per family scaled ONLY by
-  // the per-model-family Quota Weight (no cache-read weight); 0 unless all three
-  // weights are positive. Pure derivation extracted to {@link deriveQuotaWeightTotals}
-  // (issue #2247).
-  const { quotaWeightLast5h, quotaWeightLast7d } = deriveQuotaWeightTotals(
-    byModel5h,
-    byModel7d,
-    weights,
-    quotaWeightCalibrated,
-  );
-
   // Weekly Reset Anchor / since-reset fixed window (issue #856, ADR-0021).
   // Pure read-side projection extracted to {@link deriveSinceReset} (issue
   // #2188): the effective boundary is derived ON READ from the env projection,
@@ -892,8 +748,6 @@ export function assembleSnapshot(
     mostRecentObservedResetMs,
     nowMs,
     sinceResetEntries,
-    cacheReadWeight,
-    burnWeights,
     calibrated,
     weeklyQuota,
   });
@@ -933,7 +787,6 @@ export function assembleSnapshot(
     percentSinceReset,
     calibrated,
     anchorEnvMs,
-    cacheReadWeight,
     weeklyQuota,
   });
 
@@ -987,7 +840,7 @@ export function assembleSnapshot(
     // Per-skill × per-family 24h cross-tab (issue #3752). Surfaced verbatim from
     // the scan so the comprehensive cost-by-class arm can re-project it through
     // skillToCostClass without a second walk. Pure read-side projection; no
-    // weighting applied here (the cost fold owns the Quota-Weight axis).
+    // weighting applied here.
     bySkillByModel24h,
     // Per-skill week-over-week trend (issue #2404). Pure fold over the current
     // cross-tab + the injected prior-week per-skill totals — no Redis here.
@@ -996,9 +849,6 @@ export function assembleSnapshot(
     // projections over the SAME per-file tokens as the per-skill cross-tab.
     byDispatchKind,
     attributedPercent: deriveAttributedPercent(byDispatchKind),
-    quotaWeightLast5h,
-    quotaWeightLast7d,
-    quotaWeightCalibrated,
     weeklyQuotaTokens: weeklyQuota,
     filesScanned,
     filesSkippedByMtime,

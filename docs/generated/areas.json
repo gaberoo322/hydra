@@ -94,6 +94,8 @@
           "POST /api/alerts/:id/dismiss",
           "POST /api/alerts/dismiss-all",
           "POST /api/webhooks/sentry",
+          "GET /api/allocation",
+          "POST /api/allocation/turns",
           "GET /api/attention/feed",
           "POST /api/attention/:id/dismiss",
           "GET /api/attention/counts",
@@ -112,6 +114,8 @@
           "POST /api/autopilot/paused",
           "GET /api/autopilot/class-pause/:class",
           "POST /api/autopilot/class-pause/:class",
+          "GET /api/autopilot/target-pause/:targetId",
+          "POST /api/autopilot/target-pause/:targetId",
           "GET /api/autopilot/runs",
           "GET /api/autopilot/inflight-slots",
           "GET /api/autopilot/runs/current",
@@ -159,9 +163,7 @@
           "GET /api/scout/dispatches",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "redis-keys": [
           "alerts",
@@ -178,6 +180,7 @@
           "autopilotRunTurns",
           "autopilotRunsIndex",
           "autopilotSessionBlock",
+          "autopilotTargetPause",
           "autopilotWorklessUntil",
           "backlogCounter",
           "backlogItems",
@@ -198,6 +201,7 @@
           "depsHeld",
           "depsIndex",
           "emergencyBrake",
+          "frictionCueTargetHits",
           "frictionPatterns",
           "inlined hydra:autopilot:signal-last-fired",
           "inlined hydra:design-concept:index",
@@ -300,6 +304,8 @@
           "POST /api/alerts/:id/dismiss",
           "POST /api/alerts/dismiss-all",
           "POST /api/webhooks/sentry",
+          "GET /api/allocation",
+          "POST /api/allocation/turns",
           "GET /api/attention/feed",
           "POST /api/attention/:id/dismiss",
           "GET /api/attention/counts",
@@ -396,18 +402,20 @@
           "GET /api/today/lessons-overnight",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "schemas": [
+          "ACTIVE_LINES_MAX",
           "ADMISSION_LINE_KEYS",
           "ALLOCATION_SHARE_TOTAL",
           "ALL_DEGRADED_SIGNALS",
           "ActionSchema",
           "ActiveDispatchesResponseSchema",
+          "ActiveLinesBodySchema",
           "AllocationLineSchema",
+          "AllocationLineStateSchema",
           "AllocationSchema",
+          "AllocationSnapshotSchema",
           "AttentionFeedItemSchema",
           "AttentionFeedResponseSchema",
           "AttributionImpactQuerySchema",
@@ -440,7 +448,6 @@
           "DesignConceptInputSchema",
           "DesignConceptListQuerySchema",
           "DismissAttentionRequestSchema",
-          "DispatchCostJoinBodySchema",
           "DispatchPrBodySchema",
           "ESCALATION_KEY_PATTERN",
           "EXEMPT_LOG_DEFAULT_LIMIT",
@@ -502,8 +509,10 @@
           "SubagentTokensBodySchema",
           "SummariesSchema",
           "TARGET_LIFECYCLES",
+          "TARGET_SIGNAL_KEYS",
           "TURN_SNAPSHOT_SCHEMA_VERSION",
           "TargetEntrySchema",
+          "TargetIdSchema",
           "TargetManifestSchema",
           "TargetRegistrySchema",
           "TaxonomyClassesQuerySchema",
@@ -511,7 +520,7 @@
           "TierQuerySchema",
           "TranscriptQuerySchema",
           "TurnSnapshotSchema",
-          "UsageByIssueQuerySchema",
+          "UNMETERED_REASONS",
           "WORK_QUEUE_LANES",
           "WindowedDaysQuerySchema",
           "WindowedQuerySchema"
@@ -548,10 +557,6 @@
           "anchor": "term-subscription-usage-tracker"
         },
         {
-          "name": "Quota Weight",
-          "anchor": "term-quota-weight"
-        },
-        {
           "name": "Pace Gate",
           "anchor": "term-pace-gate"
         }
@@ -580,9 +585,7 @@
           "GET /api/metrics/session-tokens",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_CLAUDE_CREDENTIALS_PATH",
@@ -594,19 +597,8 @@
           "HYDRA_OAUTH_USAGE_BACKOFF_MAX_MS",
           "HYDRA_OAUTH_USAGE_MAX_STALE_MS",
           "HYDRA_OAUTH_USAGE_TTL_MS",
-          "HYDRA_QUOTA_WEIGHT_HAIKU",
-          "HYDRA_QUOTA_WEIGHT_OPUS",
-          "HYDRA_QUOTA_WEIGHT_SONNET",
           "HYDRA_USAGE_5H_THROTTLE_T1",
           "HYDRA_USAGE_5H_THROTTLE_T2",
-          "HYDRA_USAGE_BURN_FAMILY_HAIKU",
-          "HYDRA_USAGE_BURN_FAMILY_OPUS",
-          "HYDRA_USAGE_BURN_FAMILY_SONNET",
-          "HYDRA_USAGE_BURN_WEIGHT_CACHE_CREATION",
-          "HYDRA_USAGE_BURN_WEIGHT_CACHE_READ",
-          "HYDRA_USAGE_BURN_WEIGHT_INPUT",
-          "HYDRA_USAGE_BURN_WEIGHT_OUTPUT",
-          "HYDRA_USAGE_CACHE_READ_WEIGHT",
           "HYDRA_USAGE_DRIFT_FACTOR",
           "HYDRA_USAGE_DRIFT_REFERENCE_PERCENT",
           "HYDRA_USAGE_EMERGENCY_STOP_PERCENT",
@@ -701,6 +693,8 @@
           "POST /api/autopilot/paused",
           "GET /api/autopilot/class-pause/:class",
           "POST /api/autopilot/class-pause/:class",
+          "GET /api/autopilot/target-pause/:targetId",
+          "POST /api/autopilot/target-pause/:targetId",
           "GET /api/autopilot/idle-diagnostics",
           "POST /api/autopilot/cycle-record",
           "POST /api/metrics/record",
@@ -1105,10 +1099,6 @@
         {
           "name": "Cost",
           "anchor": "term-cost"
-        },
-        {
-          "name": "Quota Weight",
-          "anchor": "term-quota-weight"
         }
       ],
       "moduleMap": null,
@@ -1160,9 +1150,7 @@
           "GET /api/today/lessons-overnight",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_ROLLING_MERGE_RATE_WINDOW"
@@ -1270,6 +1258,8 @@
           "POST /api/autopilot/paused",
           "GET /api/autopilot/class-pause/:class",
           "POST /api/autopilot/class-pause/:class",
+          "GET /api/autopilot/target-pause/:targetId",
+          "POST /api/autopilot/target-pause/:targetId",
           "POST /api/autopilot/cycle-record",
           "POST /api/metrics/record",
           "POST /api/autopilot/reflection-record",
@@ -1321,9 +1311,7 @@
           "GET /api/taxonomy/classes",
           "GET /api/usage",
           "GET /api/usage/eligibility",
-          "POST /api/usage/session-block",
-          "POST /api/usage/dispatch-cost",
-          "GET /api/usage/by-issue"
+          "POST /api/usage/session-block"
         ],
         "env-vars": [
           "HYDRA_LOG_DETERMINISTIC",
@@ -1718,7 +1706,6 @@
           "hydra-target-incident [operator-interactive]",
           "hydra-target-qa [target]",
           "hydra-target-research [target]",
-          "hydra-target-retro [operator-interactive]",
           "hydra-target-sweep [target]",
           "hydra-tickets [tickets]",
           "hydra-tool-scout [pre-plan-producer]",
@@ -1759,7 +1746,6 @@
           "docs/operator-playbooks/hydra-target-incident.md [playbook]",
           "docs/operator-playbooks/hydra-target-qa.md [playbook]",
           "docs/operator-playbooks/hydra-target-research.md [playbook]",
-          "docs/operator-playbooks/hydra-target-retro.md [playbook]",
           "docs/operator-playbooks/hydra-target-sweep.md [playbook]",
           "docs/operator-playbooks/hydra-tickets.md [playbook]",
           "docs/operator-playbooks/hydra-tool-scout.md [playbook]",

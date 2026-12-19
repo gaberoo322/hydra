@@ -51,6 +51,7 @@ import { createVersionsRouter } from "./api/versions.ts";
 import { createTargetsRouter } from "./api/targets.ts";
 import { createOperatorActionsRouter } from "./api/operator-actions.ts";
 import { createOtelRouter, otelKeyGuard } from "./api/otel.ts";
+import { createAllocationRouter } from "./api/allocation.ts";
 import type { EventBus } from "./event-bus.ts";
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME, "hydra");
@@ -246,6 +247,9 @@ function createApi(eventBus: EventBus) {
   // from Claude Code api_request log events. Fail-closed on
   // HYDRA_OTEL_INGEST_KEY.
   api.use(createOtelRouter());
+  // Allocation (issue #6065, epic #6055, ADR-0048 Decisions 5-6) — the one deficit
+  // object and the per-turn active-line write route. No eventBus.
+  api.use(createAllocationRouter());
 
   // Sentry error handler — must be after all routes, before other error handlers
   Sentry.setupExpressErrorHandler(app);

@@ -1,0 +1,1 @@
+- feat: serve the 7-day allocation deficit at /api/allocation and carry it in the turn snapshot (#6065)

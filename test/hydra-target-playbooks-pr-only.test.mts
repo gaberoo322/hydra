@@ -11,7 +11,6 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dirname, "..", "docs", "operator-playbooks");
 const FILES = [
   "hydra-target-incident.md",
-  "hydra-target-retro.md",
   "hydra-target-research.md",
   "hydra-target-build.md",
   "_fragments/hydra-target-build-merge-flow.md",
@@ -43,7 +42,7 @@ for (const f of FILES) {
   });
 }
 
-for (const f of ["hydra-target-incident.md", "hydra-target-retro.md"]) {
+for (const f of ["hydra-target-incident.md"]) {
   test(`${f} files Target work on the Target board`, () => {
     const body = read(f);
     assert.ok(body.includes('--repo "$TARGET_GH_REPO"') || body.includes("repo:$TARGET_GH_REPO"));
@@ -54,10 +53,6 @@ for (const f of ["hydra-target-incident.md", "hydra-target-retro.md"]) {
 test("incident remediation ends in a PR against the Target main", () => {
   const body = read("hydra-target-incident.md");
   assert.ok(body.includes('gh pr create --repo "$TARGET_GH_REPO" --base main'));
-});
-
-test("retro reads its failure signal from the reframe label board", () => {
-  assert.ok(read("hydra-target-retro.md").includes("labels=reframe"));
 });
 
 test("incident verify commands run from the app-dir equivalent in the worktree", () => {

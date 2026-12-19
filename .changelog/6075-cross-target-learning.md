@@ -1,0 +1,1 @@
+- feat: friction patterns are kept per Target and a cue that recurs on two Targets files one builder issue; hydra-target-retro is folded into hydra-retro (#6075)
