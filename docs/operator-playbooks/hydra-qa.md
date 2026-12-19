@@ -201,12 +201,13 @@ fi
 
 ```bash
 PK=$(mktemp)
-node --no-warnings --experimental-strip-types scripts/qa/packet.ts --preflight "$PF" > "$PK" \
+TARGET_ID="${TARGET_ID:-}"   # the dispatch Target's id when the PR is a Target PR; empty for an Orchestrator PR
+node --no-warnings --experimental-strip-types scripts/qa/packet.ts --preflight "$PF" ${TARGET_ID:+--target "$TARGET_ID"} > "$PK" \
   || { echo "[hydra-qa] ERROR: packet failed (standards catalog unreadable?) — exit before any reviewer is spawned" >&2; exit 1; }
 jq '{reviewPacketPath, standardsPacketPath, standardsFound, specInputPath, priorFindings, rereviewDiffBase, degraded}' "$PK"
 ```
 
-`packet.ts` is a pure read (temp files only). It builds the diff + every changed file at the PR head (`.pr.headSha`, via `refs/pull/<N>/head`; no checkout) ONCE, appends the re-review context (7.0a) and Merge-danger line (7.0b), loads `CODING_STANDARDS.md`, and appends to that catalog a `Baseline-raise check` line (changed ratchet fixtures read by `git show`, judged against the PR body; unreadable inputs print `unavailable` and add `baseline-raise` to `.degraded`). An unreachable PR head or unreadable catalog exits 1 **before** any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = contents of `.standardsPacketPath` (Standards only: NEVER part of `$REVIEW_PACKET`, never given to the Spec reviewer); `$SPEC_INPUT_JSON` = contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
+A Target PR passes `--target` (the id from the dispatch Target facts seam) so the one-way-door detector judges it against that Target's risk surface; an Orchestrator PR passes none, and no surface is ever implied. A non-zero exit means the surface could not be resolved (unknown, retired or onboarding id, or unreadable manifest): the packet is not built, so exit before any reviewer is spawned. `packet.ts` is a pure read (temp files only). It builds the diff + every changed file at the PR head (`.pr.headSha`, via `refs/pull/<N>/head`; no checkout) ONCE, appends the re-review context (7.0a) and Merge-danger line (7.0b), loads `CODING_STANDARDS.md`, and appends to that catalog a `Baseline-raise check` line (changed ratchet fixtures read by `git show`, judged against the PR body; unreadable inputs print `unavailable` and add `baseline-raise` to `.degraded`). An unreachable PR head or unreadable catalog exits 1 **before** any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = contents of `.standardsPacketPath` (Standards only: NEVER part of `$REVIEW_PACKET`, never given to the Spec reviewer); `$SPEC_INPUT_JSON` = contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
 
 **Shared packet discipline (applies to EVERY reviewer sub-agent — both axes,
 every `.fanout.mode`).** Embed `$REVIEW_PACKET` inline at the top of each
