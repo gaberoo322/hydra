@@ -15,6 +15,7 @@
  *                         (`--target-lane-degraded 0|1` when run alone)
  *   target-risk-surface   the Target Manifest risk surface
  *   target-experiment     the experiment_target dispatch signals (#5829)
+ *   target-pause          the per-Target operator pause flag (#6067)
  */
 
 import { InvariantViolationError } from "../../errors.ts";
@@ -31,6 +32,7 @@ import {
   type StatusResponse,
   type TargetExperimentSnapshot,
 } from "./target-experiment.ts";
+import { collectTargetPause, targetPauseFallbackSnapshot, TARGET_PAUSE_COLLECTOR, type TargetPauseSnapshot } from "./target-pause.ts";
 import { collectTargetBoard, targetBoardFallbackSnapshot, TARGET_BOARD_COLLECTOR, type TargetBoardSnapshot } from "./target-board.ts";
 import {
   collectTargetRiskSurface,
@@ -44,13 +46,15 @@ import {
   type TargetScanSnapshot,
 } from "./target-scan-boards.ts";
 
-export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR];
+export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR, TARGET_PAUSE_COLLECTOR];
 
 /** What the Target collectors need — production values come from the CLI's factory. */
 export interface TargetCliDeps {
   /** The `TurnSnapshotGithub` port built against the TARGET repo. */
   readonly github: TurnSnapshotGithub;
   readonly hydra: Pick<TurnSnapshotHydra, "get" | "targetBoardState">;
+  /** The registry Target's id (#6067): scopes the pause reads to it. Absent for the env-chain Target, which has no registry entry. */
+  readonly targetId?: string;
   /** The Target workspace (`HYDRA_TARGET_REPO`, else the seam's workspace). */
   readonly workspace: () => string;
   /** The Target facts (print-target-facts.ts's `collectTargetFacts`). */
@@ -78,6 +82,7 @@ interface TargetValues {
   targetScan?: TargetScanSnapshot;
   targetRiskSurface?: TargetRiskSurfaceSnapshot;
   targetExperiment?: TargetExperimentSnapshot;
+  targetPause?: TargetPauseSnapshot;
 }
 
 /** A run's output: the typed values and their degraded markers. */
@@ -181,13 +186,25 @@ export async function runTargetCollectors(
         io,
         () => {
           const d = getDeps();
-          const readPause = () => d.hydra.get(EXPERIMENT_PAUSE_PATH);
+          const readPause = () => d.hydra.get(d.targetId === undefined ? EXPERIMENT_PAUSE_PATH : `${EXPERIMENT_PAUSE_PATH}?target=${encodeURIComponent(d.targetId)}`);
           return collectTargetExperiment({ github: d.github, readPause, fetchStatus: d.experimentStatus, ghListLimit: args.ghListLimit });
         },
         () => targetExperimentFallbackSnapshot(),
         degraded,
       );
       values.targetExperiment = s;
+    } else if (collector === TARGET_PAUSE_COLLECTOR) {
+      const s: TargetPauseSnapshot = await guarded(
+        collector,
+        io,
+        () => {
+          const d = getDeps();
+          return collectTargetPause({ ...(d.targetId === undefined ? {} : { targetId: d.targetId }), read: (path) => d.hydra.get(path) });
+        },
+        () => targetPauseFallbackSnapshot(),
+        degraded,
+      );
+      values.targetPause = s;
     }
   }
   return { values, degraded };

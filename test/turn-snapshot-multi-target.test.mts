@@ -15,6 +15,7 @@ import { main, productionTargetDeps } from "../scripts/autopilot/turn-snapshot.t
 import { DEGRADE } from "../src/autopilot/turn-snapshot/collector.ts";
 import { createTurnSnapshotHydra, type HydraRead } from "../src/autopilot/turn-snapshot/hydra-http.ts";
 import { resolveFleet, type FleetTarget, type TargetCliDeps } from "../src/autopilot/turn-snapshot/target-cli.ts";
+import { collectTargetPause, targetPausePath } from "../src/autopilot/turn-snapshot/target-pause.ts";
 import { serializeTurnSnapshot, type BuiltTurnSnapshot } from "../src/autopilot/turn-snapshot/json-snapshot.ts";
 import { ALL_DEGRADED_SIGNALS, TARGET_SIGNAL_KEYS, TurnSnapshotSchema, type TurnSnapshotDoc } from "../src/schemas/turn-snapshot.ts";
 import { __resetTargetRegistryForTests, listActiveTargets, TARGET_REGISTRY_PATH_ENV } from "../src/target-registry.ts";
@@ -71,6 +72,8 @@ interface FakeTarget {
   readonly board: Record<string, unknown>;
   /** The Target Manifest's repo-relative risk surface. */
   readonly surface: readonly string[];
+  /** When set, the Target is wired with its id and its target-pause route answers this read. */
+  readonly pause?: HydraRead;
 }
 
 /** Per-Target deps from fixtures: its OWN board body and manifest; `reads` records every board-state read. */
@@ -78,8 +81,10 @@ function fakeDeps(fake: FakeTarget, reads: string[], id: string): TargetCliDeps 
   const board: HydraRead = { kind: "ok", body: JSON.stringify(fake.board) };
   return {
     github: emptyGithub(),
+    ...(fake.pause === undefined ? {} : { targetId: id }),
     hydra: {
-      get: async (): Promise<HydraRead> => ({ kind: "failed", reason: DEGRADE.READ_FAILED }),
+      get: async (path): Promise<HydraRead> =>
+        fake.pause !== undefined && path === targetPausePath(id) ? fake.pause : { kind: "failed", reason: DEGRADE.READ_FAILED },
       targetBoardState: async () => {
         reads.push(id);
         return board;
@@ -209,8 +214,61 @@ describe("turn snapshot: per-Target maps (#6066)", () => {
   });
 });
 
+describe("turn snapshot: per-Target pause (#6067)", () => {
+  const record = (paused: boolean): HydraRead => ({ kind: "ok", body: JSON.stringify(paused ? { paused: true, reason: "r", since: 1 } : { paused: false }) });
+
+  test("each Target's paused flag is its own route answer, and a failed read is paused with a marker in that Target's list only", async () => {
+    useRegistry([
+      ["alpha", "active"],
+      ["beta", "active"],
+      ["gamma", "active"],
+    ]);
+    const { doc } = await runFleetSnapshot({
+      alpha: { board: IDLE, surface: ["a.ts"], pause: record(true) },
+      beta: { board: IDLE, surface: ["b.ts"], pause: record(false) },
+      gamma: { board: IDLE, surface: ["g.ts"], pause: { kind: "failed", reason: DEGRADE.READ_FAILED } },
+    });
+    assert.equal(doc.targets.alpha?.paused, true);
+    assert.equal(doc.targets.beta?.paused, false);
+    assert.equal(doc.targets.gamma?.paused, true);
+    assert.ok(doc.targets.gamma?.degraded.some((d) => d.collector === "target-pause" && d.field === "paused"));
+    assert.ok(!doc.targets.beta?.degraded.some((d) => d.collector === "target-pause"));
+  });
+
+  test("an unparseable or malformed pause body reads as paused, never as running", async () => {
+    for (const body of ["{not json", JSON.stringify({ paused: "no" }), JSON.stringify({ paused: true })]) {
+      const out = await collectTargetPause({ targetId: "alpha", read: async () => ({ kind: "ok", body }) });
+      assert.equal(out.value.paused, true, body);
+      assert.equal(out.degraded.length, 1, body);
+    }
+  });
+
+  test("a throwing pause read reads as paused with a marker", async () => {
+    const out = await collectTargetPause({
+      targetId: "alpha",
+      read: async () => {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(out.value.paused, true);
+    assert.equal(out.degraded.length, 1);
+  });
+
+  test("the Target without a registry id makes no read and is not paused", async () => {
+    let reads = 0;
+    const out = await collectTargetPause({
+      read: async () => {
+        reads += 1;
+        return record(true);
+      },
+    });
+    assert.equal(reads, 0);
+    assert.deepEqual(out.value, { paused: false });
+  });
+});
+
 describe("turn snapshot: per-field repair stays local to one Target (#6066)", () => {
-  const entry = (sig: unknown) => ({ signals: { ...Object.fromEntries(TARGET_SIGNAL_KEYS.map((k) => [k, structuredClone(ALL_DEGRADED_SIGNALS[k])])), target_board_work_available: sig }, risk_surface: null, degraded: [] });
+  const entry = (sig: unknown) => ({ signals: { ...Object.fromEntries(TARGET_SIGNAL_KEYS.map((k) => [k, structuredClone(ALL_DEGRADED_SIGNALS[k])])), target_board_work_available: sig }, risk_surface: null, paused: false, degraded: [] });
   const doc = (targets: Record<string, unknown>): BuiltTurnSnapshot => ({
     doc: {
       schema_version: 1,
@@ -231,6 +289,17 @@ describe("turn snapshot: per-field repair stays local to one Target (#6066)", ()
     assert.equal(out.targets?.beta?.signals.target_board_work_available, true, "the other Target is untouched");
     assert.deepEqual(out.targets?.beta?.degraded, []);
     assert.equal(out.degraded.length, 0, "a per-field repair raises no top-level marker");
+  });
+
+  test("an invalid or missing per-Target paused flag reads as paused with a marker in that Target's own list only", () => {
+    const bad = { ...entry(true), paused: "no" };
+    const { paused: _omitted, ...missing } = entry(true);
+    const out = JSON.parse(serializeTurnSnapshot(doc({ alpha: bad, beta: entry(true), gamma: missing })).text) as TurnSnapshotDoc;
+    assert.equal(out.targets?.alpha?.paused, true);
+    assert.ok(out.targets?.alpha?.degraded.some((d) => d.field === "paused"));
+    assert.equal(out.targets?.gamma?.paused, true);
+    assert.equal(out.targets?.beta?.paused, false, "the other Target is untouched");
+    assert.deepEqual(out.targets?.beta?.degraded, []);
   });
 
   test("a Target id that fails the registry slug grammar is dropped alone, with one top-level marker", () => {
@@ -262,6 +331,22 @@ print(json.dumps(decide_base._normalize_target_fleet(raw)))
 `);
     assert.deepEqual(out.good.risk_surface, { ok: true, surface: ["a.ts"] });
     for (const id of ["failed", "empty", "missing", "junk"]) assert.deepEqual(out[id].risk_surface, { ok: false, surface: null }, id);
+  });
+
+  test("the fleet normalizer reads a Target as paused unless its paused flag is the boolean false", () => {
+    const out = py(`
+import json, decide_base
+raw = {
+  "running": {"paused": False},
+  "paused": {"paused": True},
+  "absent": {},
+  "stringly": {"paused": "false"},
+  "zero": {"paused": 0},
+  "junk": "nope",
+}
+print(json.dumps({k: v["paused"] for k, v in decide_base._normalize_target_fleet(raw).items()}))
+`);
+    assert.deepEqual(out, { running: false, paused: true, absent: true, stringly: true, zero: true, junk: true });
   });
 
   test("a missing or non-object targets value normalizes to {} and the reader never raises, replay mode included", () => {

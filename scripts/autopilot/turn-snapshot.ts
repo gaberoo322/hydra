@@ -118,6 +118,7 @@ import {
 } from "../../src/autopilot/turn-snapshot/json-snapshot.ts";
 import { TARGET_BOARD_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-board.ts";
 import { fetchExperimentStatus, TARGET_EXPERIMENT_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
+import { TARGET_PAUSE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-pause.ts";
 import { TARGET_RISK_SURFACE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-risk-surface.ts";
 import { TARGET_SCAN_BOARDS_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
@@ -423,6 +424,7 @@ export async function main(argv: readonly string[], deps: CliDeps, io: CliIo): P
       if (t.values.targetScan !== undefined) values[TARGET_SCAN_BOARDS_COLLECTOR] = t.values.targetScan;
       if (t.values.targetRiskSurface !== undefined) values[TARGET_RISK_SURFACE_COLLECTOR] = t.values.targetRiskSurface;
       if (t.values.targetExperiment !== undefined) values[TARGET_EXPERIMENT_COLLECTOR] = t.values.targetExperiment;
+      if (t.values.targetPause !== undefined) values[TARGET_PAUSE_COLLECTOR] = t.values.targetPause;
     } else if (name === PR_GATE_COLLECTOR || name === PICKS_COLLECTOR) {
       if (prGateBlockDone) continue;
       prGateBlockDone = true;
@@ -523,7 +525,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   const boardOf = (i: number) => (tbs[i] as (typeof tbs)[number]).values.targetBoard as NonNullable<TargetCliOutput["values"]["targetBoard"]>;
   const tss = await runTargetFleet(
     members,
-    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR],
+    [TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR, TARGET_PAUSE_COLLECTOR],
     (i) => ({ ...args, targetLaneDegraded: boardOf(i).laneDegraded }),
     targetDeps,
     io,
@@ -538,6 +540,8 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     targetScan: (tss[i] as (typeof tss)[number]).values.targetScan as NonNullable<TargetCliOutput["values"]["targetScan"]>,
     targetRiskSurface: (tss[i] as (typeof tss)[number]).values.targetRiskSurface as NonNullable<TargetCliOutput["values"]["targetRiskSurface"]>,
     targetExperiment: (tss[i] as (typeof tss)[number]).values.targetExperiment,
+    // #6067: an absent pause value (collector never ran) reads as paused, the fail-closed side.
+    paused: (tss[i] as (typeof tss)[number]).values.targetPause?.paused ?? true,
     degraded: memberDegraded[i] as SnapshotDegraded[],
   }));
   // 8. the data-plane passthroughs
@@ -669,6 +673,7 @@ export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: Tu
       github: createTurnSnapshotGithub({ repo: entry.repo, protectedBranch: REPO_DEFAULT_BRANCH, transport: opts.transport }),
       // The healthy board-state read names the Target, so two active Targets never share one board.
       hydra: { get: (path, o) => baseHydra.get(path, o), targetBoardState: () => baseHydra.targetBoardState(entry.id) },
+      targetId: entry.id,
       workspace: () => entry.workspace,
       facts: () => quietTargetConfig(() => collectTargetFacts({ targetId: entry.id })),
       // No webUrl = no status read to make: the collector fails closed on the absent reader.
