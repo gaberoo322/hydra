@@ -84,6 +84,7 @@ describe("AllocationSchema", () => {
     assert.ok(
       !r.success && r.error.issues.some((i) => i.code === "too_big" && i.path.join(".") === "lines.0.share"),
     );
+    assert.ok(!r.success && !r.error.issues.some((i) => i.code === "too_small" && i.path.join(".") === "lines.0.share"));
   });
 
   test("a negative share fails", () => {
@@ -93,6 +94,7 @@ describe("AllocationSchema", () => {
     assert.ok(
       !r.success && r.error.issues.some((i) => i.code === "too_small" && i.path.join(".") === "lines.1.share"),
     );
+    assert.ok(!r.success && !r.error.issues.some((i) => i.code === "too_big" && i.path.join(".") === "lines.1.share"));
   });
 
   test("a duplicate line name fails", () => {

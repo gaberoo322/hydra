@@ -30,8 +30,8 @@
  *   - Directory prefix: `path === entry + "/<...>"` when `entry` ends in `/`
  *
  * Adding/removing entries from `VERIFIER_CORE_PATHS` is itself a T4
- * change (this file is in the list), so any modification requires
- * operator approval.
+ * change (this file is in the list), so any modification requires the
+ * deepest verification (Deep-QA PASS).
  *
  * Source: ADR-0001 (gate extraction) + ADR-0004 (tiers) + ADR-0015
  * (verification depth; T1–T4 monotonic ladder; Verifier Core rename).
@@ -63,7 +63,7 @@ export const VERIFIER_CORE_PATHS: readonly string[] = Object.freeze([
   // The protected-paths list and its classifier — the verification
   // machinery that protects itself. Self-referential by design (the fix
   // from issue #243): the classifier must classify itself as the deepest
-  // tier so it can't be edited without operator review.
+  // tier so it can't be edited without the deepest verification (Deep-QA PASS).
   "src/tier-classifier.ts",
   "src/untouchable.ts",
 
