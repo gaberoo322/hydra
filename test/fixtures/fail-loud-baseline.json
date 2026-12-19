@@ -245,7 +245,7 @@
   "fail-loud-except-py\tscripts/autopilot/reap.py\texcept (ValueError, TypeError, AttributeError): continue # malformed line: skip, never raise into the brain's turn": 1,
   "fail-loud-except-py\tscripts/autopilot/reap.py\texcept Exception: # noqa: BLE001 — best-effort; classification is not correctness return \"unknown\"": 1,
   "fail-loud-except-py\tscripts/autopilot/reap.py\texcept OSError: return -1.0 # unreadable sorts last; run_wait_or_reap's own stat fails safe": 1,
-  "fail-loud-except-py\tscripts/autopilot/reap.py\texcept ValueError: return None": 2,
+  "fail-loud-except-py\tscripts/autopilot/reap.py\texcept ValueError: return None": 1,
   "fail-loud-except-py\tscripts/autopilot/run_ledger.py\texcept FileNotFoundError: return None": 1,
   "fail-loud-except-py\tscripts/autopilot/run_termination.py\texcept (TypeError, ValueError): continue": 1,
   "fail-loud-except-py\tscripts/autopilot/run_termination.py\texcept (TypeError, ValueError): delay = 0.0": 1,
