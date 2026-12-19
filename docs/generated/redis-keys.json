@@ -127,11 +127,12 @@
     },
     {
       "builder": "autopilotClassPause",
-      "pattern": "hydra:autopilot:class-pause:{cls}",
+      "pattern": "hydra:autopilot:class-pause:{cls}:{targetId}",
       "params": [
-        "cls"
+        "cls",
+        "targetId"
       ],
-      "callSites": 3,
+      "callSites": 4,
       "accessors": [
         "src/redis/autopilot-class-pause.ts"
       ],
@@ -139,9 +140,11 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
-        "POST /api/autopilot/paused"
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
       ],
       "home": "/api/autopilot/class-pause/:class",
       "retired": false,
@@ -159,9 +162,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -182,15 +183,15 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "GET /api/health",
         "GET /api/health/deep",
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
         "POST /api/autopilot/paused",
-        "POST /api/usage/dispatch-cost",
+        "POST /api/autopilot/target-pause/:targetId",
         "POST /api/usage/session-block"
       ],
       "home": "/api/autopilot/class-pause/:class",
@@ -209,9 +210,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -279,12 +278,36 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
+      "builder": "autopilotTargetPause",
+      "pattern": "hydra:autopilot:target-pause:{targetId}",
+      "params": [
+        "targetId"
+      ],
+      "callSites": 3,
+      "accessors": [
+        "src/redis/target-pause.ts"
+      ],
+      "servedBy": [
+        "GET /api/autopilot/class-pause/:class",
+        "GET /api/autopilot/emergency-brake",
+        "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
+        "POST /api/autopilot/class-pause/:class",
+        "POST /api/autopilot/emergency-brake",
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
+      ],
+      "home": "/api/autopilot/class-pause/:class",
       "retired": false,
       "source": {
         "path": "src/redis/keys.ts"
@@ -300,9 +323,7 @@
       ],
       "servedBy": [
         "GET /api/usage",
-        "GET /api/usage/by-issue",
         "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
         "POST /api/usage/session-block"
       ],
       "home": "/",
@@ -616,11 +637,13 @@
         "GET /api/autopilot/class-pause/:class",
         "GET /api/autopilot/emergency-brake",
         "GET /api/autopilot/paused",
+        "GET /api/autopilot/target-pause/:targetId",
         "GET /api/health",
         "GET /api/health/deep",
         "POST /api/autopilot/class-pause/:class",
         "POST /api/autopilot/emergency-brake",
-        "POST /api/autopilot/paused"
+        "POST /api/autopilot/paused",
+        "POST /api/autopilot/target-pause/:targetId"
       ],
       "home": "/api/autopilot/class-pause/:class",
       "retired": false,
@@ -844,14 +867,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"
@@ -867,14 +884,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"
@@ -890,14 +901,8 @@
       "accessors": [
         "src/redis/cost.ts"
       ],
-      "servedBy": [
-        "GET /api/usage",
-        "GET /api/usage/by-issue",
-        "GET /api/usage/eligibility",
-        "POST /api/usage/dispatch-cost",
-        "POST /api/usage/session-block"
-      ],
-      "home": "/",
+      "servedBy": [],
+      "home": null,
       "retired": false,
       "source": {
         "path": "src/redis/cost.ts"

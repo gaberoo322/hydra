@@ -821,7 +821,7 @@ export interface CostByClassSummary {
   window: unknown;
   source: string;
   totalTokens: number;
-  classes: Array<{ class: string; tokens: number; sharePct: number; quotaWeight: number | null; topSkills: string[] }>;
+  classes: Array<{ class: string; tokens: number; sharePct: number; topSkills: string[] }>;
 }
 
 /** Summarise `/api/metrics/cost-by-class`, classes ranked by tokens. */
@@ -836,7 +836,6 @@ export function collectCostByClass(raw: unknown): CollectorResult<CostByClassSum
         class: name,
         tokens: num(c.tokens),
         sharePct: Math.round(num(c.fraction) * 1000) / 10,
-        quotaWeight: countOrNull(c.quotaWeight),
         topSkills: objects(c.skills)
           .sort((a, b) => num(b.tokens) - num(a.tokens))
           .slice(0, 3)

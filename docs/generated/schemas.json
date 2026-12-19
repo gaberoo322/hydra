@@ -492,19 +492,6 @@
       }
     },
     {
-      "name": "DispatchCostJoinBodySchema",
-      "file": "src/schemas/usage.ts",
-      "importedBy": [
-        "src/api/usage.ts"
-      ],
-      "routes": [
-        "POST /api/usage/dispatch-cost"
-      ],
-      "source": {
-        "path": "src/schemas/usage.ts"
-      }
-    },
-    {
       "name": "DispatchPrBodySchema",
       "file": "src/schemas/builder-health.ts",
       "importedBy": [
@@ -1221,6 +1208,17 @@
       }
     },
     {
+      "name": "TARGET_SIGNAL_KEYS",
+      "file": "src/schemas/turn-snapshot.ts",
+      "importedBy": [
+        "src/autopilot/turn-snapshot/json-snapshot.ts"
+      ],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/turn-snapshot.ts"
+      }
+    },
+    {
       "name": "TURN_SNAPSHOT_SCHEMA_VERSION",
       "file": "src/schemas/turn-snapshot.ts",
       "importedBy": [
@@ -1235,6 +1233,18 @@
       "name": "TargetEntrySchema",
       "file": "src/schemas/target-registry.ts",
       "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/target-registry.ts"
+      }
+    },
+    {
+      "name": "TargetIdSchema",
+      "file": "src/schemas/target-registry.ts",
+      "importedBy": [
+        "src/autopilot/control-schemas.ts",
+        "src/schemas/turn-snapshot.ts"
+      ],
       "routes": [],
       "source": {
         "path": "src/schemas/target-registry.ts"
@@ -1328,19 +1338,6 @@
       "routes": [],
       "source": {
         "path": "src/schemas/allocation-query.ts"
-      }
-    },
-    {
-      "name": "UsageByIssueQuerySchema",
-      "file": "src/schemas/usage.ts",
-      "importedBy": [
-        "src/api/usage.ts"
-      ],
-      "routes": [
-        "GET /api/usage/by-issue"
-      ],
-      "source": {
-        "path": "src/schemas/usage.ts"
       }
     },
     {

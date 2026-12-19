@@ -17,6 +17,7 @@
  * unknown-field tolerance).
  */
 import { z } from "zod";
+import { TargetIdSchema } from "../schemas/target-registry.ts";
 
 // ---------------------------------------------------------------------------
 // Emergency brake — POST /api/autopilot/emergency-brake (issue #744)
@@ -112,3 +113,19 @@ export const ClassPauseStateSchema = z.discriminatedUnion("paused", [
 
 export type ClassPauseRecord = z.infer<typeof ClassPauseRecordSchema>;
 export type ClassPauseState = z.infer<typeof ClassPauseStateSchema>;
+
+// ---------------------------------------------------------------------------
+// Target pause — GET/POST /api/autopilot/target-pause/:targetId (issue #6067)
+// ---------------------------------------------------------------------------
+
+/**
+ * Operator-only Target-pause toggle body (strict): the class pause's shape, so
+ * one record schema and one body schema describe both flags.
+ */
+export const TargetPauseBodySchema = ClassPauseBodySchema;
+
+/** A well-formed Target id (the registry slug grammar), the only thing a pause key is built from. */
+export const TargetPauseIdSchema = TargetIdSchema;
+
+/** The optional `?target=<id>` of the class-pause route: absent = the class-wide key. */
+export const ClassPauseTargetQuerySchema = z.strictObject({ target: TargetIdSchema.optional() });

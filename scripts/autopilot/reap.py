@@ -1248,96 +1248,6 @@ def _fire_token_record(
         _post_token_record(worktree_branch, skill, total_tokens, cycle_only=True)
 
 
-def _parse_anchor_issue_number(anchor_ref: str | None) -> int | None:
-    """Extract the bare issue number from an `issue-<N>` anchor ref (issue #4126).
-
-    Mirrors the `^issue-(\\d+)$` pattern used throughout this file (e.g.
-    `_dev_orch_pr_exists_for_anchor`). Returns None for a missing anchor or a
-    non-`issue-<N>` shape — both are the caller's "unattributable" signal, not
-    an error.
-    """
-    if not anchor_ref:
-        return None
-    m = re.match(r"^issue-(\d+)$", anchor_ref.strip())
-    if not m:
-        return None
-    try:
-        return int(m.group(1))
-    except ValueError:
-        return None
-
-
-def _post_dispatch_cost_join(anchor_ref: str | None, cls: str, total_tokens: int, skill: str | None = None) -> None:
-    """POST one dispatch -> issue cost-join row (issue #4126, ADR-0032 epic
-    #4123 slice gamma — the prerequisite for the A/B primary endpoint).
-
-    THE producer for `hydra:cost:dispatch-join:*` (`src/redis/cost.ts`'s
-    `DispatchCostJoinRecord`), read by `GET /api/usage/by-issue`
-    (`src/api/usage.ts`). Fires for EVERY completed class — mirrors
-    `_fire_token_record`'s "fired for every completed class, not just
-    code-writing" posture — including `qa_orch` / `sweep_orch` completions on
-    an anchor whose initial coding dispatch ran on the GLM arm (outside
-    reap.py entirely): that issue's real Anthropic-side review/sweep cost
-    still lands in its by-issue ledger this way, rather than reading as free
-    (issue #4126 acceptance criterion).
-
-    `anchor_ref` resolves to an issue number via `_parse_anchor_issue_number`;
-    a miss (no anchor, or a non-`issue-<N>` shape — e.g. a signal class with
-    no anchor at all) posts with `issue: null` so the read surface reports it
-    as an explicit UNATTRIBUTED residual rather than silently dropping it
-    (issue #4126's third open question).
-
-    `dispatchKind` is always `"autopilot-dispatched"` here: `run_completion`
-    only ever runs against a dispatch `decide.py` itself launched, so it can
-    never observe an `operator-invoked` or `interactive` session (the other
-    two `src/cost/token-breakdown.ts` `DispatchKind` values) — those come from
-    the transcript-scan side of the Cost module, not the reap side (see the
-    `DispatchCostJoinRecord` docstring in `src/redis/cost.ts` for the full
-    reasoning).
-
-    `skill` (issue #4126 INV-2) is the SAME `bySkillByModel` cross-tab key
-    already passed to `_fire_token_record` at this call site — carried
-    through so the orchestrator route can look up that skill's 7-day
-    per-family mix and derive `weightedQuotaTokensEstimate`. Omitted (None)
-    degrades the derived figure to the raw identity server-side; it never
-    blocks this POST.
-
-    Posted ONLY when `total_tokens > 0` — the same "0 == unattributed, never
-    a fabricated zero-cost record" posture as `_fire_token_record`.
-    Best-effort: this function MUST NOT block or fail reap.py's completion
-    path — any POST failure (network, non-2xx, orchestrator down) is caught
-    below (never raised past this function) and logged to the run-log via
-    `dispatch_cost_join_skipped`, exactly like the existing
-    `_fire_token_record` / `token_record_skipped` contract.
-    """
-    if total_tokens <= 0:
-        return
-    issue = _parse_anchor_issue_number(anchor_ref)
-    payload = {
-        "issue": issue,
-        "class": cls,
-        "dispatchKind": "autopilot-dispatched",
-        "dispatchTokensEstimate": int(total_tokens),
-        "skill": skill,
-    }
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"{HYDRA_API_BASE}/api/usage/dispatch-cost",
-        data=data,
-        headers={"content-type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            resp.read()
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        # Best-effort: caught here and never re-raised, so a dead/unreachable
-        # orchestrator can never fail or block run_completion's caller.
-        msg = f"dispatch_cost_join_skipped issue={issue} class={cls} tokens={total_tokens} err={exc}"
-        print(f"[autopilot] reap: {msg}", file=sys.stderr)
-        _append_log(msg)
-
-
 def _end_dispatch_ledger_row(task_id: str) -> None:
     """End the subagent-dispatch ledger row for a retired task_id (issue #5142).
 
@@ -1847,7 +1757,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     CompletionSnapshot, before any slot mutation. `_release_pipeline_slot`
     then performs the single slot mutation (stamp `tokens` + null). The
     ordered fire steps that follow (slot_complete log, cycle-record,
-    token-record, cost-join, reflection-record, the shared dev_orch PR
+    token-record, reflection-record, the shared dev_orch PR
     fetch, stall check, needs-qa promotion, worktree GC) all read from the
     snapshot, never from the mutable slot — the "read X before you clear Y"
     discipline that the historical comments (#1591/#1820/#3391) enforced in
@@ -2153,18 +2063,6 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # pipeline classes whose metrics record is branch-keyed, not task_id-keyed.
     _fire_token_record(task_id, skill, total_tokens, worktree_branch=snap.worktree_branch)
 
-    # Issue #4126 (ADR-0032 epic #4123 slice gamma): fire the dispatch -> issue
-    # cost-join record — the join key the A/B primary endpoint needs to
-    # produce a number. Uses `cls` (the raw Dispatch-Class Taxonomy name, e.g.
-    # `dev_orch`/`qa_orch`/`sweep_orch`), not `skill`, as the join's class
-    # field — `snap.anchor_ref` was already recovered in the phase-1 snapshot
-    # (issue #2112 recovery, before any slot mutation) so it survives
-    # regardless of class. `skill` IS additionally forwarded (INV-2) — same
-    # variable already passed to `_fire_token_record` above — so the
-    # orchestrator route can split the dispatch's raw tokens across model
-    # families using THAT skill's 7-day mix.
-    _post_dispatch_cost_join(snap.anchor_ref, cls, total_tokens, skill=skill)
-
     # Issue #5142: retire the dispatch's ledger row so the next bootstrap's
     # inflight-slots seed cannot re-load a slot this completion just reaped.
     _end_dispatch_ledger_row(task_id)
@@ -2182,7 +2080,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # every consumer open — no suppression, no relabel, no promotion, never a
     # mutation from any — matching the old per-check fail-open behaviour. The
     # #4090-era ordering guarantee is preserved in substance: run_ledger.persist, the
-    # cycle-record, the token-record and the cost-join have ALL completed
+    # cycle-record, and the token-record have ALL completed
     # before the first `gh` call, so a `gh` hiccup (bounded by `_gh_run`'s
     # timeout) can delay only the reflection/stall/promotion steps, never the
     # accounting writes.

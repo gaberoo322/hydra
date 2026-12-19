@@ -21,7 +21,7 @@ The git-tracked config (`config/fleet/targets.yaml`) that is the single source o
 The registry state of a **Target**: `onboarding` (being set up, not yet dispatchable), `active` (built by Hydra), or `retired` (never resolved again).
 
 **Mothballed**:
-An `active` **Target** whose share in the allocation file (`config/fleet/allocation.yaml`) is 0 or which has no line there. It stays registered and is resumable by setting a share above 0. Distinct from `retired` (see **Target lifecycle**) and from an emergency runtime pause.
+An `active` **Target** whose share in the allocation file (`config/fleet/allocation.yaml`) is 0 or which has no line there. It stays registered and is resumable by setting a share above 0. Distinct from `retired` (see **Target lifecycle**) and from a **Target pause** (the emergency runtime stop).
 
 **Readiness check**:
 The deterministic, read-only five-point check that gates a **Target**'s move from `onboarding` to `active`: repo and checkout, **Target Manifest**, **Target Vision** and **Target Outcomes**, the board's label set, and CI with a required test check, branch protection, auto-merge and its dedicated runner online. Its verdict is a script's exit code, never an agent's claim.
@@ -266,12 +266,8 @@ The `src/cost/usage-tracker.ts` Module that projects rolling 7-day token consump
 _Avoid_: spend tracker (carry-over name from the deleted dollar-cap path — the orchestrator pays no dollar costs under the Claude Code subscription model), daily-spend (the old surrogate), cost tracker (too generic — `Cost` is the parent Module that wraps it)
 
 **Cost**:
-The `src/cost/` Module family that owns Claude Code subagent spend accounting on the orchestrator side: token recording + per-skill/per-cycle attribution (`surrogate.ts`) and Anthropic-quota projection (`usage-tracker.ts` — the **Subscription Usage Tracker**). Single public Interface at `src/cost/index.ts`; the internal split between the implementation files is invisible to callers. Storage delegated to `src/redis/cost.ts` (the Redis Adapter for token-metrics and dispatch-join keys); the tracker's observability totals also read the JSONL transcripts on disk. The Module is **accounting + projection only** — actual gating happens in the autopilot via `/api/usage/eligibility`. Codex-era pieces retired in the cleanup wave (ADR-0006): the dollar-based scheduler daily-spend cap (B-series), the per-cycle circuit breaker (`src/cost/cap.ts`), and the writer-less USD attribution plane (`attribution.ts` + `/metrics/cost-attribution` + `/spending`, #1651). T3 ([[ADR-0015]]).
+The `src/cost/` Module family that owns Claude Code subagent spend accounting on the orchestrator side: token recording + per-skill/per-cycle attribution (`surrogate.ts`) and Anthropic-quota projection (`usage-tracker.ts` — the **Subscription Usage Tracker**). Single public Interface at `src/cost/index.ts`; the internal split between the implementation files is invisible to callers. Storage delegated to `src/redis/cost.ts` (the Redis Adapter for token-metrics keys); the tracker's observability totals also read the JSONL transcripts on disk. The Module is **accounting + projection only** — actual gating happens in the autopilot via `/api/usage/eligibility`. Codex-era pieces retired in the cleanup wave (ADR-0006): the dollar-based scheduler daily-spend cap (B-series), the per-cycle circuit breaker (`src/cost/cap.ts`), and the writer-less USD attribution plane (`attribution.ts` + `/metrics/cost-attribution` + `/spending`, #1651). T3 ([[ADR-0015]]).
 _Avoid_: cost module (too generic — capitalize **Cost**), cost-attribution (retired sub-Module, #1651), token-tracking (too narrow — misses the tracker)
-
-**Quota Weight**:
-The per-model multiplier that converts raw token counts into a comparable quota-burn unit (`opus * w_opus + sonnet * w_sonnet + haiku * w_haiku`). The operator-facing answer to "which skill / model / class burned the most subscription quota this week," independent of token mix. Lives inside the **Cost** Module family and is consumed by `/api/usage`, the per-class yield scoreboard (`/api/autopilot/class-stats` — a class's total `weightedQuota` and, for dev classes, `weightedQuotaPerMerge`), + dashboard panels. Deliberately **not** a dollar figure — under the Claude Code subscription, the orchestrator pays no per-call charge, so USD attribution would be a fiction. Weight ratios are operator-calibrated (same shape as `HYDRA_USAGE_*_QUOTA_TOKENS`), not derived from any external price API.
-_Avoid_: USD / dollars / spend (subscription model has no per-call cost), price (implies an external rate card), cost-per-token (overloaded — we already have token counts, this is the *weighted* form). The sole sanctioned USD surface is the recommendation-engine daily-spend ledger (direct Anthropic API — real money, live cap gate); every other USD field was retired with the dead attribution plane (#1651).
 
 **Allocation line**:
 One accounting bucket of the usage-share allocation: `orchestrator`, or one **Target** by its **Target id**. Every usage event charged to a dispatch lands on the line of the repo that dispatch was anchored to; a nested subagent's usage charges the line of the root dispatch that launched it. A dispatch still running is charged the larger of what it has used so far and the typical total of its recent completed peers. Defined by ADR-0048.
@@ -290,7 +286,7 @@ How far an **Allocation line** is behind its fair share over the trailing seven 
 _Avoid_: debt, backlog, shortfall (a deficit is relative to the current set shares and never banks across idle time)
 
 **list-price usage unit**:
-The measure of how much a request used: the request's cost at the model's published list price, as reported by the harness on each request, in whole millionths of a dollar. It replaces the operator-calibrated **Quota Weight** as the unit allocation is charged in. It is a comparable unit, not money paid: under the subscription nothing is billed per request. Defined by ADR-0048.
+The measure of how much a request used: the request's cost at the model's published list price, as reported by the harness on each request, in whole millionths of a dollar. It is the unit allocation is charged in and the unit the per-class yield scoreboard reports cost in. It is a comparable unit, not money paid: under the subscription nothing is billed per request. Defined by ADR-0048.
 _Avoid_: dollars spent, billed cost (nothing is billed per request)
 
 **Weekly Reset Anchor**:
@@ -315,6 +311,10 @@ _Avoid_: scheduler (that's the observability **Heartbeat**), autopilot launcher 
 
 **Autopilot pause**:
 The operator-only, durable switch that pauses `hydra-autopilot` with a **drain** — it stops the loop from both *launching* (the **Pace Gate** skips the run) and *dispatching* (`decide.py` emits no new dispatches), while letting in-flight subagents finish their atomic unit (open PR / post verdict). A single Redis flag (`hydra:autopilot:paused`, JSON `{paused, since}`, no TTL, fail-safe to running); the SOLE write path is the API route (`POST /api/autopilot/paused`), so the autopilot has no code path to set or clear it. Surfaced as a HEALTHY/expected state on `/health` and `/api/scheduler/status`, and folded into `/api/usage/eligibility` (`reasons.paused`) — the single projection both readers consume. _Contrast the **Emergency brake**_ (`hydra:autopilot:emergency-brake`): the brake only blocks **auto-merge** while the loop keeps running, whereas pause stops launch+dispatch; the two flags are independent and compose.
+
+**Target pause**:
+The operator-only, durable switch that drains ONE **Target**: no new dispatch is launched for it, while its in-flight subagents finish their atomic unit and are reaped normally. Every other Target and the orchestrator classes keep running, and the **Autopilot pause**, the **Emergency brake** and the usage stops still stop everything. A single Redis flag per Target (`hydra:autopilot:target-pause:<target id>`, JSON `{paused, reason, since}`, no TTL, no auto-resume); the SOLE write path is `POST /api/autopilot/target-pause/:targetId`, which refuses an id that is not a non-retired registry entry, so the autopilot has no code path to set or clear it. An unreadable record reads as paused. Distinct from **Mothballed** (a standing 0% share, set in the allocation file) and from the class pause, which holds one dispatch class across Targets. Defined by ADR-0048.
+_Avoid_: freeze, suspend (a paused Target still finishes what it started)
 
 ## Relationships
 

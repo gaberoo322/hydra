@@ -253,7 +253,16 @@ export const redisKeys = {
   // `{paused:true, reason, since}` with no TTL; absent => not paused. Independent
   // of the Autopilot pause and the emergency brake. The only reader/writer is
   // src/redis/autopilot-class-pause.ts.
-  autopilotClassPause: (cls: string) => `hydra:autopilot:class-pause:${cls}`,
+  // With a Target id (#6067) the key is that Target's own pause of the class,
+  // `...:<class>:<targetId>`; the class-wide key keeps holding every Target.
+  autopilotClassPause: (cls: string, targetId?: string) =>
+    targetId === undefined ? `hydra:autopilot:class-pause:${cls}` : `hydra:autopilot:class-pause:${cls}:${targetId}`,
+
+  // Issue #6067 (ADR-0048 D1): operator-only pause for ONE Target. Same record
+  // shape as the class pause, no TTL, absent => not paused. Independent of the
+  // Autopilot pause, the emergency brake and the class pause. The only
+  // reader/writer is src/redis/target-pause.ts.
+  autopilotTargetPause: (targetId: string) => `hydra:autopilot:target-pause:${targetId}`,
 
   // Issue #1089: session-limit hard-block reset instant. Recorded (by the
   // reap-on-exit path via the API) when the autopilot exits with

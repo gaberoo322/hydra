@@ -3,7 +3,9 @@
  *
  *   GET/POST /autopilot/emergency-brake — operator-only merge brake (#744)
  *   GET/POST /autopilot/paused          — operator-only durable pause (#988)
- *   GET/POST /autopilot/class-pause/:class — operator-only pause of one class (#5936)
+ *   GET/POST /autopilot/class-pause/:class — operator-only pause of one class (#5936);
+ *                                           `?target=<id>` scopes it to one Target (#6067)
+ *   GET/POST /autopilot/target-pause/:targetId — operator-only pause of one Target (#6067)
  *
  * Split out of the combined `autopilot.ts` router (#2034). These flags are
  * the stable, operator-only control surface; they touch their own Redis
@@ -24,9 +26,13 @@ import {
   EmergencyBrakeBodySchema,
   AutopilotPauseBodySchema,
   ClassPauseBodySchema,
+  ClassPauseTargetQuerySchema,
+  TargetPauseBodySchema,
+  TargetPauseIdSchema,
   isPausableClass,
   PAUSABLE_CLASSES,
 } from "../autopilot/control-schemas.ts";
+import { lookupTarget } from "../target-registry.ts";
 import {
   getEmergencyBrake,
   setEmergencyBrake,
@@ -42,6 +48,7 @@ import {
   setClassPause,
   clearClassPause,
 } from "../redis/autopilot-class-pause.ts";
+import { getTargetPause, setTargetPause, clearTargetPause } from "../redis/target-pause.ts";
 import type { PublishableBus } from "../event-bus-seams.ts";
 import { logger } from "../logger.ts";
 import { isolateAggregator } from "./route-helpers.ts";
@@ -142,7 +149,11 @@ export function createAutopilotControlRouter(eventBus?: PublishableBus) {
   router.get("/autopilot/class-pause/:class", async (req, res) => {
     const cls = String(req.params.class);
     if (!isPausableClass(cls)) return res.status(400).json(notPausable);
-    return isolateAggregator(res, "autopilot/class-pause", () => getClassPause(cls));
+    const query = ClassPauseTargetQuerySchema.safeParse(req.query ?? {});
+    if (!query.success) {
+      return res.status(400).json({ code: "schema-validation-failed", issues: query.error.issues });
+    }
+    return isolateAggregator(res, "autopilot/class-pause", () => getClassPause(cls, query.data.target));
   });
 
   // POST /autopilot/class-pause/:class — pause/resume one class. Operator-only.
@@ -153,9 +164,48 @@ export function createAutopilotControlRouter(eventBus?: PublishableBus) {
     if (!parsed.success) {
       return res.status(400).json({ code: "schema-validation-failed", issues: parsed.error.issues });
     }
+    const query = ClassPauseTargetQuerySchema.safeParse(req.query ?? {});
+    if (!query.success) {
+      return res.status(400).json({ code: "schema-validation-failed", issues: query.error.issues });
+    }
+    const targetId = query.data.target;
     return isolateAggregator(res, "autopilot/class-pause", async () => {
-      if (parsed.data.paused) return setClassPause(cls, parsed.data.reason);
-      await clearClassPause(cls);
+      if (parsed.data.paused) return setClassPause(cls, parsed.data.reason, targetId);
+      await clearClassPause(cls, targetId);
+      return { paused: false };
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Target pause (issue #6067, ADR-0048 D1) — stops NEW dispatches for ONE
+  // Target (a drain: its in-flight subagents finish); every other Target and
+  // the orchestrator classes keep running. The autopilot never writes it.
+  // -------------------------------------------------------------------------
+
+  // GET /autopilot/target-pause/:targetId — read one Target's pause state.
+  router.get("/autopilot/target-pause/:targetId", async (req, res) => {
+    const id = TargetPauseIdSchema.safeParse(String(req.params.targetId));
+    if (!id.success) return res.status(400).json({ code: "schema-validation-failed", issues: id.error.issues });
+    return isolateAggregator(res, "autopilot/target-pause", () => getTargetPause(id.data));
+  });
+
+  // POST /autopilot/target-pause/:targetId — pause/resume one Target. Operator-only.
+  // Pausing needs a non-retired registry entry; clearing is accepted for any
+  // well-formed id so a pause can always be lifted.
+  router.post("/autopilot/target-pause/:targetId", async (req, res) => {
+    const id = TargetPauseIdSchema.safeParse(String(req.params.targetId));
+    if (!id.success) return res.status(400).json({ code: "schema-validation-failed", issues: id.error.issues });
+    const parsed = TargetPauseBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ code: "schema-validation-failed", issues: parsed.error.issues });
+    }
+    if (parsed.data.paused) {
+      const known = lookupTarget(id.data);
+      if (known.ok === false) return res.status(400).json({ code: known.code, errors: known.errors });
+    }
+    return isolateAggregator(res, "autopilot/target-pause", async () => {
+      if (parsed.data.paused) return setTargetPause(id.data, parsed.data.reason);
+      await clearTargetPause(id.data);
       return { paused: false };
     });
   });

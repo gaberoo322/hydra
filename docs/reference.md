@@ -60,6 +60,25 @@ curl -s -X POST http://localhost:4000/api/autopilot/class-pause/experiment_targe
 
 While paused, the class gets no new dispatch in either mode; a running subagent finishes and its open Target PR is left as it is. The Turn Snapshot shows the signal `experiment_target_operator_paused` and `observability.experiment_target_pause`. A failed pause read closes the class for that turn (degraded field `operatorPause`), and a corrupt stored record reads as paused.
 
+Per Target: add `?target=<target id>` to any of the three calls and the pause is that Target's own, at `hydra:autopilot:class-pause:<class>:<target id>` (#6067). A Target's read is paused when its own key OR the class-wide key is set, so a class-wide pause already in Redis keeps holding every Target. `experiment_target_operator_paused` in `targets[<id>].signals` is that Target's own answer.
+
+## Target pause (issue #6067)
+
+An operator-only, durable pause for one **Target** (CONTEXT.md "Target pause", ADR-0048 Decision 1). The record is one Redis JSON blob at `hydra:autopilot:target-pause:<target id>` (the class-pause shape; no TTL; absent means not paused), owned by `src/redis/target-pause.ts`. Nothing but the route below writes it. Pausing an id that is not a non-retired registry entry is a 400 (the registry's failure code); clearing is accepted for any well-formed id so a pause can always be lifted.
+
+```bash
+# pause (a reason is required, at most 500 characters)
+curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
+  -H 'content-type: application/json' -d '{"paused":true,"reason":"<why>"}'
+# read
+curl -s http://localhost:4000/api/autopilot/target-pause/<target id>
+# unpause
+curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
+  -H 'content-type: application/json' -d '{"paused":false}'
+```
+
+The Turn Snapshot carries it as `targets[<id>].paused`; a read that cannot be trusted is `paused: true` plus a degraded marker for that Target, and a corrupt stored record reads as paused. The `decide.py` normaliser reads an absent or non-boolean `paused` as true.
+
 ## ADR-0002 target swap (issue #258 / #259)
 
 The orchestrator builds one Target Project per instance. The operator switches targets by editing the env vars below and restarting the service. All path/name lookups route through `src/target-config.ts` rather than reading the env directly.

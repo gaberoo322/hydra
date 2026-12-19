@@ -7,7 +7,6 @@
  * bash — the #4679 survivors:
  *   D4   flock concurrency (the lock-held heartbeat path)
  *   D10  systemd unit shape
- *   D11  no dispatch cost-join record, by construction
  *   D12  `run_driver` invokes the committed driver file with the exact argv
  *   plus ONE dry-run tick with REAL node on PATH proving `main()` resolves the
  *   driver's whole import graph end to end.
@@ -127,19 +126,6 @@ describe("scripts/glm/drainer-loop.sh — systemd units mirror the pace-gate sha
     assert.match(timer, /RandomizedDelaySec=/);
     assert.match(timer, /Unit=hydra-glm-drainer\.service/);
     assert.match(timer, /WantedBy=timers\.target/);
-  });
-});
-
-describe("scripts/glm/drainer-loop.sh — never produces a dispatch cost-join record, by construction (issue #4126 INV-6)", () => {
-  test("the script never references reap.py or the dispatch-cost-join write path", () => {
-    // The join write (`_post_dispatch_cost_join` in scripts/autopilot/reap.py)
-    // is fired ONLY from reap.py's `run_completion`. The GLM drainer is a
-    // wholly separate lane (ADR-0032): it never sources, execs, or shells out
-    // to reap.py, so a GLM-authored dev_orch run structurally cannot reach
-    // that write path.
-    const source = readFileSync(DRAINER_LOOP, "utf8");
-    assert.doesNotMatch(source, /reap\.py/, "drainer-loop.sh must never reference reap.py");
-    assert.doesNotMatch(source, /dispatch-cost/, "drainer-loop.sh must never reference the dispatch-cost write path");
   });
 });
 

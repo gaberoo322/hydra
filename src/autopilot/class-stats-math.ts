@@ -21,7 +21,7 @@
  *      PRs. Suppressing "low-merge" classes would starve the funnel that feeds the
  *      high-merge dev classes. So the scoreboard uses a **class-appropriate yield
  *      metric**, never raw merge-rate: dev classes are scored on merged-PR rate +
- *      tokens-per-merge; producer classes are scored on the spine's
+ *      cost-per-merge; producer classes are scored on the spine's
  *      downstream-merge attribution (the estimator's marginal effect β_c), NEVER
  *      merges of their own.
  *
@@ -51,17 +51,6 @@ import type { DispatchOutcomeRecord } from "../redis/dispatch-outcomes.ts";
 import type { AttributionEstimate } from "../outcome-attribution/index.ts";
 import { bucketCycleStatus } from "./cycle-status.ts";
 import { DISPATCH_CLASSES } from "../taxonomy/classes.ts";
-// The Cost module's shipped weighted-quota fold + its per-family breakdown types
-// (issue #3548). This leaf REUSES `weightedQuotaBurn` — the same fold backing
-// `/api/usage`'s `weightedBurn7d` — so the scoreboard's Weighted-Quota Cost Axis
-// carries ONE weighting definition, never a second divergent formula (CONTEXT.md
-// single-definition-of-Quota-Weight rule). The fold is a pure Σ over already-read
-// scalars, so calling it adds no I/O: the leaf stays a zero-IO deterministic
-// function of its args. The per-class breakdown + resolved weights are PASSED IN
-// by the composer, exactly as `records`/`estimate`/`now` already are.
-import { weightedQuotaBurn } from "../cost/index.ts";
-import type { ModelFamily, TokenBreakdown } from "../cost/token-math.ts";
-
 // ---------------------------------------------------------------------------
 // Tunables (named constants, not magic literals — mirrors the estimator's
 // env-overridable discipline; these govern the scoreboard verdict + dampener).
@@ -106,31 +95,27 @@ export const DEV_WEAK_MERGE_RATE = 0.1;
 const PRODUCER_WEAK_BETA = 0;
 
 /**
- * The weighted-quota-per-merge ceiling above which a dev class — even one with a
- * perfectly healthy merge rate — is reported as **cost-ineffective** (verdict
- * `expensive`, issue #3550). This is the true *weighted-quota* cost of one
- * shipped PR (model-family burn weights + cacheRead-inclusive; see
- * {@link ClassStat.weightedQuotaPerMerge}), NOT the raw output-token figure — so
- * it makes an Opus-over-huge-context class visible as expensive even when its raw
- * `tokensPerMerge` looks ordinary.
+ * The cost-per-merge ceiling, in list-price usage unit micros, above which a dev
+ * class — even one with a perfectly healthy merge rate — is reported as
+ * **cost-ineffective** (verdict `expensive`). The cost is
+ * {@link ClassStat.costUsdMicrosPerMerge}: the class's usage-event cost over the
+ * window divided by its merged-PR count (a comparable unit, not money paid).
  *
- * DELIBERATELY conservative (mirrors {@link DEV_WEAK_MERGE_RATE}'s discipline):
- * a named exported constant, never a magic literal, tuned high enough that only a
- * genuinely extreme cost-per-merge trips it. In the test env the burn weights are
- * identity and the cacheRead weight is 1.0, so this ceiling is expressed in the
- * same raw-token units the calibration-dormant prod snapshot uses today.
+ * Provisional and deliberately conservative-high (mirrors
+ * {@link DEV_WEAK_MERGE_RATE}'s discipline): a named constant retuned in one line
+ * once the usage-event ledger holds a week of data. SHADOW-ONLY — `expensive`
+ * maps to dampener multiplier 1.0, so it changes what the scoreboard reports,
+ * never what autopilot dispatches.
  *
- * NULL-vs-ZERO discipline (invariant, AC #3): this verdict is ONLY reachable when
- * `weightedQuotaPerMerge` is a real finite number. An `insufficient-sample` class
- * (below the min-sample floor) and a class whose `weightedQuotaPerMerge` is
- * `null`/`undefined` (no merges, no breakdown, or no usage inputs injected) are
- * NEVER given a cost verdict — "no data" is never read as "cheap" OR "expensive".
+ * NULL-vs-ZERO discipline (invariant): this verdict is ONLY reachable when
+ * `costUsdMicrosPerMerge` is a real finite number. An `insufficient-sample`
+ * class and a class whose cost is `null` (no resolved usage events, a failed
+ * ledger read, or no merges) are NEVER given a cost verdict — "no data" is never
+ * read as "cheap" OR "expensive".
  *
- * Like the sibling tunables in this leaf, this is a plain exported constant (the
- * leaf is PURE and reads no `process.env`); the composer/env layer is free to
- * override it the same way it would override the others.
+ * A plain exported constant: the leaf is PURE and reads no `process.env`.
  */
-export const DEV_EXPENSIVE_WEIGHTED_QUOTA_PER_MERGE = 5_000_000;
+export const DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE = 100_000_000;
 
 // ---------------------------------------------------------------------------
 // Class role — which yield metric is appropriate for a given class
@@ -140,7 +125,7 @@ export const DEV_EXPENSIVE_WEIGHTED_QUOTA_PER_MERGE = 5_000_000;
  * The yield-metric family a class is scored under:
  *
  *   - `dev`      — code-writing classes that open PRs (dev_orch / dev_target).
- *                  Scored on merged-PR rate + tokens-per-merge (the direct
+ *                  Scored on merged-PR rate + cost-per-merge (the direct
  *                  outcome the class is designed to produce).
  *   - `producer` — issue/knowledge producers (research / discover / scout /
  *                  retro / architecture / cleanup). ~0 direct merge rate BY
@@ -197,15 +182,15 @@ type ClassVerdict =
   /** Enough sample but a weak yield — a future live mode would dampen. */
   | "underperforming"
   /**
-   * DEV role only: a healthy merge rate but an EXTREME weighted-quota-per-merge
-   * (above {@link DEV_EXPENSIVE_WEIGHTED_QUOTA_PER_MERGE}) — the class ships PRs
-   * but each one costs far too much weighted quota (e.g. Opus over a huge
-   * context). Distinct from `underperforming` (which is about the *merge rate*):
-   * an `expensive` class is *productive* but *cost-ineffective*. SHADOW-ONLY —
-   * like `healthy`, its dampener multiplier is 1.0, so surfacing it changes what
-   * the scoreboard *reports*, never what autopilot *dispatches* (#2943/#3550
-   * byte-identical invariant). Only reachable when `weightedQuotaPerMerge` is a
-   * real finite number (never for `insufficient-sample` / null-cost classes).
+   * DEV role only: a healthy merge rate but an EXTREME cost-per-merge (above
+   * {@link DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE}) — the class ships PRs but
+   * each one costs far too much. Distinct from `underperforming` (which is about
+   * the *merge rate*): an `expensive` class is *productive* but
+   * *cost-ineffective*. SHADOW-ONLY — like `healthy`, its dampener multiplier is
+   * 1.0, so surfacing it changes what the scoreboard *reports*, never what
+   * autopilot *dispatches* (#2943/#3550 byte-identical invariant). Only reachable
+   * when `costUsdMicrosPerMerge` is a real finite number (never for
+   * `insufficient-sample` / null-cost classes).
    */
   | "expensive"
   /** Below the min-sample floor — NO verdict; multiplier forced to 1.0. */
@@ -226,34 +211,22 @@ export interface ClassStat {
   /** DEV role: merged-PR rate (`mergedCount / dispatches`). Null otherwise. */
   mergeRate: number | null;
   /**
-   * DEV role: the **output-based** cost-per-merge — total raw output tokens
-   * across merged dispatches divided by mergedCount. Null when non-dev OR no
-   * merges (undefined, not 0).
+   * The class's cost over the window in list-price usage unit micros (whole
+   * millionths; a comparable unit, not money paid): the summed `costUsdMicros` of
+   * every first-party usage event whose agent id resolves, through parent agent
+   * ids, to a recorded root dispatch of this class.
    *
-   * IMPORTANT (issue #3549): this is the OUTPUT-BASED figure and is preserved
-   * verbatim so dashboards and prior comparisons keep their meaning. It counts
-   * raw tokens the class emitted, NOT the model-weighted, cacheRead-inclusive
-   * subscription cost — that is the separate {@link weightedQuotaPerMerge} axis.
-   * The two are never conflated: `tokensPerMerge` stays the raw-output measure,
-   * `weightedQuotaPerMerge` is the true weighted-quota cost-per-shipped-PR.
+   * NULL-vs-ZERO discipline (invariant): `null` when no usage event resolved to
+   * this class in the window, and for EVERY class when the usage ledger read
+   * failed — "no data", never a fabricated 0.
    */
-  tokensPerMerge: number | null;
+  costUsdMicros: number | null;
   /**
-   * DEV role: the **weighted-quota-per-merge** figure (issue #3549) — the true
-   * subscription cost per shipped PR: the class's Weighted-Quota Cost Axis
-   * ({@link weightedQuota}, ticket #3548) divided by {@link mergedCount}. Unlike
-   * the output-based {@link tokensPerMerge}, this folds the model-family burn
-   * weights + cacheRead weight, so it reflects what a merge actually COST the
-   * subscription, not just how many output tokens it emitted.
-   *
-   * NULL-vs-ZERO discipline (invariant): `null` when `mergedCount` is 0 (or
-   * null) OR when `weightedQuota` is null/undefined — "no data" / "can't divide",
-   * NEVER collapsed to 0. Null for non-dev roles (only dev classes open PRs, so
-   * only they have a per-merge cost). `undefined` (field absent) when the
-   * composer injected no usage inputs at all — additive-field back-compat,
-   * mirroring {@link weightedQuota}.
+   * DEV role: {@link costUsdMicros} divided by {@link mergedCount}, rounded — the
+   * cost of one shipped PR. `null` when `costUsdMicros` is null, when
+   * `mergedCount` is 0, and for non-dev roles (only dev classes open PRs).
    */
-  weightedQuotaPerMerge?: number | null;
+  costUsdMicrosPerMerge: number | null;
   /**
    * PRODUCER role: the spine's marginal effect β_c for this class (the
    * downstream-merge attribution). Null when non-producer OR the class has no
@@ -269,53 +242,18 @@ export interface ClassStat {
    * `insufficient-sample`. Null for non-producer roles.
    */
   betaSuspect: boolean | null;
-  /**
-   * The class's **Weighted-Quota Cost Axis** over the window (issue #3548): the
-   * model-weighted, cacheRead-inclusive quota burn attributed to this class's
-   * skill via `weightedQuotaBurn(bySkillByModel[skill], cacheReadWeight,
-   * burnWeights)` — the SAME fold backing `/api/usage`'s `weightedBurn7d`, so the
-   * scoreboard's per-class weighted-quota totals reconcile to the usage
-   * snapshot's 7d weighted burn.
-   *
-   * NULL-vs-ZERO discipline (invariant): `null` when the usage breakdown is
-   * unavailable (the composer's usage read failed / was absent) OR when the class
-   * is below the min-sample floor — "no data", NEVER collapsed to 0. A genuine
-   * computed 0 (a class that cleared the floor but whose skill truly burned zero
-   * weighted tokens in-window) is legitimate but practically unreachable, never
-   * fabricated. `undefined` (field absent) when the composer injected no usage
-   * inputs at all — additive-field back-compat for callers that never pass them.
-   */
-  weightedQuota?: number | null;
   /** The verdict for this class. */
   verdict: ClassVerdict;
 }
 
 /**
- * The Weighted-Quota Cost Axis inputs the composer injects into the pure leaf
- * (issue #3548). Mirrors the injection discipline of `records`/`estimate`/`now`:
- * the leaf reads NO Redis / `getUsage()` / `process.env` — the composer resolves
- * these from the 60s-cached usage snapshot + the env-derived weights and passes
- * the already-computed values in.
+ * Per-class cost the composer injects into the pure leaf: list-price usage unit
+ * micros keyed by dispatch-class name. A class absent from the map has no
+ * resolved usage events (its cost is `null`, never 0). The leaf reads no Redis —
+ * the composer resolves usage events to root dispatches and passes the sums in,
+ * exactly as `records`/`estimate`/`now` are.
  */
-export interface WeightedQuotaInputs {
-  /**
-   * Per-class cacheRead-inclusive per-family token breakdown over the window,
-   * keyed by dispatch-class name. The composer builds this by mapping each
-   * `className → skill` (via the taxonomy) and reading `snapshot.bySkillByModel[skill]`.
-   * A class whose skill produced zero in-window tokens is simply ABSENT from this
-   * map → its `weightedQuota` is `null` (never a fabricated 0).
-   */
-  byClassBreakdown: Record<string, Record<ModelFamily, TokenBreakdown>>;
-  /** Axis A: the resolved cacheRead weight (`getCacheReadWeight()`, default 1.0). */
-  cacheReadWeight: number;
-  /**
-   * Axis B: the resolved per-model-family burn weights. The composer applies the
-   * SAME calibration gate the usage snapshot uses (`quotaWeightCalibrated`
-   * ? env weights : `{opus:1,sonnet:1,haiku:1}` identity) so the axis matches
-   * `/api/usage` exactly — dormant identity weights in prod today.
-   */
-  burnWeights: { opus: number; sonnet: number; haiku: number };
-}
+export type ClassCostMicros = Readonly<Record<string, number>>;
 
 /** The full rolling scoreboard. */
 export interface ClassScoreboard {
@@ -334,12 +272,12 @@ export interface ClassScoreboard {
    */
   thresholds: ClassScoreboardThresholds;
   /**
-   * True when a Redis / estimator / usage read FAILED while building this board,
-   * so its rows are not trustworthy (a Redis/estimator failure leaves every class
-   * insufficient-sample; a usage failure nulls weightedQuota so the `expensive`
-   * verdict is dead). Coarse by design: a usage-only failure degrades the whole
-   * board rather than splitting a per-axis flag, so a persistent usage outage
-   * recomputes per request. A degraded
+   * True when a Redis / estimator / usage-ledger read FAILED while building this
+   * board, so its rows are not trustworthy (a Redis/estimator failure leaves
+   * every class insufficient-sample; a usage-ledger failure nulls every cost so
+   * the `expensive` verdict is dead). Coarse by design: a usage-only failure
+   * degrades the whole board rather than splitting a per-axis flag, so a
+   * persistent usage outage recomputes per request. A degraded
    * board is never memoised and a view renders UNKNOWN for it (ADR-0034 §5.1).
    * Absent / false on a healthy board. Set by the composer, never by the pure
    * math leaf.
@@ -353,8 +291,8 @@ interface ClassScoreboardThresholds {
   devWeakMergeRate: number;
   /** Producer classes at or below this spine β are `underperforming`. */
   producerWeakBeta: number;
-  /** Dev classes above this weighted-quota-per-merge are `expensive`. */
-  devExpensiveWeightedQuotaPerMerge: number;
+  /** Dev classes above this cost-per-merge (usage unit micros) are `expensive`. */
+  devExpensiveCostUsdMicrosPerMerge: number;
 }
 
 /**
@@ -432,15 +370,11 @@ function producerBeta(
  * @param opts.now Decision clock (epoch ms). Injected for deterministic tests.
  * @param opts.minSample Override the min-sample floor (tests).
  * @param opts.windowMs Override the window width (tests).
- * @param opts.weightedQuota Optional Weighted-Quota Cost Axis inputs (issue
- *   #3548). When present, each in-window class that cleared the min-sample floor
- *   AND has a per-family breakdown gets its `weightedQuota` computed via the
- *   reused Cost fold. When ABSENT the field is left `undefined` on every row
- *   (additive back-compat); a class below the floor / with no breakdown gets
- *   `null` (never a fabricated 0). For DEV rows this also derives
- *   `weightedQuotaPerMerge` = `weightedQuota / mergedCount` (issue #3549) — the
- *   true subscription cost per shipped PR, distinct from the output-based
- *   `tokensPerMerge`; `null` when there are no merges or `weightedQuota` is null.
+ * @param opts.costByClass Per-class cost in usage unit micros ({@link ClassCostMicros}).
+ *   A class with no entry, or an absent / `null` map (a failed usage-ledger read),
+ *   reports `costUsdMicros: null` — never a fabricated 0. DEV rows also derive
+ *   `costUsdMicrosPerMerge` = `round(costUsdMicros / mergedCount)`, `null` when
+ *   there are no merges.
  */
 export function computeClassScoreboard(
   records: DispatchOutcomeRecord[],
@@ -449,80 +383,36 @@ export function computeClassScoreboard(
     now: number;
     minSample?: number;
     windowMs?: number;
-    weightedQuota?: WeightedQuotaInputs;
+    costByClass?: ClassCostMicros | null;
   },
 ): ClassScoreboard {
   const now = opts.now;
   const minSample = opts.minSample ?? CLASS_STATS_MIN_SAMPLE;
   const windowMs = opts.windowMs ?? CLASS_STATS_WINDOW_MS;
   const since = now - windowMs;
-  const wq = opts.weightedQuota;
+  const costByClass = opts.costByClass ?? null;
 
-  /**
-   * The per-class Weighted-Quota value for a row, respecting null-vs-zero:
-   *   - `undefined` when the composer injected no usage inputs (`wq` absent) —
-   *     the field stays off the row entirely (additive back-compat).
-   *   - `null` when the class is below the min-sample floor (`cleared` false) OR
-   *     the usage breakdown has no entry for this class ("no data", never 0).
-   *   - otherwise the reused `weightedQuotaBurn` fold over the class's breakdown.
-   */
-  const weightedQuotaFor = (
-    className: string,
-    cleared: boolean,
-  ): number | null | undefined => {
-    if (wq === undefined) return undefined;
-    if (!cleared) return null;
-    const byModel = wq.byClassBreakdown[className];
-    if (byModel === undefined) return null;
-    return weightedQuotaBurn(byModel, wq.cacheReadWeight, wq.burnWeights);
+  /** The class's cost, `null` when no usage event resolved to it (never 0). */
+  const costFor = (className: string): number | null => {
+    if (costByClass === null) return null;
+    const micros = costByClass[className];
+    return typeof micros === "number" && Number.isFinite(micros) ? micros : null;
   };
-
-  /**
-   * The per-class **weighted-quota-per-merge** value for a DEV row (issue #3549):
-   * the class's Weighted-Quota Cost Axis divided by its merged-PR count. Mirrors
-   * {@link weightedQuotaFor}'s null-vs-zero discipline:
-   *   - `undefined` when the composer injected no usage inputs (`wq` absent) —
-   *     the field stays off the row (additive back-compat).
-   *   - `null` when there are no merges (`mergedCount` 0) OR the class's
-   *     `weightedQuota` is null (below floor / no breakdown) — "can't divide" /
-   *     "no data", NEVER a fabricated 0.
-   *   - otherwise `round(weightedQuota / mergedCount)`.
-   * Non-dev callers never invoke this — only dev classes open PRs.
-   */
-  const weightedQuotaPerMergeFor = (
-    weightedQuota: number | null | undefined,
-    mergedCount: number,
-  ): number | null | undefined => {
-    if (weightedQuota === undefined) return undefined;
-    if (weightedQuota === null || mergedCount <= 0) return null;
-    return Math.round(weightedQuota / mergedCount);
-  };
-
-  /**
-   * Non-dev rows never have a per-merge cost (only dev classes open PRs), but
-   * they still honor the additive-field back-compat: `undefined` when the
-   * composer injected no usage inputs at all, else `null`.
-   */
-  const nonDevWeightedQuotaPerMerge = (): null | undefined =>
-    wq === undefined ? undefined : null;
 
   // Bucket in-window records by class. A record with a null class is dropped
   // from the per-class rollup (it cannot be attributed) but never fabricated.
-  type Acc = { dispatches: number; merged: number; mergedTokens: number };
+  type Acc = { dispatches: number; merged: number };
   const byClass = new Map<string, Acc>();
   for (const rec of records) {
     if (rec.recordedAt < since || rec.recordedAt > now) continue;
     if (rec.className === null) continue;
     let acc = byClass.get(rec.className);
     if (!acc) {
-      acc = { dispatches: 0, merged: 0, mergedTokens: 0 };
+      acc = { dispatches: 0, merged: 0 };
       byClass.set(rec.className, acc);
     }
     acc.dispatches += 1;
-    if (bucketCycleStatus(rec.outcome) === "merged") {
-      acc.merged += 1;
-      if (rec.tokens !== null) acc.mergedTokens += rec.tokens;
-    }
+    if (bucketCycleStatus(rec.outcome) === "merged") acc.merged += 1;
   }
 
   // One row per dispatch class, in taxonomy order (a class with zero in-window
@@ -530,48 +420,39 @@ export function computeClassScoreboard(
   const classes: ClassStat[] = DISPATCH_CLASSES.map((row) => {
     const name = row.name;
     const role = classRole(name);
-    const acc = byClass.get(name) ?? { dispatches: 0, merged: 0, mergedTokens: 0 };
+    const acc = byClass.get(name) ?? { dispatches: 0, merged: 0 };
     const dispatches = acc.dispatches;
 
     if (dispatches < minSample) {
       // Below the floor → no verdict, regardless of role (null-vs-zero).
-      const weightedQuota = weightedQuotaFor(name, false);
       return {
         className: name,
         role,
         dispatches,
         mergedCount: role === "dev" ? acc.merged : null,
         mergeRate: null,
-        tokensPerMerge: null,
-        // Below-floor weightedQuota is null (or undefined when no inputs), so
-        // per-merge is null (undefined when absent) — never a fabricated 0.
-        weightedQuotaPerMerge:
-          role === "dev"
-            ? weightedQuotaPerMergeFor(weightedQuota, acc.merged)
-            : weightedQuota === undefined
-              ? undefined
-              : null,
+        costUsdMicros: costFor(name),
+        costUsdMicrosPerMerge: null,
         beta: null,
         betaSuspect: role === "producer" ? true : null,
-        weightedQuota,
         verdict: "insufficient-sample",
       };
     }
 
     if (role === "dev") {
       const mergeRate = acc.merged / dispatches;
-      const tokensPerMerge = acc.merged > 0 ? Math.round(acc.mergedTokens / acc.merged) : null;
-      const weightedQuota = weightedQuotaFor(name, true);
-      const weightedQuotaPerMerge = weightedQuotaPerMergeFor(weightedQuota, acc.merged);
+      const costUsdMicros = costFor(name);
+      const costUsdMicrosPerMerge =
+        costUsdMicros === null || acc.merged <= 0 ? null : Math.round(costUsdMicros / acc.merged);
       // Base verdict is the merge-rate signal (unchanged). A weak merge rate
       // dominates — a class that barely ships is `underperforming` regardless of
       // per-merge cost. Only when the merge rate is HEALTHY do we consider the
-      // weighted-quota cost axis: a productive-but-cost-ineffective class
-      // (extreme weighted-quota-per-merge) is reported `expensive` instead.
+      // cost axis: a productive-but-cost-ineffective class (extreme
+      // cost-per-merge) is reported `expensive` instead.
       //
-      // NULL-vs-ZERO discipline (AC #3): the cost verdict is ONLY reachable when
-      // `weightedQuotaPerMerge` is a real finite number. `null`/`undefined` (no
-      // merges, no breakdown, or no usage inputs injected) is "no data" and never
+      // NULL-vs-ZERO discipline: the cost verdict is ONLY reachable when
+      // `costUsdMicrosPerMerge` is a real finite number. `null` (no merges, no
+      // resolved usage events, or a failed ledger read) is "no data" and never
       // read as expensive. `insufficient-sample` classes never reach this branch
       // (the min-sample floor is handled above). SHADOW-ONLY: `expensive` maps to
       // the healthy dampener multiplier (1.0), so this changes reporting, never
@@ -580,8 +461,8 @@ export function computeClassScoreboard(
         mergeRate <= DEV_WEAK_MERGE_RATE ? "underperforming" : "healthy";
       if (
         verdict === "healthy" &&
-        typeof weightedQuotaPerMerge === "number" &&
-        weightedQuotaPerMerge > DEV_EXPENSIVE_WEIGHTED_QUOTA_PER_MERGE
+        typeof costUsdMicrosPerMerge === "number" &&
+        costUsdMicrosPerMerge > DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE
       ) {
         verdict = "expensive";
       }
@@ -591,11 +472,10 @@ export function computeClassScoreboard(
         dispatches,
         mergedCount: acc.merged,
         mergeRate: Math.round(mergeRate * 1000) / 1000,
-        tokensPerMerge,
-        weightedQuotaPerMerge,
+        costUsdMicros,
+        costUsdMicrosPerMerge,
         beta: null,
         betaSuspect: null,
-        weightedQuota,
         verdict,
       };
     }
@@ -612,11 +492,10 @@ export function computeClassScoreboard(
           dispatches,
           mergedCount: null,
           mergeRate: null,
-          tokensPerMerge: null,
-          weightedQuotaPerMerge: nonDevWeightedQuotaPerMerge(),
+          costUsdMicros: costFor(name),
+          costUsdMicrosPerMerge: null,
           beta,
           betaSuspect: true,
-          weightedQuota: weightedQuotaFor(name, true),
           verdict: "insufficient-sample",
         };
       }
@@ -628,11 +507,10 @@ export function computeClassScoreboard(
         dispatches,
         mergedCount: null,
         mergeRate: null,
-        tokensPerMerge: null,
-        weightedQuotaPerMerge: nonDevWeightedQuotaPerMerge(),
+        costUsdMicros: costFor(name),
+        costUsdMicrosPerMerge: null,
         beta: Math.round(beta * 1000) / 1000,
         betaSuspect: false,
-        weightedQuota: weightedQuotaFor(name, true),
         verdict,
       };
     }
@@ -644,11 +522,10 @@ export function computeClassScoreboard(
       dispatches,
       mergedCount: null,
       mergeRate: null,
-      tokensPerMerge: null,
-      weightedQuotaPerMerge: nonDevWeightedQuotaPerMerge(),
+      costUsdMicros: costFor(name),
+      costUsdMicrosPerMerge: null,
       beta: null,
       betaSuspect: null,
-      weightedQuota: weightedQuotaFor(name, true),
       verdict: "not-scored",
     };
   });
@@ -661,7 +538,7 @@ export function computeClassScoreboard(
     thresholds: {
       devWeakMergeRate: DEV_WEAK_MERGE_RATE,
       producerWeakBeta: PRODUCER_WEAK_BETA,
-      devExpensiveWeightedQuotaPerMerge: DEV_EXPENSIVE_WEIGHTED_QUOTA_PER_MERGE,
+      devExpensiveCostUsdMicrosPerMerge: DEV_EXPENSIVE_COST_USD_MICROS_PER_MERGE,
     },
   };
 }

@@ -1451,31 +1451,7 @@
       }
     },
     {
-      "name": "HYDRA_GLM_AB_MIN_N",
-      "readSites": [
-        {
-          "path": "scripts/glm-beachhead-report.sh"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "scripts/glm-beachhead-report.sh"
-      }
-    },
-    {
       "name": "HYDRA_GLM_AB_POOL_LIMIT",
-      "readSites": [
-        {
-          "path": "scripts/glm-beachhead-report.sh"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "scripts/glm-beachhead-report.sh"
-      }
-    },
-    {
-      "name": "HYDRA_GLM_AB_USAGE_BY_ISSUE_URL",
       "readSites": [
         {
           "path": "scripts/glm-beachhead-report.sh"
@@ -2032,42 +2008,6 @@
       }
     },
     {
-      "name": "HYDRA_QUOTA_WEIGHT_HAIKU",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_QUOTA_WEIGHT_OPUS",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_QUOTA_WEIGHT_SONNET",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
       "name": "HYDRA_REAP_KILL_SINK",
       "readSites": [
         {
@@ -2502,102 +2442,6 @@
     },
     {
       "name": "HYDRA_USAGE_5H_THROTTLE_T2",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_FAMILY_HAIKU",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_FAMILY_OPUS",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_FAMILY_SONNET",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_WEIGHT_CACHE_CREATION",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_WEIGHT_CACHE_READ",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_WEIGHT_INPUT",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_BURN_WEIGHT_OUTPUT",
-      "readSites": [
-        {
-          "path": "src/cost/config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/cost/config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_USAGE_CACHE_READ_WEIGHT",
       "readSites": [
         {
           "path": "src/cost/config.ts"
