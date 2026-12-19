@@ -17,12 +17,17 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   filterMoneyCriticalCandidates as filterRaw,
   classifyNoSignal,
   buildScopedTestCommand,
+  DEFAULT_TARGET_KILL_FLOOR,
+  resolveTargetKillFloor,
 } from "../scripts/target/mutation-check.ts";
 // Issue #4346: classifyTimedOut + parseChangedFiles moved to the shared leaf
 // imported by both gates — retarget these imports, assertions unchanged.
@@ -757,5 +762,81 @@ describe("parseChangedFiles → filterMoneyCriticalCandidates — space-separate
       "src/lib/providers/draftkings.ts",
       "src/lib/bet-math/edge.ts",
     ]);
+  });
+});
+
+describe("resolveTargetKillFloor — env override > manifest > default (issue #6060)", () => {
+  const KEY = "TARGET_MUTATION_KILL_FLOOR";
+  const MANIFEST_FLOOR = DEFAULT_TARGET_KILL_FLOOR + 15;
+  const ENV_FLOOR = MANIFEST_FLOOR + 5;
+
+  /** Run `body` with the env var set (or unset), restoring the caller's value after. */
+  function withEnv<T>(value: string | undefined, body: () => T): T {
+    const prior = process.env[KEY];
+    if (value === undefined) delete process.env[KEY];
+    else process.env[KEY] = value;
+    try {
+      return body();
+    } finally {
+      if (prior === undefined) delete process.env[KEY];
+      else process.env[KEY] = prior;
+    }
+  }
+
+  test("a manifest floor with no env override is the floor", () => {
+    assert.equal(withEnv(undefined, () => resolveTargetKillFloor(MANIFEST_FLOOR)), MANIFEST_FLOOR);
+  });
+
+  test("a valid env override beats the manifest floor", () => {
+    assert.equal(withEnv(String(ENV_FLOOR), () => resolveTargetKillFloor(MANIFEST_FLOOR)), ENV_FLOOR);
+  });
+
+  test("no manifest floor and no env value uses the default", () => {
+    assert.equal(withEnv(undefined, () => resolveTargetKillFloor(undefined)), DEFAULT_TARGET_KILL_FLOOR);
+  });
+
+  test("an invalid env value falls back to the manifest floor, not the default", () => {
+    assert.equal(withEnv("not-a-number", () => resolveTargetKillFloor(MANIFEST_FLOOR)), MANIFEST_FLOOR);
+  });
+});
+
+describe("mutation-check CLI — a fractional manifest floor is refused by the manifest loader, fail-closed", () => {
+  const makeTmpDir = tmpDirTracker();
+
+  function runGate(mutationKillFloor: number) {
+    const root = makeTmpDir("mutation-floor-");
+    mkdirSync(join(root, ".hydra"));
+    writeFileSync(
+      join(root, ".hydra", "manifest.json"),
+      JSON.stringify({
+        version: 1,
+        verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" },
+        riskCritical: { surface: ["src/money/"], mutationKillFloor },
+      }),
+    );
+    return spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: { ...process.env, CHANGED_FILES: "src/money/ledger.ts", TARGET_MANIFEST_ROOT: root, PR_BODY: "" },
+        timeout: 60_000,
+      },
+    );
+  }
+
+  test("a 0.6 fraction exits 1 with status error", () => {
+    const r = runGate(0.6);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+    assert.equal(out.status, "error");
+    assert.ok(out.errors.some((e: string) => e.includes("mutationKillFloor")), r.stdout);
+  });
+
+  test("a 101 floor also exits 1 with status error", () => {
+    const r = runGate(101);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(JSON.parse(r.stdout.trim().split("\n")[0]).status, "error");
   });
 });

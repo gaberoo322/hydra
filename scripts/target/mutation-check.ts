@@ -37,10 +37,11 @@
  *                                   value by hand naturally writes it
  *                                   space-separated — BOTH are accepted
  *                                   (issue #3803; see `parseChangedFiles`).
- *   TARGET_MUTATION_KILL_FLOOR    — single kill-rate floor as integer percent
- *                                   for changed money-critical files
- *                                   (default 60 — money handling warrants a
- *                                   higher bar than the Orchestrator base 30).
+ *   TARGET_MUTATION_KILL_FLOOR    — operator override of the kill-rate floor
+ *                                   (integer percent). The floor's home is the
+ *                                   Target Manifest's riskCritical.mutationKillFloor;
+ *                                   DEFAULT_TARGET_KILL_FLOOR applies only when
+ *                                   the manifest omits it.
  *   TARGET_PROJECT_DIR            — absolute path to the Target repo checkout
  *                                   to mutate (default: cwd). The runner reuses
  *                                   it to read source + run the test command.
@@ -101,7 +102,8 @@ import {
   type MutationTestReport,
 } from "../../src/mutation.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
-import { loadRiskSurface, parseTargetFlags, resolveCliTarget } from "./target-risk-surface.ts";
+import { loadManifest } from "../../src/target/manifest.ts";
+import { parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
 import {
   classifyTimedOut,
   isQuickFix,
@@ -110,8 +112,18 @@ import {
 } from "../../src/mutation-gate-inputs.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
-const DEFAULT_TARGET_KILL_FLOOR = 60;
+export const DEFAULT_TARGET_KILL_FLOOR = 60;
 const DEFAULT_TIME_BUDGET_MS = 540_000;
+
+/**
+ * The Target's kill floor: a valid `TARGET_MUTATION_KILL_FLOOR` env value (the
+ * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`,
+ * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; the
+ * manifest schema (`src/schemas/target-manifest.ts`) already guarantees an integer percent.
+ */
+export function resolveTargetKillFloor(manifestFloor: number | undefined): number {
+  return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor ?? DEFAULT_TARGET_KILL_FLOOR);
+}
 
 /**
  * Filter a list of changed Target paths down to the files this gate should
@@ -316,13 +328,16 @@ async function main(): Promise<number> {
     process.stderr.write(`target-mutation-gate: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
     return 1;
   }
-  const surfaceResult = loadRiskSurface(cliTarget.selector);
-  if (!surfaceResult.ok) {
+  // One manifest read per run (surface, appSubdir and kill floor share it).
+  const rootResult = resolveManifestRoot(cliTarget.selector);
+  const manifestResult = rootResult.ok ? loadManifest(rootResult.root) : null;
+  if (rootResult.ok === false || manifestResult === null || manifestResult.ok === false) {
     // `strict:false` in the base tsconfig disables the discriminated-union
-    // narrowing that `!surfaceResult.ok` would give under strictNullChecks, so
-    // read `errors` through the error-variant cast — same idiom loadRiskSurface
-    // itself uses (target-risk-surface.ts).
-    const errors = (surfaceResult as { ok: false; errors: string[] }).errors;
+    // narrowing, so read `errors` through the error-variant cast.
+    const errors =
+      rootResult.ok === false
+        ? (rootResult as { ok: false; errors: string[] }).errors
+        : (manifestResult as { ok: false; errors: string[] }).errors;
     process.stdout.write(
       JSON.stringify({
         status: "error",
@@ -336,6 +351,8 @@ async function main(): Promise<number> {
     );
     return 1;
   }
+  const manifest = manifestResult.manifest;
+  const surfaceResult = { surface: manifest.riskCritical.surface, appSubdir: manifest.verify.appSubdir };
 
   // Issue #1057: diff-scope to money-critical paths only. A PR that touches no
   // money-critical surface (UI / docs / config — the "safe" half of the Target
@@ -367,7 +384,7 @@ async function main(): Promise<number> {
   // changed money-critical files clear this bar or the build fails. The default
   // is higher than the Orchestrator base floor because every file we reach here
   // handles real money.
-  const killFloor = parseIntEnv("TARGET_MUTATION_KILL_FLOOR", DEFAULT_TARGET_KILL_FLOOR);
+  const killFloor = resolveTargetKillFloor(manifest.riskCritical.mutationKillFloor);
   const timeBudgetMs = parseIntEnv("MUTATION_TIME_BUDGET_MS", DEFAULT_TIME_BUDGET_MS);
   const maxMutantsRaw = process.env.MUTATION_MAX_MUTANTS;
   const maxMutants = maxMutantsRaw ? parseInt(maxMutantsRaw, 10) : undefined;
