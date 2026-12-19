@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { formatDuration, formatTokens } from "./console-state.ts";
+import PrLink from "../../components/PrLink.jsx";
+import { usePrLinks } from "../../hooks/usePrLinks.js";
+import { prKey } from "../../lib/github-links.ts";
 
 /**
  * RunDetailDrawer — right-side slide-over showing the full detail of one
@@ -19,16 +22,17 @@ import { formatDuration, formatTokens } from "./console-state.ts";
  * RecRunJournalModal: ✕ button, ESC key, or backdrop click.
  */
 
-const GH_PR_BASE = "https://github.com/gaberoo322/hydra/pull/";
-
 /**
  * Extract the merged PR numbers from a run-detail `turns` array. Mirrors the
  * exact join src/autopilot/run-projections.ts performs: a dispatch action
  * (`action.type === "dispatch"`) whose joined cycle outcome carries a
- * non-null `prNumber`. De-duplicated, in first-seen order. Defensive against
- * missing/partial shapes — a malformed turn never throws.
+ * non-null `prNumber`. Each entry is a resolved `{ repo, number, url }` pair
+ * (`prFor` = usePrLinks(), issue #6076), de-duplicated on `repo#number` — never
+ * the bare number, because an Orchestrator PR and a Target PR can share one —
+ * in first-seen order. Defensive against missing/partial shapes — a malformed
+ * turn never throws.
  */
-function extractMergedPrs(turns) {
+function extractMergedPrs(turns, prFor) {
   if (!Array.isArray(turns)) return [];
   const seen = new Set();
   const out = [];
@@ -36,10 +40,12 @@ function extractMergedPrs(turns) {
     const actions = Array.isArray(turn?.actions) ? turn.actions : [];
     for (const a of actions) {
       if (a && a.type === "dispatch" && a.outcome && a.outcome.prNumber != null) {
-        const n = Number(a.outcome.prNumber);
-        if (Number.isFinite(n) && n > 0 && !seen.has(n)) {
-          seen.add(n);
-          out.push(n);
+        const pr = prFor(a, a.outcome.prNumber);
+        if (!pr) continue;
+        const key = prKey(pr);
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(pr);
         }
       }
     }
@@ -63,6 +69,7 @@ export default function RunDetailDrawer({ runId, onClose }) {
   const [turns, setTurns] = useState([]);
   const [state, setState] = useState("loading"); // loading | ready | error
   const [errorMsg, setErrorMsg] = useState(null);
+  const prFor = usePrLinks();
 
   // Fetch detail whenever the selected run changes.
   useEffect(() => {
@@ -105,7 +112,7 @@ export default function RunDetailDrawer({ runId, onClose }) {
 
   if (!runId) return null;
 
-  const mergedPrs = extractMergedPrs(turns);
+  const mergedPrs = extractMergedPrs(turns, prFor);
   // The detail view uses cumulative_tokens / elapsed_s; tolerate the list
   // digest's total_tokens / duration_s too in case either is present.
   const tokens = run?.cumulative_tokens ?? run?.total_tokens;
@@ -197,17 +204,13 @@ export default function RunDetailDrawer({ runId, onClose }) {
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-1.5" data-testid="run-detail-prs">
-                    {mergedPrs.map((n) => (
-                      <a
-                        key={n}
-                        href={`${GH_PR_BASE}${n}`}
-                        target="_blank"
-                        rel="noreferrer"
+                    {mergedPrs.map((pr) => (
+                      <PrLink
+                        key={prKey(pr)}
+                        pr={pr}
                         className="text-[11px] font-mono text-sky-400 underline decoration-dotted"
-                        data-testid={`run-detail-pr-${n}`}
-                      >
-                        #{n}
-                      </a>
+                        testId={`run-detail-pr-${pr.number}`}
+                      />
                     ))}
                   </div>
                 )}

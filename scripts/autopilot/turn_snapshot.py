@@ -378,6 +378,16 @@ def blob(state: dict, name: str) -> Any:
     return state.get(name)
 
 
+def targets(state: Any) -> dict | None:
+    """The per-Target facts keyed by Target id (ADR-0048 D1, #6066), or None when
+    the snapshot carries none. ABSENT is a normal read, never an error — the
+    plan-parity corpus and the marker document predate the field — so this never
+    raises, replay mode included. The value is returned as stored: the caller
+    normalises each entry (decide_base `_normalize_target_fleet`)."""
+    value = snapshot(state).get("targets")
+    return value if isinstance(value, dict) else None
+
+
 def usage_eligibility(state: dict) -> dict:
     """The usage-eligibility body as a dict ({} when absent or not an object) —
     render-dispatch.py / turn.sh's summary read it here."""

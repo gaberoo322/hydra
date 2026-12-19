@@ -20,13 +20,11 @@
  *
  * Plus the validation helpers (kebab-case cue grammar, enforced against the
  * shared src/retro-inputs.ts regex) and the SHARED CLI-arg parser's one suite:
- * parseArgs + KEBAB_CUE moved to src/retro-inputs.ts (issue #4535), so this
- * file carries their tests for BOTH retro skills (it absorbed the target-only
- * cases test/target-retro.test.mts used to assert — that file dropped its
- * parseArgs copy). The planner module itself is pure — no fs/network/Redis —
+ * parseArgs + KEBAB_CUE live in src/retro-inputs.ts, so this file carries
+ * their tests. The planner module itself is pure — no fs/network/Redis —
  * so these run in milliseconds with zero setup, mirroring
  * test/hydra-prd-template.test.mts. The one structural test at the bottom of
- * the parseArgs describe reads two script SOURCES to pin the single-declaration
+ * the parseArgs describe reads one script SOURCE to pin the single-declaration
  * invariant — repo-shape, not module behaviour, so it is the suite's only fs
  * read.
  */
@@ -302,18 +300,13 @@ describe("parseArgs", () => {
   });
 
   test("only src/retro-inputs.ts declares parseArgs", () => {
-    // Structural drift guard for the #4535 extraction: both retro planners
-    // import the shared leaf — neither may grow its own copy again (the
-    // scripts' paths are repo-relative; the suite runs from the repo root).
+    // Structural drift guard for the #4535 extraction: the retro planner
+    // imports the shared leaf and may not grow its own copy again (the
+    // script's path is repo-relative; the suite runs from the repo root).
     const emitSource = readFileSync("scripts/ci/hydra-retro-emit.ts", "utf8");
-    const targetSource = readFileSync("scripts/target/target-retro.ts", "utf8");
     assert.ok(
       !emitSource.includes("function parseArgs("),
       "scripts/ci/hydra-retro-emit.ts must not declare parseArgs — it lives in src/retro-inputs.ts",
-    );
-    assert.ok(
-      !targetSource.includes("function parseArgs("),
-      "scripts/target/target-retro.ts must not declare parseArgs — it lives in src/retro-inputs.ts",
     );
   });
 });

@@ -46,6 +46,7 @@
  */
 
 import type { RetroDrillableReason } from "../src/autopilot/turn-snapshot/afk-frontier.ts";
+import type { AllocationSnapshot } from "../src/schemas/allocation-query.ts";
 import { DEGRADE, degradeDetail } from "../src/autopilot/turn-snapshot/collector.ts";
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -77,6 +78,19 @@ const UPDATE_GOLDEN = process.env.UPDATE_TURN_SNAPSHOT_JSON_GOLDEN === "1";
 const NOW_MS = Date.UTC(2026, 9, 7, 12, 0, 0);
 const FAILED = { ok: false, reason: "all-reads-failed" } as const;
 const ok = <T,>(value: T) => ({ ok: true as const, value });
+
+/** A schema-valid allocation object the snapshot carries verbatim. */
+const ALLOCATION_FIXTURE: AllocationSnapshot = {
+  asOfMs: 1797566102803,
+  windowMs: 604800000,
+  metered: true,
+  unmeteredReason: null,
+  lastUsageMs: 1797566000000,
+  concurrencyCap: 4,
+  lines: [{ line: "orchestrator", setShare: 100, lifecycle: null, active: true, expectedMicros: 600, actualMicros: 500, actualShare: 1, deficitMicros: 100, normalizedDeficit: 100 / 600, inFlight: 1 }],
+  overhead: { totalMicros: 0, byReason: { "overhead-class": 0, "no-agent-id": 0, unresolved: 0 }, byTarget: {} },
+  nonAnthropic: { micros: 0, requests: 0 },
+};
 /** Every signal key the schema defines (the readings each accessor case reports). */
 const SIGNAL_KEYS = Object.keys((TurnSnapshotSchema.shape.signals as unknown as { shape: Record<string, unknown> }).shape).sort();
 /** The env with the replay switch removed (production reads) or set (fail-loud reads). */
@@ -164,7 +178,7 @@ function healthyValues(): TurnSnapshotValues {
     usageEligibility: ok('{"allow": true, "shed": ["scout_orch"], "usage": {"percentLast5h": 85.0, "percentSinceReset": 41.5}, "reasons": {"calibrated": true}}'),
     emergencyBrake: ok('{"engaged":false}'),
     classStats: ok('{"scoreboard":{"classes":[{"cls":"dev_orch","merged":3}]},"shadow":{"verdicts":[]}}'),
-    capacity: ok({ share: 0.5, floorMet: true, floorStatus: "met", window: 7 }),
+    allocation: ok(ALLOCATION_FIXTURE),
     scheduler: { codexRunning: ok(false), scheduler: ok({ state: "running", nonMerges: 1 }) },
     recommendations: ok({ count: 0, firstAction: null }),
     slotEvents: ok('{"events": [{"id": "1791-0", "kind": "subagent_stop", "slot": "dev_orch"}], "last_id": "1791-0"}'),
@@ -193,7 +207,7 @@ function fallbackValues(): TurnSnapshotValues {
     usageEligibility: FAILED,
     emergencyBrake: FAILED,
     classStats: FAILED,
-    capacity: FAILED,
+    allocation: FAILED,
     scheduler: { codexRunning: FAILED, scheduler: FAILED },
     recommendations: FAILED,
     slotEvents: FAILED,
@@ -436,7 +450,7 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
 
   test("the observability section carries the collector values no decide.py rule reads", () => {
     const doc = JSON.parse(readFileSync(join(PARITY_DIR, "golden-healthy.json"), "utf-8"));
-    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "capacity", "direction_drift", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
+    assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "direction_drift", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
     assert.equal(doc.observability.scheduler.stall, "ok");
     assert.equal(typeof doc.observability.active_dev_orch, "number");
     assert.deepEqual(Object.keys(doc.observability.retro).sort(), ["candidate", "drillable", "drillableReason"]);

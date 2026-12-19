@@ -312,17 +312,6 @@ export interface UsageSnapshot {
    * persisted. (issue #2403)
    */
   attributedPercent: number;
-  /**
-   * Quota-Weight burn over the 5h window: `Σ family.total * weight(family)`
-   * (opus/sonnet/haiku from env, unknown implicit 1.0). Exactly 0 unless ALL
-   * THREE HYDRA_QUOTA_WEIGHT_* env vars are set to positive values, mirroring
-   * the all-or-nothing percentage gate. (issue #691)
-   */
-  quotaWeightLast5h: number;
-  /** Quota-Weight burn over the 7d window; same gate as `quotaWeightLast5h`. */
-  quotaWeightLast7d: number;
-  /** True only when all three HYDRA_QUOTA_WEIGHT_* env vars are positive. */
-  quotaWeightCalibrated: boolean;
   weeklyQuotaTokens: number;
   filesScanned: number;
   filesSkippedByMtime: number;
@@ -670,7 +659,7 @@ export interface EligibilityUsageInput {
 }
 
 /**
- * The calibration env, gathered (ADR-0042 Decision 7, issue #4793): the nine
+ * The calibration env, gathered (ADR-0042 Decision 7, issue #4793): the
  * env-derived scalars `assembleSnapshot` consumes, one field per `config.ts`
  * getter. Built by `readSnapshotCalibration()` (config.ts, L2) and passed as
  * `assembleSnapshot`'s defaulted fourth argument, so tests can inject a record
@@ -680,11 +669,7 @@ export interface SnapshotCalibration {
   readonly weeklyQuotaTokens: number;
   /** Weekly Reset Anchor epoch ms, or null when unset. */
   readonly weeklyResetAnchorMs: number | null;
-  readonly cacheReadWeight: number;
   readonly driftReferencePercent: number | null;
   readonly driftFactor: number;
   readonly oauthEstimateDivergenceFactor: number;
-  readonly quotaWeightOpus: number;
-  readonly quotaWeightSonnet: number;
-  readonly quotaWeightHaiku: number;
 }

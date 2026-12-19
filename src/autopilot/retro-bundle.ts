@@ -72,7 +72,7 @@ import {
 import { getAllRecommendations } from "../redis/recommendations.ts";
 import { loadAnchorReflections } from "../reflections/per-anchor.ts";
 import { resolveGithubRepo } from "../github/repo-handle.ts";
-import { listFrictionPatterns } from "../pattern-memory/index.ts";
+import { listFrictionPatterns, listFrictionStoreNames } from "../pattern-memory/index.ts";
 import { getAutopilotHealth } from "../aggregators/autopilot-health.ts";
 // Issue #3972: the pure cross-run trend fold — the "which class burns tokens
 // without shipping" leaf. Pure (no Redis runtime import); the rolling-window
@@ -245,17 +245,13 @@ export interface RetroBundleDeps {
    */
   readCrossRunTrend?: typeof listDispatchOutcomes;
   /**
-   * Skills whose friction stores are folded into the bundle. Defaults to the
-   * code-writing + verification dispatch skills the autopilot runs.
+   * Friction store names folded into the bundle. Defaults to every store the
+   * friction namespace holds (bare skills and per-Target stores).
    */
   frictionSkills?: string[];
+  /** Test override for the default store scan. */
+  listFrictionStores?: typeof listFrictionStoreNames;
 }
-
-const DEFAULT_FRICTION_SKILLS = [
-  "hydra-dev",
-  "hydra-qa",
-  "hydra-target-build",
-];
 
 // ---------------------------------------------------------------------------
 // Public entrypoint
@@ -281,7 +277,6 @@ export async function assembleRetroBundle(
   const readFrictionPatterns = deps.readFrictionPatterns ?? listFrictionPatterns;
   const readStuckSignals = deps.readStuckSignals ?? getAutopilotHealth;
   const readRecentRetroArtifacts = deps.readRecentRetroArtifacts ?? listRecentRetroArtifacts;
-  const frictionSkills = deps.frictionSkills ?? DEFAULT_FRICTION_SKILLS;
   const generatedAt = (deps.now ?? new Date()).toISOString();
 
   const errors: SafeSourceError[] = [];
@@ -481,6 +476,14 @@ export async function assembleRetroBundle(
 
   // 7. Friction-pattern store across the known dispatch skills.
   const frictionPatterns: MemoryPattern[] = [];
+  const frictionSkills =
+    deps.frictionSkills ??
+    (await safeSource<string[]>(
+      "friction",
+      errors,
+      [],
+      () => (deps.listFrictionStores ?? listFrictionStoreNames)(),
+    ));
   for (const skill of frictionSkills) {
     const patterns = await safeSource<MemoryPattern[]>(
       "friction",

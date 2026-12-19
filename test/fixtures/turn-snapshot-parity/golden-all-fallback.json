@@ -104,6 +104,10 @@
   "validation": {
     "ok": true
   },
+  "allocation": {
+    "ok": false,
+    "reason": "all-reads-failed"
+  },
   "observability": {
     "health": {
       "service": {
@@ -113,10 +117,6 @@
       "failedServices": 0
     },
     "direction_drift": false,
-    "capacity": {
-      "ok": false,
-      "reason": "all-reads-failed"
-    },
     "scheduler": {
       "codex_running": {
         "ok": false,

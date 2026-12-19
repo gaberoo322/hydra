@@ -16,18 +16,11 @@
  *
  * Each reader's parse/fallback/fail-loud semantics are moved VERBATIM from
  * `usage-tracker.ts` (and, for `getWeeklyPaceCeiling`, from `eligibility.ts`):
- * unset/empty → default; non-empty-but-bad → `logger.error` + default; the
- * quota/weight family is all-or-nothing (0 unless explicitly set positive). The
+ * unset/empty → default; non-empty-but-bad → `logger.error` + default. The
  * env-var meanings are documented at length in the `usage-tracker.ts` header.
  */
 
 import { logger } from "../logger.ts";
-// Type-only (compile-erased) downward reference to the pure math leaf for the
-// `CategoryWeights` shape the #3825 burn-weight readers return. No runtime edge:
-// `./token-math.ts` imports nothing from this leaf, so the import graph stays
-// acyclic. A VALUE import would be fine too, but type-only keeps the env-reader
-// leaf pure-leaf-shaped.
-import type { CategoryWeights } from "./token-math.ts";
 // Type-only downward edge to the L1 types leaf (issue #4793) for the
 // `SnapshotCalibration` record `readSnapshotCalibration` returns; types.ts
 // imports nothing from this file, so no cycle.
@@ -114,15 +107,6 @@ export const DEFAULT_OAUTH_USAGE_BACKOFF_BASE_MS = 30_000;
  * during an outage. Overridable via `HYDRA_OAUTH_USAGE_BACKOFF_MAX_MS`.
  */
 export const DEFAULT_OAUTH_USAGE_BACKOFF_MAX_MS = 900_000;
-
-/**
- * Default per-token-type cache-read weight (issue #873): 1.0 = identity =
- * the pre-#873 full-weight behaviour. Keeping the default at identity makes an
- * unset `HYDRA_USAGE_CACHE_READ_WEIGHT` a pure no-op so the change is purely
- * calibration-gated (the principled ~0.1 production value lives in host config,
- * not a hardcoded constant fit to one week).
- */
-export const DEFAULT_CACHE_READ_WEIGHT = 1.0;
 
 /**
  * Default factor by which the tracker's `percentSinceReset` may diverge from
@@ -329,28 +313,6 @@ export function getWeeklyResetAnchorMs(): number | null {
 }
 
 /**
- * The operator-tunable per-token-type cache-read weight `w_cache` from
- * `HYDRA_USAGE_CACHE_READ_WEIGHT`. Unset/empty falls back to
- * {@link DEFAULT_CACHE_READ_WEIGHT} (identity). A non-empty-but-bad value
- * (non-finite or <= 0) is logged (fail-loud) and also falls back to the
- * default, since it signals a mis-configured env var the operator should fix.
- * Pure + env-only so the weighted-unit math stays unit-testable. (issue #873)
- */
-export function getCacheReadWeight(): number {
-  const raw = process.env.HYDRA_USAGE_CACHE_READ_WEIGHT;
-  if (raw === undefined || raw === "") return DEFAULT_CACHE_READ_WEIGHT;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    logger.error(
-      { envVar: "HYDRA_USAGE_CACHE_READ_WEIGHT", raw, fallback: DEFAULT_CACHE_READ_WEIGHT },
-      "[usage-tracker] HYDRA_USAGE_CACHE_READ_WEIGHT is set but not a positive finite number; falling back to default",
-    );
-    return DEFAULT_CACHE_READ_WEIGHT;
-  }
-  return parsed;
-}
-
-/**
  * Operator-seeded reference `percentSinceReset` for drift detection, or `null`
  * when `HYDRA_USAGE_DRIFT_REFERENCE_PERCENT` is unset/empty/non-positive. A
  * non-empty-but-bad value is logged (fail-loud). Unset => drift detection is
@@ -415,20 +377,8 @@ export function getOAuthEstimateDivergenceFactor(): number {
   return parsed;
 }
 
-export function getQuotaWeightOpus(): number {
-  return parseQuotaEnv(process.env.HYDRA_QUOTA_WEIGHT_OPUS);
-}
-
-export function getQuotaWeightSonnet(): number {
-  return parseQuotaEnv(process.env.HYDRA_QUOTA_WEIGHT_SONNET);
-}
-
-export function getQuotaWeightHaiku(): number {
-  return parseQuotaEnv(process.env.HYDRA_QUOTA_WEIGHT_HAIKU);
-}
-
 /**
- * Gather the nine calibration env reads `assembleSnapshot` needs into one typed
+ * Gather the calibration env reads `assembleSnapshot` needs into one typed
  * record (ADR-0042 Decision 7, issue #4793). Calls each existing getter exactly
  * once — no new parsing; the getters keep their own fail-loud fallbacks. It is
  * `assembleSnapshot`'s default fourth argument, so it is evaluated at CALL time
@@ -438,13 +388,9 @@ export function readSnapshotCalibration(): SnapshotCalibration {
   return {
     weeklyQuotaTokens: getWeeklyQuotaTokens(),
     weeklyResetAnchorMs: getWeeklyResetAnchorMs(),
-    cacheReadWeight: getCacheReadWeight(),
     driftReferencePercent: getDriftReferencePercent(),
     driftFactor: getDriftFactor(),
     oauthEstimateDivergenceFactor: getOAuthEstimateDivergenceFactor(),
-    quotaWeightOpus: getQuotaWeightOpus(),
-    quotaWeightSonnet: getQuotaWeightSonnet(),
-    quotaWeightHaiku: getQuotaWeightHaiku(),
   };
 }
 
@@ -634,125 +580,6 @@ export function getEmergencyStopPercent(): number {
     return DEFAULT_EMERGENCY_STOP_PERCENT;
   }
   return parsed;
-}
-
-// ---------------------------------------------------------------------------
-// Ranked-report burn weights (issue #3825) — DISTINCT from the live-fold
-// readers above. The live estimate/pacing fold (`getCacheReadWeight` +
-// `getQuotaWeightOpus/Sonnet/Haiku`) is deliberately identity-by-default so a
-// deploy changes no gating behaviour until the operator calibrates. The ranked
-// culprit report, by contrast, ships with LIST-PRICE defaults so it answers
-// "what is burning the weekly quota?" correctly out of the box — cache writes
-// are 57–68% of real burn and were invisible while every weight was 1.0. These
-// knobs give the report its own recalibratable weight set under a separate
-// `HYDRA_USAGE_BURN_WEIGHT_*` / `HYDRA_USAGE_BURN_FAMILY_*` namespace so the
-// report's list-price calibration NEVER leaks into the live gate. The ratios
-// (cache read 0.1x, cache write 1.25x 5m-TTL, output 5.0x, input 1.0x; family
-// opus 5 / sonnet 3 / haiku 1 by per-MTok input price) are a LIST-PRICE PROXY
-// for an OAuth meter whose unit is opaque — a hypothesis the report validates,
-// never an assumption it ships.
-// ---------------------------------------------------------------------------
-
-/** Default burn weight for a fresh input token (the 1.0x baseline). */
-export const DEFAULT_BURN_WEIGHT_INPUT = 1.0;
-/** Default burn weight for an output token (~5.0x a fresh input token). */
-export const DEFAULT_BURN_WEIGHT_OUTPUT = 5.0;
-/** Default burn weight for a cache-read token (~0.1x a fresh input token). */
-export const DEFAULT_BURN_WEIGHT_CACHE_READ = 0.1;
-/** Default burn weight for a cache-write / cacheCreation token (~1.25x at 5m TTL). */
-export const DEFAULT_BURN_WEIGHT_CACHE_CREATION = 1.25;
-
-/** Default burn family weight for opus (5x haiku by per-MTok input price). */
-export const DEFAULT_BURN_FAMILY_OPUS = 5;
-/** Default burn family weight for sonnet (3x haiku by per-MTok input price). */
-export const DEFAULT_BURN_FAMILY_SONNET = 3;
-/** Default burn family weight for haiku (the 1x baseline). */
-export const DEFAULT_BURN_FAMILY_HAIKU = 1;
-
-/**
- * Read a ranked-report burn weight env var as a POSITIVE finite number.
- * Unset/empty → `fallback`; a non-empty-but-non-positive/non-finite value is
- * logged (fail-loud, mirroring {@link getCacheReadWeight}'s discipline) and also
- * falls back, since it signals a mis-configured env var the operator should fix
- * rather than a weight that silently drops a category. Pure + env-only.
- */
-function readBurnWeight(envVar: string, fallback: number): number {
-  const raw = process.env[envVar];
-  if (raw === undefined || raw === "") return fallback;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    logger.error(
-      { envVar, raw, fallback },
-      "[usage-tracker] burn-weight env var is set but not a positive finite number; falling back to default",
-    );
-    return fallback;
-  }
-  return parsed;
-}
-
-/** Ranked-report burn weight for fresh input tokens (default {@link DEFAULT_BURN_WEIGHT_INPUT}). (issue #3825) */
-export function getBurnWeightInput(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_WEIGHT_INPUT", DEFAULT_BURN_WEIGHT_INPUT);
-}
-
-/** Ranked-report burn weight for output tokens (default {@link DEFAULT_BURN_WEIGHT_OUTPUT}). (issue #3825) */
-export function getBurnWeightOutput(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_WEIGHT_OUTPUT", DEFAULT_BURN_WEIGHT_OUTPUT);
-}
-
-/** Ranked-report burn weight for cache-read tokens (default {@link DEFAULT_BURN_WEIGHT_CACHE_READ}). (issue #3825) */
-export function getBurnWeightCacheRead(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_WEIGHT_CACHE_READ", DEFAULT_BURN_WEIGHT_CACHE_READ);
-}
-
-/** Ranked-report burn weight for cache-write / cacheCreation tokens (default {@link DEFAULT_BURN_WEIGHT_CACHE_CREATION}). (issue #3825) */
-export function getBurnWeightCacheCreation(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_WEIGHT_CACHE_CREATION", DEFAULT_BURN_WEIGHT_CACHE_CREATION);
-}
-
-/**
- * The ranked report's four per-category burn weights, resolved together as a
- * {@link CategoryWeights} object — the shape {@link weightedTokens} (in
- * `./token-math.ts`) consumes. Composes the four `getBurnWeight*` readers; pure
- * over `process.env` only. (issue #3825)
- */
-export function getBurnCategoryWeights(): CategoryWeights {
-  return {
-    input: getBurnWeightInput(),
-    output: getBurnWeightOutput(),
-    cacheRead: getBurnWeightCacheRead(),
-    cacheCreation: getBurnWeightCacheCreation(),
-  };
-}
-
-/** Ranked-report burn family weight for opus (default {@link DEFAULT_BURN_FAMILY_OPUS}). (issue #3825) */
-export function getBurnFamilyWeightOpus(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_FAMILY_OPUS", DEFAULT_BURN_FAMILY_OPUS);
-}
-
-/** Ranked-report burn family weight for sonnet (default {@link DEFAULT_BURN_FAMILY_SONNET}). (issue #3825) */
-export function getBurnFamilyWeightSonnet(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_FAMILY_SONNET", DEFAULT_BURN_FAMILY_SONNET);
-}
-
-/** Ranked-report burn family weight for haiku (default {@link DEFAULT_BURN_FAMILY_HAIKU}). (issue #3825) */
-export function getBurnFamilyWeightHaiku(): number {
-  return readBurnWeight("HYDRA_USAGE_BURN_FAMILY_HAIKU", DEFAULT_BURN_FAMILY_HAIKU);
-}
-
-/**
- * The ranked report's per-model-family burn weights, resolved together — the
- * `{opus, sonnet, haiku}` shape `familyWeight` (in `./token-math.ts`) consumes.
- * The `unknown` family is deliberately absent (it carries the implicit 1.0
- * weight `familyWeight` assigns when no knob exists, mirroring the live fold).
- * Pure over `process.env` only. (issue #3825)
- */
-export function getBurnFamilyWeights(): { opus: number; sonnet: number; haiku: number } {
-  return {
-    opus: getBurnFamilyWeightOpus(),
-    sonnet: getBurnFamilyWeightSonnet(),
-    haiku: getBurnFamilyWeightHaiku(),
-  };
 }
 
 /**

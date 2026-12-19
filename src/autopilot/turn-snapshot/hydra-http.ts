@@ -51,8 +51,12 @@ export interface TurnSnapshotHydra {
   get(path: string, opts?: HydraGetOptions): Promise<HydraRead>;
   /** `GET /api/autopilot/board-state` — the orch board counts + glm_withheld (slice 2); `$(...)`-captured, so trailing newlines are stripped and an empty body is `failed: empty-body`. */
   orchBoardState(): Promise<HydraRead>;
-  /** `GET /api/autopilot/board-state?scope=target` — the Target board counts (slice 4); same budget and failure rules. */
-  targetBoardState(): Promise<HydraRead>;
+  /**
+   * `GET /api/autopilot/board-state?scope=target` — the Target board counts (slice 4); same budget and failure rules.
+   * With a `targetId` the read names that registry Target (`&target=<id>`, ADR-0048 D1): the route resolves its repo
+   * through the registry, so two active Targets never read the same board.
+   */
+  targetBoardState(targetId?: string): Promise<HydraRead>;
   /**
    * The design-concept artifact body for `issue-<N>` (slice 3's grill probe),
    * or `""` when the read failed, timed out or was not 2xx (a 404 = no
@@ -132,7 +136,8 @@ export function createTurnSnapshotHydra(opts: TurnSnapshotHydraOptions = {}): Tu
   return {
     get,
     orchBoardState: () => captured("/autopilot/board-state", { timeoutMs: BOARD_STATE_TIMEOUT_MS }),
-    targetBoardState: () => captured("/autopilot/board-state?scope=target", { timeoutMs: BOARD_STATE_TIMEOUT_MS }),
+    targetBoardState: (targetId) =>
+      captured(`/autopilot/board-state?scope=target${targetId === undefined ? "" : `&target=${encodeURIComponent(targetId)}`}`, { timeoutMs: BOARD_STATE_TIMEOUT_MS }),
     async designConceptBody(issue) {
       const res = await call(`/design-concepts/issue-${issue}`, DESIGN_CONCEPT_TIMEOUT_MS);
       if ("error" in res || res.status < 200 || res.status > 299) return "";

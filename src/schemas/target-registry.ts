@@ -24,9 +24,15 @@ function effectivePort(url: URL): string {
   return url.protocol === "https:" ? "443" : "80";
 }
 
+/** Lowercase-slug grammar for a Target id; the allocation line names share it. */
+export const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+/** A Target id: the registry's id grammar, imported by every schema keyed by Target id. */
+export const TargetIdSchema = z.string().regex(SLUG_PATTERN, "id must be a lowercase slug");
+
 export const TargetEntrySchema = z
   .object({
-    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "id must be a lowercase slug"),
+    id: TargetIdSchema,
     repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "repo must be in owner/name form"),
     workspace: z.string().regex(/^(\/|~\/)\S*$/, "workspace must be absolute or ~/-prefixed"),
     baseBranch: z.string().min(1),

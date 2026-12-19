@@ -18,6 +18,7 @@ const {
   findUnresolved,
   routeResolves,
   looksLikeSymbol,
+  attributedSymbols,
   referenceRatchet,
   listPlaybooks,
   EXAMPLE_MARKER,
@@ -259,5 +260,38 @@ describe("playbook-reference-check: the real playbooks", () => {
     assert.ok(files.includes("docs/operator-playbooks/hydra-autopilot.md"));
     assert.ok(files.some((f: string) => f.startsWith("docs/operator-playbooks/_fragments/")));
     assert.ok(!files.some((f: string) => f.endsWith("README.md")));
+  });
+});
+
+describe("playbook-reference-check: attribution has one home", () => {
+  const CORPUS = [
+    "The `liveHelper()` in `src/live.ts` does it.",
+    "See `LIVE_CONSTANT` of `src/live.ts` here.",
+    "`src/live.ts`'s `liveHelper` is the entry.",
+    "`src/live.ts` — the `LIVE_CONSTANT` constant.",
+    "`handle_stall` (in `scripts/tool.py`) runs.",
+    "`handle_stall()` from `scripts/tool.py` runs.",
+    "`src/live.ts` exports `liveHelper()` for callers.",
+    "`model` in `src/live.ts` is a plain word.",
+    "`LIVE_CONSTANT` in `docs/notes.md` is not source.",
+    "`someKey` in `config/thing.json` is not source.",
+    "`liveHelper`, `src/live.ts` and `LIVE_CONSTANT` are a list.",
+    "Nothing attributed on this line at all.",
+  ];
+
+  for (const line of CORPUS) {
+    test(`attributedSymbols and extractReferences agree on: ${line}`, () => {
+      const attributed = [...attributedSymbols(line)].map((ident: string) => ident.replace("()", ""));
+      const extracted = extractReferences(PB, line)
+        .filter((r: { kind: string }) => r.kind === "symbol")
+        .map((r: { ref: string }) => r.ref.slice(r.ref.lastIndexOf("#") + 1));
+      assert.deepEqual([...new Set(attributed)].sort(), [...new Set(extracted)].sort());
+    });
+  }
+
+  test("the corpus holds both attributed and unattributed lines", () => {
+    const hits = CORPUS.map((l) => attributedSymbols(l).size > 0);
+    assert.ok(hits.some(Boolean), "some line is attributed");
+    assert.ok(hits.some((h) => !h), "some line is not attributed");
   });
 });

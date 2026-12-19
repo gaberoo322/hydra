@@ -31,15 +31,15 @@ Read the layers bottom-up. A file imports only from its own layer or a lower one
 | L2 config | `config` |
 | L3 pure folds | `eligibility`, `transcript-fold`, `snapshot-assembly` (`eligibility` sits below `snapshot-assembly`) |
 | — purity line — | |
-| L4 I/O sources | `oauth-usage`, `oauth-read-cache`, `transcript-scan`, `surrogate`, `usage-by-issue` |
+| L4 I/O sources | `oauth-usage`, `oauth-read-cache`, `transcript-scan`, `surrogate` |
 | L5 coordinators | `usage-tracker`, `eligibility-usage` |
-| L6 derived reads | `cost-by-class`, `cost-per-merged-pr`, `class-cost-efficiency`, `weighted-quota-estimate` |
+| L6 derived reads | `cost-by-class`, `cost-per-merged-pr`, `class-cost-efficiency` |
 | barrel | `index` (re-exports only) |
 
 The rule covers **type-only imports too**. A type-only back-edge is exactly how
-`types.ts → transcript-scan.ts` crept in, so it gets no exemption. `surrogate` and
-`usage-by-issue` import nothing else from `src/cost/`, but both do Redis I/O, so they sit
-in L4 and are not leaves.
+`types.ts → transcript-scan.ts` crept in, so it gets no exemption. `surrogate`
+imports nothing else from `src/cost/`, but it does Redis I/O, so it sits in L4 and is
+not a leaf.
 
 Why purity and not pipeline order (scan → assemble → eligibility)? With pipeline order,
 `snapshot-assembly → eligibility` (`deriveHardStop`) is a back-edge that has to be

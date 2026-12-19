@@ -1,20 +1,14 @@
 /**
  * retro-inputs.ts — the ONE shared leaf holding the pure CLI-arg parser and
- * cue-grammar regex common to the two retro emit planners (issue #4535).
+ * cue-grammar regex used by the retro emit planner (issue #4535).
  *
- * Consumers:
- *   - scripts/ci/hydra-retro-emit.ts — the `/hydra-retro` (Orchestrator)
- *     skill's pure routing core (epic #917).
- *   - scripts/target/target-retro.ts — the `/hydra-target-retro` (Target)
- *     skill's pure routing core (epic #1052).
+ * Consumer: scripts/ci/hydra-retro-emit.ts — the `/hydra-retro` skill's pure
+ * routing core (epic #917). The Target retro planner that once shared this leaf
+ * was folded into `/hydra-retro`'s Target sub-pass (ADR-0048 D8).
  *
- * Before #4535 each planner hand-duplicated these two primitives
- * byte-for-byte (the parseArgs doc-comments differed only in a trailing
- * skill-specific clause), so a CLI-contract change (a new flag) or a
- * cue-grammar change had to be made twice in lockstep. This leaf is the
- * domain-neutral seam both planners import, so a fix lands once — the same
- * shape as src/mutation-gate-inputs.ts for the ci/target mutation-gate pair
- * (issue #4489/#4346).
+ * The leaf is the domain-neutral seam for the CLI-contract and cue-grammar, so
+ * a fix lands once — the same shape as src/mutation-gate-inputs.ts for the
+ * ci/target mutation-gate pair (issue #4489/#4346).
  *
  * The leaf lives under src/ deliberately (mirrors #4346 INV-10): the PR's own
  * mutation gate mutates only src/**\/*.ts, so placing the shared parser and

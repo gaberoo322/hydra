@@ -49,7 +49,11 @@ export type YamlValue = YamlScalar | Record<string, YamlScalar>;
 export interface ConfigParseResult {
   ok: boolean;
   /** The parsed document shape: an optional list (under `topKey`) of record maps. */
-  value: { entries?: Array<Record<string, YamlValue>> };
+  value: {
+    entries?: Array<Record<string, YamlValue>>;
+    /** Top-level scalar keys named in `scalarKeys`, coerced with {@link parseScalar}. */
+    scalars?: Record<string, YamlScalar>;
+  };
   errors: string[];
 }
 
@@ -65,6 +69,14 @@ export interface ParseConfigYamlOptions {
    * empty-value coercion.
    */
   nestedMappings?: boolean;
+  /**
+   * Top-level keys that carry an inline scalar (`concurrencyCap: 8`) instead of
+   * introducing the list. Opt-in, default empty: with it omitted every other
+   * top-level key still errors, so existing callers are unchanged. A listed key
+   * stores `parseScalar(value)` under `value.scalars[key]`; an empty inline
+   * value, a duplicate key and indented content after the key are each errors.
+   */
+  scalarKeys?: readonly string[];
 }
 
 /**
@@ -125,7 +137,7 @@ export function parseConfigYaml(
   raw: string,
   options: ParseConfigYamlOptions,
 ): ConfigParseResult {
-  const { topKey, nestedMappings = false } = options;
+  const { topKey, nestedMappings = false, scalarKeys = [] } = options;
   const errors: string[] = [];
   const result: ConfigParseResult["value"] = {};
   const lines = raw.split("\n");
@@ -160,6 +172,17 @@ export function parseConfigYaml(
       const key = m[1];
       const inline = m[2];
       currentTopKey = key;
+      if (key !== topKey && scalarKeys.includes(key)) {
+        currentItem = null;
+        if (inline.trim() === "") {
+          errors.push(`line ${i + 1}: scalar key '${key}' needs an inline value`);
+        } else if (result.scalars !== undefined && key in result.scalars) {
+          errors.push(`line ${i + 1}: duplicate scalar key '${key}'`);
+        } else {
+          result.scalars = { ...result.scalars, [key]: parseScalar(inline) };
+        }
+        continue;
+      }
       if (key === topKey) {
         currentList = [];
         result.entries = currentList;

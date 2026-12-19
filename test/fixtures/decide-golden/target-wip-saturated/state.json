@@ -981,9 +981,6 @@
         }
       },
       "attributedPercent": 98.49042011537394,
-      "quotaWeightLast5h": 0,
-      "quotaWeightLast7d": 0,
-      "quotaWeightCalibrated": false,
       "weeklyQuotaTokens": 220000000000,
       "fiveHourQuotaTokens": 4920000000,
       "filesScanned": 1149,

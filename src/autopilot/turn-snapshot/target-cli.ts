@@ -15,9 +15,11 @@
  *                         (`--target-lane-degraded 0|1` when run alone)
  *   target-risk-surface   the Target Manifest risk surface
  *   target-experiment     the experiment_target dispatch signals (#5829)
+ *   target-pause          the per-Target operator pause flag (#6067)
  */
 
 import { InvariantViolationError } from "../../errors.ts";
+import { listActiveTargets, type ResolvedTarget } from "../../target-registry.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
@@ -30,6 +32,7 @@ import {
   type StatusResponse,
   type TargetExperimentSnapshot,
 } from "./target-experiment.ts";
+import { collectTargetPause, targetPauseFallbackSnapshot, TARGET_PAUSE_COLLECTOR, type TargetPauseSnapshot } from "./target-pause.ts";
 import { collectTargetBoard, targetBoardFallbackSnapshot, TARGET_BOARD_COLLECTOR, type TargetBoardSnapshot } from "./target-board.ts";
 import {
   collectTargetRiskSurface,
@@ -43,13 +46,15 @@ import {
   type TargetScanSnapshot,
 } from "./target-scan-boards.ts";
 
-export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR];
+export const TARGET_COLLECTORS: readonly string[] = [TARGET_BOARD_COLLECTOR, TARGET_SCAN_BOARDS_COLLECTOR, TARGET_RISK_SURFACE_COLLECTOR, TARGET_EXPERIMENT_COLLECTOR, TARGET_PAUSE_COLLECTOR];
 
 /** What the Target collectors need — production values come from the CLI's factory. */
 export interface TargetCliDeps {
   /** The `TurnSnapshotGithub` port built against the TARGET repo. */
   readonly github: TurnSnapshotGithub;
   readonly hydra: Pick<TurnSnapshotHydra, "get" | "targetBoardState">;
+  /** The registry Target's id (#6067): scopes the pause reads to it. Absent for the env-chain Target, which has no registry entry. */
+  readonly targetId?: string;
   /** The Target workspace (`HYDRA_TARGET_REPO`, else the seam's workspace). */
   readonly workspace: () => string;
   /** The Target facts (print-target-facts.ts's `collectTargetFacts`). */
@@ -77,6 +82,7 @@ interface TargetValues {
   targetScan?: TargetScanSnapshot;
   targetRiskSurface?: TargetRiskSurfaceSnapshot;
   targetExperiment?: TargetExperimentSnapshot;
+  targetPause?: TargetPauseSnapshot;
 }
 
 /** A run's output: the typed values and their degraded markers. */
@@ -180,14 +186,77 @@ export async function runTargetCollectors(
         io,
         () => {
           const d = getDeps();
-          const readPause = () => d.hydra.get(EXPERIMENT_PAUSE_PATH);
+          const readPause = () => d.hydra.get(d.targetId === undefined ? EXPERIMENT_PAUSE_PATH : `${EXPERIMENT_PAUSE_PATH}?target=${encodeURIComponent(d.targetId)}`);
           return collectTargetExperiment({ github: d.github, readPause, fetchStatus: d.experimentStatus, ghListLimit: args.ghListLimit });
         },
         () => targetExperimentFallbackSnapshot(),
         degraded,
       );
       values.targetExperiment = s;
+    } else if (collector === TARGET_PAUSE_COLLECTOR) {
+      const s: TargetPauseSnapshot = await guarded(
+        collector,
+        io,
+        () => {
+          const d = getDeps();
+          return collectTargetPause({ ...(d.targetId === undefined ? {} : { targetId: d.targetId }), read: (path) => d.hydra.get(path) });
+        },
+        () => targetPauseFallbackSnapshot(),
+        degraded,
+      );
+      values.targetPause = s;
     }
   }
   return { values, degraded };
+}
+
+// ---------------------------------------------------------------------------
+// The fleet (ADR-0048 D1, #6066): every active Target, each its own collector run
+// ---------------------------------------------------------------------------
+
+/**
+ * One Target the snapshot reads. `entry` is its registry row; `null` marks the
+ * one transitional env-chain Target (#6074 retires it), keyed by the env name.
+ */
+export interface FleetTarget {
+  readonly id: string;
+  readonly entry: ResolvedTarget | null;
+}
+
+/**
+ * The snapshot's fleet: exactly the registry entries whose lifecycle is `active`,
+ * in registry-file order. A registry that loads with zero active entries, or
+ * fails to load, falls back to the single env-chain Target (the same fallback
+ * `resolveCliTarget` takes). Never empty, never throws.
+ */
+export function resolveFleet(envTargetName: () => string, registryPath?: string): FleetTarget[] {
+  const listed = listActiveTargets(registryPath);
+  if (listed.ok && listed.targets.length > 0) return listed.targets.map((entry) => ({ id: entry.id, entry }));
+  return [{ id: envTargetName(), entry: null }];
+}
+
+/** Tag every stderr line with its Target, so a several-Target run's notes stay attributable. */
+function prefixedIo(io: TargetCliIo, id: string): TargetCliIo {
+  return { stderr: (text) => io.stderr(`target ${id}: ${text}`) };
+}
+
+/**
+ * Run the given Target collectors once per fleet member, SEQUENTIALLY in fleet
+ * order (deterministic notes and markers, no REST burst). Each member gets deps
+ * built from its own entry only, so one Target's reads never reach another's.
+ * With one member the run is the plain {@link runTargetCollectors} call (no
+ * stderr prefix), which keeps the single-Target output byte-identical.
+ */
+export async function runTargetFleet(
+  members: readonly FleetTarget[],
+  names: readonly string[],
+  argsFor: (index: number) => TargetCliArgs,
+  depsFor: (member: FleetTarget) => (() => TargetCliDeps) | undefined,
+  io: TargetCliIo,
+): Promise<TargetCliOutput[]> {
+  const outputs: TargetCliOutput[] = [];
+  for (const [i, member] of members.entries()) {
+    outputs.push(await runTargetCollectors(names, argsFor(i), depsFor(member), members.length > 1 ? prefixedIo(io, member.id) : io));
+  }
+  return outputs;
 }

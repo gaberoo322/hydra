@@ -24,7 +24,7 @@ enforced-by: scripts/ci/schema-seam-check.ts (advisory)
 
 ### STD-VERIFY-NEVER-THROW
 
-Merge, grounding and verification code never throws. It returns result objects so callers decide how to report failure. A function whose own doc claims never-throw / returns a result object is the mechanically checked scope; the reviewer still owns which modules should make that claim.
+Merge, grounding and verification code never throws; it returns result objects. Function-doc claims are scanned. A module header's claim (never throws, always exits 0, one JSON line) also binds `main()` and top-level code: an unguarded read, parse, config getter or injected callback breaks the claim.
 
 enforced-by: scripts/ci/never-throw-scan.ts (advisory), reviewer
 
@@ -100,7 +100,7 @@ enforced-by: reviewer
 
 State that a case mutates and a sibling case reads is reset in `beforeEach`, never `before`. Reserve `before` and `after` for suite-lifetime setup such as opening and closing a connection.
 
-enforced-by: reviewer
+enforced-by: src/ast-grep-rules/test-env-mutation-unrestored.yml (advisory), src/ast-grep-rules/test-reset-helper-not-beforeeach.yml (advisory), reviewer
 
 ## Design
 

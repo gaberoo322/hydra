@@ -60,7 +60,6 @@ describe("skillToCostClass", () => {
     assert.equal(skillToCostClass("hydra-qa"), "qa");
     assert.equal(skillToCostClass("hydra-target-qa"), "qa");
     assert.equal(skillToCostClass("hydra-retro"), "retro");
-    assert.equal(skillToCostClass("hydra-target-retro"), "retro");
     assert.equal(skillToCostClass("hydra-cleanup"), "cleanup");
     assert.equal(skillToCostClass("hydra-research"), "research");
     assert.equal(skillToCostClass("hydra-issue-research"), "research");
@@ -135,7 +134,6 @@ describe("projectCostByClass", () => {
     // fields. projectCostByClass stays a pure fold over (skill, tokens).
     assert.equal(result.source, "dispatch-surrogate");
     assert.equal(result.byClass.research.byModel.opus, 0);
-    assert.equal(result.byClass.research.quotaWeight, 0);
   });
 
   test("multiple skills in the same class roll up + sort desc", () => {
@@ -258,7 +256,6 @@ describe("getCostByClass (Redis-backed)", () => {
     // transcript-24h arm.
     assert.equal(result.source, "dispatch-surrogate");
     assert.equal(result.byClass.research.byModel.opus, 0);
-    assert.equal(result.byClass.research.quotaWeight, 0);
   });
 
   test("empty day => zeroed breakdown (no throw)", async () => {
@@ -335,8 +332,6 @@ describe("projectCostByClassFromTranscript (pure, issue #3752 comprehensive arm)
       tokensLast24h: 1000,
       date: "2026-08-05",
       window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
     });
     const bucketSum = COST_CLASS_ORDER.reduce((s, c) => s + result.byClass[c].tokens, 0);
     assert.equal(bucketSum, result.totalTokens, "bucket sum === totalTokens");
@@ -355,8 +350,6 @@ describe("projectCostByClassFromTranscript (pure, issue #3752 comprehensive arm)
       tokensLast24h: 1000,
       date: "2026-08-05",
       window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
     });
     assert.equal(result.byClass.interactive.tokens, 940);
     // 'other' stays reserved for a recorded-but-untaxonomised hydra skill — it is
@@ -371,44 +364,23 @@ describe("projectCostByClassFromTranscript (pure, issue #3752 comprehensive arm)
       tokensLast24h: 10,
       date: "2026-08-05",
       window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
     });
     assert.equal(result.source, "transcript-24h");
   });
 
-  test("every entry carries a per-model breakdown + quotaWeight (INV-4)", () => {
+  test("every entry carries a per-model breakdown (INV-4)", () => {
     const result = projectCostByClassFromTranscript({
       bySkillByModel24h: { "hydra-dev": skillRow("opus", 300) },
       tokensLast24h: 300,
       date: "2026-08-05",
       window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
     });
     const dev = result.byClass["dev-orch"];
     assert.equal(dev.byModel.opus, 300);
     assert.equal(dev.byModel.sonnet, 0);
     assert.equal(dev.byModel.haiku, 0);
-    // Quota-Weight = Σ byModel[f] * familyWeight(f) = 300 * 5 (opus weight) = 1500.
-    assert.equal(dev.quotaWeight, 1500);
-    // A zero-token class still carries the full byModel shape + quotaWeight 0.
+    // A zero-token class still carries the full byModel shape.
     assert.equal(result.byClass.qa.byModel.opus, 0);
-    assert.equal(result.byClass.qa.quotaWeight, 0);
-  });
-
-  test("quotaWeight is 0 when uncalibrated, but byModel is still populated (INV-4/INV-7)", () => {
-    const result = projectCostByClassFromTranscript({
-      bySkillByModel24h: { "hydra-dev": skillRow("opus", 300) },
-      tokensLast24h: 300,
-      date: "2026-08-05",
-      window: "last 24h (transcript)",
-      weights: { opus: 1, sonnet: 1, haiku: 1 },
-      quotaWeightCalibrated: false,
-    });
-    assert.equal(result.byClass["dev-orch"].quotaWeight, 0);
-    // byModel is populated regardless of the calibration gate.
-    assert.equal(result.byClass["dev-orch"].byModel.opus, 300);
   });
 
   test("empty cross-tab => zeroed breakdown, totalTokens 0, no NaN (INV-1 empty case)", () => {
@@ -417,39 +389,14 @@ describe("projectCostByClassFromTranscript (pure, issue #3752 comprehensive arm)
       tokensLast24h: 0,
       date: "2026-08-05",
       window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
     });
     assert.equal(result.totalTokens, 0);
     for (const c of COST_CLASS_ORDER) {
       assert.equal(result.byClass[c].tokens, 0);
       assert.equal(result.byClass[c].fraction, 0);
-      assert.equal(result.byClass[c].quotaWeight, 0);
     }
   });
 
-  test("a Haiku-heavy class does NOT outrank an Opus-heavy class on quotaWeight (the inversion INV-4 prevents)", () => {
-    // Raw tokens: cleanup (Haiku) 1000 > dev-orch (Opus) 100. But Quota-Weight
-    // with opus=5, haiku=0.2: dev-orch = 500, cleanup = 200 — dev-orch burns MORE
-    // quota despite fewer raw tokens, the false 'quota hog' read INV-4 prevents.
-    const result = projectCostByClassFromTranscript({
-      bySkillByModel24h: {
-        "hydra-dev": skillRow("opus", 100),
-        "hydra-cleanup": skillRow("haiku", 1000),
-      },
-      tokensLast24h: 1100,
-      date: "2026-08-05",
-      window: "last 24h (transcript)",
-      weights: { opus: 5, sonnet: 1, haiku: 0.2 },
-      quotaWeightCalibrated: true,
-    });
-    assert.ok(
-      result.byClass["dev-orch"].quotaWeight > result.byClass.cleanup.quotaWeight,
-      "Opus-heavy class must outrank Haiku-heavy class on quota burn",
-    );
-    // ...while on RAW tokens the ordering inverts (the trap INV-4 closes):
-    assert.ok(result.byClass.cleanup.tokens > result.byClass["dev-orch"].tokens);
-  });
 });
 
 // ---------------------------------------------------------------------------

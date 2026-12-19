@@ -75,6 +75,7 @@ import {
 } from "../lifecycle/index.ts";
 import { fetchOpenBlockerNumbers } from "../github/blockers.ts";
 import { getTargetGithubRepo } from "../target-config.ts";
+import { lookupTarget } from "../target-registry.ts";
 import {
   deriveBoardState,
   blockerExcludedIssueNumbers,
@@ -142,7 +143,8 @@ function emptyCounts(): Omit<
 
 /** Reader for the open-issue list. Defaults to the GitHub-Read seam. */
 interface OpenIssuesReader {
-  (): Promise<IssueReadResult<IssueRow>>;
+  /** `repo` is the scope/target-selected handle; undefined = the Orchestrator's own repo. */
+  (repo?: string): Promise<IssueReadResult<IssueRow>>;
 }
 
 /** The batched issue-search reader the work-queue blocker lookup wraps. */
@@ -224,9 +226,21 @@ export function createAutopilotBoardRouter(deps: AutopilotBoardRouterDeps = {}) 
     // byte-for-byte unchanged for both scopes. Injected deps (test stubs) win
     // over the scope-selected defaults so the pure filter stays testable.
     const scope: BoardStateScope = parsed.data.scope;
-    const repoOverride = scope === "target" ? getTargetGithubRepo() : undefined;
-    const readOpenIssues =
-      deps.readOpenIssues ?? (() => defaultReadOpenIssues(repoOverride));
+    // ADR-0048 Decision 6 (#6076): `target=<id>` implies the Target board and
+    // resolves the repo through the registry; a failed lookup answers 400 with
+    // the lookup's code (discriminate on `code`, never the message).
+    let repoOverride: string | undefined;
+    if (parsed.data.target !== undefined) {
+      const looked = lookupTarget(parsed.data.target);
+      if (looked.ok === false) {
+        return res.status(400).json({ code: looked.code, errors: looked.errors });
+      }
+      repoOverride = looked.target.repo;
+    } else {
+      repoOverride = scope === "target" ? getTargetGithubRepo() : undefined;
+    }
+    const readOpenIssues = () =>
+      (deps.readOpenIssues ?? defaultReadOpenIssues)(repoOverride);
     const glmLiveness =
       deps.glmDrainerLiveness ??
       ((nowMs: number) => getGlmDrainerLiveness(nowMs).then((l) => l.live));

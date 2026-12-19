@@ -1,0 +1,56 @@
+# Rule tests for src/ast-grep-rules/test-reset-helper-not-beforeeach.yml (issue #6109).
+# Run: npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+id: test-reset-helper-not-beforeeach
+valid:
+  - |
+    describe("suite", () => {
+      const reset = () => { delete process.env.FOO; };
+      beforeEach(reset);
+      test("a", () => { run(); });
+      test("b", () => { run(); });
+    });
+  - |
+    describe("suite", () => {
+      const reset = () => { delete process.env.FOO; };
+      test("a", () => {
+        reset();
+        run();
+      });
+      test("b", () => { run(); });
+    });
+  - |
+    describe("suite", () => {
+      const reset = () => { delete process.env.FOO; };
+      const other = () => { delete process.env.BAR; };
+      test("a", () => {
+        reset();
+        run();
+      });
+      test("b", () => {
+        other();
+        run();
+      });
+    });
+invalid:
+  - |
+    describe("suite", () => {
+      const reset = () => { delete process.env.FOO; };
+      test("a", () => {
+        reset();
+        run();
+      });
+      test("b", () => {
+        reset();
+        run();
+      });
+    });
+  - |
+    describe("suite", () => {
+      function reset() { delete process.env.FOO; }
+      for (const n of [1, 2]) {
+        it(`case ${n}`, () => {
+          reset();
+          run(n);
+        });
+      }
+    });

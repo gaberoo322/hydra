@@ -14,7 +14,7 @@
  * betting checkout.
  */
 
-import { test, describe, before, after } from "node:test";
+import { test, describe, before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,6 +134,10 @@ describe("resolveManifestRoot — env override precedence (issue #3018)", () => 
   before(() => {
     saved = process.env[KEY];
   });
+  beforeEach(() => {
+    if (saved === undefined) delete process.env[KEY];
+    else process.env[KEY] = saved;
+  });
   after(() => {
     if (saved === undefined) delete process.env[KEY];
     else process.env[KEY] = saved;
@@ -180,15 +184,17 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   ] as const;
   let saved: Record<string, string | undefined>;
 
-  before(() => {
-    saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-  });
-  after(() => {
+  const restoreEnv = (): void => {
     for (const k of ENV_KEYS) {
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
     }
+  };
+  before(() => {
+    saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   });
+  beforeEach(restoreEnv);
+  after(restoreEnv);
 
   function setFixtureEnv(): void {
     process.env.HYDRA_TARGET_NAME = "csb";

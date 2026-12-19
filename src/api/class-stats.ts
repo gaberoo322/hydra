@@ -22,24 +22,16 @@
  *     estimator; `src/outcome-attribution/estimator.ts` and
  *     `src/redis/attribution-ledger.ts` are consumed but not modified.
  *
- *   - **Class-appropriate yield.** dev classes carry merge-rate + tokens/merge;
+ *   - **Class-appropriate yield.** dev classes carry merge-rate + cost/merge;
  *     producer classes carry the spine β (respecting identifiability flags);
  *     everything else is `not-scored`. Never raw merge-rate for a producer.
  *
- *   - **Weighted-Quota Cost Axis (issue #3548).** Each `ClassStat` additionally
- *     carries `weightedQuota` — the model-weighted, cacheRead-inclusive quota
- *     burn attributed to the class's skill, computed by `buildClassScoreboard`
- *     via the SAME `weightedQuotaBurn` fold + `quotaWeightCalibrated` gate that
- *     backs `/api/usage`'s `weightedBurn7d`. Serialized here as-is (an additive
- *     field); best-effort → `null` on a usage-read failure, never a fabricated 0.
- *
- *   - **Weighted-quota-per-merge for dev classes (issue #3549).** Dev-role rows
- *     also carry `weightedQuotaPerMerge` = `weightedQuota / mergedCount` — the
- *     true subscription cost per shipped PR. The output-based `tokensPerMerge` is
- *     PRESERVED unchanged alongside it, so the weighted and raw-output figures are
- *     never confused. Both serialize verbatim through the row (additive fields);
- *     `weightedQuotaPerMerge` is `null` (never 0) when there are no merges or
- *     `weightedQuota` is null.
+ *   - **Cost axis (ADR-0048 Decision 4).** Each `ClassStat` carries
+ *     `costUsdMicros` — the summed list-price usage unit micros of the usage
+ *     events whose agent id resolves to a root dispatch of the class — and dev
+ *     rows carry `costUsdMicrosPerMerge`. Serialized here as-is; `null` (never a
+ *     fabricated 0) when no usage event resolved to the class, and on every class
+ *     when the usage ledger read failed.
  *
  *   - **Never throws to the client.** `buildClassScoreboard` degrades to an empty
  *     scoreboard on a Redis-read failure (never throws); a defensive catch still

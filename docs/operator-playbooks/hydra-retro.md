@@ -83,7 +83,7 @@ dispatches it at all on a given day.
 `--audit` / `--apply` are honoured and dry-run is the default:
 
 ```bash
-# parseArgs(args) → { apply, runId?, review? }  (exported by src/retro-inputs.ts, shared with the Target retro; apply defaults to false; `--review` adds the section-10 pass)
+# parseArgs(args) → { apply, runId?, review? }  (exported by src/retro-inputs.ts; apply defaults to false; `--review` adds the section-10 pass)
 ```
 
 If no `run_id` was given, default to the latest **completed** run:
@@ -322,6 +322,64 @@ never share arms, seen cues (`review:<rung>:target-<slug>`) or caps. Resolve
   `record-emit.ts recheck --entries-file "$ENTRIES_FILE"`; a new entry is
   `{cue, decision: "issue", runId, ref: <issue URL>, at}`.
 
+## 11. Target sub-pass (run mode, once per active Target, ADR-0048 D8)
+
+Runs after the run pass on a drillable run or a weekly override, never on a
+review-only dispatch. It is the Target analogue of the run pass, folded in from
+the retired Target retro skill: one loop over every `active` registry Target,
+each with its own cap and its own seen cues. List the Targets with
+`npx tsx scripts/retro/record-emit.ts targets` (prints `{ok, targets: [{id, repo}]}`;
+exit 1 means the registry is unreadable, so note `target-pass: registry
+unreadable` in the artifact and skip this section). Never loop a hand-written
+list.
+
+For each Target (its `id` is the `--target` value, its `repo` the board):
+
+1. **Read the Target's signals.** The failure ledger is the Target repo's
+   `reframe`-labelled issues since the run start, read over REST
+   (`gh api -X GET repos/<repo>/issues -f labels=reframe -f state=all -f since=<run start>`),
+   never `gh --json`. The friction input is the Target's own `<skill>@<id>`
+   stores (`frictionStoreName`, `src/pattern-memory/friction-pattern.ts`). Deep-read
+   only the failed or reframed Target dispatches' transcripts, as the transcript
+   drill does.
+2. **Synthesise and self-check** as the run pass does. Every finding is kind
+   `code` (a Target pass opens no PR) and carries a kebab-case cue.
+3. **Route each survivor by where its fix lands.** A **Target quirk** (the fix is
+   in the Target repo's agent-loaded docs or code) becomes a `needs-triage` issue
+   on the Target's repo. A **builder lesson** (the fix is in Hydra) becomes a
+   Hydra-repo issue carrying `from-target:<id>`. Recurrence across Targets is the
+   promotion signal below, never the classifier.
+4. **Plan** with `planEmit` over this Target's own ledger, which prints the
+   Target's seen cues as bare kebab cues:
+   `npx tsx scripts/retro/record-emit.ts ledger --cues-file <cues.json> --target <id>`
+   (exit 1 means the ledger failed: skip this Target). The cap is `planEmit`'s own,
+   applied per Target and shared by both destinations.
+5. **Emit (only under `--apply`).** One `record-emit.ts issue` call per
+   `plan.issues` entry, with `--title`, `--body-file`, `--cue`, `--run-id` and
+   `--target <id>`; add `--quirk` for a Target quirk. It records
+   `target:<id>:<cue>` only after the filing succeeded; exit 1 leaves the cue
+   unrecorded, so log it and never write a label directly.
+
+Quirk text lives in the Target repo's agent-loaded docs, filed as that Target's
+normal board issue or PR. Hydra keeps only the counting ledger; no lesson text is
+stored in Redis.
+
+## 12. Cross-Target promotion check (every invocation)
+
+Runs last on every `hydra-retro` invocation: a drillable run, the weekly
+override, or a review-only dispatch. A canonical cue past its promotion
+threshold on at least two distinct Targets is builder evidence; the check files
+one Hydra-repo `needs-triage` issue citing both Targets. Planning is
+`planCrossTargetPromotion` (`src/pattern-memory/cross-target-promotion.ts`);
+two differently worded cues merge only through the cue alias table, never by
+judgement here.
+
+Run `npx tsx scripts/retro/record-emit.ts promote --run-id <run id>`, adding
+`--dry-run` unless `--apply` was given. It prints one JSON line (`candidates`,
+`promoted`, `skipped`) to record in the artifact. Exit 0 is ok, 1 a refused
+filing or failed ledger read (the cue stays unrecorded and is retried next run),
+2 usage.
+
 ## Summary output
 
 ```
@@ -329,6 +387,7 @@ never share arms, seen cues (`review:<rung>:target-<slug>`) or caps. Resolve
   Findings: <C> code, <P> prompt (after adversarial drop of <D>).
   Emitted: <I> issues (cap 2), <pr|none> PR (cap 1, recurrence-gated ≥3).
   Artifact-only: <A>. Deduped (seen-list/live): <S>.
+  Target sub-pass: <T> Targets, <TI> issues. Promotion: <PC> candidates, <PI> filed.
 ```
 
 ## Domain context
@@ -336,7 +395,8 @@ never share arms, seen cues (`review:<rung>:target-<slug>`) or caps. Resolve
 - `~/hydra/docs/adr/` — don't contradict existing ADRs
 - `src/autopilot/retro-bundle.ts` — the bundle shape this skill consumes (#918)
 - `scripts/ci/hydra-retro-emit.ts` — the pure caps/dedup/recurrence logic
-- `src/redis/retro-seen.ts` — the seen-list + recurrence Redis seam
+- `src/redis/retro-seen.ts` — the seen-list + recurrence + cross-Target promotion ledger Redis seam
+- `src/pattern-memory/cross-target-promotion.ts` — the pure promotion planner (§ 12)
 - `src/redis/retro-artifacts.ts` — the persisted per-run retro-artifact Redis seam
 
 @include _fragments/slot-lifecycle-hook.md

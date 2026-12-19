@@ -1,13 +1,13 @@
 {
   "name": "group-tail-healthy",
-  "source": "synthetic fixture (ADR-0043 D4 — every read path incl. failures)",
-  "capturedFrom": "scripts/autopilot/collect-state.sh @ b8405e59da6ad2c41362a88a9b9b2065992a2b98 (collect_realm_share + collect_usage_eligibility + collect_emergency_brake + collect_class_stats + collect_capacity + collect_scheduler + collect_recommendations + collect_slot_events)",
+  "source": "synthetic fixture (ADR-0043 D4 \u2014 every read path incl. failures)",
+  "capturedFrom": "scripts/autopilot/collect-state.sh @ b8405e59da6ad2c41362a88a9b9b2065992a2b98 (collect_realm_share + collect_usage_eligibility + collect_emergency_brake + collect_class_stats + the allocation collector (#6065) + collect_scheduler + collect_recommendations + collect_slot_events)",
   "collectors": [
     "realm-share",
     "usage-eligibility",
     "emergency-brake",
     "class-stats",
-    "capacity",
+    "allocation",
     "scheduler",
     "recommendations",
     "slot-events"
@@ -30,9 +30,9 @@
       "status": 200,
       "body": "{\"scoreboard\":{\"classes\":[]},\"shadow\":{\"verdicts\":[]}}"
     },
-    "/capacity": {
+    "/allocation": {
       "status": 200,
-      "body": "{\"orchestrator\":{\"share\":0.4,\"window\":10},\"floorStatus\":\"met\",\"floorMet\":true}"
+      "body": "{\"asOfMs\":1797566102803,\"windowMs\":604800000,\"metered\":true,\"unmeteredReason\":null,\"lastUsageMs\":1797566000000,\"concurrencyCap\":4,\"lines\":[{\"line\":\"orchestrator\",\"setShare\":100,\"lifecycle\":null,\"active\":true,\"expectedMicros\":600,\"actualMicros\":500,\"actualShare\":1,\"deficitMicros\":100,\"normalizedDeficit\":0.16666666666666666,\"inFlight\":1}],\"overhead\":{\"totalMicros\":0,\"byReason\":{\"overhead-class\":0,\"no-agent-id\":0,\"unresolved\":0},\"byTarget\":{}},\"nonAnthropic\":{\"micros\":0,\"requests\":0}}"
     },
     "/cycle/status": {
       "status": 200,
@@ -64,7 +64,7 @@
       "/usage/eligibility",
       "/autopilot/emergency-brake",
       "/autopilot/class-stats",
-      "/capacity",
+      "/allocation",
       "/cycle/status",
       "/scheduler/status",
       "/recommendations",
@@ -87,13 +87,42 @@
         "ok": true,
         "value": "{\"scoreboard\":{\"classes\":[]},\"shadow\":{\"verdicts\":[]}}"
       },
-      "capacity": {
+      "allocation": {
         "ok": true,
         "value": {
-          "share": 0.4,
-          "floorMet": true,
-          "floorStatus": "met",
-          "window": 10
+          "asOfMs": 1797566102803,
+          "windowMs": 604800000,
+          "metered": true,
+          "unmeteredReason": null,
+          "lastUsageMs": 1797566000000,
+          "concurrencyCap": 4,
+          "lines": [
+            {
+              "line": "orchestrator",
+              "setShare": 100,
+              "lifecycle": null,
+              "active": true,
+              "expectedMicros": 600,
+              "actualMicros": 500,
+              "actualShare": 1,
+              "deficitMicros": 100,
+              "normalizedDeficit": 0.16666666666666666,
+              "inFlight": 1
+            }
+          ],
+          "overhead": {
+            "totalMicros": 0,
+            "byReason": {
+              "overhead-class": 0,
+              "no-agent-id": 0,
+              "unresolved": 0
+            },
+            "byTarget": {}
+          },
+          "nonAnthropic": {
+            "micros": 0,
+            "requests": 0
+          }
         }
       },
       "scheduler": {

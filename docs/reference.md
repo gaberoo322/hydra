@@ -60,6 +60,25 @@ curl -s -X POST http://localhost:4000/api/autopilot/class-pause/experiment_targe
 
 While paused, the class gets no new dispatch in either mode; a running subagent finishes and its open Target PR is left as it is. The Turn Snapshot shows the signal `experiment_target_operator_paused` and `observability.experiment_target_pause`. A failed pause read closes the class for that turn (degraded field `operatorPause`), and a corrupt stored record reads as paused.
 
+Per Target: add `?target=<target id>` to any of the three calls and the pause is that Target's own, at `hydra:autopilot:class-pause:<class>:<target id>` (#6067). A Target's read is paused when its own key OR the class-wide key is set, so a class-wide pause already in Redis keeps holding every Target. `experiment_target_operator_paused` in `targets[<id>].signals` is that Target's own answer.
+
+## Target pause (issue #6067)
+
+An operator-only, durable pause for one **Target** (CONTEXT.md "Target pause", ADR-0048 Decision 1). The record is one Redis JSON blob at `hydra:autopilot:target-pause:<target id>` (the class-pause shape; no TTL; absent means not paused), owned by `src/redis/target-pause.ts`. Nothing but the route below writes it. Pausing an id that is not a non-retired registry entry is a 400 (the registry's failure code); clearing is accepted for any well-formed id so a pause can always be lifted.
+
+```bash
+# pause (a reason is required, at most 500 characters)
+curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
+  -H 'content-type: application/json' -d '{"paused":true,"reason":"<why>"}'
+# read
+curl -s http://localhost:4000/api/autopilot/target-pause/<target id>
+# unpause
+curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
+  -H 'content-type: application/json' -d '{"paused":false}'
+```
+
+The Turn Snapshot carries it as `targets[<id>].paused`; a read that cannot be trusted is `paused: true` plus a degraded marker for that Target, and a corrupt stored record reads as paused. The `decide.py` normaliser reads an absent or non-boolean `paused` as true.
+
 ## ADR-0002 target swap (issue #258 / #259)
 
 The orchestrator builds one Target Project per instance. The operator switches targets by editing the env vars below and restarting the service. All path/name lookups route through `src/target-config.ts` rather than reading the env directly.
@@ -76,18 +95,18 @@ The orchestrator builds one Target Project per instance. The operator switches t
 
 ## Target worktree lifecycle (issue #2115 / #2465 / #3136 / #4177)
 
-A code-writing dispatch into the Target (`hydra-target-build`) runs in a fresh worktree under `~/hydra-betting/web/.worktrees/` (relocated off `/dev/shm/hydra-worktrees/` in issue #4177 — see below), on a branch named `feature/claude-cycle-<timestamp>`. On a **clean** finish the harness removes the worktree and the branch is deleted. When a dispatch **crashes or exits uncleanly**, the worktree dir *and* its `.git/worktrees/<id>` registry entry survive with the feature branch still checked out — and because git refuses `git branch -D` on a branch a registered worktree still holds, that stale branch cannot be reclaimed until its worktree is removed.
+A code-writing dispatch into the Target (`hydra-target-build`) runs in a fresh worktree under the Target's registry worktree root (`config/fleet/targets.yaml`; relocated off `/dev/shm/hydra-worktrees/` in issue #4177 — see below), on a branch named `feature/claude-cycle-<timestamp>`. On a **clean** finish the harness removes the worktree and the branch is deleted. When a dispatch **crashes or exits uncleanly**, the worktree dir *and* its `.git/worktrees/<id>` registry entry survive with the feature branch still checked out — and because git refuses `git branch -D` on a branch a registered worktree still holds, that stale branch cannot be reclaimed until its worktree is removed.
 
 **Why `web/.worktrees/`, not `/dev/shm` (issue #4177, prevention half of #4175):** the prior `/dev/shm/hydra-worktrees/` location had no `node_modules` ancestor, so a per-worktree `npm ci` install (~975M RAM per concurrent worktree) or, worse, a reach-back symlink straight at `~/hydra-betting/web/node_modules` was needed. On 2026-08-19 that symlink let a destructive install step inside a worktree wipe the main checkout's real `node_modules`, taking down six money-critical Target services for ~70 minutes (issue #4175). Nesting the worktree under `~/hydra-betting/web/` instead lets Node's upward module-resolution walk find the real `web/node_modules` as an ancestor with **no symlink and no per-worktree install** — the walk is a resolver *read*, so a destructive `rm -rf node_modules/` inside the worktree only ever targets a local path that was never created there, and has nothing to destroy. `~/hydra-betting/.worktrees/` (not nested under `web/`) would NOT work — the walk from `<wt>/web/src` never reaches `~/hydra-betting/web/node_modules` unless `.worktrees` sits directly inside `web/`.
 
-Two reclaim paths remove those orphans, both delegating to the one pure classifier + orchestration in `src/worktree-orphan.ts` (`classifyOrphanWorktree` / `pruneOrphanedTargetWorktrees`):
+Two reclaim paths remove those orphans, both delegating to the one pure classifier + orchestration in `src/worktree-orphan.ts` (`classifyOrphanWorktree` / `pruneFleetTargetWorktrees`, which scans each non-retired Target of `config/fleet/targets.yaml` once and fails closed on a registry load failure):
 
 | Path | When | Where |
 |---|---|---|
 | Startup prune | Once per process boot, before the stale-branch sweep | `src/index.ts` |
 | Hourly housekeeping chore | Every housekeeping tick (`worktree-orphan-prune`) | `src/scheduler/chores/worktree-orphan-prune.ts` |
 
-The hourly chore (issue #3136) is the backstop for orphans created *between* restarts — a mid-cycle crash whose worktree only crosses the 6h age floor hours later would otherwise survive until the next boot and fail the branch-cleanup path on every tick. Both paths apply the **same never-touch-first liveness discipline**: a worktree is reclaimed ONLY when it is not the main tree, not the current branch, inside the `~/hydra-betting/web/.worktrees/` scope prefix, not held by a **live** agent PID (`kill -0` probe; an invalid/unknown PID is treated as live), and past the **6h age floor** (`DEFAULT_WORKTREE_MIN_AGE_SECONDS`) — so an in-flight dispatch that has not yet written its lock file is never destroyed. The reclaim is idempotent (a second run over an already-clean set is a no-op) and never-throwing. Triggered cleanups surface on the `[Housekeeping]`/`[Hydra]` log channel (a clean tick is silent). Worktrees **outside** the `~/hydra-betting/web/.worktrees/` prefix are deliberately left for the broader `hydra-branch-prune` skill's multi-pass GC.
+The hourly chore (issue #3136) is the backstop for orphans created *between* restarts — a mid-cycle crash whose worktree only crosses the 6h age floor hours later would otherwise survive until the next boot and fail the branch-cleanup path on every tick. Both paths apply the **same never-touch-first liveness discipline**: a worktree is reclaimed ONLY when it is not the main tree, not the current branch, inside that Target's registry worktree root, not held by a **live** agent PID (`kill -0` probe; an invalid/unknown PID is treated as live), and past the **6h age floor** (`DEFAULT_WORKTREE_MIN_AGE_SECONDS`) — so an in-flight dispatch that has not yet written its lock file is never destroyed. The reclaim is idempotent (a second run over an already-clean set is a no-op) and never-throwing. Triggered cleanups surface on the `[Housekeeping]`/`[Hydra]` log channel (a clean tick is silent). Worktrees **outside** a Target's registry worktree root are deliberately left for the broader `hydra-branch-prune` skill's multi-pass GC.
 
 ## Ratchet-tighten chore (issue #5775, epic #5772)
 
@@ -102,13 +121,13 @@ Every PR is classified by blast radius on the monotonic ladder **T1 (shallowest)
 | **T1 — Prompt-shaped** | CI green + QA PASS, then auto-merge |
 | **T2 — Skill / verification** | CI green + QA PASS, then auto-merge; **Outcome Holdback** (post-merge watch + auto-revert if Target Outcomes regress) |
 | **T3 — Core `src/` + demoted infra** | CI green + QA PASS (adversarial reviewer, raised mutation floor, scope-clean), then auto-merge |
-| **T4 — Verifier Core** | CI green + the SHA-bound `Verifier-Core deep-QA: PASS @ <sha>` marker, verified by the base-ref `deep-qa-gate` required check (the Live-Gate Invariant, ADR-0020). The 6 self-referential files; the operator is reached only through an exhausted remediation loop (a 2nd failed deep-QA pass) |
+| **T4 — Verifier Core** | CI green + the SHA-bound `Verifier-Core deep-QA: PASS @ <sha>` marker, verified by the base-ref `deep-qa-gate` required check (the Live-Gate Invariant, ADR-0020). The 7 Verifier Core files; the operator is reached only through an exhausted remediation loop (a 2nd failed deep-QA pass) |
 
 Every tier auto-merges once it clears its depth: tier names verification depth, not merge authority (ADR-0015).
 
 **Multi-file PRs:** the highest tier wins (most verification / scrutiny).
 
-**Verifier Core list (`VERIFIER_CORE_PATHS` / `isVerifierCore` in `src/untouchable.ts`):** `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`. ADR-0015 (#737) shrank the deepest tier to exactly 5 self-referential files and demoted the former Tier-0 infra paths (`src/cost/`, the watchdog scripts, `scripts/deploy.sh`) down to T3; ADR-0020 (#847) then added a 6th self-referential file, `deep-qa-gate.yml` (the required check that verifies the SHA-bound Deep-QA PASS marker), bringing the list to 6. The pre-#383 entries `src/gate.ts` / `src/verification.ts` / `src/post-merge.ts` / `src/control-loop.ts` / `src/redis-adapter.ts` no longer exist (removed with the codex cut-over, ADR-0006). "Untouchable Core" is the retired name for the Verifier Core.
+**Verifier Core list (`VERIFIER_CORE_PATHS` / `isVerifierCore` in `src/untouchable.ts`):** `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `.github/workflows/deep-qa-gate.yml`, `scripts/tier-classify.ts`, `src/tier-classifier.ts`, `src/untouchable.ts`, `config/fleet/allocation.yaml`. History: ADR-0015 (#737) and ADR-0020 (#847); `config/fleet/allocation.yaml` is listed for authority rather than verification. The pre-#383 entries `src/gate.ts` / `src/verification.ts` / `src/post-merge.ts` / `src/control-loop.ts` / `src/redis-adapter.ts` no longer exist (removed with the codex cut-over, ADR-0006). "Untouchable Core" is the retired name for the Verifier Core.
 
 **The `operator-approved` label:** the #744 emergency brake — a manual operator override, no longer a merge requirement. It is not what gates T4; the Deep-QA PASS marker is. GitHub doesn't enforce per-user labels natively, so the convention is that only the operator account (gaberoo322) applies it.
 
@@ -188,6 +207,10 @@ Applying the block below is an operator step on the host; the repo never writes 
 ```
 
 Leave every `OTEL_LOG_*` content switch unset (user prompts, tool details, tool content and raw API bodies stay off), and configure no metrics or traces exporter.
+
+## Allocation deficit (issue #6065, ADR-0048 Decisions 5-6)
+
+`GET /api/allocation` (`src/api/allocation.ts`) serves the one allocation object, always with HTTP 200 (a degraded read is `metered: false` plus an `unmeteredReason`). It takes no query parameters. `src/allocation/snapshot.ts` reads the inputs and `src/allocation/deficit.ts` computes the object; the Turn Snapshot's `allocation` field carries the same body unchanged. `POST /api/allocation/turns` takes `{ activeLines: string[] }` and records the lines active this turn; the server stamps the turn time. The per-turn record is one hash per UTC day (field = turn time in epoch ms, value = JSON list of line ids) written and read only through `src/redis/allocation.ts`, and expires 8 days after the end of the turn's UTC day.
 
 ## GitHub API rate-limit handling (issue #3137)
 

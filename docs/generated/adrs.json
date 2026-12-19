@@ -930,7 +930,6 @@
         "docs/operator-playbooks/hydra-target-incident.md",
         "docs/operator-playbooks/hydra-target-qa.md",
         "docs/operator-playbooks/hydra-target-research.md",
-        "docs/operator-playbooks/hydra-target-retro.md",
         "docs/operator-playbooks/hydra-target-sweep.md",
         "docs/operator-playbooks/hydra-wire-or-retire.md",
         "docs/reference.md"
@@ -1096,7 +1095,8 @@
         "docs/adr/0024-api-versioning.md",
         "docs/adr/0026-target-manifest.md",
         "docs/adr/0035-spec-stage-stays-hydra-owned.md",
-        "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md"
+        "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
+        "docs/operator-playbooks/hydra-epic-sprint.md"
       ],
       "source": {
         "path": "docs/adr/0037-hydra-adrs-are-agent-facing-normative-specs.md"
@@ -1354,14 +1354,17 @@
       "readWhen": "Anything touching Target identity, more than one Target, usage attribution or allocation, the capacity floor, or why self-work has a share.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "CONTEXT.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",
         "docs/adr/0013-swappable-single-target-builder.md",
         "docs/adr/0025-target-operate-layer-single-realm-incident-skill.md",
         "docs/adr/0026-target-manifest.md",
+        "docs/agents/triage-labels.md",
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-architecture-scan.md",
         "docs/operator-playbooks/hydra-prospect.md",
+        "docs/operator-playbooks/hydra-retro.md",
         "docs/operator-playbooks/hydra-skill-prune.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",

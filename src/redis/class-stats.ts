@@ -64,14 +64,19 @@ export async function putClassScoreboard(
 
 /**
  * Read the persisted scoreboard snapshot, or `null` when the key is absent /
- * expired / malformed. Best-effort — never throws.
+ * expired / malformed / written before the cost axis. Best-effort — never throws.
  */
 export async function getClassScoreboard(): Promise<ClassScoreboard | null> {
   try {
     const r = getRedisConnection();
     const raw: string | null = await r.get(classStatsKey());
     if (!raw) return null;
-    return JSON.parse(raw) as ClassScoreboard;
+    const board = JSON.parse(raw) as ClassScoreboard;
+    // A board persisted before the cost axis carries the retired token/weight
+    // fields and no cost threshold: never serve it as the current shape. It
+    // reads back `null` and the caller recomputes (ADR-0048 Decision 4).
+    if (typeof board?.thresholds?.devExpensiveCostUsdMicrosPerMerge !== "number") return null;
+    return board;
   } catch (err: any) {
     logger.error({ err }, "[class-stats] getClassScoreboard failed");
     return null;

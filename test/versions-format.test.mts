@@ -400,22 +400,38 @@ describe("versions-format: misc formatting", () => {
     assert.ok(!versionAnchorHref().includes("/today"));
   });
 
-  test("issueUrl routes each scope at its OWN repository", () => {
-    assert.equal(issueUrl("orch", 3681), "https://github.com/gaberoo322/hydra/issues/3681");
-    assert.equal(
-      issueUrl("target", 592),
-      "https://github.com/gaberoo322/hydra-betting/issues/592",
-    );
+  test("issueUrl resolves each scope's repo through the Target directory", () => {
+    const directory = {
+      orchestratorRepo: "acme/orchestrator",
+      currentTargetId: "alpha",
+      targets: [
+        { id: "alpha", repo: "acme/alpha", lifecycle: "active" as const },
+        { id: "old", repo: "acme/old", lifecycle: "retired" as const },
+      ],
+    };
+    assert.equal(issueUrl("orch", 3681, directory), "https://github.com/acme/orchestrator/issues/3681");
+    assert.equal(issueUrl("target", 592, directory), "https://github.com/acme/alpha/issues/592");
+  });
+
+  test("issueUrl returns null when the directory is unloaded or degraded", () => {
+    assert.equal(issueUrl("orch", 1, null), null);
+    assert.equal(issueUrl("target", 1, null), null);
+    assert.equal(issueUrl("target", 1, undefined), null);
   });
 
   test("issueUrl returns null when no link can be built", () => {
-    assert.equal(issueUrl("orch", null), null);
-    assert.equal(issueUrl("orch", undefined), null);
-    assert.equal(issueUrl("orch", 0), null);
-    assert.equal(issueUrl("orch", -1), null);
-    assert.equal(issueUrl("orch", Number.NaN), null);
+    const directory = {
+      orchestratorRepo: "acme/orchestrator",
+      currentTargetId: "alpha",
+      targets: [{ id: "alpha", repo: "acme/alpha", lifecycle: "active" as const }],
+    };
+    assert.equal(issueUrl("orch", null, directory), null);
+    assert.equal(issueUrl("orch", undefined, directory), null);
+    assert.equal(issueUrl("orch", 0, directory), null);
+    assert.equal(issueUrl("orch", -1, directory), null);
+    assert.equal(issueUrl("orch", Number.NaN, directory), null);
     // An unrecognised scope must never guess a repository.
-    assert.equal(issueUrl("mystery", 1), null);
-    assert.equal(issueUrl("", 1), null);
+    assert.equal(issueUrl("mystery", 1, directory), null);
+    assert.equal(issueUrl("", 1, directory), null);
   });
 });

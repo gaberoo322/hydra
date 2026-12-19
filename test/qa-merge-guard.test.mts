@@ -5,7 +5,7 @@
  * argument contract (no network: a bad `--pr` exits 2 before any gh call).
  */
 
-import test, { describe, before, after } from "node:test";
+import test, { describe, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -312,9 +312,9 @@ describe("qa-merge-guard — gh reads over the sync seam (#6042)", () => {
     delete process.env.FAKE_FAIL;
     delete process.env.FAKE_MALFORMED;
   };
+  beforeEach(reset);
 
   test("a non-JSON output line maps to gh-malformed-json", () => {
-    reset();
     process.env.FAKE_MALFORMED = "pulls/1";
     const r = ghApiLines("repos/o/r/pulls/1", ".x", false);
     assert.equal(r.ok, false);
@@ -322,7 +322,6 @@ describe("qa-merge-guard — gh reads over the sync seam (#6042)", () => {
   });
 
   test("a nonzero gh exit carries the seam failure through ghApiLines", () => {
-    reset();
     process.env.FAKE_FAIL = "pulls/1";
     const r = ghApiLines("repos/o/r/pulls/1", ".x", false);
     assert.equal(r.ok, false);
@@ -330,19 +329,16 @@ describe("qa-merge-guard — gh reads over the sync seam (#6042)", () => {
   });
 
   test("sibling: well-formed newline-delimited JSON parses to rows", () => {
-    reset();
     const r = ghApiLines("repos/o/r/pulls/1/files", ".x", true);
     assert.deepEqual(r.ok && r.data, ["src/x.ts"]);
   });
 
   test("fetcher fails closed (null) when the head read fails", () => {
-    reset();
     process.env.FAKE_FAIL = "pulls/7";
     assert.equal(createGhQaMergeGuardFetcher("o/r")(7), null);
   });
 
   test("fetcher fails closed (null) when a later read returns malformed JSON", () => {
-    reset();
     process.env.FAKE_MALFORMED = "/comments";
     assert.equal(createGhQaMergeGuardFetcher("o/r")(7), null);
   });
@@ -354,14 +350,12 @@ describe("qa-merge-guard — gh reads over the sync seam (#6042)", () => {
     ["pr commits", "/commits?"],
   ] as const) {
     test(`fetcher fails closed (null) when the ${name} read fails`, () => {
-      reset();
       process.env.FAKE_FAIL = needle;
       assert.equal(createGhQaMergeGuardFetcher("o/r")(7), null);
     });
   }
 
   test("sibling: every read healthy yields the fetched head sha and files", () => {
-    reset();
     const f = createGhQaMergeGuardFetcher("o/r")(7);
     assert.equal(f?.headSha, "deadbeef");
     assert.deepEqual(f?.changedFiles, ["src/x.ts"]);

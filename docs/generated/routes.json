@@ -75,6 +75,38 @@
     },
     {
       "method": "GET",
+      "path": "/api/allocation",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/allocation",
+      "areas": [
+        "src/allocation/",
+        "src/redis/",
+        "src/schemas/"
+      ],
+      "source": {
+        "path": "src/api/allocation.ts"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/allocation/turns",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/allocation/turns",
+      "areas": [
+        "src/allocation/",
+        "src/redis/",
+        "src/schemas/"
+      ],
+      "source": {
+        "path": "src/api/allocation.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/architecture",
       "stability": "stable",
       "stabilityNote": null,
@@ -202,7 +234,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -224,7 +257,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -246,7 +280,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -266,7 +301,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -286,7 +322,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -306,7 +343,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -326,7 +364,8 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-config.ts",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-board.ts"
@@ -344,7 +383,8 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -362,7 +402,8 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -382,7 +423,8 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -402,7 +444,8 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -420,7 +463,8 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -438,7 +482,46 @@
         "src/event-bus-seams.ts",
         "src/event-bus-stream-keys.ts",
         "src/logger.ts",
-        "src/redis/"
+        "src/redis/",
+        "src/target-registry.ts"
+      ],
+      "source": {
+        "path": "src/api/autopilot-control.ts"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/autopilot/target-pause/:targetId",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/autopilot/target-pause/:targetId",
+      "areas": [
+        "src/autopilot/",
+        "src/event-bus-seams.ts",
+        "src/event-bus-stream-keys.ts",
+        "src/logger.ts",
+        "src/redis/",
+        "src/target-registry.ts"
+      ],
+      "source": {
+        "path": "src/api/autopilot-control.ts"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/autopilot/target-pause/:targetId",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/autopilot/target-pause/:targetId",
+      "areas": [
+        "src/autopilot/",
+        "src/event-bus-seams.ts",
+        "src/event-bus-stream-keys.ts",
+        "src/logger.ts",
+        "src/redis/",
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/autopilot-control.ts"
@@ -2231,13 +2314,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/targets",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [
+        "dashboard/src/hooks/useTargets.js"
+      ],
+      "home": "/",
+      "areas": [
+        "src/github/",
+        "src/logger.ts",
+        "src/target-registry.ts"
+      ],
+      "source": {
+        "path": "src/api/targets.ts"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/api/taxonomy/classes",
       "stability": "stable",
       "stabilityNote": null,
       "consumers": [
         "dashboard/src/hooks/useTaxonomy.js"
       ],
-      "home": "/api/taxonomy/classes",
+      "home": "/now",
       "areas": [
         "src/logger.ts",
         "src/schemas/",
@@ -2399,46 +2500,6 @@
       "stabilityNote": null,
       "consumers": [],
       "home": "/api/usage/session-block",
-      "areas": [
-        "src/aggregators/",
-        "src/cost/",
-        "src/event-bus-seams.ts",
-        "src/event-bus-stream-keys.ts",
-        "src/logger.ts",
-        "src/redis/",
-        "src/schemas/"
-      ],
-      "source": {
-        "path": "src/api/usage.ts"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/api/usage/dispatch-cost",
-      "stability": "stable",
-      "stabilityNote": null,
-      "consumers": [],
-      "home": "/api/usage/dispatch-cost",
-      "areas": [
-        "src/aggregators/",
-        "src/cost/",
-        "src/event-bus-seams.ts",
-        "src/event-bus-stream-keys.ts",
-        "src/logger.ts",
-        "src/redis/",
-        "src/schemas/"
-      ],
-      "source": {
-        "path": "src/api/usage.ts"
-      }
-    },
-    {
-      "method": "GET",
-      "path": "/api/usage/by-issue",
-      "stability": "stable",
-      "stabilityNote": null,
-      "consumers": [],
-      "home": "/api/usage/by-issue",
       "areas": [
         "src/aggregators/",
         "src/cost/",

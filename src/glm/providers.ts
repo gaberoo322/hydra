@@ -39,7 +39,7 @@ export const ANTHROPIC_SLOT_ALIASES: readonly string[] = Object.freeze([
 export const LEGACY_PROVIDER_ID = "zai";
 
 /** True when `model` would route to Anthropic rather than a worker provider. */
-function isFirstPartyModelName(model: string): boolean {
+export function isFirstPartyModelName(model: string): boolean {
   const n = model.trim().toLowerCase();
   return ANTHROPIC_SLOT_ALIASES.includes(n) || /^claude-/i.test(n);
 }

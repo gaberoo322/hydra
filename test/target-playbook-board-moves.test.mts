@@ -11,11 +11,14 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createPlaybookSandbox, makeGitOrigin, sandboxGit, soleBashFence } from "./_helpers/playbook-fence.mts";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 import { isTargetScopePlaybook } from "../scripts/ci/lifecycle-seam-check.ts";
 import { CLOSED_STATE, NONE_STATE, TARGET_STATES } from "../src/target/board-move.ts";
 
+const makeTmpDir = tmpDirTracker();
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const HOOK = resolve(REPO_ROOT, "scripts/claude-hooks/lifecycle-state-label-guard.sh");
 const PLAYBOOK_DIRS = ["docs/operator-playbooks", "docs/operator-playbooks/_fragments"];
@@ -58,10 +61,6 @@ function runHook(command: string): { status: number | null; stderr: string } {
 
 const PLAYBOOKS = targetPlaybooks();
 const SNIPPETS = PLAYBOOKS.flatMap(extractSnippets);
-
-// The move must sit between the guard's `then` and its own closing `fi` (no `fi` line in between).
-const NEEDS_QA_GUARDED_MOVE =
-  /if \[ -n "\$PR_NUM" \] && \[ -n "\$CLOSES_NUM" \]; then\n(?:(?!fi\n)[^\n]*\n)*?[^\n]*target-board-move\.ts" "\$CLOSES_NUM" needs-qa[^\n]*\n(?:(?!fi\n)[^\n]*\n)*?fi\n/;
 
 describe("Target playbooks write board state only through the board move command", () => {
   test("the Target-scope playbook set is non-empty and covers the migrated files", () => {
@@ -141,37 +140,69 @@ describe("Target playbooks write board state only through the board move command
     assert.match(section, /exits non-zero, run no move/);
   });
 
-  test("merge-flow Step 7 moves the closed issue in-progress to needs-qa right after gh pr create", () => {
-    const text = readFileSync(
+  describe("the merge-flow Step 7 fence, run with gh and npx fakes", () => {
+    const mergeFlow = readFileSync(
       resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
       "utf8",
     );
-    const block = /```bash\n((?:(?!```)[\s\S])*?gh pr create --repo "\$TARGET_GH_REPO" --base main --head "feature\/\$CYCLE_ID"(?:(?!```)[\s\S])*?)```/.exec(
-      text,
-    )?.[1];
-    assert.ok(block, "the Step 7 PR-creation bash block must exist");
-    const create = block.indexOf("gh pr create");
-    const move = block.search(/target-board-move\.ts" "\$CLOSES_NUM" needs-qa/);
-    assert.ok(move > create, "the needs-qa move on $CLOSES_NUM must follow gh pr create in the same block");
-  });
+    const fence = soleBashFence(mergeFlow, "target-board-move.ts");
+    const PR_URL = "https://github.com/example/target/pull/77";
 
-  test("the needs-qa move sits inside the non-empty PR_NUM and CLOSES_NUM guard", () => {
-    const text = readFileSync(
-      resolve(REPO_ROOT, "docs/operator-playbooks/_fragments/hydra-target-build-merge-flow.md"),
-      "utf8",
-    );
-    assert.match(
-      text,
-      NEEDS_QA_GUARDED_MOVE,
-      "an empty CLOSES_NUM must skip the move: the move must be enclosed by the guard",
-    );
-  });
+    // The playbook tells the reader to bind CLOSES_NUM literally; that is the only rewrite.
+    function bindClosesNum(value: string): string {
+      const bound = fence.replace(/^CLOSES_NUM="<[^"\n]*>"$/m, `CLOSES_NUM="${value}"`);
+      assert.notEqual(bound, fence, "the fence carries the CLOSES_NUM binding line to fill in");
+      return bound;
+    }
 
-  test("the guard-enclosure check rejects a move placed after the closing fi", () => {
-    const guarded = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  # c\nfi\nnpx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\n';
-    assert.doesNotMatch(guarded, NEEDS_QA_GUARDED_MOVE, "a move after fi is unguarded and must not match");
-    const inside = 'if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then\n  npx tsx "$R/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || RC=$?\nfi\n';
-    assert.match(inside, NEEDS_QA_GUARDED_MOVE, "a move between if and fi stays accepted");
+    function runStep7(opts: { closesNum: string; prUrl?: string; moveExit?: number }) {
+      const sb = createPlaybookSandbox(makeTmpDir);
+      const o = makeGitOrigin(sb);
+      sandboxGit(sb, o.clone, "checkout", "-q", "-b", "feature/cycle-1");
+      const root = join(sb.dir, "hydra-root");
+      mkdirSync(root);
+      sb.fake("gh", `printf '%s' "$GH_PR_URL"`);
+      sb.fake("npx", `exit ${opts.moveExit ?? 0}`);
+      const result = sb.run(`${bindClosesNum(opts.closesNum)}\necho "MOVE_RC=\${MOVE_RC:-}"\n`, {
+        TARGET_WT: o.clone,
+        CYCLE_ID: "cycle-1",
+        TARGET_GH_REPO: "example/target",
+        TARGET_BASE_BRANCH: "main",
+        PR_BODY_FILE: join(sb.dir, "body.md"),
+        HYDRA_ROOT: root,
+        GH_PR_URL: opts.prUrl ?? PR_URL,
+      });
+      return { result, sequence: sb.sequence(), moves: sb.calls("npx") };
+    }
+
+    test("moves the closed issue to needs-qa after gh pr create", () => {
+      const { result, sequence } = runStep7({ closesNum: "123" });
+      assert.equal(result.status, 0, result.stderr);
+      const create = sequence.findIndex((l) => l.startsWith("gh pr create"));
+      const move = sequence.findIndex((l) => /^npx tsx \S*target-board-move\.ts 123 needs-qa$/.test(l));
+      assert.ok(create >= 0, `no gh pr create in: ${sequence.join(" | ")}`);
+      assert.ok(move > create, `the needs-qa move on 123 must follow gh pr create: ${sequence.join(" | ")}`);
+    });
+
+    test("an empty CLOSES_NUM skips the move but still opens the PR", () => {
+      const { result, sequence, moves } = runStep7({ closesNum: "" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(sequence.some((l) => l.startsWith("gh pr create")));
+      assert.deepEqual(moves, []);
+    });
+
+    test("a gh that returns no PR URL skips the move", () => {
+      const { result, moves } = runStep7({ closesNum: "123", prUrl: "" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(moves, []);
+    });
+
+    test("a refused move does not fail the block and its exit code is captured", () => {
+      const { result, moves } = runStep7({ closesNum: "123", moveExit: 3 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(moves.length, 1, "the move was attempted");
+      assert.match(result.stdout, /MOVE_RC=3/);
+    });
   });
 
   test("the Step 7 fence binds CLOSES_NUM itself instead of defaulting an unset value", () => {
