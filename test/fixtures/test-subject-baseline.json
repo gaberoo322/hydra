@@ -26,7 +26,7 @@
   "src/autopilot/sweep-reader.ts": 2,
   "src/capacity-floor-classifier.ts": 2,
   "src/claude-cli/exec.ts": 2,
-  "src/cost/config.ts": 3,
+  "src/cost/config.ts": 2,
   "src/cost/oauth-usage.ts": 5,
   "src/design-concept.ts": 2,
   "src/github/blockers.ts": 2,
