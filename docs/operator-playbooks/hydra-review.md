@@ -520,28 +520,25 @@ into steps* (Target reframe) — both create child issues, both are rare here, a
 both lose to keeping slot 4 free for Skip.
 
 **Target rows resolve against the Target repo.** Every `gh` call for a Target row
-carries `--repo <TREPO>`, and exploration uses that Target's workspace
-(`$TARGET_APP_DIR`). A `reframe` row is a build that failed 2+ times: surface
-the prior attempts, with transcript deep-links, *before* the prompt.
+carries `--repo <TREPO>`; exploration uses `$TARGET_APP_DIR`. A `reframe` row failed
+2+ builds: surface the prior attempts, with transcript deep-links, *before* the prompt.
 
 **Fix-forward resolution stamps `needs-dev-resume` (issue #4739).** When a
-Target row has an OPEN PR closing it, from `reframe` or from no state label
-(after a QA PASS), and the operator resolves to
-continue that PR (slot 1 **"Fix forward on PR #N"**, or slot 2 *Provide
-implementation approach*), ensure the label exists on $TREPO
+Target row has an OPEN PR closing it (from `reframe` or no state label) and the
+operator resolves to continue that PR (slot 1 **"Fix forward on PR #N"**, or slot 2
+*Provide implementation approach*), ensure the label exists on $TREPO
 (`gh label create needs-dev-resume --repo "$TREPO" --description "Held fix-forward: dev_target resumes the open PR" --color B60205 || true`),
 then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume`
 from `~/hydra` (stamps `needs-dev-resume`) — **never
 `ready-for-agent`**. A non-ok result is final: report it, never fall back to
-`gh` label writes. A bare `ready-for-human` row (no `reframe`) is refused: leave
-it held and file a Hydra issue for the missing transition.
-`ready-for-agent` would strand the PR: the #4474 in-flight exclusion removes
-open-PR-referenced `ready-for-agent` issues from `target_ready_for_agent`.
-`needs-dev-resume` is the marker the Turn Snapshot's
-`target_dev_resume_pick` reads; /hydra-review is its ONLY writer on the Target
-repo (hydra-target-qa's FAIL routing goes to the operator first). The
-Orchestrator analogue is the PR-side stranding-label clear in §0.9
-(issue #5058).
+`gh` label writes. A bare `ready-for-human` row (no `reframe`) is refused for
+`needs-dev-resume`: leave it held, file a Hydra issue. To hold a bare row behind an open issue (prompt's "Other"),
+ensure its body carries the blocker reference `src/github/blockers.ts` reads, then run
+`npx tsx scripts/target/target-board-move.ts <issue> blocked` from `~/hydra`;
+non-ok is final. `hydra-target-sweep` promotes `blocked` once the blocker
+closes: use only when nothing else gates the row.
+`needs-dev-resume` is the marker `target_dev_resume_pick` reads; /hydra-review is
+its ONLY Target-repo writer. The Orchestrator analogue is §0.9 (issue #5058).
 
 ### 5. Wrap-up
 
