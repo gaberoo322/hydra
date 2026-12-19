@@ -9,12 +9,12 @@
  * (`parseConfigYaml`). It is deliberately **domain-agnostic**: it knows nothing
  * about `outcomes` or `entries`; the top-level key name and whether one-level
  * nested mappings are supported are passed in by the caller. Each config-specific
- * loader (`parseOutcomesYaml`, `parseLivenessYaml`) is a thin typed wrapper that
+ * loader is a thin typed wrapper that
  * supplies its own key name and returns its own result shape — the domain schemas
  * and their zod validators stay separate (ADR-0036 deepening: concentrate the
  * grammar, not the schemas).
  *
- * Intentionally small. Supports only what the two config files document:
+ * Intentionally small. Supports only what the config files that use it document:
  *   - `#` comments (full-line and trailing)
  *   - blank lines
  *   - a single top-level `key:` introducing a list (the `topKey`)
@@ -23,6 +23,8 @@
  *   - (when `nestedMappings` is true) a `key:` line with no value opens a
  *     ONE-LEVEL nested mapping on the item (e.g. liveness `minOverRuns:` →
  *     indented `value:` / `runs:` children)
+ *   - (when the caller lists the key in `scalarKeys`) a top-level inline scalar
+ *     `key: value` line outside the list, e.g. allocation `concurrencyCap: 8`
  *   - scalar values: number, boolean, quoted string, bare string
  *
  * NEVER THROWS — all malformed input surfaces as `errors[]`, matching the loader
