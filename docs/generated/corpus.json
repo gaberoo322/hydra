@@ -14,7 +14,7 @@
     "docs/observability/README.md",
     "docs/target-swap-runbook.md",
     "config/orchestrator/vision.md",
-    "config/direction/*.md",
+    "config/orchestrator/architecture-review.md",
     "docs/adr/*.md",
     "docs/operator-playbooks/*.md",
     "docs/historical/**/*.md",
@@ -44,6 +44,12 @@
       "tier": "living",
       "route": "/docs",
       "title": "Hydra"
+    },
+    {
+      "path": "config/orchestrator/architecture-review.md",
+      "tier": "living",
+      "route": "/docs/system/vision/architecture-review",
+      "title": "Hydra Architecture Review — 2026-08-19"
     },
     {
       "path": "config/orchestrator/vision.md",

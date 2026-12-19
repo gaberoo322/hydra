@@ -78,7 +78,8 @@ export interface SnapshotLeadingOutcomesOptions {
  * Returns one sample per leading outcome (terminal outcomes are excluded).
  * Adapter outages surface as `value: null` — never as a synthetic 0 — so the
  * regression detector can treat them as no-data rather than a false regression.
- * Never throws: a failed load yields an empty array (logged by `loadOutcomes`).
+ * Never throws: a failed load yields an empty array (logged by `loadOutcomes`);
+ * use {@link snapshotLeadingOutcomesChecked} when the caller must tell that apart.
  *
  * An optional `opts.select` narrows the leading set further BEFORE sampling
  * (see {@link SnapshotLeadingOutcomesOptions}); the leaf itself stays free of
@@ -88,23 +89,43 @@ export async function snapshotLeadingOutcomes(
   filePath?: string,
   opts: SnapshotLeadingOutcomesOptions = {},
 ): Promise<LeadingOutcomeSample[]> {
+  const snap = await snapshotLeadingOutcomesChecked(filePath, opts);
+  return snap.ok ? snap.samples : [];
+}
+
+/** Result of {@link snapshotLeadingOutcomesChecked}: samples, or why the Target Outcomes could not be loaded. */
+export type LeadingOutcomeSnapshot =
+  | { ok: true; samples: LeadingOutcomeSample[] }
+  | { ok: false; errors: string[] };
+
+/**
+ * Same snapshot as {@link snapshotLeadingOutcomes}, but a failed `loadOutcomes`
+ * (unresolvable Target, missing or invalid outcomes.yaml) is surfaced as
+ * `{ ok: false, errors }` instead of an empty sample list. Holdback callers use
+ * this so "could not read the Outcomes" is never confused with "declares none".
+ */
+export async function snapshotLeadingOutcomesChecked(
+  filePath?: string,
+  opts: SnapshotLeadingOutcomesOptions = {},
+): Promise<LeadingOutcomeSnapshot> {
   const result = await loadOutcomes(filePath);
-  if (result.ok === false) return [];
+  if (result.ok === false) return { ok: false, errors: result.errors };
   const select = opts.select;
   const leading = result.outcomes.filter(
     (o) => o.kind === "leading" && (select === undefined || select(o)),
   );
-  return Promise.all(
+  const samples = await Promise.all(
     leading.map(async (o) => {
       const reading = await getOutcomeValue(o);
       return {
         name: o.name,
         direction: o.direction,
-        noiseEpsilon: o.noise_epsilon,
+        noiseEpsilon: o.noiseEpsilon,
         value: reading?.value ?? null,
       };
     }),
   );
+  return { ok: true, samples };
 }
 
 /**

@@ -2069,6 +2069,7 @@
           "file config/orchestrator/vision.md"
         ],
         "corpus": [
+          "config/orchestrator/architecture-review.md [living]",
           "config/orchestrator/vision.md [living]"
         ]
       },

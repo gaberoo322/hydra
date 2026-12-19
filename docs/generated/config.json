@@ -135,7 +135,8 @@
       "readBy": [
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-discover.md",
-        "docs/operator-playbooks/hydra-research.md"
+        "docs/operator-playbooks/hydra-research.md",
+        "scripts/docs/inventories/corpus.ts"
       ],
       "unread": false,
       "source": {

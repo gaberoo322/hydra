@@ -15,7 +15,7 @@
     "docs/observability/README.md",
     "docs/target-swap-runbook.md",
     "config/orchestrator/vision.md",
-    "config/direction/*.md",
+    "config/orchestrator/architecture-review.md",
     "docs/operator-playbooks/*.md",
     "docs/historical/**/*.md",
     "src/*/CONTEXT.md"
@@ -977,6 +977,7 @@
         "CLAUDE.md",
         "CONTEXT-MAP.md",
         "CONTEXT.md",
+        "config/orchestrator/architecture-review.md",
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
         "docs/agents/domain.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",

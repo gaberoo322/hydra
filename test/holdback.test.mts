@@ -34,6 +34,7 @@ import {
   isOutcomeRegressed,
   detectRegressions,
   snapshotLeadingOutcomes,
+  snapshotLeadingOutcomesChecked,
   decideHoldback,
 } from "../src/outcome-regression.ts";
 import {
@@ -347,6 +348,30 @@ describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
 // ---------------------------------------------------------------------------
 // Layer 1b — carry-up enrollment predicate + tier-aware window (#741, no Redis)
 // ---------------------------------------------------------------------------
+
+describe("snapshotLeadingOutcomesChecked — an unreadable Outcomes set is not an empty one", () => {
+  const INVALID = "outcomes:\n  - name: broken\n    kind: leading\n";
+  test("invalid outcomes file surfaces ok:false with the load errors", async () => {
+    const path = await outcomesFixture(INVALID);
+    const snap = await snapshotLeadingOutcomesChecked(path);
+    assert.equal(snap.ok, false);
+    assert.ok(snap.ok === false && snap.errors.length > 0);
+  });
+  test("the unchecked snapshot still returns [] for the same invalid file", async () => {
+    const path = await outcomesFixture(INVALID);
+    assert.deepEqual(await snapshotLeadingOutcomes(path), []);
+  });
+  test("a valid file with no leading outcomes is ok:true with empty samples", async () => {
+    const path = await outcomesFixture("outcomes:\n");
+    const snap = await snapshotLeadingOutcomesChecked(path);
+    assert.deepEqual(snap, { ok: true, samples: [] });
+  });
+  test("enrollHoldback reports ok:false, never 'no leading outcomes declared', for an unreadable file", async () => {
+    const path = await outcomesFixture(INVALID);
+    const r = await enrollHoldback({ commitSha: "unreadsha1", tier: 2, outcomesFile: path });
+    assert.equal(r.ok, false);
+  });
+});
 
 describe("isEnrolledTier — carry-up applies to T2/T3/T4 only (#741)", () => {
   test("T1 (prompt-shaped) is exempt", () => {

@@ -61,7 +61,7 @@ import {
   type HoldbackEnrolState,
 } from "./redis/holdback-merge-watch.ts";
 import {
-  snapshotLeadingOutcomes,
+  snapshotLeadingOutcomesChecked,
   decideHoldback,
   type LeadingOutcomeSample,
 } from "./outcome-regression.ts";
@@ -151,9 +151,15 @@ export async function enrollHoldback(input: EnrollInput): Promise<EnrollResult> 
   // reads (excluded outcomes must stay visible to it as display numbers).
   let leading: LeadingOutcomeSample[];
   try {
-    leading = await snapshotLeadingOutcomes(input.outcomesFile, {
+    const snap = await snapshotLeadingOutcomesChecked(input.outcomesFile, {
       select: isHoldbackEligibleOutcome,
     });
+    if (snap.ok === false) {
+      const msg = `[holdback] enroll: Target Outcomes unreadable: ${snap.errors.join("; ")}`;
+      logger.error({ commitSha: input.commitSha, tier: input.tier, errors: snap.errors }, "[holdback] enroll: Target Outcomes unreadable");
+      return { ok: false, error: msg };
+    }
+    leading = snap.samples;
   } catch (err: any) {
     const msg = `[holdback] enroll: snapshotLeadingOutcomes threw: ${err?.message || String(err)}`;
     logger.error({ commitSha: input.commitSha, tier: input.tier, err }, "[holdback] enroll: snapshotLeadingOutcomes threw");
@@ -260,9 +266,15 @@ export async function checkHoldback(
   // revert.
   let current: LeadingOutcomeSample[];
   try {
-    current = await snapshotLeadingOutcomes(input.outcomesFile, {
+    const snap = await snapshotLeadingOutcomesChecked(input.outcomesFile, {
       select: isHoldbackEligibleOutcome,
     });
+    if (snap.ok === false) {
+      const msg = `[holdback] check: Target Outcomes unreadable: ${snap.errors.join("; ")}`;
+      logger.error({ commitSha: input.commitSha, errors: snap.errors }, "[holdback] check: Target Outcomes unreadable");
+      return { ok: false, error: msg };
+    }
+    current = snap.samples;
   } catch (err: any) {
     const msg = `[holdback] check: snapshotLeadingOutcomes threw: ${err?.message || String(err)}`;
     logger.error({ commitSha: input.commitSha, err }, "[holdback] check: snapshotLeadingOutcomes threw");
