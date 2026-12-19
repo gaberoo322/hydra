@@ -39,7 +39,7 @@ import { join } from "node:path";
 import { renderShell } from "../target/print-target-facts.ts";
 import { renderCapabilityShell } from "../target/target-capabilities.ts";
 import { fenceStep, type OpenFence } from "./markdown-fence.ts";
-import { attributedSymbols, listPlaybooks } from "./playbook-reference-check.ts";
+import { attributedSymbols, isTargetPlaybook, listPlaybooks } from "./playbook-reference-check.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 import { REPO_ROOT, escapeRegExp } from "./seam-check-lib.ts";
 import { HISTORICAL_EXEMPT_RE, classifyFile } from "./target-coupling-check.ts";
@@ -166,6 +166,9 @@ const COUNT_BEFORE_CONST_RE = new RegExp(
   `(?<![#\\w.])(?:(?:${CARDINALS.map((w) => `[${w[0]}${w[0].toUpperCase()}]${w.slice(1)}`).join("|")})|\\d+) \`?${CONST_TOKEN_RE.source}`,
   "g",
 );
+
+/** A base-branch literal: `origin/main`, a backticked `main`, `--base main`, `--base=main`, `branch=main`, `origin main`, `checkout main`, each as a whole word (so "main checkout", "shipped-on-main" and `origin/mainline` never match). */
+const BASE_BRANCH_LITERAL_RE = /(?<![\w/-])(?:origin\/main|--base[ =]main|branch=main|origin main|checkout main)(?![\w-])|`main`/g;
 
 const SHELL_INFO = new Set(["bash", "sh", "zsh", "shell"]);
 
@@ -316,6 +319,13 @@ export const LINE_SHAPES = [
     match: fromRegex(UNIT_NUMBER_RE, (l) => l.replace(UNIT_NUMBER_STRIP_RE, " ")),
     help: "unit-number: name the owning constant, column or script instead of copying the number and its unit (STD-PLAYBOOK-POINT-DONT-RESTATE).",
   },
+  /** base-branch-literal: a hardcoded base-branch name (`origin/main`, a `main` code span, `--base main`, `branch=main`, `origin main`, `checkout main`); a Target playbook reads the seam's TARGET_BASE_BRANCH instead. Scanned on every line, fenced or not. */
+  {
+    shape: "base-branch-literal",
+    where: "all",
+    match: fromRegex(BASE_BRANCH_LITERAL_RE),
+    help: "base-branch-literal: read the base branch from the seam (`${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}`) or say 'the base branch'; never name `main`.",
+  },
 ] as const satisfies readonly LineEntry[];
 
 /** What a fence scan is told when a fence opens: the lowercased first info word, the 1-based opener line, and the names bound for every block of this file. */
@@ -398,7 +408,11 @@ function seamExportNames(): string[] {
       verify: { install: "", test: "", typecheck: "", build: "", lint: "" },
     },
   });
-  return Array.from(`${facts}\n${renderCapabilityShell({})}`.matchAll(/^export ([A-Za-z_]\w*)=/gm), (m) => m[1]);
+  const rendered = Array.from(`${facts}\n${renderCapabilityShell({})}`.matchAll(/^export ([A-Za-z_]\w*)=/gm), (m) => m[1]);
+  // The seam also emits exports outside renderShell (the base branch is derived at CLI time): read the seam's own template text.
+  const seamSource = readFileSync(join(REPO_ROOT, "scripts/target/print-target-facts.ts"), "utf8");
+  const cliTime = Array.from(seamSource.matchAll(/export (TARGET_[A-Z0-9_]+)=/g), (m) => m[1]);
+  return [...new Set([...rendered, ...cliTime])];
 }
 
 /** Names bound in every fenced shell block of every playbook. */
@@ -632,6 +646,15 @@ export const FILE_SHAPES = [
         .filter((v) => v.severity === "name")
         .map((v) => ({ line: v.line, phrase: v.token })),
   },
+  /** target-vocab: copied Target-domain vocabulary (a denylisted domain term); detection is delegated to target-coupling-check.ts, which owns the one token list. */
+  {
+    shape: "target-vocab",
+    scan: (file, text) =>
+      classifyFile(file, text, "playbooks")
+        .filter((v) => v.severity === "vocab-code" || v.severity === "vocab-comment")
+        .map((v) => ({ line: v.line, phrase: v.token })),
+    help: "target-vocab: a Target's own domain vocabulary belongs in the Target's docs; point at them through the seam (`$TARGET_CAP_*`) instead of copying the term.",
+  },
   /** two-hop-filing: an Orchestrator Work Item filed by hand: a `gh issue create` followed, in the same paragraph or fenced block, by an `advance <issue> needs-triage`. A create addressed to the Target (outside the lifecycle seam) and a create with no first-state write (not a Work Item) are not hits. */
   {
     shape: "two-hop-filing",
@@ -787,5 +810,129 @@ export const adrVocabularyRatchet = defineRatchet({
     "To find the hit, run findHits(file, text, avoidTerms) over the named ADR and keep invariant-cite / symbol-cite.",
   ],
 });
+
+// ---------------------------------------------------------------------------
+// Bare Target-seam call scan (issue #6061, ADR-0048 Decision 7)
+// ---------------------------------------------------------------------------
+
+/** The one fragment that may carry a bare seam call: the empty-id arm of the seam preamble (a manual run that named no Target). */
+export const BARE_CALL_HOME = "target-seam-preamble.md";
+
+/** The one script a bare call may invoke: the seam itself, which applies the manual-run rule. */
+export const BARE_CALL_SCRIPT = "print-target-facts.ts";
+
+/**
+ * The CLIs under scripts/ that accept `--target`, derived from the code and never hand-listed: every script
+ * importing `parseTargetFlags` / `resolveCliTarget` from target-risk-surface, plus any script declaring a
+ * `target: { type: "string" }` argument spec (post-merge-health). Returns base file names, sorted.
+ */
+export function targetFlagClis(root: string = REPO_ROOT, scriptsRel = "scripts"): string[] {
+  const out = new Set<string>();
+  const importRe = /import\s*\{[^}]*\b(?:parseTargetFlags|resolveCliTarget)\b[^}]*\}\s*from\s*["'][^"']*target-risk-surface(?:\.ts)?["']/;
+  const specRe = /^\s*target:\s*\{\s*type:\s*"string"/m;
+  for (const rel of readdirSync(join(root, scriptsRel), { recursive: true }) as string[]) {
+    if (!rel.endsWith(".ts") || rel.includes("node_modules")) continue;
+    const base = rel.slice(rel.lastIndexOf("/") + 1);
+    if (base === "target-risk-surface.ts") continue;
+    const text = readFileSync(join(root, scriptsRel, rel), "utf8");
+    if (importRe.test(text) || specRe.test(text)) out.add(base);
+  }
+  return [...out].sort();
+}
+
+/** One invocation of a `--target` CLI that passes no `--target`. `line` is the 1-based first line of the unit. */
+export interface BareCall {
+  line: number;
+  cli: string;
+  unit: string;
+}
+
+/** Shell-runner words: a unit naming a CLI without one of these is prose about the file, not a call. */
+const RUNNER_RE = /(?<![\w-])(?:tsx|node)(?![\w-])/;
+
+/** The units a playbook can invoke from: each fenced logical line (backslash continuations joined) and each inline code span. */
+function invocationUnits(text: string): Array<{ line: number; unit: string }> {
+  const units: Array<{ line: number; unit: string }> = [];
+  let open: OpenFence | null = null;
+  let pending: { line: number; unit: string } | null = null;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const step = fenceStep(lines[i], open);
+    if (step.kind === "open") {
+      open = step.fence;
+      continue;
+    }
+    if (step.kind === "close") {
+      open = null;
+      if (pending) units.push(pending);
+      pending = null;
+      continue;
+    }
+    if (step.kind === "inner") continue;
+    if (open) {
+      const body = lines[i];
+      const joined: { line: number; unit: string } = pending ?? { line: i + 1, unit: "" };
+      joined.unit += `${joined.unit ? " " : ""}${body.replace(/\\\s*$/, "")}`;
+      if (/\\\s*$/.test(body)) pending = joined;
+      else {
+        units.push(joined);
+        pending = null;
+      }
+      continue;
+    }
+    for (const m of lines[i].matchAll(/`([^`]+)`/g)) units.push({ line: i + 1, unit: m[1] });
+  }
+  return units;
+}
+
+/**
+ * Every invocation in one Target playbook or fragment of a `--target` CLI that passes no `--target`, fenced or inline.
+ * A unit is an invocation when it names a CLI (by base name, or through a variable the same file assigns a path to the
+ * CLI) beside a shell runner; `--target` anywhere in the unit discharges it. Pure.
+ */
+export function findBareTargetCalls(text: string, clis: readonly string[]): BareCall[] {
+  const names = clis.map(escapeRegExp).join("|");
+  const cliRe = new RegExp(`(?<![\\w-])(${names})(?![\\w-])`);
+  const vars = new Set<string>();
+  for (const m of text.matchAll(new RegExp(`^\\s*(?:export\\s+)?([A-Za-z_]\\w*)=["']?[^\\n]*?(?:${names})`, "gm"))) vars.add(m[1]);
+  const varRe = vars.size > 0 ? new RegExp(`\\$\\{?(?:${[...vars].join("|")})\\}?`) : null;
+  const out: BareCall[] = [];
+  for (const { line, unit } of invocationUnits(text)) {
+    if (!RUNNER_RE.test(unit)) continue;
+    const viaName = cliRe.exec(unit);
+    const viaVar = varRe ? varRe.exec(unit) : null;
+    if (!viaName && !viaVar) continue;
+    if (/(?<![\w-])--target(?:=|\s|$)/.test(unit)) continue;
+    out.push({ line, cli: viaName ? viaName[1] : (viaVar as RegExpExecArray)[0], unit: unit.trim().slice(0, 160) });
+  }
+  return out;
+}
+
+/**
+ * The bare calls a Target playbook or fragment is not allowed to carry: every one, except the seam-preamble
+ * fragment's single empty-id call to the seam script. `file` is repo-relative.
+ */
+export function disallowedBareCalls(file: string, text: string, clis: readonly string[]): BareCall[] {
+  if (!isTargetPlaybook(file)) return [];
+  const calls = findBareTargetCalls(text, clis);
+  if (!file.endsWith(`/${BARE_CALL_HOME}`)) return calls;
+  const homeIdx = calls.findIndex((c) => c.cli === BARE_CALL_SCRIPT);
+  return calls.filter((_, i) => i !== homeIdx);
+}
+
+/** One `<file>:<line> <cli>` string per disallowed bare call across every Target playbook and fragment of the repo. */
+export function scanBareTargetCalls(root: string = REPO_ROOT): string[] {
+  const clis = targetFlagClis(root);
+  return listPlaybooks(root).flatMap((file) =>
+    disallowedBareCalls(file, readFileSync(join(root, file), "utf8"), clis).map((c) => `${file}:${c.line} ${c.cli}`),
+  );
+}
+
+/** The measured rows (`<file>\t<shape>`) a Target playbook or fragment holds for the two shapes it must never carry. */
+export function targetPlaybookBannedRows(root: string = REPO_ROOT): string[] {
+  return Object.keys(measureRows(root)).filter(
+    (row) => isTargetPlaybook(row.split("\t")[0]) && /\t(?:base-branch-literal|target-vocab)$/.test(row),
+  );
+}
 
 runIfCli(import.meta.url, vocabularyRatchet);

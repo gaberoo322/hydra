@@ -498,7 +498,7 @@
       "name": "hydra-target-incident",
       "path": "docs/operator-playbooks/hydra-target-incident.md",
       "stage": "operator-interactive",
-      "description": "Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. Single-realm to the target's app directory; investigates root cause, attempts fix or revert, files a post-mortem.",
+      "description": "Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. One Target per run, scoped to its app directory; investigates root cause, attempts fix or revert, files a post-mortem.",
       "dispatchedBy": [],
       "composedFrom": [
         "docs/operator-playbooks/_fragments/target-seam-preamble.md"

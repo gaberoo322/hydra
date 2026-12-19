@@ -1,0 +1,1 @@
+- feat: Target playbooks carry a trailing --target id, read the base branch from the seam, and the post-merge watcher dispatches the incident skill with the watched Target id (#6061)

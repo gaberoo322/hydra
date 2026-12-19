@@ -8,9 +8,9 @@ and the final summary table.
 
 **The build never deploys.** Shipping is: open the PR → the
 Target's required CI → the Target's automerge (e.g. an `automerge.yml` that
-squash-merges a green, unfenced PR) → the Target's CI run on `main` → its
-`deploy` job. The Target's `main` may be branch-protected with PRs required, so
-the build never pushes to `main`. `$TARGET_WS` is the **serving tree** that the
+squash-merges a green, unfenced PR) → the Target's CI run on the base branch → its
+`deploy` job. The Target's base branch may be branch-protected with PRs required, so
+the build never pushes to it. `$TARGET_WS` is the **serving tree** that the
 Target's deploy job pulls, builds, and restarts from: the build never
 fast-forwards it, never checks out or merges in it, never runs tests or builds in
 it, and never restarts the Target's service. Every post-merge step below is a
@@ -61,18 +61,18 @@ while the worktree mirror (Step 0.6) is still present, so Step 8.6 stays in delt
 # Pre-merge health baseline — consumed by Step 8.6 via --baseline. Run it
 # before the PR can merge.
 npx tsx "$HYDRA_GATE_DIR/scripts/target/post-merge-health.ts" \
-  --snapshot-out "$HYDRA_GATE_DIR/pmh-baseline.json"
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --snapshot-out "$HYDRA_GATE_DIR/pmh-baseline.json"
 ```
 
 **PR-only merge path.** Push the worktree's feature branch and open
-the PR against `main`; never merge locally and never push to `main` (a
-branch-protected `main` rejects it, and the serving tree must not be touched):
+the PR against the base branch; never merge locally and never push to it (a
+branch-protected base branch rejects it, and the serving tree must not be touched):
 
 ```bash
 cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
 git push -u origin "feature/$CYCLE_ID"
 # Body carries the Self-declared scope block above + Closes #$ANCHOR_NUM (board anchors).
-PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base main --head "feature/$CYCLE_ID" \
+PR_URL=$(gh pr create --repo "$TARGET_GH_REPO" --base "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" --head "feature/$CYCLE_ID" \
   --title "<task title>" --body-file "$PR_BODY_FILE")
 PR_NUM="${PR_URL##*/}"
 # Bind it literally: the issue the PR body closes (the child on a partial delivery, else
@@ -97,10 +97,10 @@ This subsection covers a Target PR (`$TARGET_GH_REPO`) that CI + the Target's
 own automerge workflow (e.g. `automerge.yml` in the target repo) land. It does
 NOT apply to the orchestrator (`gaberoo322/hydra`) merge path.
 
-The Target's `main` is typically branch-protected (a required CI check, PRs
+The Target's base branch is typically branch-protected (a required CI check, PRs
 required), and its automerge workflow squashes the PR the moment that CI goes
-green (it may also dispatch CI on `main`, since a merge made with the workflow
-token emits no push event — that main-branch run is what deploys). So by the time this build reaches its
+green (it may also dispatch CI on the base branch, since a merge made with the workflow
+token emits no push event — that base-branch run is what deploys). So by the time this build reaches its
 explicit merge step, the PR is very often **already merged** — the squash landed
 by `automerge.yml` on the `workflow_run`-success that this build was itself
 polling for. That is a benign, expected race: the merge succeeded. Treat it as a
@@ -290,7 +290,7 @@ done
 
 ### 7.5. Deploy verification — wait for the Target's own deploy
 
-The Target deploys itself: its CI run on `main` (started by the merge's push, or
+The Target deploys itself: its CI run on the base branch (started by the merge's push, or
 dispatched by its automerge workflow) runs a `deploy` job after the required
 checks pass. This step only **observes** that pipeline. It NEVER fast-forwards,
 builds, or tests in `$TARGET_WS`, NEVER runs the Target's deploy script by hand,
@@ -311,13 +311,13 @@ export MERGED_AT
 # Empty MERGED_AT => not merged yet: go back to 7b, do not proceed.
 ```
 
-**(b) The CI run on `main` that covers the merge.** Runs on `main` created at or
+**(b) The CI run on the base branch that covers the merge.** Runs on it created at or
 after the merge, excluding PR-event runs. Prefer the run whose `head_sha` is the
 merge commit; if back-to-back merges folded it into a later run, the earliest
 later run covers it cumulatively.
 
 ```bash
-gh api "repos/$TARGET_GH_REPO/actions/runs?branch=main&per_page=30" \
+gh api "repos/$TARGET_GH_REPO/actions/runs?branch=${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}&per_page=30" \
   --jq '.workflow_runs[]
         | select(.event != "pull_request" and .created_at >= env.MERGED_AT)
         | "\(.id)\t\(.head_sha)\t\(.name)\t\(.status)\t\(.conclusion)"' \
@@ -350,7 +350,7 @@ this check — absence is not a failure.
 
 ```bash
 DEPLOYED_SHA=$(curl -sf "$TARGET_WEB_URL/deploy-sha.txt" | tr -d '[:space:]' | grep -xE '[0-9a-f]{40}' || true)
-git -C "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" fetch --quiet origin main
+git -C "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" fetch --quiet origin "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"
 if [ -z "$DEPLOYED_SHA" ]; then
   echo "deploy-sha marker: absent — skipping SHA comparison"
 elif git -C "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" merge-base --is-ancestor "$COMMIT_SHA" "$DEPLOYED_SHA"; then
@@ -389,15 +389,15 @@ PR's pre-merge run as post-merge proof.
 - A non-deploy job `completed/failure` on the run covering the merge commit,
   while the PR's own CI was green → **regression introduced by the merge** (e.g.
   a semantic conflict with a concurrent merge). Open a **revert PR** from the
-  worktree — never push to `main`, never revert in `$TARGET_WS`:
+  worktree — never push to the base branch, never revert in `$TARGET_WS`:
 
 ```bash
 cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
-git fetch --quiet origin main
-git checkout -b "revert/$CYCLE_ID" origin/main
+git fetch --quiet origin "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"
+git checkout -b "revert/$CYCLE_ID" "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"
 git revert --no-edit "$COMMIT_SHA"     # a squash merge has a single parent
 git push -u origin "revert/$CYCLE_ID"
-gh pr create --repo "$TARGET_GH_REPO" --base main --head "revert/$CYCLE_ID" \
+gh pr create --repo "$TARGET_GH_REPO" --base "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" --head "revert/$CYCLE_ID" \
   --title "revert: <task title> (post-merge regression)" \
   --body "Reverts $COMMIT_SHA: main-branch CI run $RUN_ID failed after merging PR #$PR_NUM."
 ```
@@ -420,9 +420,9 @@ post-merge and routes to `hydra-target-incident`, which decides whether to
 investigate/fix/revert. The revert-PR path is Step 8 (main-branch CI
 regression) only — do NOT add a revert here.
 
-REALM ROUTING (ADR-0025): the watcher dispatches the Target-scoped
-`hydra-target-incident`. It is single-realm — it operates
-only on `$TARGET_WS`. The dispatch
+REALM ROUTING (ADR-0025 as amended by ADR-0048 Decision 7): the watcher dispatches the Target-scoped
+`hydra-target-incident` with the id of the Target this merge belongs to (the `--target` below). It is one Target per run — it operates
+only on that Target. The dispatch
 target string lives in `scripts/target/post-merge-health.ts` (the `--dispatch`
 spawn); it and this playbook move in lockstep.
 
@@ -440,7 +440,7 @@ cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
 # their single ok->soft transition suppressed; any error transition, any
 # worsening from a not-ok baseline, and any hard-check ok->degraded still alarm.
 npx tsx "$HYDRA_GATE_DIR/scripts/target/post-merge-health.ts" \
-  --merge-sha "$COMMIT_SHA" --dispatch \
+  --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --merge-sha "$COMMIT_SHA" --dispatch \
   --baseline "$HYDRA_GATE_DIR/pmh-baseline.json"
 ```
 

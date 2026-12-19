@@ -50,9 +50,12 @@ for (const f of ["hydra-target-incident.md"]) {
   });
 }
 
-test("incident remediation ends in a PR against the Target main", () => {
+test("incident remediation PR passes the seam base branch, guarded, as --base", () => {
   const body = read("hydra-target-incident.md");
-  assert.ok(body.includes('gh pr create --repo "$TARGET_GH_REPO" --base main'));
+  assert.match(
+    body,
+    /gh pr create --repo "\$TARGET_GH_REPO" --base "\$\{TARGET_BASE_BRANCH:\?[^}]*\}"/,
+  );
 });
 
 test("incident verify commands run from the app-dir equivalent in the worktree", () => {
