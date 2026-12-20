@@ -14,8 +14,7 @@ non-dev role, no pinned anchor); exit 1 = refused (`claim-held`, `parked:*`,
 stamps nothing; exit 2 = usage / unreadable state or plan.
 
 Run right after the `Agent(...)` call for a `dispatch` action. `<slot>` is the
-slot key (`taxonomy.slot_key`): the action's `slot` (the class), or
-`<class>@<targetId>` for a named-Target dispatch, `<task_id>` the bare agent hash the Agent tool
+action's slot key (`taxonomy.slot_key`), `<task_id>` the bare agent hash the Agent tool
 returned (reap.py keys the completion on it, #3391), `<model>` the alias the
 dispatch was actually launched with (the per-class map, an `escalate_model`
 hint, or `inherit` when `model` was omitted). Everything else is read from
@@ -32,8 +31,7 @@ because the hand-stamped slot "never carried branch or anchor" — this writer
 does, so the primary path is the stamped field and the Redis recovery stays
 the fallback it was designed to be.
 
-A pipeline class (taxonomy `kind`, never key presence in state.slots) gets its
-slot dict replaced under the slot key. A signal
+A pipeline class (a key of state.slots) gets its slot dict replaced. A signal
 class gets `signal_last_fired[<class>] = now`. Either way `dispatches` is
 incremented and a `dispatch <class> <skill> <ts>` line is appended to the run
 log through dispatch.sh (the log's single writer) — best-effort, never fatal.
@@ -59,7 +57,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser/writer, #5075)
-import taxonomy  # noqa: E402  (the ONE slot-key + dispatch-token helpers, #6067)
+import taxonomy  # noqa: E402  (slot-key + dispatch-name helpers, ADR-0048 D1)
 from decide_base import dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
 
 STATE_PATH = run_ledger.resolve_state_path()
@@ -67,23 +65,20 @@ PLAN_PATH = os.environ.get("HYDRA_AUTOPILOT_PLAN", "/tmp/hydra-autopilot-plan.js
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def _load_render_dispatch():
-    """render-dispatch.py as a module — the ONE home of `effective_skill` (issue
-    #4833: the skill the stamped slot records) and of `find_dispatch` / the slot-key
-    plan lookup (#6067 INV-10). Hyphenated filename → importlib."""
+def _load_effective_skill():
+    """render-dispatch.py's `effective_skill` (issue #4833) — the ONE place the
+    wayfinder_orch ticket-type → skill override lives, so the stamped slot
+    records the skill that actually ran. Hyphenated filename → importlib."""
     path = os.path.join(SCRIPT_DIR, "render-dispatch.py")
     spec = importlib.util.spec_from_file_location("render_dispatch", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod
+    return mod.effective_skill
 
 
-_render_dispatch = _load_render_dispatch()
-effective_skill = _render_dispatch.effective_skill
-find_dispatch = _render_dispatch.find_dispatch
-AmbiguousSlotError = _render_dispatch.AmbiguousSlotError
+effective_skill = _load_effective_skill()
 
 
 def _load_plan(path: str) -> dict:
@@ -94,21 +89,26 @@ def _load_plan(path: str) -> dict:
     return data
 
 
+def find_dispatch(plan: dict, slot: str) -> dict | None:
+    """The plan's `dispatch` action addressed by `slot` (a slot key or a bare class).
+    Raises AmbiguousSlotError (a LookupError) when a bare class names two actions."""
+    return taxonomy.find_dispatch_action(plan, slot)
+
+
 def slot_branch(action: dict, run_id: str, turn: int, cls: str) -> str:
     """The dispatch id / worktree branch for a dispatch — the ONE derivation shared
     by `build_slot` (the stamp) and `build_claim_argv` (the claim), so the claim
-    key and the stamped slot's `dispatch_id` cannot drift (#5418). A named-Target
-    dispatch carries the Target id as a suffix (#6067 INV-9)."""
-    cls = taxonomy.split_slot_key(cls)[0]
-    target_id = action.get("targetId")
-    token = taxonomy.dispatch_token(run_id[:8], turn, cls, target_id if isinstance(target_id, str) else None)
-    return action.get("worktreeBranch") or f"worktree-agent-{token}"
+    key and the stamped slot's `dispatch_id` cannot drift (#5418)."""
+    return action.get("worktreeBranch") or taxonomy.synthesize_dispatch_name(
+        run_id, turn, taxonomy.split_slot_key(cls)[0], action.get("targetId")
+    )
 
 
 def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, now: int) -> dict:
     """The slot record for a pipeline dispatch — pure, for the fixture suite."""
     cls = str(action.get("slot"))
     branch = slot_branch(action, run_id, turn, cls)
+    target_id = action.get("targetId")
     attempt = dispatch_attempt(action)
     record: dict = {
         "skill": effective_skill(action),
@@ -126,18 +126,18 @@ def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, n
     anchor = dispatch_anchor(action)
     if isinstance(anchor, str) and anchor:
         record["anchor"] = anchor
-    target = action.get("targetId")
-    if isinstance(target, str) and target:
-        record["target"] = target
+    if isinstance(target_id, str) and target_id:
+        record["target"] = target_id
     return record
 
 
-def _is_pipeline(slot: str) -> bool:
-    """Pipeline (slot-holding) vs signal comes from the taxonomy `kind`, never from
-    whether the key already sits in `state.slots` (#6067 INV-8): a Target's slot key
-    is absent until its first dispatch and reads as a free slot."""
-    cls = taxonomy.split_slot_key(slot)[0]
-    return cls in taxonomy.pipeline_slots(taxonomy.load_taxonomy())
+def _owns_slot(slots: dict, cls: str, target_id: object) -> bool:
+    """Does this dispatch fill a state.slots record (vs a signal-class stamp)? The
+    unnamed lane keeps the legacy key-in-state.slots test; a named Target has no
+    pre-seeded key, so it reads the taxonomy kind (ADR-0048 D1)."""
+    if isinstance(target_id, str) and target_id:
+        return taxonomy.is_pipeline_class(cls)
+    return cls in slots
 
 
 def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int | None = None) -> dict:
@@ -150,11 +150,13 @@ def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int
     turn = int(state.get("turn") or 0)
     run_id = str(state.get("run_id") or "")
     slots = state.setdefault("slots", {})
-    if _is_pipeline(slot):
+    cls = str(action.get("slot"))
+    key = taxonomy.slot_key(cls, action.get("targetId"))
+    if _owns_slot(slots, cls, action.get("targetId")):
         record = build_slot(action, task_id, model, run_id, turn, now)
-        slots[slot] = record
+        slots[key] = record
     else:
-        state.setdefault("signal_last_fired", {})[slot] = now
+        state.setdefault("signal_last_fired", {})[key] = now
         record = {"signal_last_fired": now, "skill": effective_skill(action), "task_id": task_id}
     state["dispatches"] = int(state.get("dispatches") or 0) + 1
     return record
@@ -166,11 +168,12 @@ RECORD_TIMEOUT_S = 30
 def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: int) -> list[str]:
     """argv of the dispatch-agent recorder call (ADR-0048 Decision 4) — pure.
     Python passes raw facts; the TS `attributeDispatch` decides repo and Target."""
+    slot = taxonomy.split_slot_key(slot)[0]
     argv = [
         "npx", "tsx", "scripts/autopilot/record-dispatch-agent.ts",
         "--agent", task_id,
         "--dispatch", slot_branch(action, run_id, turn, slot),
-        "--class", taxonomy.split_slot_key(slot)[0],
+        "--class", slot,
         "--run", run_id,
     ]
     anchor = dispatch_anchor(action)
@@ -217,12 +220,12 @@ def _is_dev_role(slot: str) -> bool:
 
 def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
     """Why `claim` must skip this slot (INV-3), or None when it should claim. Pure."""
-    if not _is_pipeline(slot):
+    slot, target_id = taxonomy.split_slot_key(slot)
+    if not _owns_slot(state.get("slots") or {}, slot, target_id):
         return "signal-class"
-    cls = taxonomy.split_slot_key(slot)[0]
-    if cls.endswith("_target"):
+    if slot.endswith("_target"):
         return "target-scope"
-    if not _is_dev_role(cls):
+    if not _is_dev_role(slot):
         return "non-dev-role"
     anchor = dispatch_anchor(action)
     if not isinstance(anchor, str) or not _ISSUE_ANCHOR_RE.match(anchor):
@@ -232,6 +235,7 @@ def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
 
 def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     """argv of the `lifecycle dispatch` call for a pinned dispatch — pure."""
+    slot = taxonomy.split_slot_key(slot)[0]
     anchor = dispatch_anchor(action)
     m = _ISSUE_ANCHOR_RE.match(str(anchor))
     if m is None:
@@ -243,7 +247,7 @@ def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     branch = slot_branch(action, run_id, turn, slot)
     argv = [
         "npx", "tsx", "scripts/lifecycle.ts", "dispatch", m.group(1),
-        "--dispatch", str(branch), "--class", taxonomy.split_slot_key(slot)[0], "--run", run_id,
+        "--dispatch", str(branch), "--class", slot, "--run", run_id,
         "--actor", "autopilot",
     ]
     pr = dispatch_pr(action)
@@ -257,7 +261,7 @@ def claim(state: dict, plan: dict, slot: str) -> int:
     """Open the dispatcher claim for `slot`; returns the process exit code."""
     try:
         action = find_dispatch(plan, slot)
-    except AmbiguousSlotError as exc:
+    except LookupError as exc:
         print(f"[stamp-slot] {exc} — nothing claimed", file=sys.stderr)
         return 1
     if action is None:
@@ -345,7 +349,7 @@ def main(argv: list[str]) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         subprocess.run(
-            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", slot, str(skill), ts],
+            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", taxonomy.split_slot_key(slot)[0], str(skill), ts],
             check=False,
             timeout=10,
         )

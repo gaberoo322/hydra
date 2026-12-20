@@ -81,8 +81,10 @@ def admit(
     applies only to classes whose taxonomy scope is `orch`. `target_paused` is
     the Target pause of the named Target this dispatch would serve (ADR-0048 D1,
     #6067 INV-15): a drain, so it refuses a new dispatch and leaves in-flight
-    slots alone. The caller supplies it (decide reads it from the Turn Snapshot);
-    it defaults to False for the unnamed legacy lane and every `_orch` class.
+    slots alone. The caller supplies it. No decide call site feeds it yet: no
+    dispatch action carries a `targetId` until per-Target fleet iteration lands
+    (remaining #6067 slices), so it defaults to False for the unnamed legacy lane
+    and every `_orch` class.
     """
     rows = list(rows)
     if dispatch_blocked:

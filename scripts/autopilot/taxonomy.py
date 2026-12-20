@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from typing import Iterable, NamedTuple
 
 _DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "classes.json")
@@ -324,49 +323,73 @@ def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> 
 
 
 # ---------------------------------------------------------------------------
-# Slot key + dispatch token -- the ONE home of the per-(class, Target) address
-# (ADR-0048 D1, #6067 INV-1 / INV-9)
+# Slot keys -- the ONE home of the `<class>@<targetId>` separator (ADR-0048 D1)
 # ---------------------------------------------------------------------------
 
-# `@` cannot occur in a class name or in a Target id (SLUG_PATTERN in
-# src/schemas/target-registry.ts is `^[a-z0-9][a-z0-9-]*$`), so the split is exact.
-SLOT_KEY_SEP = "@"
+SLOT_KEY_SEPARATOR = "@"
 
 
-def slot_key(cls: str, target_id: str | None = None, rows: Iterable[dict] | None = None) -> str:
+def slot_key(cls: str, target_id: str | None = None) -> str:
     """The key a per-(class, Target) record is addressed by.
 
-    The bare class name for a class whose taxonomy scope is not `target` and for a
-    `_target` class on the unnamed legacy lane (`target_id` None or empty);
-    `<class>@<targetId>` for a `_target` class on a named Target. `rows` defaults
-    to the loaded taxonomy.
-    """
-    if not target_id:
-        return cls
-    for row in rows if rows is not None else _cached_taxonomy():
-        if row["name"] == cls:
-            return f"{cls}{SLOT_KEY_SEP}{target_id}" if row["scope"] == "target" else cls
+    A named Target gives `<class>@<targetId>`; no Target (a non-target class, or
+    the unnamed legacy lane) gives the bare class name. `@` cannot occur in a
+    class name or a Target id (SLUG_PATTERN, src/schemas/target-registry.ts)."""
+    if isinstance(target_id, str) and target_id:
+        return f"{cls}{SLOT_KEY_SEPARATOR}{target_id}"
     return cls
 
 
 def split_slot_key(key: str) -> tuple[str, str | None]:
-    """Inverse of `slot_key`: `(class, target_id)`; `target_id` is None for a bare key."""
-    cls, sep, target_id = key.partition(SLOT_KEY_SEP)
-    return (cls, target_id) if sep and target_id else (key, None)
+    """Inverse of `slot_key`: `(class, targetId | None)`."""
+    cls, sep, target_id = key.partition(SLOT_KEY_SEPARATOR)
+    if sep and target_id:
+        return cls, target_id
+    return cls, None
 
 
-def dispatch_token(run8: str, turn: int, cls: str, target_id: str | None = None) -> str:
-    """`<run8>-t<turn>-<class>`, plus `-<targetId>` on a named-Target dispatch, so two
-    same-class dispatches in one turn never share a dispatch id (#6067 INV-9)."""
-    base = f"{run8}-t{turn}-{cls}"
-    return f"{base}-{target_id}" if target_id else base
+def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: str | None = None) -> str:
+    """The deterministic `worktree-agent-<run8>-t<turn>-<class>[-<targetId>]`
+    dispatch id / branch (issue #527, ADR-0048 D1). One definition shared by
+    decide.py's `_synthesize_worktree_branch` and stamp-slot's `slot_branch`, so
+    two same-class dispatches in one turn never share an id."""
+    if isinstance(run_id, str) and len(run_id) >= 8:
+        run_token = run_id.replace("-", "")[:8]
+    else:
+        run_token = "local"
+    if isinstance(turn, str) and turn.strip().lstrip("-").isdigit():
+        turn = int(turn)
+    turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
+    suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
+    return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
 
 
-def dispatch_token_pattern(cls: str) -> str:
-    """Regex source matching `dispatch_token(<8 hex>, <turn>, cls[, target_id])`,
-    the one definition both forms are read through (#6067 INV-9). The Target-id
-    suffix grammar is SLUG_PATTERN (src/schemas/target-registry.ts)."""
-    return rf"[0-9a-f]{{8}}-t[0-9]+-{re.escape(cls)}(?:-[a-z0-9][a-z0-9-]*)?"
+class AmbiguousSlotError(LookupError):
+    """A bare class name matched two or more dispatch actions (one per Target)."""
+
+
+def find_dispatch_action(plan, key):
+    """The plan's `dispatch` action addressed by slot key `key` (ADR-0048 D1, #6067).
+
+    `key` is `<class>@<targetId>` (the taxonomy slot-key helper owns the format) or a
+    bare class. A bare class resolves when exactly one action carries it; two actions
+    sharing the class raise AmbiguousSlotError so a caller never stamps or renders the
+    wrong Target. None when no action matches."""
+    cls, target_id = split_slot_key(key)
+    matches = [
+        a for a in (plan.get("actions") or [])
+        if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot") == cls
+        and (target_id is None or a.get("targetId") == target_id)
+    ]
+    if len(matches) > 1:
+        raise AmbiguousSlotError(f"{len(matches)} dispatch actions carry class {cls!r}; name one as {cls}@<targetId>")
+    return matches[0] if matches else None
+
+
+def is_pipeline_class(cls: str, rows: Iterable[dict] | None = None) -> bool:
+    """Does `cls` own a state.slots entry? Read off the taxonomy `kind`, never off
+    whether the key happens to be present in state.slots (ADR-0048 D1)."""
+    return cls in pipeline_slots(rows if rows is not None else load_taxonomy())
 
 
 # ---------------------------------------------------------------------------
