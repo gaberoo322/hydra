@@ -2266,6 +2266,17 @@ def _filter_stale_slot_events(state: dict, now: int) -> int:
     return dropped
 
 
+def _slot_target_for_task(state: dict, cls: str, task_id: str) -> str | None:
+    """Target id of the occupied `<cls>@<targetId>` slot stamped with `task_id`, else None."""
+    if not task_id:
+        return None
+    for key, record in (state.get("slots") or {}).items():
+        key_cls, key_target = taxonomy.split_slot_key(key)
+        if key_target and key_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
+            return key_target
+    return None
+
+
 def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
     """Step 1.5 — hook-delivered slot events (issue #509).
 
@@ -2308,13 +2319,20 @@ def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
             history = state.get("slot_history")
             if not isinstance(history, list):
                 history = []
-            history.append({
+            history_entry = {
                 "slot": slot,
                 "status": status,
                 "task_id": task_id,
                 "summary": summary,
                 "ts_epoch": ts_epoch,
-            })
+            }
+            # ADR-0048 D1: name the Target on a named-Target completion, read off
+            # the occupied `<class>@<targetId>` slot the task id stamped. A legacy
+            # bare-keyed entry stays byte-identical (no `target` field).
+            completing_target = _slot_target_for_task(state, slot, task_id)
+            if completing_target:
+                history_entry["target"] = completing_target
+            history.append(history_entry)
             if len(history) > SLOT_HISTORY_MAX_ENTRIES:
                 history = history[-SLOT_HISTORY_MAX_ENTRIES:]
             state["slot_history"] = history

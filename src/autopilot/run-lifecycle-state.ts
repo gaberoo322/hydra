@@ -44,6 +44,7 @@
  */
 
 import { classBySkill } from "../taxonomy/classes.ts";
+import { composeSlotKey } from "./slot-key.ts";
 import {
   epochFromIsoOrNow,
   type SubagentDispatch,
@@ -378,6 +379,8 @@ export interface InflightSlotSeed {
   dispatch_id?: string;
   /** Pinned anchor ref from the dispatch registry (#5350) so reap/reconcile-seeded can promote. */
   anchor?: string;
+  /** Target id the dispatch-agent record resolved for a `_target` dispatch (ADR-0048 D1). */
+  target?: string;
   started: string;
   started_epoch: number;
   _source: "inflight-seed";
@@ -406,9 +409,15 @@ export interface InflightSlotSeed {
  * (signal classes have no slot semantics) or to no class at all. At most one
  * seed per pipeline slot — the newest dispatch (the ledger lists newest-first)
  * wins, matching the "≤1 subagent per slot" invariant.
+ *
+ * A `_target` dispatch whose agent id resolves to a Target id in
+ * `targetByAgentId` (the dispatch-agent records, ADR-0048 D1) is keyed by its slot
+ * key `<class>@<targetId>`; one that does not resolve keeps the bare class, which
+ * decide.py reads as busy for that class on every Target (fail closed).
  */
 export function deriveInflightSlotSeed(
   dispatches: readonly SubagentDispatch[],
+  targetByAgentId: ReadonlyMap<string, string> = new Map(),
 ): Record<string, InflightSlotSeed> {
   const slots: Record<string, InflightSlotSeed> = {};
   for (const d of dispatches) {
@@ -417,13 +426,16 @@ export function deriveInflightSlotSeed(
     if (!cls || cls.kind !== "pipeline") continue;
     // listActiveSubagentDispatches is newest-first; keep the first seen per
     // slot so the freshest dispatch wins the ≤1-per-slot pipeline invariant.
-    if (slots[cls.name]) continue;
+    const targetId = cls.name.endsWith("_target") ? targetByAgentId.get(d.sessionId) : undefined;
+    const key = composeSlotKey(cls.name, targetId);
+    if (slots[key]) continue;
     const startedEpoch = epochFromIsoOrNow(d.startedAt);
-    slots[cls.name] = {
+    slots[key] = {
       skill: d.skill,
       task_id: d.sessionId,
       ...(d.dispatchId ? { worktreeBranch: d.dispatchId, dispatch_id: d.dispatchId } : {}),
       ...(typeof d.anchor === "string" && d.anchor ? { anchor: d.anchor } : {}),
+      ...(targetId ? { target: targetId } : {}),
       started: d.startedAt,
       started_epoch: startedEpoch,
       _source: "inflight-seed",

@@ -1582,7 +1582,26 @@ def _claim_release_outcome(cls: str, pr_exists: bool | None, anchor_ref: str | N
     return "released"
 
 
-def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnapshot:
+def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str | None, str]:
+    """Resolve the `<class>` argument of `completion` to `(class, targetId, slotKey)`.
+
+    ADR-0048 D1 (#6067, INV-10/INV-11): the argument is a slot key
+    (`taxonomy.slot_key`) or a bare class. A key names its slot directly. A bare
+    class on a named fleet falls back to the one `<class>@<targetId>` slot whose
+    stamped `task_id` is the completing task, so a hook-synthesised completion
+    (which knows the class, not the Target) still frees the right Target's slot.
+    No match keeps the bare key, exactly as before."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    if target_id is not None:
+        return cls, target_id, key
+    for slot_key, record in (s.get("slots") or {}).items():
+        slot_cls, slot_target = taxonomy.split_slot_key(slot_key)
+        if slot_target is not None and slot_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
+            return cls, slot_target, slot_key
+    return cls, None, key
+
+
+def _snapshot_completion_slot(s: dict, slot_key: str, task_id: str) -> CompletionSnapshot:
     """Phase 1 of run_completion (issue #4304): read every slot-derived field
     into an immutable record, BEFORE any slot mutation.
 
@@ -1622,7 +1641,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     task_id) — pinned by test/autopilot-cycle-record-branch-cycleid.test.mts.
     """
     slots = s.get("slots") or {}
-    slot = slots.get(cls)
+    slot = slots.get(slot_key)
     duration_ms = _compute_duration_ms(slot)
     anchor_ref = slot.get("anchor") if isinstance(slot, dict) else None
     if not anchor_ref:
@@ -1642,7 +1661,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     )
 
 
-def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
+def _release_pipeline_slot(s: dict, slot_key: str, total_tokens: int) -> None:
     """Phase boundary of run_completion (issue #4304): release the pipeline slot.
 
     THE ONLY MUTATION of `s["slots"][cls]` on the completion path — stamps the
@@ -1657,9 +1676,9 @@ def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
     why this null is safe to perform here. `s["slots"]` only ever contains
     pipeline keys.
     """
-    slot = (s.get("slots") or {}).get(cls)
+    slot = (s.get("slots") or {}).get(slot_key)
     if slot is not None:
-        s["slots"][cls] = None
+        s["slots"][slot_key] = None
 
 
 def post_instant_death_notice(notice: str, model: str | None = None) -> bool:
@@ -1770,6 +1789,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         print(f"[autopilot] reap completion: state missing, skipping task_id={task_id}", file=sys.stderr)
         return 0
 
+    cls, target_id, slot_key = _resolve_completion_slot(s, cls, task_id)
     reaped = ensure_reaped_list(s)
     if task_id in reaped:
         msg = f"dup_skip task_id={task_id} class={cls} skill={skill or '?'} tokens={total_tokens}"
@@ -1803,7 +1823,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # partial state) fails OPEN — a missing field can't prove a mismatch, so
     # we never block a legitimate completion on absent metadata.
     slots_probe = s.get("slots") or {}
-    slot_probe = slots_probe.get(cls)
+    slot_probe = slots_probe.get(slot_key)
     if isinstance(slot_probe, dict):
         occupant_task_id = slot_probe.get("task_id")
         if occupant_task_id and occupant_task_id != task_id:
@@ -1906,7 +1926,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # call site enforces is the ORDER, as a data dependency rather than the
     # prose comments this block replaces.
     # ------------------------------------------------------------------
-    snap = _snapshot_completion_slot(s, cls, task_id)
+    snap = _snapshot_completion_slot(s, slot_key, task_id)
     # Issue #4985: an anchored zero-commit dev_orch dispatch is recorded
     # `empty` too (merged=0). _handle_dev_orch_stall never reads `status`, so
     # the needs-dev-resume handoff is unaffected.
@@ -1919,7 +1939,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # `_release_pipeline_slot` tolerates both.
     # ------------------------------------------------------------------
     if snap.slot_occupied:
-        _release_pipeline_slot(s, cls, total_tokens)
+        _release_pipeline_slot(s, slot_key, total_tokens)
 
     reap_state.persist_state(s)
 
@@ -2014,6 +2034,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         f"duration_ms={snap.duration_ms} task_title={snap.anchor_ref or ''} "
         f"refl_sources={reflection_sources or ''} "
         f"refl_presence={reflection_presence} status={status}{last_seg_field}"
+        f"{f' target={target_id}' if target_id else ''}"
     )
     print(f"[autopilot] {line}")
     _append_log(line)
