@@ -46,6 +46,7 @@ import {
 } from "../redis/autopilot-runs.ts";
 import { readRunTurns, type TurnRow } from "./turn-row.ts";
 import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
+import { listDispatchAgents } from "../redis/dispatch-agents.ts";
 // The pure read-projections live in `run-projections.ts` (issue #1183). The
 // composite readers below DRIVE these projections; they are imported here for
 // that use.
@@ -171,6 +172,23 @@ export async function getRunRow(runId: string): Promise<GetRunRowResult> {
   }
 }
 
+/** Subagent dispatches live 24h, so a record stamped within 25h covers every active one. */
+const INFLIGHT_AGENT_LOOKBACK_MS = 25 * 60 * 60 * 1000;
+
+/** agentId -> Target id from the dispatch-agent records; a read failure degrades to no attribution (bare keys, fail closed). */
+async function readTargetByAgentId(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const now = Date.now();
+    for (const rec of await listDispatchAgents(now - INFLIGHT_AGENT_LOOKBACK_MS, now + 1)) {
+      if (rec.targetId) out.set(rec.agentId, rec.targetId);
+    }
+  } catch (err) {
+    logger.error({ err }, "[autopilot] inflight seed: dispatch-agent read failed; seeding bare slot keys");
+  }
+  return out;
+}
+
 /**
  * Async wrapper around {@link deriveInflightSlotSeed}: reads the live in-flight
  * subagent dispatch ledger and returns the slot seed. Powers
@@ -184,7 +202,7 @@ export async function readInflightSlotSeed(): Promise<
 > {
   try {
     const dispatches = await listActiveSubagentDispatches();
-    return deriveInflightSlotSeed(dispatches);
+    return deriveInflightSlotSeed(dispatches, await readTargetByAgentId());
   } catch (err) {
     logger.error({ err }, "[autopilot] readInflightSlotSeed failed");
     return {};

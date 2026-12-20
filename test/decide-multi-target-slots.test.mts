@@ -223,6 +223,173 @@ describe("render-dispatch.py addresses the action by slot key", () => {
   });
 });
 
+describe("reap.py completion addresses the slot by key", () => {
+  const occupied = (taskId: string, target?: string): Record<string, unknown> => ({
+    skill: "hydra-target-build",
+    started_epoch: Math.floor(Date.now() / 1000) - 60,
+    task_id: taskId,
+    dispatch_id: `worktree-agent-4dfd1dc9-t4-dev_target${target ? `-${target}` : ""}`,
+    ...(target ? { target } : {}),
+  });
+
+  const reap = (slots: Record<string, unknown>, args: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "multi-target-reap-"));
+    dirs.push(dir);
+    const statePath = join(dir, "state.json");
+    const logPath = join(dir, "nightly.log");
+    writeFileSync(
+      statePath,
+      JSON.stringify(
+        ledgerState({
+          run_id: RUN_ID,
+          turn: 4,
+          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000, scope: "all" },
+          slots,
+        }),
+      ),
+    );
+    const r = spawnSync("python3", [join(AUTOPILOT, "reap.py"), "completion", ...args], {
+      cwd: dir,
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        HYDRA_AUTOPILOT_STATE: statePath,
+        HYDRA_AUTOPILOT_LOG: logPath,
+        HYDRA_API_BASE: "http://127.0.0.1:1",
+        HYDRA_AUTOPILOT_REDIS_CLI: "true",
+        HYDRA_REAP_WORKTREE_GC: "0",
+        HYDRA_AUTOPILOT_GH_CLI: "false",
+      },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const after = py(`import json\nprint(json.dumps(json.load(open(${JSON.stringify(statePath)}))))`) as { slots: Record<string, unknown> };
+    return { slots: after.slots, stdout: r.stdout ?? "" };
+  };
+
+  test("a slot key frees only that Target's slot and the run-log line names the Target", () => {
+    const out = reap(
+      { "dev_target@alpha": occupied("tA", "alpha"), "dev_target@beta": occupied("tB", "beta") },
+      ["dev_target@alpha", "tA", "1000", "hydra-target-build"],
+    );
+    assert.equal(out.slots["dev_target@alpha"], null);
+    assert.notEqual(out.slots["dev_target@beta"], null);
+    assert.match(out.stdout, /slot_complete class=dev_target .* target=alpha/);
+  });
+
+  test("a bare class falls back to the one Target slot stamped with the completing task id", () => {
+    const out = reap(
+      { "dev_target@alpha": occupied("tA", "alpha"), "dev_target@beta": occupied("tB", "beta") },
+      ["dev_target", "tB", "1000", "hydra-target-build"],
+    );
+    assert.equal(out.slots["dev_target@beta"], null);
+    assert.notEqual(out.slots["dev_target@alpha"], null);
+    assert.match(out.stdout, /slot_complete class=dev_target .* target=beta/);
+  });
+
+  test("a key whose slot holds a different task id is refused and frees nothing", () => {
+    const out = reap({ "dev_target@alpha": occupied("tA", "alpha") }, ["dev_target@alpha", "tOther", "1000", "hydra-target-build"]);
+    assert.notEqual(out.slots["dev_target@alpha"], null);
+    assert.doesNotMatch(out.stdout, /slot_complete/);
+  });
+
+  test("a legacy bare slot is freed as before and its run-log line carries no Target", () => {
+    const out = reap({ dev_target: occupied("tL") }, ["dev_target", "tL", "1000", "hydra-target-build"]);
+    assert.equal(out.slots.dev_target, null);
+    assert.match(out.stdout, /slot_complete class=dev_target /);
+    assert.doesNotMatch(out.stdout, /target=/);
+  });
+});
+
+describe("inflight seed keys a Target dispatch by slot key", () => {
+  const dispatch = (sessionId: string, skill = "hydra-target-build") => ({
+    sessionId,
+    skill,
+    dispatchId: `worktree-agent-${sessionId}`,
+    startedAt: "2026-12-20T00:00:00.000Z",
+  });
+
+  test("the TS slot-key separator is the one taxonomy.py defines", async () => {
+    const { SLOT_KEY_SEPARATOR } = await import("../src/autopilot/slot-key.ts");
+    const out = py(`import json, taxonomy as t\nprint(json.dumps(t.SLOT_KEY_SEPARATOR))`);
+    assert.equal(SLOT_KEY_SEPARATOR, out);
+  });
+
+  test("two Targets' dev_target dispatches each seed their own slot key", async () => {
+    const { deriveInflightSlotSeed } = await import("../src/autopilot/run-lifecycle-state.ts");
+    const { composeSlotKey } = await import("../src/autopilot/slot-key.ts");
+    const seed = deriveInflightSlotSeed(
+      [dispatch("aaa1"), dispatch("bbb2")],
+      new Map([["aaa1", "alpha"], ["bbb2", "beta"]]),
+    );
+    assert.deepEqual(Object.keys(seed).sort(), [composeSlotKey("dev_target", "alpha"), composeSlotKey("dev_target", "beta")].sort());
+    assert.equal(seed[composeSlotKey("dev_target", "alpha")]?.target, "alpha");
+  });
+
+  test("a Target dispatch with no resolvable Target id seeds the bare class key", async () => {
+    const { deriveInflightSlotSeed } = await import("../src/autopilot/run-lifecycle-state.ts");
+    const seed = deriveInflightSlotSeed([dispatch("ccc3")], new Map());
+    assert.deepEqual(Object.keys(seed), ["dev_target"]);
+    assert.equal(seed.dev_target?.target, undefined);
+  });
+
+  test("only one seed is kept per slot key, the newest-first dispatch winning", async () => {
+    const { deriveInflightSlotSeed } = await import("../src/autopilot/run-lifecycle-state.ts");
+    const seed = deriveInflightSlotSeed([dispatch("new1"), dispatch("old2")], new Map([["new1", "alpha"], ["old2", "alpha"]]));
+    assert.equal(Object.keys(seed).length, 1);
+    assert.equal(Object.values(seed)[0]?.task_id, "new1");
+  });
+
+  test("an orchestrator dispatch is never keyed by a Target even when the map names its agent", async () => {
+    const { deriveInflightSlotSeed } = await import("../src/autopilot/run-lifecycle-state.ts");
+    const seed = deriveInflightSlotSeed([dispatch("ddd4", "hydra-dev")], new Map([["ddd4", "alpha"]]));
+    assert.deepEqual(Object.keys(seed), ["dev_orch"]);
+  });
+});
+
+describe("decide.py slot_history names the Target", () => {
+  const historyOf = (slots: Record<string, unknown>, task: string, eventSlot = "dev_target") =>
+    py(`
+import json, decide
+state = {"slots": json.loads(${JSON.stringify(JSON.stringify(slots))}), "slot_events": [{"event": "subagent_stop", "slot": ${JSON.stringify(eventSlot)}, "status": "success", "task_id": ${JSON.stringify(task)}, "ts_epoch": 5}]}
+decide._rule_slot_events(state, 100)
+print(json.dumps(state["slot_history"]))
+`) as Record<string, unknown>[];
+
+  test("a completion of a Target's slot records that Target in slot_history", () => {
+    const [entry] = historyOf({ "dev_target@alpha": { task_id: "tA" }, "dev_target@beta": { task_id: "tB" } }, "tB");
+    assert.equal(entry?.target, "beta");
+  });
+
+  test("an event already carrying a slot key records its Target in slot_history", () => {
+    const [entry] = historyOf({ "dev_target@alpha": { task_id: "tA" } }, "tA", "dev_target@alpha");
+    assert.equal(entry?.target, "alpha");
+  });
+
+  test("a legacy bare slot completion leaves the slot_history entry without a target", () => {
+    const [entry] = historyOf({ dev_target: { task_id: "tL" } }, "tL");
+    assert.equal("target" in (entry ?? {}), false);
+  });
+});
+
+describe("taxonomy.slot_for_task", () => {
+  const find = (cls: string, task: string) =>
+    py(`
+import json, taxonomy as t
+slots = {"dev_target@alpha": {"task_id": "tA"}, "dev_target@beta": {"task_id": "tB"}, "dev_orch": {"task_id": "tO"}}
+print(json.dumps(t.slot_for_task(slots, ${JSON.stringify(cls)}, ${JSON.stringify(task)})))
+`) as string | null;
+
+  test("finds the Target slot stamped with the task", () => {
+    assert.equal(find("dev_target", "tB"), "dev_target@beta");
+  });
+
+  test("a bare-keyed slot, another class's task, or an empty task id match nothing", () => {
+    assert.equal(find("dev_orch", "tO"), null);
+    assert.equal(find("dev_target", "tO"), null);
+    assert.equal(find("dev_target", ""), null);
+  });
+});
+
 /** Python snippet runner with a `load(name, file)` helper for modules whose file name is not importable. */
 function pyLoad(body: string): any {
   const prelude =

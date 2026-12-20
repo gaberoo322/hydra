@@ -348,6 +348,20 @@ def split_slot_key(key: str) -> tuple[str, str | None]:
     return cls, None
 
 
+def slot_for_task(slots: dict | None, cls: str, task_id: str) -> str | None:
+    """The one `<cls>@<targetId>` slot key whose stamped `task_id` is `task_id`, else None.
+
+    The ONE home of the task-id-to-Target slot scan: reap.py's completion and
+    wait-or-reap resolution and decide.py's slot_history `target` both call it."""
+    if not task_id:
+        return None
+    for key, record in (slots or {}).items():
+        key_cls, key_target = split_slot_key(key)
+        if key_target and key_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
+            return key
+    return None
+
+
 def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: str | None = None) -> str:
     """The deterministic `worktree-agent-<run8>-t<turn>-<class>[-<targetId>]`
     dispatch id / branch (issue #527, ADR-0048 D1). One definition shared by
