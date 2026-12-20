@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Iterable, NamedTuple
 
 _DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "classes.json")
@@ -320,6 +321,52 @@ def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> 
         if row["name"] == cls:
             return row["scope"] == excluded_row_scope
     return False
+
+
+# ---------------------------------------------------------------------------
+# Slot key + dispatch token -- the ONE home of the per-(class, Target) address
+# (ADR-0048 D1, #6067 INV-1 / INV-9)
+# ---------------------------------------------------------------------------
+
+# `@` cannot occur in a class name or in a Target id (SLUG_PATTERN in
+# src/schemas/target-registry.ts is `^[a-z0-9][a-z0-9-]*$`), so the split is exact.
+SLOT_KEY_SEP = "@"
+
+
+def slot_key(cls: str, target_id: str | None = None, rows: Iterable[dict] | None = None) -> str:
+    """The key a per-(class, Target) record is addressed by.
+
+    The bare class name for a class whose taxonomy scope is not `target` and for a
+    `_target` class on the unnamed legacy lane (`target_id` None or empty);
+    `<class>@<targetId>` for a `_target` class on a named Target. `rows` defaults
+    to the loaded taxonomy.
+    """
+    if not target_id:
+        return cls
+    for row in rows if rows is not None else _cached_taxonomy():
+        if row["name"] == cls:
+            return f"{cls}{SLOT_KEY_SEP}{target_id}" if row["scope"] == "target" else cls
+    return cls
+
+
+def split_slot_key(key: str) -> tuple[str, str | None]:
+    """Inverse of `slot_key`: `(class, target_id)`; `target_id` is None for a bare key."""
+    cls, sep, target_id = key.partition(SLOT_KEY_SEP)
+    return (cls, target_id) if sep and target_id else (key, None)
+
+
+def dispatch_token(run8: str, turn: int, cls: str, target_id: str | None = None) -> str:
+    """`<run8>-t<turn>-<class>`, plus `-<targetId>` on a named-Target dispatch, so two
+    same-class dispatches in one turn never share a dispatch id (#6067 INV-9)."""
+    base = f"{run8}-t{turn}-{cls}"
+    return f"{base}-{target_id}" if target_id else base
+
+
+def dispatch_token_pattern(cls: str) -> str:
+    """Regex source matching `dispatch_token(<8 hex>, <turn>, cls[, target_id])`,
+    the one definition both forms are read through (#6067 INV-9). The Target-id
+    suffix grammar is SLUG_PATTERN (src/schemas/target-registry.ts)."""
+    return rf"[0-9a-f]{{8}}-t[0-9]+-{re.escape(cls)}(?:-[a-z0-9][a-z0-9-]*)?"
 
 
 # ---------------------------------------------------------------------------

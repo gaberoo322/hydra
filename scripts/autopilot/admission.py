@@ -1,14 +1,14 @@
 """admission.py -- ONE dispatch-admission verdict (epic #5476, issue #5478).
 
 Answers "may this class dispatch now, and if not, which gate refused" for the
-six gates the pipeline and signal emitters share. PURE: every input is an
+seven gates the pipeline and signal emitters share. PURE: every input is an
 argument -- no module globals, no state lookups, no I/O -- so the verdict is a
 table-testable function and each emitter keeps owning the reason text and the
 `dispatch_decision` event it writes for a given gate code.
 
 Gate order (the first failing gate is the verdict):
-  usage hard stop, usage shed, slot busy, scope excluded, burned,
-  orch-realm share.
+  usage hard stop, usage shed, Target paused, slot busy, scope excluded,
+  burned, orch-realm share.
 
 Emitter-specific gates (cooldown, Target WIP, qa_target hold, wire_or_retire
 risk, zero-yield, selectors, stagger, skip-sets) are NOT here; they stay in
@@ -29,6 +29,7 @@ import taxonomy  # noqa: E402
 
 GATE_USAGE_DISPATCH_BLOCKED = "usage_dispatch_blocked"
 GATE_USAGE_SHED = "usage_shed"
+GATE_TARGET_PAUSED = "target_paused"
 GATE_SLOT_BUSY = "slot_busy"
 GATE_SCOPE_EXCLUDED = "scope_excluded"
 GATE_BURNED = "burned"
@@ -38,6 +39,7 @@ GATE_ORCH_REALM_SHARE_EXCEEDED = "orch_realm_share_exceeded"
 GATE_ORDER = (
     GATE_USAGE_DISPATCH_BLOCKED,
     GATE_USAGE_SHED,
+    GATE_TARGET_PAUSED,
     GATE_SLOT_BUSY,
     GATE_SCOPE_EXCLUDED,
     GATE_BURNED,
@@ -66,6 +68,7 @@ def admit(
     burned_classes: Collection[str],
     orch_share_exceeded: bool | Callable[[], bool],
     rows: Iterable[dict],
+    target_paused: bool = False,
 ) -> Verdict:
     """Return ADMITTED, or a refusal carrying the first failing gate code.
 
@@ -75,13 +78,19 @@ def admit(
     scope mask and the orch-only share gate). `orch_share_exceeded` is the
     orch-realm weekly-share verdict (a bool, or a zero-arg callable evaluated
     lazily -- only for an orch-scope class that passed every earlier gate); it
-    applies only to classes whose taxonomy scope is `orch`.
+    applies only to classes whose taxonomy scope is `orch`. `target_paused` is
+    the Target pause of the named Target this dispatch would serve (ADR-0048 D1,
+    #6067 INV-15): a drain, so it refuses a new dispatch and leaves in-flight
+    slots alone. The caller supplies it (decide reads it from the Turn Snapshot);
+    it defaults to False for the unnamed legacy lane and every `_orch` class.
     """
     rows = list(rows)
     if dispatch_blocked:
         return Verdict(False, GATE_USAGE_DISPATCH_BLOCKED)
     if cls in shed_classes:
         return Verdict(False, GATE_USAGE_SHED)
+    if target_paused:
+        return Verdict(False, GATE_TARGET_PAUSED)
     if slots.get(cls) is not None and cls not in freed_slots:
         return Verdict(False, GATE_SLOT_BUSY)
     if taxonomy.scope_excluded(scope, cls, rows):

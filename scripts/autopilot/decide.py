@@ -1519,7 +1519,7 @@ def make_wait_or_reap(slot: str, task_id: str, age_seconds: int, reason: str = "
     }
 
 
-def _synthesize_worktree_branch(state: dict, slot: str) -> str:
+def _synthesize_worktree_branch(state: dict, slot: str, target_id: str | None = None) -> str:
     """Deterministic branch name for a dispatch action (issue #527).
 
     The Claude harness's `Agent(isolation="worktree", ...)` creates a fresh
@@ -1545,7 +1545,7 @@ def _synthesize_worktree_branch(state: dict, slot: str) -> str:
         turn_token = str(int(turn))
     except (TypeError, ValueError):
         turn_token = "0"
-    return f"worktree-agent-{run_token}-t{turn_token}-{slot}"
+    return f"worktree-agent-{taxonomy.dispatch_token(run_token, int(turn_token), slot, target_id)}"
 
 
 # Anchor refs the sentinel may carry (issue #5350 INV-3): the sentinel field
@@ -3156,6 +3156,9 @@ def _record_admission_refusal(
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
         outcome, reason = "budget", "usage tracker shed"
+    elif gate == admission.GATE_TARGET_PAUSED:
+        out.debug.setdefault("target_paused", []).append(cls)
+        outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
     elif gate == admission.GATE_SCOPE_EXCLUDED:
@@ -4189,7 +4192,9 @@ def _select_for_slot(
 # Bare `<run8>-t<N>-dev_target` dispatch token, with an optional
 # `worktree-agent-` prefix stripped (issue #4653). `run8` is the 8-hex-char
 # run id `bootstrap.sh` mints; `N` is the pipeline slot's 1-based turn index.
-_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target)$")
+_QA_TARGET_BUILDER_TOKEN_RE = re.compile(
+    rf"^(?:worktree-agent-)?({taxonomy.dispatch_token_pattern('dev_target')})$"
+)
 
 
 def _qa_target_builder_token(slot: dict) -> str | None:

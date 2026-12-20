@@ -184,11 +184,29 @@ def _read(path: str) -> str:
         return fh.read()
 
 
+class AmbiguousSlotError(LookupError):
+    """The slot argument names a class with more than one plan dispatch and no Target (#6067 INV-10)."""
+
+
 def find_dispatch(plan: dict, slot: str) -> dict | None:
-    for action in plan.get("actions") or []:
-        if isinstance(action, dict) and action.get("type") == "dispatch" and action.get("slot") == slot:
-            return action
-    return None
+    """The plan's `dispatch` action for `slot`, or None. `slot` is a slot key
+    (`taxonomy.split_slot_key`): `<class>@<targetId>` selects that Target's action;
+    a bare class resolves exactly as before when ONE action matches and raises
+    AmbiguousSlotError when several share the class. Shared with stamp-slot.py."""
+    cls, target_id = taxonomy.split_slot_key(slot)
+    matches = [
+        a
+        for a in plan.get("actions") or []
+        if isinstance(a, dict)
+        and a.get("type") == "dispatch"
+        and a.get("slot") == cls
+        and (target_id is None or a.get("targetId") == target_id)
+    ]
+    if len(matches) > 1:
+        raise AmbiguousSlotError(
+            f"slot {slot!r} matches {len(matches)} dispatch actions; name the Target as <class>@<targetId>"
+        )
+    return matches[0] if matches else None
 
 
 # ---------------------------------------------------------------------------
@@ -331,12 +349,18 @@ def effective_skill(action: dict) -> str | None:
     return action.get("skill")
 
 
+def _target_id(action: dict) -> str | None:
+    """The Target id a named-Target dispatch carries, else None (legacy lane / `_orch`)."""
+    target = action.get("targetId")
+    return target if isinstance(target, str) and target else None
+
+
 def cycle_id(action: dict, state: dict) -> str:
     branch = action.get("worktreeBranch") or ""
     if branch.startswith("worktree-agent-"):
         return branch[len("worktree-agent-"):]
     run8 = str(state.get("run_id") or "")[:8]
-    return f"{run8}-t{int(state.get('turn') or 0)}-{action.get('slot')}"
+    return taxonomy.dispatch_token(run8, int(state.get("turn") or 0), str(action.get("slot")), _target_id(action))
 
 
 def _issue_number(ref) -> str | None:
@@ -816,6 +840,9 @@ def render_prompt(slot: str, action: dict, state: dict, blocks: dict[str, str], 
         parts.append(GENERIC_UNATTENDED_BLOCK)
 
     parts.extend(task_section(slot, action, state, skill))
+    target = _target_id(action)
+    if target:
+        parts.append(f"This dispatch serves Target `{target}` (`--target {target}`): work only on that Target.")
     if notes and notes.strip():
         parts.append("Notes from the dispatcher:\n" + notes.strip())
     return "\n\n".join(parts) + "\n"
@@ -852,7 +879,7 @@ def render(slot: str, action: dict, state: dict, playbook: str, fragment: str, n
     skill = effective_skill(action)
     model, source = resolve_model(slot, action, table)
     isolation = action.get("isolation") or "worktree"
-    return {
+    result = {
         "slot": slot,
         "skill": skill,
         "model": model,
@@ -862,6 +889,9 @@ def render(slot: str, action: dict, state: dict, playbook: str, fragment: str, n
         "description": describe(slot, action, skill),
         "prompt": render_prompt(slot, action, state, blocks, skill, notes),
     }
+    if _target_id(action):
+        result["target"] = _target_id(action)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -912,10 +942,15 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, run_ledger.LedgerTypeError) as exc:
         print(f"[render-dispatch] cannot read state/plan: {exc}", file=sys.stderr)
         return 2
-    action = find_dispatch(plan, slot)
+    try:
+        action = find_dispatch(plan, slot)
+    except AmbiguousSlotError as exc:
+        print(f"[render-dispatch] {exc}", file=sys.stderr)
+        return 1
     if action is None:
         print(f"[render-dispatch] plan {PLAN_PATH} has no dispatch action for slot {slot!r}", file=sys.stderr)
         return 1
+    slot = taxonomy.split_slot_key(slot)[0]
     try:
         playbook = _read(PLAYBOOK_PATH)
         fragment = _read(SELF_ISOLATION_FRAGMENT_PATH)
