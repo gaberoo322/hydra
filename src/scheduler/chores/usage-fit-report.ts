@@ -13,16 +13,38 @@ import { logger } from "../../logger.ts";
 import { listOtelUsage } from "../../redis/otel-usage.ts";
 import type { ApiRequestRow } from "../../schemas/otel.ts";
 
+/** Minimum spacing between two fit-report runs; the report is advisory, so hourly is plenty. */
+export const USAGE_FIT_REPORT_PERIOD_MS = 60 * 60 * 1000;
+
+/** In-process cadence state: a restart re-arms the report, which is harmless (no persisted stamp, no write). */
+export interface FitReportCadence {
+  lastRunMs: number | null;
+}
+const processCadence: FitReportCadence = { lastRunMs: null };
+
+/** True (and records the run) when the period has elapsed since the last due run; no Redis involved. */
+export function usageFitReportDue(nowMs: number, cadence: FitReportCadence = processCadence): boolean {
+  if (cadence.lastRunMs !== null && nowMs - cadence.lastRunMs < USAGE_FIT_REPORT_PERIOD_MS) return false;
+  cadence.lastRunMs = nowMs;
+  return true;
+}
+
+export type EligibilityReading = Awaited<ReturnType<typeof getEligibilityUsage>>;
+
 export interface UsageFitReportDeps {
   now?: () => number;
   listOtelUsage?: (sinceMs: number, untilMs: number) => Promise<ApiRequestRow[]>;
   /** Cached meter read: the meter, or null when unavailable. */
   readMeter?: (nowMs: number) => Promise<FitMeter | null>;
+  /** Cached eligibility read behind the default meter read. */
+  readEligibility?: (nowMs: number) => Promise<EligibilityReading>;
+  /** Receives the computed fit; defaults to one structured log line. */
+  emit?: (fit: FitResult) => void;
 }
 
-async function defaultReadMeter(nowMs: number): Promise<FitMeter | null> {
-  // The meter-only eligibility read goes through the cached reader (TTL, backoff, last-good).
-  const { input, meterUnavailable } = await getEligibilityUsage({ now: () => nowMs });
+/** Map an eligibility reading to the fit meter; null when the reading carries no usable OAuth utilization. */
+export function meterFromEligibility(reading: Pick<EligibilityReading, "input" | "meterUnavailable">): FitMeter | null {
+  const { input, meterUnavailable } = reading;
   if (meterUnavailable || input.usageSource !== "oauth" || input.percentLast7d === null) return null;
   const anchorMs = input.weeklyResetAnchor === null ? NaN : Date.parse(input.weeklyResetAnchor);
   return {
@@ -37,7 +59,11 @@ export async function runUsageFitReport(deps: UsageFitReportDeps = {}): Promise<
   const nowMs = (deps.now ?? Date.now)();
   let meter: FitMeter | null = null;
   try {
-    meter = await (deps.readMeter ?? defaultReadMeter)(nowMs);
+    meter =
+      deps.readMeter !== undefined
+        ? await deps.readMeter(nowMs)
+        // The meter-only eligibility read goes through the cached reader (TTL, backoff, last-good).
+        : meterFromEligibility(await (deps.readEligibility ?? ((n) => getEligibilityUsage({ now: () => n })))(nowMs));
   } catch (err) {
     logger.error({ err }, "[usage-fit-report] meter read threw; reporting meter-unavailable");
   }
@@ -47,11 +73,11 @@ export async function runUsageFitReport(deps: UsageFitReportDeps = {}): Promise<
     const since = fitWindowStartMs(meter) ?? nowMs - FIT_WINDOW_MS;
     events = await (deps.listOtelUsage ?? listOtelUsage)(since, nowMs);
   } catch (err) {
-    logger.error({ err }, "[usage-fit-report] ledger read failed; reporting an empty ledger");
+    logger.error({ err }, "[usage-fit-report] ledger read failed; skipping fit report");
     return false;
   }
 
   const fit: FitResult = computeFit({ nowMs, meter, events });
-  logger.info({ fit }, "[usage-fit-report] ledger-vs-meter fit");
+  (deps.emit ?? ((f) => logger.info({ fit: f }, "[usage-fit-report] ledger-vs-meter fit")))(fit);
   return true;
 }

@@ -1,7 +1,14 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { computeFit, fitWindowStartMs, type FitMeter } from "../src/allocation/fit-report.ts";
-import { runUsageFitReport } from "../src/scheduler/chores/usage-fit-report.ts";
+import { computeFit, fitWindowStartMs, type FitMeter, type FitResult } from "../src/allocation/fit-report.ts";
+import { readFileSync } from "node:fs";
+import {
+  runUsageFitReport,
+  meterFromEligibility,
+  usageFitReportDue,
+  USAGE_FIT_REPORT_PERIOD_MS,
+  type EligibilityReading,
+} from "../src/scheduler/chores/usage-fit-report.ts";
 import type { ApiRequestRow } from "../src/schemas/otel.ts";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
@@ -82,7 +89,14 @@ describe("runUsageFitReport", () => {
     assert.equal(until, NOW);
   });
 
-  test("makes no write: only the ledger read and the meter read are touched", async () => {
+  test("makes no write: the chore's only Redis import is the ledger read accessor and it never publishes", () => {
+    const src = readFileSync(new URL("../src/scheduler/chores/usage-fit-report.ts", import.meta.url), "utf8");
+    const redisImports = [...src.matchAll(/from "\.\.\/\.\.\/redis\/([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(redisImports, ["otel-usage.ts"]);
+    assert.doesNotMatch(src, /\b(publish|xadd|\.set\(|addIssueLabel|stampSlot)\b/);
+  });
+
+  test("reads the meter before the ledger", async () => {
     const calls: string[] = [];
     await runUsageFitReport({
       now: () => NOW,
@@ -94,19 +108,41 @@ describe("runUsageFitReport", () => {
         calls.push("ledger");
         return [];
       },
+      emit: () => {},
     });
     assert.deepEqual(calls, ["meter", "ledger"]);
   });
 
   test("a throwing meter read degrades to meter-unavailable and still completes", async () => {
+    const emitted: FitResult[] = [];
     const ok = await runUsageFitReport({
       now: () => NOW,
       readMeter: async () => {
         throw new Error("boom");
       },
       listOtelUsage: async () => [],
+      emit: (f) => emitted.push(f),
     });
     assert.equal(ok, true);
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].reason, "meter-unavailable");
+    assert.equal(emitted[0].fitMicrosPerPercent, null);
+  });
+
+  test("the default meter read goes through the injected cached eligibility reader with the run clock", async () => {
+    let seenNow = -1;
+    const emitted: FitResult[] = [];
+    await runUsageFitReport({
+      now: () => NOW,
+      readEligibility: async (n) => {
+        seenNow = n;
+        return eligibility({ percentLast7d: 40, weeklyResetAnchor: new Date(WINDOW_START).toISOString() });
+      },
+      listOtelUsage: async () => [row("a", NOW - 1, 4_000_000)],
+      emit: (f) => emitted.push(f),
+    });
+    assert.equal(seenNow, NOW);
+    assert.equal(emitted[0].fitMicrosPerPercent, 100_000);
   });
 
   test("a failing ledger read returns false without throwing", async () => {
@@ -118,5 +154,55 @@ describe("runUsageFitReport", () => {
       },
     });
     assert.equal(ok, false);
+  });
+});
+
+function eligibility(over: Record<string, unknown>, meterUnavailable = false): EligibilityReading {
+  return {
+    input: { usageSource: "oauth", percentLast7d: 10, weeklyResetAnchor: null, scopedWeekly: undefined, ...over },
+    meterUnavailable,
+  } as unknown as EligibilityReading;
+}
+
+describe("meterFromEligibility", () => {
+  test("maps an oauth reading to utilization, window start and scoped limits", () => {
+    const scopedWeekly = { Fable: { utilization: 5 } };
+    const m = meterFromEligibility(
+      eligibility({ percentLast7d: 33, weeklyResetAnchor: new Date(WINDOW_START).toISOString(), scopedWeekly }),
+    );
+    assert.deepEqual(m, { utilization: 33, windowStartMs: WINDOW_START, scopedWeekly });
+  });
+
+  test("meterUnavailable yields null", () => {
+    assert.equal(meterFromEligibility(eligibility({}, true)), null);
+  });
+
+  test("a non-oauth usage source yields null", () => {
+    assert.equal(meterFromEligibility(eligibility({ usageSource: "transcript" })), null);
+  });
+
+  test("a null weekly percent yields null", () => {
+    assert.equal(meterFromEligibility(eligibility({ percentLast7d: null })), null);
+  });
+
+  test("a missing or unparseable reset anchor yields windowStartMs null", () => {
+    assert.equal(meterFromEligibility(eligibility({ weeklyResetAnchor: null }))?.windowStartMs, null);
+    assert.equal(meterFromEligibility(eligibility({ weeklyResetAnchor: "not-a-date" }))?.windowStartMs, null);
+  });
+});
+
+describe("usageFitReportDue", () => {
+  test("first call is due, a call inside the period is not, one at the period boundary is", () => {
+    const cadence = { lastRunMs: null as number | null };
+    assert.equal(usageFitReportDue(NOW, cadence), true);
+    assert.equal(usageFitReportDue(NOW + USAGE_FIT_REPORT_PERIOD_MS - 1, cadence), false);
+    assert.equal(usageFitReportDue(NOW + USAGE_FIT_REPORT_PERIOD_MS, cadence), true);
+  });
+
+  test("a blocked call does not push the next due time out", () => {
+    const cadence = { lastRunMs: null as number | null };
+    usageFitReportDue(NOW, cadence);
+    usageFitReportDue(NOW + 1000, cadence);
+    assert.equal(cadence.lastRunMs, NOW);
   });
 });

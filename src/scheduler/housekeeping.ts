@@ -71,7 +71,7 @@ import { runGlmEligibilitySweep } from "./chores/glm-eligibility-sweep.ts";
 import { runLifecycleReconcile } from "./chores/lifecycle-reconcile.ts";
 import { runWiringLiveness } from "./chores/wiring-liveness.ts";
 import { runTargetOutcomesPublish } from "./chores/target-outcomes-publish.ts";
-import { runUsageFitReport } from "./chores/usage-fit-report.ts";
+import { runUsageFitReport, usageFitReportDue } from "./chores/usage-fit-report.ts";
 import { runUsageWeeklySnapshot } from "./chores/usage-weekly-snapshot.ts";
 import { runHoldbackMergeWatch } from "./chores/holdback-merge-watch.ts";
 import { runMergeEventEnrol } from "./chores/holdback-merge-event-enrol.ts";
@@ -368,8 +368,9 @@ async function runHousekeeping(
 
     {
       // Issue #6159: advisory ledger-vs-meter fit figure (ADR-0048 Decision 4).
-      // Read-only and write-free, so no cadence guard (and no stamp key) is needed.
+      // Write-free, so the cadence guard is in-process (no stamp key).
       name: "usage-fit-report",
+      guard: async () => usageFitReportDue((deps.now ?? Date.now)()),
       work: () => runUsageFitReport(),
     },
 
