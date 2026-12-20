@@ -347,10 +347,10 @@ describe("inflight seed keys a Target dispatch by slot key", () => {
 });
 
 describe("decide.py slot_history names the Target", () => {
-  const historyOf = (slots: Record<string, unknown>, task: string) =>
+  const historyOf = (slots: Record<string, unknown>, task: string, eventSlot = "dev_target") =>
     py(`
 import json, decide
-state = {"slots": json.loads(${JSON.stringify(JSON.stringify(slots))}), "slot_events": [{"event": "subagent_stop", "slot": "dev_target", "status": "success", "task_id": ${JSON.stringify(task)}, "ts_epoch": 5}]}
+state = {"slots": json.loads(${JSON.stringify(JSON.stringify(slots))}), "slot_events": [{"event": "subagent_stop", "slot": ${JSON.stringify(eventSlot)}, "status": "success", "task_id": ${JSON.stringify(task)}, "ts_epoch": 5}]}
 decide._rule_slot_events(state, 100)
 print(json.dumps(state["slot_history"]))
 `) as Record<string, unknown>[];
@@ -360,8 +360,32 @@ print(json.dumps(state["slot_history"]))
     assert.equal(entry?.target, "beta");
   });
 
+  test("an event already carrying a slot key records its Target in slot_history", () => {
+    const [entry] = historyOf({ "dev_target@alpha": { task_id: "tA" } }, "tA", "dev_target@alpha");
+    assert.equal(entry?.target, "alpha");
+  });
+
   test("a legacy bare slot completion leaves the slot_history entry without a target", () => {
     const [entry] = historyOf({ dev_target: { task_id: "tL" } }, "tL");
     assert.equal("target" in (entry ?? {}), false);
+  });
+});
+
+describe("taxonomy.slot_for_task", () => {
+  const find = (cls: string, task: string) =>
+    py(`
+import json, taxonomy as t
+slots = {"dev_target@alpha": {"task_id": "tA"}, "dev_target@beta": {"task_id": "tB"}, "dev_orch": {"task_id": "tO"}}
+print(json.dumps(t.slot_for_task(slots, ${JSON.stringify(cls)}, ${JSON.stringify(task)})))
+`) as string | null;
+
+  test("finds the Target slot stamped with the task", () => {
+    assert.equal(find("dev_target", "tB"), "dev_target@beta");
+  });
+
+  test("a bare-keyed slot, another class's task, or an empty task id match nothing", () => {
+    assert.equal(find("dev_orch", "tO"), null);
+    assert.equal(find("dev_target", "tO"), null);
+    assert.equal(find("dev_target", ""), null);
   });
 });

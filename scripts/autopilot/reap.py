@@ -27,7 +27,7 @@ Modes:
 
   (default)   — a bare call prints the usage line and exits 0.
 
-  wait-or-reap <slot> <task_id> — silent-wedge handler (issue #5282). Finds
+  wait-or-reap <slot-key> <task_id> — silent-wedge handler (issue #5282). Finds
                 the child transcript `<projectsRoot>/*/*/subagents/agent-
                 <task_id>.jsonl` (projectsRoot = $HYDRA_CLAUDE_PROJECTS_ROOT,
                 else ~/.claude/projects). LIVE (mtime < 1800s): mutates
@@ -1594,10 +1594,9 @@ def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str 
     cls, target_id = taxonomy.split_slot_key(key)
     if target_id is not None:
         return cls, target_id, key
-    for slot_key, record in (s.get("slots") or {}).items():
-        slot_cls, slot_target = taxonomy.split_slot_key(slot_key)
-        if slot_target is not None and slot_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
-            return cls, slot_target, slot_key
+    found = taxonomy.slot_for_task(s.get("slots"), cls, task_id)
+    if found is not None:
+        return cls, taxonomy.split_slot_key(found)[1], found
     return cls, None, key
 
 
@@ -2366,7 +2365,13 @@ def _slot_occupied_seconds(state: dict | None, slot: str) -> int | None:
 
 def run_wait_or_reap(slot: str, task_id: str) -> int:
     """`wait-or-reap` mode (issue #5282): liveness by transcript mtime, then a
-    forced reap through run_completion when the child is dead."""
+    forced reap through run_completion when the child is dead.
+
+    `slot` is a slot key or a bare class; a bare class on a named fleet resolves
+    to the `<class>@<targetId>` slot stamped with `task_id` BEFORE any skill or
+    occupancy lookup (ADR-0048 D1, INV-10)."""
+    _, slot_target, slot = _resolve_completion_slot(load_state() or {}, slot, task_id)
+    target_note = f" target={slot_target}" if slot_target else ""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
         print(f"[autopilot] wait-or-reap: invalid task_id={task_id!r}", file=sys.stderr)
         return 0
@@ -2387,7 +2392,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
             occupied_s = _slot_occupied_seconds(load_state(), slot)
             max_wall = _wait_or_reap_max_wall_seconds(load_state())
             if occupied_s is None or occupied_s < max_wall:
-                msg = f"wait_or_reap verdict=unknown slot={slot} task_id={task_id} reason=stat-failed"
+                msg = f"wait_or_reap verdict=unknown slot={slot}{target_note} task_id={task_id} reason=stat-failed"
                 print(f"[autopilot] {msg}")
                 _append_log(msg)
                 return 0
@@ -2398,7 +2403,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
                 file=sys.stderr,
             )
     if transcript is not None and age is not None and age < WAIT_OR_REAP_LIVE_WINDOW_S:
-        msg = f"wait_or_reap verdict=live slot={slot} task_id={task_id} transcript_age_s={age}"
+        msg = f"wait_or_reap verdict=live slot={slot}{target_note} task_id={task_id} transcript_age_s={age}"
         print(f"[autopilot] {msg}")
         _append_log(msg)
         return 0
@@ -2415,7 +2420,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
     skill = slot_obj.get("skill") if isinstance(slot_obj, dict) else None
     age_s = "stat-failed" if stat_failed else (str(age) if age is not None else "missing")
     msg = (
-        f"wait_or_reap verdict=reaped slot={slot} task_id={task_id} "
+        f"wait_or_reap verdict=reaped slot={slot}{target_note} task_id={task_id} "
         f"transcript_age_s={age_s} tokens={tokens} token_source={source}"
     )
     print(f"[autopilot] {msg}")
@@ -2427,14 +2432,14 @@ def main(argv: list[str]) -> int:
     # Issue #5075: the bare-invocation hard-cap sweep is deleted (no writer
     # ever populated `partial_tokens`); a bare call prints usage, exits 0.
     if len(argv) <= 1:
-        print("usage: reap.py completion <class> <task_id> <total_tokens> [skill] "
-              "[last_segment_tokens] | wait-or-reap <slot> <task_id> | "
+        print("usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill] "
+              "[last_segment_tokens] | wait-or-reap <slot-key> <task_id> | "
               "grill-crash <task_id>", file=sys.stderr)
         return 0
 
     sub = argv[1]
     if sub == "completion":
-        # Usage: reap.py completion <class> <task_id> <total_tokens> [skill]
+        # Usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill]
         #                            [last_segment_tokens]
         # Issue #3839: last_segment_tokens is an OPTIONAL trailing positional
         # carrying the LATEST segment's token count for a RESUMED dispatch
@@ -2466,7 +2471,7 @@ def main(argv: list[str]) -> int:
         args = positional
         if len(args) < 3:
             print(
-                "[autopilot] reap completion usage: completion <class> <task_id> "
+                "[autopilot] reap completion usage: completion <slot-key> <task_id> "
                 "<total_tokens> [skill] [last_segment_tokens] [--notice TEXT] [--dispatch-model ALIAS]",
                 file=sys.stderr,
             )
@@ -2499,9 +2504,9 @@ def main(argv: list[str]) -> int:
         return rc
 
     if sub == "wait-or-reap":
-        # Usage: reap.py wait-or-reap <slot> <task_id>   (issue #5282)
+        # Usage: reap.py wait-or-reap <slot-key> <task_id>   (issue #5282)
         if len(argv) != 4:
-            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot> <task_id>", file=sys.stderr)
+            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot-key> <task_id>", file=sys.stderr)
             return 0
         return run_wait_or_reap(argv[2], argv[3])
 
