@@ -568,7 +568,7 @@ describe("the playbook Loop routes through the scripts (issue #4831)", () => {
   test("the dispatch row stamps the slot with stamp-slot.py after the Agent call", () => {
     const row = playbook.split("\n").find((l) => l.startsWith("| `dispatch` |"));
     assert.ok(row, "dispatch row present");
-    assert.match(row!, /python3 scripts\/autopilot\/stamp-slot\.py <slot> <agentId> <model>/);
+    assert.match(row!, /python3 scripts\/autopilot\/stamp-slot\.py <slot-key> <agentId> <model>/);
   });
 });
 

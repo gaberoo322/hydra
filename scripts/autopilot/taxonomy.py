@@ -357,17 +357,36 @@ def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: 
         run_token = run_id.replace("-", "")[:8]
     else:
         run_token = "local"
-    try:
-        turn_token = str(int(turn))  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        turn_token = "0"
+    turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
     suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
     return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
 
 
+class AmbiguousSlotError(LookupError):
+    """A bare class name matched two or more dispatch actions (one per Target)."""
+
+
+def find_dispatch_action(plan, key):
+    """The plan's `dispatch` action addressed by slot key `key` (ADR-0048 D1, #6067).
+
+    `key` is `<class>@<targetId>` (the taxonomy slot-key helper owns the format) or a
+    bare class. A bare class resolves when exactly one action carries it; two actions
+    sharing the class raise AmbiguousSlotError so a caller never stamps or renders the
+    wrong Target. None when no action matches."""
+    cls, target_id = split_slot_key(key)
+    matches = [
+        a for a in (plan.get("actions") or [])
+        if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot") == cls
+        and (target_id is None or a.get("targetId") == target_id)
+    ]
+    if len(matches) > 1:
+        raise AmbiguousSlotError(f"{len(matches)} dispatch actions carry class {cls!r}; name one as {cls}@<targetId>")
+    return matches[0] if matches else None
+
+
 def is_pipeline_class(cls: str, rows: Iterable[dict] | None = None) -> bool:
-    """Does `cls` own a state.slots entry? Decided from the taxonomy `kind`, never
-    from whether the key happens to be present in state.slots (ADR-0048 D1)."""
+    """Does `cls` own a state.slots entry? Read off the taxonomy `kind`, never off
+    whether the key happens to be present in state.slots (ADR-0048 D1)."""
     return cls in pipeline_slots(rows if rows is not None else load_taxonomy())
 
 

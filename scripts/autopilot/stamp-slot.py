@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser/writer, #5075)
 import taxonomy  # noqa: E402  (slot-key + dispatch-name helpers, ADR-0048 D1)
-from decide_base import find_dispatch_action, dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
+from decide_base import dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
 
 STATE_PATH = run_ledger.resolve_state_path()
 PLAN_PATH = os.environ.get("HYDRA_AUTOPILOT_PLAN", "/tmp/hydra-autopilot-plan.json")
@@ -92,7 +92,7 @@ def _load_plan(path: str) -> dict:
 def find_dispatch(plan: dict, slot: str) -> dict | None:
     """The plan's `dispatch` action addressed by `slot` (a slot key or a bare class).
     Raises AmbiguousSlotError (a LookupError) when a bare class names two actions."""
-    return find_dispatch_action(plan, slot)
+    return taxonomy.find_dispatch_action(plan, slot)
 
 
 def slot_branch(action: dict, run_id: str, turn: int, cls: str) -> str:

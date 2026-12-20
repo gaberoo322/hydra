@@ -186,7 +186,7 @@ def _read(path: str) -> str:
 
 def find_dispatch(plan: dict, slot: str) -> dict | None:
     """The plan's dispatch action addressed by slot key (one resolver: decide_base)."""
-    return db.find_dispatch_action(plan, slot)
+    return taxonomy.find_dispatch_action(plan, slot)
 
 
 # ---------------------------------------------------------------------------
