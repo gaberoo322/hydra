@@ -73,8 +73,8 @@ def _normalize_target_fleet(raw) -> dict:
 
     `paused` is the Target pause (#6067, ADR-0048 D1) and fails CLOSED: only a
     real boolean `False` reads as running; an absent or non-boolean value is
-    paused. Expand phase: nothing keys slots by Target id yet, so only tests
-    call this.
+    paused. decide.py's per-Target lanes (`decide_lanes.py`) and
+    assert_invariants.py's INV-011 are the callers.
     """
     if not isinstance(raw, dict):
         return {}
