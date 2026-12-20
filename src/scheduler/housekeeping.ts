@@ -24,6 +24,7 @@
  * contract is unchanged. The registered chore set (the `name:` fields below):
  *   - review-pickup-notify (the `/hydra-review` pickup-set Page),
  *   - usage-weekly-snapshot,
+ *   - usage-fit-report (advisory ledger-vs-meter fit log line, #6159),
  *   - memory-consolidation (daily),
  *   - design-concept-snapshot (daily),
  *   - stale-key-prune (the stale-Redis-key sweep + stale-inProgress return, #1876),
@@ -70,6 +71,7 @@ import { runGlmEligibilitySweep } from "./chores/glm-eligibility-sweep.ts";
 import { runLifecycleReconcile } from "./chores/lifecycle-reconcile.ts";
 import { runWiringLiveness } from "./chores/wiring-liveness.ts";
 import { runTargetOutcomesPublish } from "./chores/target-outcomes-publish.ts";
+import { runUsageFitReport } from "./chores/usage-fit-report.ts";
 import { runUsageWeeklySnapshot } from "./chores/usage-weekly-snapshot.ts";
 import { runHoldbackMergeWatch } from "./chores/holdback-merge-watch.ts";
 import { runMergeEventEnrol } from "./chores/holdback-merge-event-enrol.ts";
@@ -362,6 +364,13 @@ async function runHousekeeping(
       guard: () =>
         choreGuard(deps.getUsageSnapshotLastWeekly ?? getUsageSnapshotLastWeekly, WEEK_MS, deps.now),
       work: () => runUsageWeeklySnapshot(),
+    },
+
+    {
+      // Issue #6159: advisory ledger-vs-meter fit figure (ADR-0048 Decision 4).
+      // Read-only and write-free, so no cadence guard (and no stamp key) is needed.
+      name: "usage-fit-report",
+      work: () => runUsageFitReport(),
     },
 
     {
