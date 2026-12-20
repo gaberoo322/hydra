@@ -546,7 +546,7 @@ Orchestrator analogue is the PR-side stranding-label clear in §0.9
 
 **Hold a bare `ready-for-human` row behind a blocker (prompt's "Other").** This
 exit RELEASES the human hold: the row moves to `blocked` and `hydra-target-sweep`
-promotes it once the blocker closes. A row that still needs an operator decision
+promotes `blocked` once the blocker closes. A row that still needs an operator decision
 stays `ready-for-human`. The body must carry the blocker reference
 `src/github/blockers.ts` reads, else the move is refused `blocker-unconfirmed`.
 Run `npx tsx scripts/target/target-board-move.ts <issue> blocked` from `~/hydra`;
