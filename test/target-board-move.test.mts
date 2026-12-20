@@ -118,7 +118,7 @@ describe("moveTargetBoardIssue", () => {
       "needs-qa>reframe", "in-progress>reframe", "ready-for-agent>reframe", "needs-triage>ready-for-agent",
       "needs-triage>ready-for-human", "blocked>ready-for-agent", "reframe>ready-for-agent",
       "in-progress>needs-qa", "in-progress>ready-for-agent", "reframe>needs-dev-resume",
-      "ready-for-human>ready-for-agent", "none>in-progress", "none>needs-dev-resume", "none>needs-triage",
+      "ready-for-human>ready-for-agent", "ready-for-human>blocked", "none>in-progress", "none>needs-dev-resume", "none>needs-triage",
       "ready-for-agent>ready-for-human", "ready-for-agent>blocked",
       "in-progress>ready-for-human", "in-progress>blocked",
       ...["needs-triage", "blocked", "reframe", "in-progress", "ready-for-agent", "ready-for-human"].map(
@@ -217,7 +217,7 @@ describe("moveTargetBoardIssue", () => {
     });
   }
 
-  for (const from of ["ready-for-agent", "in-progress"] as const) {
+  for (const from of ["ready-for-agent", "in-progress", "ready-for-human"] as const) {
     test(`${from} moves to blocked once an open blocker is confirmed`, () => {
       const { adapter, calls } = fake({
         labels: [from, "money-critical"],
@@ -230,6 +230,13 @@ describe("moveTargetBoardIssue", () => {
       assert.deepEqual(calls[2].body, { labels: ["money-critical", "blocked"] });
     });
   }
+
+  test("ready-for-human to blocked without a confirmable blocker is refused with no write", () => {
+    const { adapter, calls } = fake({ labels: ["ready-for-human"], body: "Just a body." });
+    const r = moveTargetBoardIssue({ issue: 491, to: "blocked" }, adapter);
+    assert.deepEqual(r, { ok: false, issue: 491, code: "blocker-unconfirmed", written: false });
+    assert.ok(!calls.some((c) => c.method === "PUT"));
+  });
 
   test("a blocker is confirmed past a self-reference, a PR and a closed issue to a later open one", () => {
     const { adapter } = fake({
