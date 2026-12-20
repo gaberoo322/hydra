@@ -840,7 +840,7 @@ describe("run ledger slot record + CLI readers (#5075)", () => {
     );
     assert.deepEqual(
       fields.filter((f) => !f.required).map((f) => f.name).sort(),
-      ["_source", "anchor", "attempt", "branch", "dispatch_id", "isolation", "model", "turn", "worktreeBranch"].sort(),
+      ["_source", "anchor", "attempt", "branch", "dispatch_id", "isolation", "model", "target", "turn", "worktreeBranch"].sort(),
     );
   });
 

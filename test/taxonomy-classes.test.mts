@@ -1285,7 +1285,7 @@ print(json.dumps(out))
     assert.deepEqual(offenders, [], "a reader opens classes.json itself instead of calling taxonomy.load_taxonomy");
     const own = readFileSync(TAXONOMY_PY, "utf-8");
     assert.doesNotMatch(own, /^\s*(import|from)\s+(decide|decide_base)\b/m);
-    assert.doesNotMatch(own, /^\s*(import|from)\s+(?!__future__|json|os|typing)\w+/m, "stdlib only");
+    assert.doesNotMatch(own, /^\s*(import|from)\s+(?!__future__|json|os|re|typing)\w+/m, "stdlib only");
   });
 
   test("run_ledger.load_classes honours HYDRA_CLASSES_JSON and a missing override raises naming the path", () => {
