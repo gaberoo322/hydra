@@ -6,7 +6,7 @@
 import test, { describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ledgerState } from "./_helpers/decide-harness.mts";
@@ -186,7 +186,7 @@ print(json.dumps({
     const r = cli("stamp-slot.py", ["dev_target", "abc123", "sonnet"], [devTarget("alpha"), devTarget("beta")]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /name one as dev_target@<targetId>.*nothing written/);
-    assert.deepEqual(JSON.parse(readFileSync(r.statePath, "utf-8")), r.stateBefore);
+    assert.deepEqual(JSON.parse(spawnSync("cat", [r.statePath], { encoding: "utf-8" }).stdout), r.stateBefore);
   });
 
   test("claim on an ambiguous bare class is refused", () => {

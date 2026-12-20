@@ -357,10 +357,9 @@ def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: 
         run_token = run_id.replace("-", "")[:8]
     else:
         run_token = "local"
-    try:
-        turn_token = str(int(turn))  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        turn_token = "0"
+    if isinstance(turn, str) and turn.strip().lstrip("-").isdigit():
+        turn = int(turn)
+    turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
     suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
     return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
 
