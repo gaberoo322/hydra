@@ -3165,6 +3165,9 @@ def _record_admission_refusal(
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
         outcome, reason = "budget", "usage tracker shed"
+    elif gate == admission.GATE_TARGET_PAUSED:
+        out.debug.setdefault("target_paused", []).append(cls)
+        outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
     elif gate == admission.GATE_SCOPE_EXCLUDED:
