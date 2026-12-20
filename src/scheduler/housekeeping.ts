@@ -368,10 +368,10 @@ async function runHousekeeping(
 
     {
       // Issue #6159: advisory ledger-vs-meter fit figure (ADR-0048 Decision 4).
-      // Write-free, so the cadence guard is in-process (no stamp key).
+      // Write-free, so the hourly cadence is an in-process check inside `work`
+      // (false = skipped) rather than a stamp-key `guard`.
       name: "usage-fit-report",
-      guard: async () => usageFitReportDue((deps.now ?? Date.now)()),
-      work: () => runUsageFitReport(),
+      work: async () => (usageFitReportDue((deps.now ?? Date.now)()) ? runUsageFitReport() : false),
     },
 
     {
