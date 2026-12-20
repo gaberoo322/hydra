@@ -18,21 +18,19 @@ names the single action that unsticks it.
 covers both boards (ADR-0031 unified the Target onto a GitHub-Issues board, exactly
 like the Orchestrator's). Stalled PRs (§0.9) and the operator-attention tail
 (`ready-for-human`, `reframe`, stale-`blocked`) are walked for the Orchestrator
-**and** each Target board in one session (§0.9, §1.5). This retires the separate target-review skill, which read a
-now-dead Redis backlog and was blind to the live Target GitHub board. The Target
+**and** each Target board in one session (§0.9, §1.5). The Target
 enumeration is a **loop** over `target-config.ts` (`getTargetGithubRepo()`), so it is
 N-ready; today Hydra is a single swappable Target (ADR-0013), so the loop has one
 entry (`$TARGET_GH_REPO`, resolved through the target seam below). The `hitl-grill` park lane is **not** part of
-this cockpit: a parked idea blocks no AFK work, so it is neither gathered nor
-reported here. `/hydra-hitl-grill` is the standalone drain for that lane.
+this cockpit: a parked idea blocks no AFK work. `/hydra-hitl-grill` is its standalone drain.
 
 ## Buckets, in drain order
 
-1. **Stalled PRs** (§0.9) — green-but-conflicted and green-but-unshepherded PRs across `gaberoo322/hydra` and every Target repo. A PR is not an issue (so no bucket above walks it), its passing checks alarm nothing, and a merge conflict raises no signal — finished work that is not landing sits invisible until somebody looks.
+1. **Stalled PRs** (§0.9) — green-but-conflicted and green-but-unshepherded PRs across `gaberoo322/hydra` and every Target repo. A PR is not an issue, so no bucket above walks it, and a merge conflict raises no signal.
 2. **`ready-for-human`** (Orchestrator) — `gaberoo322/hydra` issues requiring operator decisions, including a `hydra-grill` gate-fail handoff (a `## hydra-grill handoff` comment on the anchor issue, ADR-0034 §8.1).
 3. **Stale-blocked** (Orchestrator) — `blocked` issues where no linked open issue justifies the block
-4. **Parked (cap-exhausted work)** (Orchestrator) — open `gaberoo322/hydra` issues carrying the `parked` human-hold label (ADR-0047 Decision 6): the lifecycle writer seam parked them in the same call that found a cap exceeded, and the autopilot now skips every PR whose closing issue is parked (resume, QA, forward-fix, update-branch, conflict-fix, auto-merge). Only the operator un-parks. These are not stalled PRs — the PR is deliberately left open.
-5. **Per-Target operator-attention items** (§1.5) — for each configured Target board (`target-config.ts`), the Target's `ready-for-human`, `reframe` (a build that failed 2+ times, stamped by `hydra-target-qa`), and stale-`blocked` issues. Deliberately **not** `needs-triage` — that is `hydra-target-sweep`'s autonomous lane (mirroring how the Orchestrator buckets leave triage to `hydra-sweep`).
+4. **Parked (cap-exhausted work)** (Orchestrator) — open `gaberoo322/hydra` issues carrying the `parked` human-hold label (ADR-0047 Decision 6): the lifecycle writer seam parked them in the same call that found a cap exceeded, and the autopilot skips every PR whose closing issue is parked. Only the operator un-parks. These are not stalled PRs — the PR is deliberately left open.
+5. **Per-Target operator-attention items** (§1.5) — for each configured Target board (`target-config.ts`), the Target's `ready-for-human`, `reframe` (a build that failed 2+ times, stamped by `hydra-target-qa`), and stale-`blocked` issues. Deliberately **not** `needs-triage` — that is `hydra-target-sweep`'s autonomous lane.
 
 Stalled PRs drain first: a green-but-stuck PR is finished work that is not landing, and it is the cheapest thing on the board to unstick — usually one command — so clearing it first converts effort into merged work before the session spends judgment on undecided issues. `ready-for-human` and stale-blocked follow: these need real operator thought, and a stale-blocked row in particular is only worth walking after its blocker has been verified against the tracker rather than trusted from the label. Per-Target items drain after the Orchestrator buckets: the Orchestrator-self board is primary (it builds the machine that builds the Targets), and a Target `reframe`/`ready-for-human` blocks only that one Target build loop, not the whole AFK frontier. `hitl-grill` is deliberately absent: parked ideas are not attention items, and `/hydra-hitl-grill` drains that lane on its own schedule.
 
@@ -511,9 +509,7 @@ changing that registry entry in the same PR.
 
 **The slot-1 escape hatch.** Slot 1's *label* may be specialised to the row when
 the generic action would be wrong — e.g. a stalled PR wedged on a fixable gate
-takes **"Fix and push"** instead of "Land it", because arming auto-merge on a PR
-that can never go green does nothing. **Slots 2–4 never change.** Without this
-carve-out the table would force such a row into an action that cannot work.
+takes **"Fix and push"** instead of "Land it". **Slots 2–4 never change.**
 
 **Reachable only via "Other" (deliberate).** *Break it down* (triage), *Split
 into steps* (Target reframe) and *Hold behind a blocker* (a bare Target
@@ -548,9 +544,8 @@ Orchestrator analogue is the PR-side stranding-label clear in §0.9
 exit RELEASES the human hold: the row moves to `blocked` and `hydra-target-sweep`
 promotes `blocked` once the blocker closes. A row that still needs an operator decision
 stays `ready-for-human`. The body must carry the blocker reference
-`src/github/blockers.ts` reads, else the move is refused `blocker-unconfirmed`.
-Run `npx tsx scripts/target/target-board-move.ts <issue> blocked` from `~/hydra`;
-a non-ok result is final.
+`src/github/blockers.ts` reads, else the move is refused `blocker-unconfirmed`. Run
+`npx tsx scripts/target/target-board-move.ts <issue> blocked` from `~/hydra`; non-ok is final.
 
 ### 5. Wrap-up
 
