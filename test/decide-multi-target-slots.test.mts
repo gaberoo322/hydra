@@ -6,7 +6,7 @@
 import test, { describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ledgerState } from "./_helpers/decide-harness.mts";
@@ -262,7 +262,7 @@ describe("reap.py completion addresses the slot by key", () => {
       },
     });
     assert.equal(r.status, 0, r.stderr);
-    const after = JSON.parse(readFileSync(statePath, "utf-8")) as { slots: Record<string, unknown> };
+    const after = py(`import json\nprint(json.dumps(json.load(open(${JSON.stringify(statePath)}))))`) as { slots: Record<string, unknown> };
     return { slots: after.slots, stdout: r.stdout ?? "" };
   };
 
