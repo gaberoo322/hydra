@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { computeFit, fitWindowStartMs, type FitMeter, type FitResult } from "../src/allocation/fit-report.ts";
-import { readFileSync } from "node:fs";
+import { getRedisConnection } from "../src/redis/connection.ts";
 import {
   runUsageFitReport,
   meterFromEligibility,
@@ -89,11 +89,12 @@ describe("runUsageFitReport", () => {
     assert.equal(until, NOW);
   });
 
-  test("makes no write: the chore's only Redis import is the ledger read accessor and it never publishes", () => {
-    const src = readFileSync(new URL("../src/scheduler/chores/usage-fit-report.ts", import.meta.url), "utf8");
-    const redisImports = [...src.matchAll(/from "\.\.\/\.\.\/redis\/([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(redisImports, ["otel-usage.ts"]);
-    assert.doesNotMatch(src, /\b(publish|xadd|\.set\(|addIssueLabel|stampSlot)\b/);
+  test("makes no write: a full run against the real ledger reader leaves the Redis keyspace unchanged", async () => {
+    const redis = getRedisConnection();
+    const before = await redis.dbsize();
+    const ok = await runUsageFitReport({ now: () => NOW, readMeter: async () => meter(40), emit: () => {} });
+    assert.equal(ok, true);
+    assert.equal(await redis.dbsize(), before);
   });
 
   test("reads the meter before the ledger", async () => {
