@@ -2439,7 +2439,7 @@ def _event_int(ev: dict, key: str) -> int | None:
 
 def _resolve_slot_key(state: dict, slot: str, task_id: object = None) -> str:
     """`slot` as a slot key: a key passes through; a bare `_target` class resolves to
-    the one `<class>@<targetId>` slot stamped with `task_id` (INV-10), else stays bare."""
+    the one `<class>@<targetId>` slot stamped with `task_id` (#6067 INV-10), else stays bare."""
     cls, target_id = taxonomy.split_slot_key(slot)
     if target_id is None and isinstance(task_id, str) and task_id:
         return taxonomy.slot_for_task(state.get("slots"), cls, task_id) or slot
@@ -3244,7 +3244,8 @@ def _rule_pipeline_dispatch(
     # runs once per Target with `state` rebound to that Target's lane (its own
     # facts and ledger keys); every other class, and the unnamed legacy lane, runs
     # on the real state exactly as before.
-    for cls, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(PIPELINE_PRIORITY):
+    pipeline_priority = PIPELINE_PRIORITY
+    for cls, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(pipeline_priority):
         state = lane.state
         if taxonomy.slot_key(cls, lane.target_id) in skip_slots:  # #5323: already replayed this turn (instant-death)
             continue
@@ -3974,7 +3975,12 @@ def decide(
         plan.actions.extend(out.actions)
         plan.reasons.extend(out.reasons)
         plan.events.extend(out.events)
+        # The pipeline and signal rules each name the Target slot keys they refused
+        # for a pause (#6067): the second rule's list extends the first's.
+        paused_keys = plan.debug.get("target_paused", []) + out.debug.get("target_paused", [])
         plan.debug.update(out.debug)
+        if paused_keys:
+            plan.debug["target_paused"] = paused_keys
 
     # Slice A of autopilot observability epic (#667 → issue #668):
     # emit `turn_start` at the very top of the decision turn so dashboard

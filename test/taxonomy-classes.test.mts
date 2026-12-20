@@ -74,6 +74,7 @@ const TURN_SNAPSHOT_PY = join(REPO_ROOT, "scripts", "autopilot", "turn_snapshot.
 const RUN_LEDGER_PY = join(REPO_ROOT, "scripts", "autopilot", "run_ledger.py");
 const TAXONOMY_PY = join(REPO_ROOT, "scripts", "autopilot", "taxonomy.py");
 const ADMISSION_PY = join(REPO_ROOT, "scripts", "autopilot", "admission.py");
+const DECIDE_LANES_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_lanes.py");
 const REAP_PY = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
 
 // The exact alphabet decide.py embedded before slice #1670 — order matters
@@ -368,10 +369,10 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]);
     assert.notDeepEqual(order, [...PIPELINE_SLOT_NAMES],
       "pipeline_priority must not collapse onto the taxonomy's row order");
-    assert.match(src, /\n    for cls in pipeline_priority:\n/);
+    assert.match(src, /\n    for cls, lane in decide_lanes\.Lanes\(state, CLASS_TAXONOMY\)\.sequence\(pipeline_priority\):\n/);
     assert.match(src, /\n    pipeline_priority = PIPELINE_PRIORITY\n/);
     assert.match(src, /\nSIGNAL_LOOP_ORDER = \(\n    "health",\n/);
-    assert.match(src, /\n    for sig in SIGNAL_LOOP_ORDER:\n/);
+    assert.match(src, /\n    for sig, lane in decide_lanes\.Lanes\(state, CLASS_TAXONOMY\)\.sequence\(SIGNAL_LOOP_ORDER\):\n/);
     for (const forbidden of [
       /for \w+ in _SLOT_SELECTORS/,
       /for \w+ in _SIGNAL_SELECTORS/,
@@ -525,6 +526,8 @@ function copyBrainInto(dir: string) {
   copyFileSync(TAXONOMY_PY, join(dir, "taxonomy.py"));
   // The pure dispatch-admission verdict (#5478) — decide.py imports it.
   copyFileSync(ADMISSION_PY, join(dir, "admission.py"));
+  // The per-Target decision lanes (#6067) — decide.py imports them.
+  copyFileSync(DECIDE_LANES_PY, join(dir, "decide_lanes.py"));
 }
 
 /** Import decide.py from `dir` (a tempdir copy) and return the spawn result. */
