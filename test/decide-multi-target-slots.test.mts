@@ -222,3 +222,89 @@ describe("render-dispatch.py addresses the action by slot key", () => {
     assert.match(r.stderr, /name one as dev_target@<targetId>/);
   });
 });
+
+/** Python snippet runner with a `load(name, file)` helper for modules whose file name is not importable. */
+function pyLoad(body: string): any {
+  const prelude =
+    `import json, sys, importlib.util\n` +
+    `def load(name, file):\n` +
+    `    spec = importlib.util.spec_from_file_location(name, ${JSON.stringify(AUTOPILOT + "/")} + file)\n` +
+    `    m = importlib.util.module_from_spec(spec); sys.modules[name] = m; spec.loader.exec_module(m); return m\n`;
+  return py(prelude + body, { HYDRA_AUTOPILOT_STATE: "/nonexistent-state.json" });
+}
+
+describe("Target pause is an admission gate (INV-15)", () => {
+  const ADMIT =
+    `import admission\n` +
+    `def verdict(**over):\n` +
+    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), scope="all", burned_classes=set(), orch_share_exceeded=False, rows=[{"name": "dev_target", "scope": "target"}])\n` +
+    `    kw.update(over)\n` +
+    `    return admission.admit("dev_target", **kw).gate\n`;
+
+  test("a paused Target's dispatch is refused with the target-paused gate", () => {
+    const r = pyLoad(ADMIT + `print(json.dumps([verdict(target_paused=True), admission.GATE_TARGET_PAUSED]))`);
+    assert.equal(r[0], r[1]);
+  });
+
+  test("an unpaused Target is admitted", () => {
+    const r = pyLoad(ADMIT + `print(json.dumps(verdict(target_paused=False)))`);
+    assert.equal(r, null);
+  });
+
+  test("the usage hard stop outranks the Target pause, and the pause outranks slot busy", () => {
+    const r = pyLoad(
+      ADMIT +
+        `print(json.dumps([verdict(target_paused=True, dispatch_blocked=True) == admission.GATE_USAGE_DISPATCH_BLOCKED, ` +
+        `verdict(target_paused=True, slots={"dev_target": {"task_id": "x"}}) == admission.GATE_TARGET_PAUSED]))`,
+    );
+    assert.deepEqual(r, [true, true]);
+  });
+
+  test("decide records the refusal as an idle dispatch_decision and names the class in debug.target_paused", () => {
+    const r = pyLoad(
+      `decide = load("decide", "decide.py")\nimport admission\n` +
+        `out = decide._RuleOutput()\n` +
+        `decide._record_admission_refusal(out, {"run_id": "abcdef01-2345", "turn": 1}, 1000, "dev_target", admission.GATE_TARGET_PAUSED, "all", burned_reason="x")\n` +
+        `ev = out.events[-1]\n` +
+        `print(json.dumps({"outcome": ev.get("outcome"), "in_set": ev.get("outcome") in decide.DISPATCH_DECISION_OUTCOMES, "debug": out.debug.get("target_paused")}))`,
+    );
+    assert.equal(r.outcome, "idle");
+    assert.equal(r.in_set, true);
+    assert.deepEqual(r.debug, ["dev_target"]);
+  });
+});
+
+describe("assert_invariants refuses a dispatch for a paused Target (INV-15)", () => {
+  const CHECK =
+    `ai = load("ai", "assert_invariants.py")\n` +
+    `def verdict(targets, target_id="alpha"):\n` +
+    `    state = {"turn_snapshot": {"targets": targets}}\n` +
+    `    act = {"type": "dispatch", "slot": "dev_target"}\n` +
+    `    if target_id: act["targetId"] = target_id\n` +
+    `    try:\n        ai.check_inv011([act], state)\n    except ai.InvariantError as e:\n        return e.code\n` +
+    `    return None\n`;
+
+  test("a paused Target's dispatch raises the Target-pause invariant while a running one passes", () => {
+    const r = pyLoad(
+      CHECK +
+        `print(json.dumps([verdict({"alpha": {"paused": True}}), verdict({"alpha": {"paused": False}, "beta": {"paused": True}})]))`,
+    );
+    assert.equal(r[0], "INV-011");
+    assert.equal(r[1], null);
+  });
+
+  test("a Target the snapshot does not list reads as paused (fail closed)", () => {
+    const r = pyLoad(CHECK + `print(json.dumps(verdict({"beta": {"paused": False}})))`);
+    assert.equal(r, "INV-011");
+  });
+
+  test("an unreadable pause value (non-boolean) reads as paused", () => {
+    const r = pyLoad(CHECK + `print(json.dumps(verdict({"alpha": {"paused": "no"}})))`);
+    assert.equal(r, "INV-011");
+  });
+
+  test("a legacy dispatch carrying no targetId is not subject to the Target pause", () => {
+    const r = pyLoad(CHECK + `print(json.dumps(verdict({"alpha": {"paused": True}}, target_id=None)))`);
+    assert.equal(r, null);
+  });
+});

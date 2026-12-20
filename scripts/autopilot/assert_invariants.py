@@ -32,6 +32,7 @@ Greppable IDs (also asserted by `test/autopilot-invariants.test.mts`):
   INV-010  forced research dispatches are counted and under the daily
            cap (issue #1666 — defense-in-depth for the
            research_force_counter write half)
+  INV-011  no dispatch for a paused Target (ADR-0048 D1, #6067)
 
 Two namespaces share the `INV-` prefix (issue #4520):
 
@@ -67,7 +68,8 @@ from typing import Iterable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser, #5075)
 import taxonomy  # noqa: E402  (the ONE classes.json loader + scope derivation, #5472)
-from decide_base import dispatch_anchor, dispatch_forced  # noqa: E402  (#5381 accessors)
+import turn_snapshot as ts  # noqa: E402  (the Turn Snapshot reader; per-Target pause facts)
+from decide_base import _normalize_target_fleet, dispatch_anchor, dispatch_forced  # noqa: E402  (#5381 accessors)
 
 
 class InvariantError(AssertionError):
@@ -357,6 +359,28 @@ def check_inv010(actions: list[dict], state: dict) -> None:
             )
 
 
+def check_inv011(actions: list[dict], state: dict) -> None:
+    """INV-011 no dispatch for a paused Target (ADR-0048 D1, #6067 INV-15).
+
+    A dispatch action carrying `targetId` for a Target whose Turn Snapshot entry
+    reads paused is refused. Fails CLOSED like the decide normaliser: a Target id
+    the snapshot does not list reads as paused. Independent of admission.py on
+    purpose: it is the check on the plan that module helps build.
+    """
+    fleet = _normalize_target_fleet(ts.targets(state))
+    for a in actions:
+        if a.get("type") != "dispatch":
+            continue
+        target_id = a.get("targetId")
+        if not isinstance(target_id, str) or not target_id:
+            continue
+        entry = fleet.get(target_id)
+        if entry is None or entry["paused"]:
+            raise InvariantError(
+                "INV-011", f"dispatch {a.get('slot')!r} for paused Target {target_id!r}"
+            )
+
+
 # ---------------------------------------------------------------------------
 # Aggregate entry point
 # ---------------------------------------------------------------------------
@@ -372,6 +396,7 @@ ALL_CHECKS = (
     ("INV-008", check_inv008, True),
     ("INV-009", check_inv009, True),
     ("INV-010", check_inv010, True),
+    ("INV-011", check_inv011, True),
 )
 
 
