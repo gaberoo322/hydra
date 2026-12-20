@@ -117,6 +117,14 @@ state.json {
     #     state the floor exists to break).
   }
 
+  # NEW IN #6067 — per-Target keys. On a snapshot that carries a `targets` map a
+  # `_target` class runs once per Target (scripts/autopilot/decide_lanes.py), and
+  # its ledger state is keyed by SLOT KEY (`<class>@<targetId>`, taxonomy.slot_key)
+  # in `slots`, `signal_last_fired`, `zero_yield_backoff`, `last_dispatch_by_class`
+  # and `burned_classes`; `dev_target_resume_inflight` holds one record per Target
+  # id; the three Target item-stamp maps below key `<targetId>#<issue>`. A snapshot
+  # with no `targets` key is the unnamed legacy lane: bare keys, unchanged.
+
   # NEW IN #3729 — per-item verdict-stability stamps for sweep_target. Keyed by
   # the STRING Target issue number, valued by the unix epoch of the last
   # sweep_target dispatch that examined it. decide.py stamps every item in the
