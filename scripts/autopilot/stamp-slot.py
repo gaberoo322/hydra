@@ -14,7 +14,7 @@ non-dev role, no pinned anchor); exit 1 = refused (`claim-held`, `parked:*`,
 stamps nothing; exit 2 = usage / unreadable state or plan.
 
 Run right after the `Agent(...)` call for a `dispatch` action. `<slot>` is the
-action's `slot` (the class), `<task_id>` the bare agent hash the Agent tool
+action's slot key (the class, or `<class>@<targetId>` for a named Target — `taxonomy.slot_key`), `<task_id>` the bare agent hash the Agent tool
 returned (reap.py keys the completion on it, #3391), `<model>` the alias the
 dispatch was actually launched with (the per-class map, an `escalate_model`
 hint, or `inherit` when `model` was omitted). Everything else is read from
@@ -57,7 +57,8 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser/writer, #5075)
-from decide_base import dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
+import taxonomy  # noqa: E402  (slot-key + dispatch-name helpers, ADR-0048 D1)
+from decide_base import find_dispatch_action, dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
 
 STATE_PATH = run_ledger.resolve_state_path()
 PLAN_PATH = os.environ.get("HYDRA_AUTOPILOT_PLAN", "/tmp/hydra-autopilot-plan.json")
@@ -89,24 +90,25 @@ def _load_plan(path: str) -> dict:
 
 
 def find_dispatch(plan: dict, slot: str) -> dict | None:
-    """The plan's `dispatch` action for `slot`, or None."""
-    for action in plan.get("actions") or []:
-        if isinstance(action, dict) and action.get("type") == "dispatch" and action.get("slot") == slot:
-            return action
-    return None
+    """The plan's `dispatch` action addressed by `slot` (a slot key or a bare class).
+    Raises AmbiguousSlotError (a LookupError) when a bare class names two actions."""
+    return find_dispatch_action(plan, slot)
 
 
 def slot_branch(action: dict, run_id: str, turn: int, cls: str) -> str:
     """The dispatch id / worktree branch for a dispatch — the ONE derivation shared
     by `build_slot` (the stamp) and `build_claim_argv` (the claim), so the claim
     key and the stamped slot's `dispatch_id` cannot drift (#5418)."""
-    return action.get("worktreeBranch") or f"worktree-agent-{run_id[:8]}-t{turn}-{cls}"
+    return action.get("worktreeBranch") or taxonomy.synthesize_dispatch_name(
+        run_id, turn, taxonomy.split_slot_key(cls)[0], action.get("targetId")
+    )
 
 
 def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, now: int) -> dict:
     """The slot record for a pipeline dispatch — pure, for the fixture suite."""
     cls = str(action.get("slot"))
     branch = slot_branch(action, run_id, turn, cls)
+    target_id = action.get("targetId")
     attempt = dispatch_attempt(action)
     record: dict = {
         "skill": effective_skill(action),
@@ -124,6 +126,8 @@ def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, n
     anchor = dispatch_anchor(action)
     if isinstance(anchor, str) and anchor:
         record["anchor"] = anchor
+    if isinstance(target_id, str) and target_id:
+        record["target"] = target_id
     return record
 
 
@@ -137,11 +141,13 @@ def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int
     turn = int(state.get("turn") or 0)
     run_id = str(state.get("run_id") or "")
     slots = state.setdefault("slots", {})
-    if slot in slots:
+    cls = str(action.get("slot"))
+    key = taxonomy.slot_key(cls, action.get("targetId"))
+    if taxonomy.is_pipeline_class(cls):
         record = build_slot(action, task_id, model, run_id, turn, now)
-        slots[slot] = record
+        slots[key] = record
     else:
-        state.setdefault("signal_last_fired", {})[slot] = now
+        state.setdefault("signal_last_fired", {})[key] = now
         record = {"signal_last_fired": now, "skill": effective_skill(action), "task_id": task_id}
     state["dispatches"] = int(state.get("dispatches") or 0) + 1
     return record
@@ -153,6 +159,7 @@ RECORD_TIMEOUT_S = 30
 def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: int) -> list[str]:
     """argv of the dispatch-agent recorder call (ADR-0048 Decision 4) — pure.
     Python passes raw facts; the TS `attributeDispatch` decides repo and Target."""
+    slot = taxonomy.split_slot_key(slot)[0]
     argv = [
         "npx", "tsx", "scripts/autopilot/record-dispatch-agent.ts",
         "--agent", task_id,
@@ -204,7 +211,8 @@ def _is_dev_role(slot: str) -> bool:
 
 def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
     """Why `claim` must skip this slot (INV-3), or None when it should claim. Pure."""
-    if slot not in (state.get("slots") or {}):
+    slot = taxonomy.split_slot_key(slot)[0]
+    if not taxonomy.is_pipeline_class(slot):
         return "signal-class"
     if slot.endswith("_target"):
         return "target-scope"
@@ -218,6 +226,7 @@ def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
 
 def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     """argv of the `lifecycle dispatch` call for a pinned dispatch — pure."""
+    slot = taxonomy.split_slot_key(slot)[0]
     anchor = dispatch_anchor(action)
     m = _ISSUE_ANCHOR_RE.match(str(anchor))
     if m is None:
@@ -241,7 +250,11 @@ def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
 
 def claim(state: dict, plan: dict, slot: str) -> int:
     """Open the dispatcher claim for `slot`; returns the process exit code."""
-    action = find_dispatch(plan, slot)
+    try:
+        action = find_dispatch(plan, slot)
+    except LookupError as exc:
+        print(f"[stamp-slot] {exc} — nothing claimed", file=sys.stderr)
+        return 1
     if action is None:
         print(f"[stamp-slot] plan {PLAN_PATH} has no dispatch action for slot {slot!r} — nothing claimed", file=sys.stderr)
         return 1
@@ -327,7 +340,7 @@ def main(argv: list[str]) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         subprocess.run(
-            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", slot, str(skill), ts],
+            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", taxonomy.split_slot_key(slot)[0], str(skill), ts],
             check=False,
             timeout=10,
         )

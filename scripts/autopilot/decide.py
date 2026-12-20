@@ -1519,7 +1519,7 @@ def make_wait_or_reap(slot: str, task_id: str, age_seconds: int, reason: str = "
     }
 
 
-def _synthesize_worktree_branch(state: dict, slot: str) -> str:
+def _synthesize_worktree_branch(state: dict, slot: str, target_id: str | None = None) -> str:
     """Deterministic branch name for a dispatch action (issue #527).
 
     The Claude harness's `Agent(isolation="worktree", ...)` creates a fresh
@@ -1535,17 +1535,7 @@ def _synthesize_worktree_branch(state: dict, slot: str) -> str:
     dispatch, not the full UUID. If state lacks a run_id (legacy / test
     callers), we fall back to a `local` token so the prefix stays valid.
     """
-    run_id = state.get("run_id") or ""
-    if isinstance(run_id, str) and len(run_id) >= 8:
-        run_token = run_id.replace("-", "")[:8]
-    else:
-        run_token = "local"
-    turn = state.get("turn", 0)
-    try:
-        turn_token = str(int(turn))
-    except (TypeError, ValueError):
-        turn_token = "0"
-    return f"worktree-agent-{run_token}-t{turn_token}-{slot}"
+    return taxonomy.synthesize_dispatch_name(state.get("run_id") or "", state.get("turn", 0), slot, target_id)
 
 
 # Anchor refs the sentinel may carry (issue #5350 INV-3): the sentinel field
@@ -3770,7 +3760,7 @@ def _stamp_dispatch_metadata(actions: list[dict], state: dict) -> None:
         if not isinstance(slot, str) or not slot:
             continue
         if not action.get("worktreeBranch"):
-            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot)
+            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot, action.get("targetId"))
         # Issue #4476 INV-3: the playbook passes isolation="worktree" iff this
         # is "worktree", omits it iff "self". Data only — no model/prompt text.
         action["isolation"] = class_isolation(slot)
@@ -4189,7 +4179,7 @@ def _select_for_slot(
 # Bare `<run8>-t<N>-dev_target` dispatch token, with an optional
 # `worktree-agent-` prefix stripped (issue #4653). `run8` is the 8-hex-char
 # run id `bootstrap.sh` mints; `N` is the pipeline slot's 1-based turn index.
-_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target)$")
+_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target(?:-[a-z0-9-]+)?)$")
 
 
 def _qa_target_builder_token(slot: dict) -> str | None:

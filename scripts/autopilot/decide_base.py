@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, fields
 from typing import ClassVar
 
+import taxonomy
 import turn_snapshot as ts
 
 
@@ -680,6 +681,28 @@ def _escalation_pa(action) -> dict:
     (ESCALATION_META_KEYS + INV-010's `forced`); work-shape lives on the intent."""
     pa = action.get("prompt_args") if isinstance(action, dict) else None
     return pa if isinstance(pa, dict) else {}
+
+
+class AmbiguousSlotError(LookupError):
+    """A bare class name matched two or more dispatch actions (one per Target)."""
+
+
+def find_dispatch_action(plan, key):
+    """The plan's `dispatch` action addressed by slot key `key` (ADR-0048 D1, INV-10).
+
+    `key` is `<class>@<targetId>` (the taxonomy slot-key helper owns the format) or a
+    bare class. A bare class resolves when exactly one action carries it; two actions
+    sharing the class raise AmbiguousSlotError so a caller never stamps or renders the
+    wrong Target. None when no action matches."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    matches = [
+        a for a in (plan.get("actions") or [])
+        if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot") == cls
+        and (target_id is None or a.get("targetId") == target_id)
+    ]
+    if len(matches) > 1:
+        raise AmbiguousSlotError(f"{len(matches)} dispatch actions carry class {cls!r}; name one as {cls}@<targetId>")
+    return matches[0] if matches else None
 
 
 def dispatch_anchor(action):
