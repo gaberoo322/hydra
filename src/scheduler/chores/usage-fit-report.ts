@@ -8,8 +8,7 @@
  * serves within its TTL and backoff gate rather than forcing a GET.
  */
 import { computeFit, fitWindowStartMs, FIT_WINDOW_MS, type FitMeter, type FitResult } from "../../allocation/fit-report.ts";
-import { readOAuthCached } from "../../cost/oauth-read-cache.ts";
-import { readOAuthUsage } from "../../cost/oauth-usage.ts";
+import { getEligibilityUsage } from "../../cost/index.ts";
 import { logger } from "../../logger.ts";
 import { listOtelUsage } from "../../redis/otel-usage.ts";
 import type { ApiRequestRow } from "../../schemas/otel.ts";
@@ -22,9 +21,15 @@ export interface UsageFitReportDeps {
 }
 
 async function defaultReadMeter(nowMs: number): Promise<FitMeter | null> {
-  const cached = await readOAuthCached(readOAuthUsage, nowMs);
-  if (cached.result.ok) return cached.result.data;
-  return cached.lastKnownOAuth ?? null;
+  // The meter-only eligibility read goes through the cached reader (TTL, backoff, last-good).
+  const { input, meterUnavailable } = await getEligibilityUsage({ now: () => nowMs });
+  if (meterUnavailable || input.usageSource !== "oauth" || input.percentLast7d === null) return null;
+  const anchorMs = input.weeklyResetAnchor === null ? NaN : Date.parse(input.weeklyResetAnchor);
+  return {
+    utilization: input.percentLast7d,
+    windowStartMs: Number.isFinite(anchorMs) ? anchorMs : null,
+    scopedWeekly: input.scopedWeekly,
+  };
 }
 
 /** Log the fit figure. Returns true when it ran to completion; never throws. */

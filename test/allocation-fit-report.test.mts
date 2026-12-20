@@ -1,19 +1,18 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { computeFit, fitWindowStartMs, FIT_WINDOW_MS, type FitMeter } from "../src/allocation/fit-report.ts";
+import { computeFit, fitWindowStartMs, type FitMeter } from "../src/allocation/fit-report.ts";
 import { runUsageFitReport } from "../src/scheduler/chores/usage-fit-report.ts";
 import type { ApiRequestRow } from "../src/schemas/otel.ts";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
-const RESET = new Date(NOW + 2 * 24 * 60 * 60 * 1000).toISOString();
-const WINDOW_START = Date.parse(RESET) - FIT_WINDOW_MS;
+const WINDOW_START = NOW - 5 * 24 * 60 * 60 * 1000;
 
 function row(id: string, tsMs: number, costUsdMicros: number, model: string | null = "claude-opus-5-5"): ApiRequestRow {
   return { requestId: id, tsMs, model, input: 1, output: 1, cacheRead: 0, cacheCreation: 0, costUsdMicros, agentId: null, parentAgentId: null };
 }
 
 function meter(utilization: number, extra: Partial<FitMeter> = {}): FitMeter {
-  return { sevenDay: { utilization, resetsAt: RESET }, ...extra };
+  return { utilization, windowStartMs: WINDOW_START, ...extra };
 }
 
 describe("computeFit", () => {
@@ -44,8 +43,8 @@ describe("computeFit", () => {
     assert.equal(fit.reason, "meter-unavailable");
   });
 
-  test("a meter with no parseable reset time yields reason window-unknown", () => {
-    const m: FitMeter = { sevenDay: { utilization: 40, resetsAt: null } };
+  test("a meter with no reset time yields reason window-unknown", () => {
+    const m: FitMeter = { utilization: 40, windowStartMs: null };
     assert.equal(fitWindowStartMs(m), null);
     assert.equal(computeFit({ nowMs: NOW, meter: m, events: [row("a", NOW - 1, 5)] }).reason, "window-unknown");
   });
@@ -58,7 +57,7 @@ describe("computeFit", () => {
 
   test("reports a per-limit ratio for a scoped weekly limit from the matching model slice", () => {
     const events = [row("a", NOW - 1, 2_000_000, "claude-fable-5-2"), row("b", NOW - 2, 6_000_000, "claude-opus-5-5")];
-    const m = meter(80, { scopedWeekly: { Fable: { utilization: 20, resetsAt: RESET } } });
+    const m = meter(80, { scopedWeekly: { Fable: { utilization: 20 } } });
     const fit = computeFit({ nowMs: NOW, meter: m, events });
     assert.deepEqual(fit.scoped, { Fable: 100_000 });
     assert.equal(fit.fitMicrosPerPercent, 100_000);

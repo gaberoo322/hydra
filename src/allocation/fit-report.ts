@@ -15,14 +15,12 @@ export const FIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const FIT_NULL_REASONS = ["meter-unavailable", "window-unknown", "ledger-empty", "no-utilization"] as const;
 export type FitNullReason = (typeof FIT_NULL_REASONS)[number];
 
-export interface FitMeterWindow {
-  utilization: number;
-  resetsAt: string | null;
-}
-
 export interface FitMeter {
-  sevenDay: FitMeterWindow;
-  scopedWeekly?: Record<string, FitMeterWindow>;
+  /** The meter's seven-day utilization percent. */
+  utilization: number;
+  /** Start of the current weekly meter window (epoch ms), or null when the meter did not carry a reset time. */
+  windowStartMs: number | null;
+  scopedWeekly?: Record<string, { utilization: number }>;
 }
 
 export interface FitInput {
@@ -44,11 +42,9 @@ export interface FitResult {
   scoped: Record<string, number>;
 }
 
-/** Start of the current weekly meter window (`seven_day.resets_at` minus 7 days), or null when unparseable. */
+/** Start of the current weekly meter window, or null when the meter is unavailable or carries no reset time. */
 export function fitWindowStartMs(meter: FitMeter | null): number | null {
-  if (meter === null) return null;
-  const resetMs = Date.parse(meter.sevenDay.resetsAt ?? "");
-  return Number.isFinite(resetMs) ? resetMs - FIT_WINDOW_MS : null;
+  return meter === null ? null : meter.windowStartMs;
 }
 
 function sumMicros(rows: readonly ApiRequestRow[]): number {
@@ -66,7 +62,7 @@ export function computeFit(input: FitInput): FitResult {
 
   const rows = input.events.filter((e) => e.tsMs >= windowStartMs && e.tsMs < input.nowMs);
   const ledgerMicros = sumMicros(rows);
-  const utilization = input.meter.sevenDay.utilization;
+  const utilization = input.meter.utilization;
   const base = { windowStartMs, ledgerMicros, utilization };
 
   const scoped: Record<string, number> = {};
