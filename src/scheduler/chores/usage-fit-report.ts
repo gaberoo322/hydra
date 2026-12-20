@@ -22,16 +22,16 @@ export interface FitReportCadence {
 }
 const processCadence: FitReportCadence = { lastRunMs: null };
 
-/** True (and records the run) when the period has elapsed since the last due run; no Redis involved. */
+/** True when the period has elapsed since the last run (the run itself stamps); no Redis involved. */
 export function usageFitReportDue(nowMs: number, cadence: FitReportCadence = processCadence): boolean {
-  if (cadence.lastRunMs !== null && nowMs - cadence.lastRunMs < USAGE_FIT_REPORT_PERIOD_MS) return false;
-  cadence.lastRunMs = nowMs;
-  return true;
+  return cadence.lastRunMs === null || nowMs - cadence.lastRunMs >= USAGE_FIT_REPORT_PERIOD_MS;
 }
 
 export type EligibilityReading = Awaited<ReturnType<typeof getEligibilityUsage>>;
 
 export interface UsageFitReportDeps {
+  /** Cadence state the run stamps; defaults to the process-wide one the housekeeping guard reads. */
+  cadence?: FitReportCadence;
   now?: () => number;
   listOtelUsage?: (sinceMs: number, untilMs: number) => Promise<ApiRequestRow[]>;
   /** Cached meter read: the meter, or null when unavailable. */
@@ -57,6 +57,7 @@ export function meterFromEligibility(reading: Pick<EligibilityReading, "input" |
 /** Log the fit figure. Returns true when it ran to completion; never throws. */
 export async function runUsageFitReport(deps: UsageFitReportDeps = {}): Promise<boolean> {
   const nowMs = (deps.now ?? Date.now)();
+  (deps.cadence ?? processCadence).lastRunMs = nowMs;
   let meter: FitMeter | null = null;
   try {
     meter =

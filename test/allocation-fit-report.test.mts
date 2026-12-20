@@ -192,17 +192,18 @@ describe("meterFromEligibility", () => {
 });
 
 describe("usageFitReportDue", () => {
-  test("first call is due, a call inside the period is not, one at the period boundary is", () => {
+  test("due before any run, not due inside the period after a run, due again at the period boundary", async () => {
     const cadence = { lastRunMs: null as number | null };
     assert.equal(usageFitReportDue(NOW, cadence), true);
+    await runUsageFitReport({ now: () => NOW, cadence, readMeter: async () => null, listOtelUsage: async () => [], emit: () => {} });
+    assert.equal(cadence.lastRunMs, NOW);
     assert.equal(usageFitReportDue(NOW + USAGE_FIT_REPORT_PERIOD_MS - 1, cadence), false);
     assert.equal(usageFitReportDue(NOW + USAGE_FIT_REPORT_PERIOD_MS, cadence), true);
   });
 
-  test("a blocked call does not push the next due time out", () => {
+  test("checking the guard does not consume the period", () => {
     const cadence = { lastRunMs: null as number | null };
     usageFitReportDue(NOW, cadence);
-    usageFitReportDue(NOW + 1000, cadence);
-    assert.equal(cadence.lastRunMs, NOW);
+    assert.equal(cadence.lastRunMs, null);
   });
 });
