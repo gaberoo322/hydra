@@ -2270,7 +2270,7 @@ def _slot_target_for_task(state: dict, key: str, task_id: str) -> str | None:
     """Target id of the `<cls>@<targetId>` slot stamped with `task_id`, else None.
 
     `key` is a slot key or a bare class: a key that already names its Target
-    answers directly (INV-11)."""
+    answers directly (INV-11, #6067)."""
     cls, target_id = taxonomy.split_slot_key(key)
     if target_id:
         return target_id
