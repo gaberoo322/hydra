@@ -246,7 +246,7 @@ describe("wait_or_reap contract coverage (issue #5282)", () => {
   test("the wait_or_reap row runs reap.py wait-or-reap and the wait row no longer names it", () => {
     const rows = readFileSync(PLAYBOOK, "utf8").split("\n");
     const row = rows.find((l) => l.startsWith("| `wait_or_reap` |")) ?? "";
-    assert.match(row, /reap\.py wait-or-reap <slot> <task_id>/);
+    assert.match(row, /reap\.py wait-or-reap <slot-key> <task_id>/);
     const wait = rows.find((l) => l.startsWith("| `wait` |")) ?? "";
     assert.ok(!wait.includes("wait_or_reap"));
   });

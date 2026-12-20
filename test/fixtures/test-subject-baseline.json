@@ -4,7 +4,7 @@
   "scripts/autopilot/decide.py": 5,
   "scripts/autopilot/dispatch.sh": 3,
   "scripts/autopilot/hooks/on-subagent-tool-call.sh": 2,
-  "scripts/autopilot/reap.py": 18,
+  "scripts/autopilot/reap.py": 19,
   "scripts/autopilot/recover-stale.sh": 2,
   "scripts/autopilot/turn-snapshot.ts": 6,
   "scripts/branch-prune.sh": 5,
