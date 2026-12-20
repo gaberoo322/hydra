@@ -14,7 +14,7 @@ non-dev role, no pinned anchor); exit 1 = refused (`claim-held`, `parked:*`,
 stamps nothing; exit 2 = usage / unreadable state or plan.
 
 Run right after the `Agent(...)` call for a `dispatch` action. `<slot>` is the
-action's slot key (the class, or `<class>@<targetId>` for a named Target — `taxonomy.slot_key`), `<task_id>` the bare agent hash the Agent tool
+action's slot key (`taxonomy.slot_key`), `<task_id>` the bare agent hash the Agent tool
 returned (reap.py keys the completion on it, #3391), `<model>` the alias the
 dispatch was actually launched with (the per-class map, an `escalate_model`
 hint, or `inherit` when `model` was omitted). Everything else is read from
@@ -131,6 +131,15 @@ def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, n
     return record
 
 
+def _owns_slot(slots: dict, cls: str, target_id: object) -> bool:
+    """Does this dispatch fill a state.slots record (vs a signal-class stamp)? The
+    unnamed lane keeps the legacy key-in-state.slots test; a named Target has no
+    pre-seeded key, so it reads the taxonomy kind (ADR-0048 D1)."""
+    if isinstance(target_id, str) and target_id:
+        return taxonomy.is_pipeline_class(cls)
+    return cls in slots
+
+
 def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int | None = None) -> dict:
     """Apply the stamp to `state` (mutating) and return the record written.
     Raises LookupError when the plan has no dispatch for `slot`."""
@@ -143,7 +152,7 @@ def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int
     slots = state.setdefault("slots", {})
     cls = str(action.get("slot"))
     key = taxonomy.slot_key(cls, action.get("targetId"))
-    if taxonomy.is_pipeline_class(cls):
+    if _owns_slot(slots, cls, action.get("targetId")):
         record = build_slot(action, task_id, model, run_id, turn, now)
         slots[key] = record
     else:
@@ -211,8 +220,8 @@ def _is_dev_role(slot: str) -> bool:
 
 def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
     """Why `claim` must skip this slot (INV-3), or None when it should claim. Pure."""
-    slot = taxonomy.split_slot_key(slot)[0]
-    if not taxonomy.is_pipeline_class(slot):
+    slot, target_id = taxonomy.split_slot_key(slot)
+    if not _owns_slot(state.get("slots") or {}, slot, target_id):
         return "signal-class"
     if slot.endswith("_target"):
         return "target-scope"

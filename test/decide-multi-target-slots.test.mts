@@ -1,12 +1,12 @@
 /**
- * Multi-Target slot addressing (ADR-0048 Decision 1, issue #6067): the slot-key
+ * Multi-Target slot addressing (ADR-0048 Decision 1, issue #6152): the slot-key
  * helper in taxonomy.py, the per-Target dispatch id, and how stamp-slot.py and
  * render-dispatch.py address a plan action by slot key.
  */
 import test, { describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ledgerState } from "./_helpers/decide-harness.mts";
@@ -41,14 +41,15 @@ function cli(script: string, args: string[], actions: Record<string, unknown>[])
   dirs.push(dir);
   const statePath = join(dir, "state.json");
   const planPath = join(dir, "plan.json");
-  writeFileSync(statePath, JSON.stringify(withTurnSnapshot(ledgerState({ run_id: RUN_ID, turn: 4, usage_eligibility: { allow: true, reasons: {} } }))));
+  const stateBefore = withTurnSnapshot(ledgerState({ run_id: RUN_ID, turn: 4, usage_eligibility: { allow: true, reasons: {} } }));
+  writeFileSync(statePath, JSON.stringify(stateBefore));
   writeFileSync(planPath, JSON.stringify({ turn: 4, run_id: RUN_ID, actions }));
   const r = spawnSync("python3", [join(AUTOPILOT, script), ...args], {
     cwd: dir,
     encoding: "utf-8",
     env: { ...process.env, HYDRA_AUTOPILOT_STATE: statePath, HYDRA_AUTOPILOT_PLAN: planPath },
   });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", statePath };
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", statePath, stateBefore };
 }
 
 describe("slot key helper (taxonomy.py)", () => {
@@ -85,6 +86,27 @@ print(json.dumps([a, b]))
   });
 });
 
+describe("dispatch-name helpers", () => {
+  test("a numeric-string turn is coerced like the legacy derivation; a junk turn falls to 0", () => {
+    const out = py(`
+import json, taxonomy as t
+print(json.dumps([t.synthesize_dispatch_name("4dfd1dc9-e7ae-4729-af27-ab7fac74ef29", "7", "dev_orch"),
+                  t.synthesize_dispatch_name("4dfd1dc9-e7ae-4729-af27-ab7fac74ef29", "x", "dev_orch")]))
+`) as string[];
+    assert.deepEqual(out, ["worktree-agent-4dfd1dc9-t7-dev_orch", "worktree-agent-4dfd1dc9-t0-dev_orch"]);
+  });
+
+  test("the QA builder token accepts a per-Target dev_target dispatch id and the legacy one", () => {
+    const out = py(`
+import json
+import decide
+f = decide._qa_target_builder_token
+print(json.dumps([f({"worktreeBranch": "worktree-agent-4dfd1dc9-t4-dev_target-alpha"}), f({"worktreeBranch": "worktree-agent-4dfd1dc9-t4-dev_target"}), f({"worktreeBranch": "claude-cycle-2026"})]))
+`) as (string | null)[];
+    assert.deepEqual(out, ["4dfd1dc9-t4-dev_target-alpha", "4dfd1dc9-t4-dev_target", null]);
+  });
+});
+
 describe("stamp-slot.py addresses the action by slot key", () => {
   const stampProbe = (planActions: Record<string, unknown>[], key: string, stateSlots: Record<string, unknown> = {}) =>
     py(
@@ -105,24 +127,66 @@ print(json.dumps({"state": state, "record": rec}))
     const out = stampProbe([devTarget("alpha"), devTarget("beta")], "dev_target@alpha");
     assert.deepEqual(Object.keys(out.state.slots), ["dev_target@alpha"]);
     assert.equal(out.record.target, "alpha");
-    assert.equal(out.state.slots["dev_target@alpha"]?.dispatch_id, devTarget("alpha").worktreeBranch);
+    assert.equal(out.state.slots["dev_target@alpha"]?.dispatch_id, "worktree-agent-4dfd1dc9-t4-dev_target-alpha");
   });
 
   test("a bare-class stamp of a single legacy action keeps the bare slot key and records no Target", () => {
-    const out = stampProbe([devTarget()], "dev_target");
+    const out = stampProbe([devTarget()], "dev_target", { dev_target: null });
     assert.deepEqual(Object.keys(out.state.slots), ["dev_target"]);
     assert.equal("target" in out.record, false);
   });
 
-  test("a pipeline class is stamped as a slot even when its key is absent from state.slots", () => {
+  test("a named-Target stamp fills a slot even though its key is absent from state.slots", () => {
+    const out = stampProbe([devTarget("alpha")], "dev_target@alpha", {});
+    assert.ok(out.state.slots["dev_target@alpha"], "a named Target has no pre-seeded key, so the taxonomy kind decides");
+  });
+
+  test("a bare-class stamp whose key is absent from state.slots is a signal stamp, not a slot", () => {
     const out = stampProbe([devTarget()], "dev_target", {});
-    assert.ok(out.state.slots["dev_target"], "pipeline classes are decided by taxonomy kind, not key presence");
+    assert.deepEqual(Object.keys(out.state.slots), []);
+    assert.ok(out.record.signal_last_fired, "the unnamed lane keeps the key-in-state.slots decision");
+  });
+
+  test("a named-Target action without worktreeBranch derives a per-Target dispatch id", () => {
+    const { worktreeBranch: _drop, ...bare } = devTarget("alpha");
+    const out = stampProbe([bare], "dev_target@alpha");
+    assert.equal(out.state.slots["dev_target@alpha"]?.dispatch_id, `worktree-agent-4dfd1dc9-t4-dev_target-alpha`);
+  });
+
+  test("a legacy action without worktreeBranch derives the unsuffixed dispatch id", () => {
+    const { worktreeBranch: _drop, ...bare } = devTarget();
+    const out = stampProbe([bare], "dev_target", { dev_target: null });
+    assert.equal(out.state.slots["dev_target"]?.dispatch_id, "worktree-agent-4dfd1dc9-t4-dev_target");
+  });
+
+  test("the claim skip reason and recorder argv resolve a slot key to its class and Target", () => {
+    const out = py(
+      `
+import importlib.util, json
+spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+act = {"slot": "dev_target", "targetId": "alpha", "intent": {"kind": "TargetFresh"}}
+argv = m.build_record_argv(act, "abc123", "dev_target@alpha", "${RUN_ID}", 4)
+dev = {"slot": "dev_orch", "intent": {"kind": "Fresh"}, "anchor": "issue-7"}
+print(json.dumps({
+  "named": m.claim_skip_reason({"slots": {}}, act, "dev_target@alpha"),
+  "bareAbsent": m.claim_skip_reason({"slots": {}}, dev, "dev_orch"),
+  "barePresent": m.claim_skip_reason({"slots": {"dev_orch": None}}, dev, "dev_orch"),
+  "cls": argv[argv.index("--class") + 1], "target": argv[argv.index("--target") + 1]}))
+`,
+    ) as { named: string | null; bareAbsent: string | null; barePresent: string | null; cls: string; target: string };
+    assert.equal(out.named, "target-scope");
+    assert.equal(out.bareAbsent, "signal-class");
+    assert.notEqual(out.barePresent, "signal-class");
+    assert.equal(out.cls, "dev_target");
+    assert.equal(out.target, "alpha");
   });
 
   test("a bare class naming two actions exits non-zero and writes nothing", () => {
     const r = cli("stamp-slot.py", ["dev_target", "abc123", "sonnet"], [devTarget("alpha"), devTarget("beta")]);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /name one as dev_target@<targetId>.*nothing written/);
+    assert.deepEqual(JSON.parse(readFileSync(r.statePath, "utf-8")), r.stateBefore);
   });
 
   test("claim on an ambiguous bare class is refused", () => {
