@@ -478,7 +478,7 @@ describe("assert_invariants refuses a dispatch for a paused Target (INV-15)", ()
 });
 
 // ---------------------------------------------------------------------------
-// Per-Target decision lanes (slice 4 of #6067): decide() runs every `_target`
+// Per-Target decision lanes (#6067, ADR-0048 D1): decide() runs every `_target`
 // class once per Target in the snapshot's `targets` map.
 // ---------------------------------------------------------------------------
 
@@ -582,6 +582,62 @@ describe("per-Target isolation (INV-5, INV-6, INV-7)", () => {
   });
 });
 
+describe("per-Target streaks, item stamps and lane write-back (INV-5, INV-6)", () => {
+  test("new evidence resets only its own Target's zero-yield streak", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const backoff = { streak: 3, last_fired: now, fingerprint: "r=1|p=" };
+    const sets = (ready: number[]) => entry({ ...WORK, target_ready_issue_numbers: ready, target_open_pr_numbers: [] });
+    const state = fleetState({ alpha: sets([2]), beta: sets([1]) }, {}, {
+      zero_yield_backoff: { "dev_target@alpha": backoff, "dev_target@beta": backoff },
+    });
+    const { plan, stateAfter } = runDecideReadBack(state, null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
+    assert.equal(stateAfter.zero_yield_backoff["dev_target@alpha"].streak, 1);
+    assert.deepEqual(stateAfter.zero_yield_backoff["dev_target@beta"], backoff);
+  });
+
+  test("a sweep reads, stamps and prunes only its own Target's item stamps", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const triage = entry({ needs_triage_target: true, target_needs_triage_items: [11] });
+    const state = fleetState({ alpha: triage, beta: triage }, {}, {
+      target_triage_item_stamps: { "alpha#11": now - 60, "alpha#99": 5, "beta#7": 5 },
+    });
+    const { plan, stateAfter } = runDecideReadBack(state, null);
+    assert.deepEqual(targetsOf(plan, "sweep_target"), ["beta"]);
+    const { "beta#11": betaStamp, ...rest } = stateAfter.target_triage_item_stamps;
+    assert.ok(betaStamp >= now, String(betaStamp));
+    assert.deepEqual(rest, { "alpha#11": now - 60, "alpha#99": 5 });
+  });
+
+  const commitAfter = (mutate: string) =>
+    py(`
+import json, decide_lanes
+real = {"signal_last_fired": {"sweep_orch": 1, "research_target@alpha": 2, "experiment_target@alpha": 3}}
+rows = [{"name": n, "scope": "target"} for n in ("research_target", "experiment_target")]
+lane = decide_lanes.Lanes(dict(real, turn_snapshot={"targets": {"alpha": {}}}), rows).for_target("alpha")
+real = lane.real
+real["signal_last_fired"]["sweep_orch"] = 50
+${mutate}
+lane.commit()
+print(json.dumps(real["signal_last_fired"]))
+`);
+
+  test("a lane commit leaves a newer orchestrator-class stamp in place", () => {
+    assert.deepEqual(commitAfter(`lane.state["signal_last_fired"]["research_target"] = 9`), {
+      sweep_orch: 50,
+      "research_target@alpha": 9,
+      "experiment_target@alpha": 3,
+    });
+  });
+
+  test("a lane commit writes back its Target's removed stamp", () => {
+    assert.deepEqual(commitAfter(`del lane.state["signal_last_fired"]["research_target"]`), {
+      sweep_orch: 50,
+      "experiment_target@alpha": 3,
+    });
+  });
+});
+
 describe("a paused Target drains (INV-15, INV-16)", () => {
   test("a paused Target gets no dispatch from any rule while another Target still dispatches", () => {
     const plan = runDecide(fleetState({ alpha: entry({ ...WORK, ...RESEARCH_DUE }, true), beta: entry({ ...WORK, ...RESEARCH_DUE }) }), null);
@@ -622,6 +678,32 @@ describe("a paused Target drains (INV-15, INV-16)", () => {
     const plan = runDecide(state, null, [death]);
     assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
     assert.equal(dispatches(plan, "dev_target")[0].prompt_args.escalate_model, "opus");
+  });
+
+  const unslottedReplay = (targets: Record<string, unknown>, slots: Record<string, unknown>) => {
+    const branch = "worktree-agent-4dfd1dc9-t3-dev_target-alpha";
+    const state = fleetState(targets, {}, {
+      run_id: RUN_ID,
+      turn: 3,
+      slots,
+      last_dispatch_by_class: { "dev_target@alpha": { turn: 2, skill: "hydra-target-build", prompt_args: {}, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: branch } },
+    });
+    const death = { type: "completion", slot: "dev_target@alpha", task_id: "abc123", total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    return runDecide(state, null, [death]);
+  };
+  const suppressedBy = (plan: any) => plan.reasons.filter((r: string) => r.startsWith("instant-death-replay-suppressed:dev_target@alpha:"));
+
+  test("an instant-death replay is suppressed while a bare-keyed slot is occupied", () => {
+    const busy = { skill: "hydra-target-build", task_id: "other", started: "t0", started_epoch: 1, dispatch_id: "x" };
+    const plan = unslottedReplay({ alpha: entry({}) }, { dev_target: busy });
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+    assert.equal(suppressedBy(plan).length, 1, JSON.stringify(plan.reasons));
+  });
+
+  test("an instant-death replay for a Target the snapshot no longer lists is suppressed", () => {
+    const plan = unslottedReplay({ beta: entry({}) }, {});
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+    assert.equal(suppressedBy(plan).length, 1, JSON.stringify(plan.reasons));
   });
 
   test("an instant-death replay for a paused Target is suppressed", () => {

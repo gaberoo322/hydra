@@ -339,7 +339,6 @@ from decide_base import (
     _parked_read_degraded,
     _needs_qa_target_pr_head,
     _needs_qa_target_pr_ref,
-    _normalize_target_fleet,
     _normalize_target_risk_surface,
     _orch_board_read_degraded,
     _signal_present,
@@ -2555,9 +2554,7 @@ def _rule_instant_death_replay(
     replayed: set[str] = set()
     slots = state.get("slots") or {}
     recorded = state.get("last_dispatch_by_class") or {}
-    tcls = decide_lanes.target_classes(CLASS_TAXONOMY)
-    raw_fleet = ts.targets(state)
-    fleet = _normalize_target_fleet(raw_fleet)
+    lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
     for ev in events:
         if not is_fable_instant_death(ev, state):
             continue
@@ -2585,23 +2582,21 @@ def _rule_instant_death_replay(
         if prior_args.get("prior_attempt_status") == "instant-death":
             out.reasons.append(f"instant-death-replay-exhausted:{cls}")
             continue
-        # The slot, the burned list and the pause are this Target's own (#6067 INV-5,
-        # INV-15); an occupied bare `_target` slot is unattributed and counts busy (INV-7).
-        occupant = slots.get(key)
-        if target_id is not None and cls in tcls and occupant is None:
-            occupant = slots.get(cls)
+        # The slot, the burned list and the pause are the Target lane's own.
+        lane = lanes.for_target(target_id)
+        # Reaping the replay's own slot key never frees an unattributed bare occupant.
+        own_slot_freed = key in freed_slots and slots.get(key) is not None
         verdict = admission.admit(
             cls,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
-            slots={cls: occupant},
-            freed_slots={cls} if key in freed_slots else frozenset(),
+            slots=lane.state.get("slots") or {},
+            freed_slots={cls} if own_slot_freed else frozenset(),
             scope=scope,
-            burned_classes=set(decide_lanes.burned_view(state.get("burned_classes"), target_id, tcls)),
+            burned_classes=set(lane.state.get("burned_classes") or []),
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
-            target_paused=target_id is not None
-            and (raw_fleet is None or fleet.get(target_id, {}).get("paused", True)),
+            target_paused=lane.paused,
         )
         if not verdict.admitted:
             out.reasons.append(f"instant-death-replay-suppressed:{key}:{verdict.gate}")

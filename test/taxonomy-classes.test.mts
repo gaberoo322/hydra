@@ -38,6 +38,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { DURATION_PATTERNS } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
+import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 import {
   BRAIN_BASE,
@@ -369,10 +371,8 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]);
     assert.notDeepEqual(order, [...PIPELINE_SLOT_NAMES],
       "pipeline_priority must not collapse onto the taxonomy's row order");
-    assert.match(src, /\n    for cls, lane in decide_lanes\.Lanes\(state, CLASS_TAXONOMY\)\.sequence\(pipeline_priority\):\n/);
     assert.match(src, /\n    pipeline_priority = PIPELINE_PRIORITY\n/);
     assert.match(src, /\nSIGNAL_LOOP_ORDER = \(\n    "health",\n/);
-    assert.match(src, /\n    for sig, lane in decide_lanes\.Lanes\(state, CLASS_TAXONOMY\)\.sequence\(SIGNAL_LOOP_ORDER\):\n/);
     for (const forbidden of [
       /for \w+ in _SLOT_SELECTORS/,
       /for \w+ in _SIGNAL_SELECTORS/,
@@ -381,6 +381,22 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]) {
       assert.doesNotMatch(brain.joined, forbidden, `a selector registry must never become an ordering source (${forbidden})`);
     }
+  });
+
+  test("both rule loops decide classes in ordering-tuple order, every Target of a class before the next class", () => {
+    const [pipeline, signal] = runBrainProbe([
+      "import decide",
+      "print(json.dumps([list(decide.PIPELINE_PRIORITY), list(decide.SIGNAL_LOOP_ORDER)]))",
+    ]) as string[][];
+    const state = withTurnSnapshot(ledgerState());
+    state.turn_snapshot.targets = { alpha: { signals: {}, paused: false }, beta: { signals: {}, paused: false } };
+    const decided: string[] = runDecide(state, null)
+      .events.filter((e: any) => e.event === "dispatch_decision")
+      .map((e: any) => e.class);
+    assert.ok(decided.filter((c) => c === "dev_target").length === 2, "fixture must decide dev_target once per Target");
+    // Collapsing adjacent repeats leaves each class once only if the walk is class-major.
+    const walked = decided.filter((c, i) => c !== decided[i - 1]);
+    assert.deepEqual(walked, [...pipeline, ...signal]);
   });
 });
 

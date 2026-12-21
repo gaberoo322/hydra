@@ -196,11 +196,13 @@ class Lane:
             if not isinstance(target, dict):
                 target = real[name] = {}
             view = lane.get(name) or {}
+            orig = self._orig[name] or {}
+            # Only what this lane changed: a pass-through non-`_target` key, or an
+            # untouched one, may be older than the real state's value by now.
             for cls, value in view.items():
-                key = taxonomy.slot_key(cls, tid) if cls in tcls else cls
-                if target.get(key) != value:
-                    target[key] = value
-            for cls in self._orig[name] or {}:
+                if cls in tcls and (cls not in orig or orig[cls] != value):
+                    target[taxonomy.slot_key(cls, tid)] = value
+            for cls in orig:
                 if cls in tcls and cls not in view:
                     target.pop(taxonomy.slot_key(cls, tid), None)
         for name in ITEM_STAMP_FIELDS:
@@ -246,6 +248,13 @@ class Lanes:
         if self.named and cls in self.tcls:
             return list(self._by_target.values())
         return [self._legacy]
+
+    def for_target(self, target_id: str | None) -> Lane:
+        """The lane of one recorded dispatch: the real-state lane when it names no
+        Target; a Target the snapshot does not list gets a paused lane."""
+        if target_id is None:
+            return self._legacy
+        return self._by_target.get(target_id) or Lane(self.state, target_id, tcls=self.tcls)
 
     def sequence(self, order: Iterable[str]) -> Iterator[tuple[str, Lane]]:
         """`(class, lane)` pairs, class-major with Targets inner (INV-20). A lane is
