@@ -129,9 +129,9 @@ def check_inv002(actions: list[dict], state: dict) -> None:
             # the same slot. A different/missing task_id frees nothing.
             reap_slot = a.get("slot") or a.get("class")
             tid = a.get("task_id")
-            if reap_slot not in slots and isinstance(reap_slot, str):
+            if isinstance(reap_slot, str):
                 # A bare class naming a Target's slot resolves through its task id.
-                reap_slot = taxonomy.slot_for_task(slots, taxonomy.split_slot_key(reap_slot)[0], tid) or reap_slot
+                reap_slot = taxonomy.resolve_slot_key(state, reap_slot, tid)
             held = slots.get(reap_slot)
             if (
                 reap_slot in occupied

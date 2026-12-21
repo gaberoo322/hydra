@@ -2444,19 +2444,10 @@ def _event_int(ev: dict, key: str) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def _resolve_slot_key(state: dict, slot: str, task_id: object = None) -> str:
-    """`slot` as a slot key: a key passes through; a bare `_target` class resolves to
-    the one `<class>@<targetId>` slot stamped with `task_id` (#6067 INV-10), else stays bare."""
-    cls, target_id = taxonomy.split_slot_key(slot)
-    if target_id is None and isinstance(task_id, str) and task_id:
-        return taxonomy.slot_for_task(state.get("slots"), cls, task_id) or slot
-    return slot
-
-
 def _dispatch_model_alias(state: dict, slot: str, task_id: object = None) -> str | None:
     """The model alias the dead dispatch resolved to: the recorded
     `prompt_args.escalate_model` hint wins, else the classes.json `model` column."""
-    key = _resolve_slot_key(state, slot, task_id)
+    key = taxonomy.resolve_slot_key(state, slot, task_id)
     slot = taxonomy.split_slot_key(key)[0]
     rec = (state.get("last_dispatch_by_class") or {}).get(key)
     pa = rec.get("prompt_args") if isinstance(rec, dict) else None
@@ -2560,7 +2551,7 @@ def _rule_instant_death_replay(
             continue
         # The replay is addressed by slot key (#6067 INV-10): `cls` is the class and
         # `target_id` the Target the dead dispatch served (None for `_orch` / legacy).
-        key = _resolve_slot_key(state, ev.get("slot") or ev.get("class"), ev.get("task_id"))
+        key = taxonomy.resolve_slot_key(state, ev.get("slot") or ev.get("class"), ev.get("task_id"))
         if key in replayed:
             continue
         cls, target_id = taxonomy.split_slot_key(key)
@@ -4074,7 +4065,7 @@ def decide(
     # Slots this plan already reaps are free for a same-class re-dispatch (INV-006);
     # `state.slots` is not mutated by `fold`, so the occupant would otherwise read busy.
     reaped_slots = {
-        _resolve_slot_key(state, a["slot"], a.get("task_id"))
+        taxonomy.resolve_slot_key(state, a["slot"], a.get("task_id"))
         for a in plan.actions if a.get("type") == "reap" and a.get("slot")
     }
     replay_out, replayed_slots = _rule_instant_death_replay(

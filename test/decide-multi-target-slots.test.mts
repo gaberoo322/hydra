@@ -721,6 +721,36 @@ describe("a paused Target drains (INV-15, INV-16)", () => {
   });
 });
 
+describe("a signal-class completion carrying the bare class joins its Target's dispatch (INV-10)", () => {
+  const branch = "worktree-agent-4dfd1dc9-t3-sweep_target-alpha";
+  const action = { type: "dispatch", slot: "sweep_target", targetId: "alpha", skill: "hydra-target-sweep", worktreeBranch: branch };
+  const stampedLedger = () =>
+    py(`
+import importlib.util, json
+spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+record = {"turn": 3, "skill": "hydra-target-sweep", "prompt_args": {"escalate_model": "fable"}, "worktreeBranch": "${branch}"}
+state = {"run_id": "${RUN_ID}", "turn": 3, "slots": {}, "last_dispatch_by_class": {"sweep_target@alpha": record}}
+m.stamp(state, {"actions": [json.loads(${JSON.stringify(JSON.stringify(action))})]}, "sweep_target@alpha", "abc123", "fable", now=1000)
+print(json.dumps(state["last_dispatch_by_class"]))
+`) as Record<string, unknown>;
+  const replayOf = (taskId: string) => {
+    const state = fleetState({ alpha: entry({}), beta: entry({}) }, {}, { run_id: RUN_ID, turn: 3, last_dispatch_by_class: stampedLedger() });
+    const death = { type: "completion", slot: "sweep_target", task_id: taskId, total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    return runDecide(state, null, [death]);
+  };
+
+  test("a Fable instant death is replayed on opus for the Target that dispatched it", () => {
+    const plan = replayOf("abc123");
+    assert.deepEqual(targetsOf(plan, "sweep_target"), ["alpha"], JSON.stringify(plan.reasons));
+    assert.equal(dispatches(plan, "sweep_target")[0].prompt_args.escalate_model, "opus");
+  });
+
+  test("a task id no Target dispatch was stamped with replays nothing", () => {
+    assert.deepEqual(dispatches(replayOf("zzz999"), "sweep_target"), []);
+  });
+});
+
 describe("one-Target plan parity with the legacy lane (INV-19)", () => {
   const facts = { ...WORK, ...RESEARCH_DUE, needs_triage_target: true, target_needs_triage_items: [11, 12] };
   const shape = (plan: any) =>
@@ -787,6 +817,21 @@ describe("assert_invariants addresses slots by key (INV-002, INV-003)", () => {
       CHECK + `st = {"slots": {"dev_target@alpha": occ}}\n` + `print(json.dumps([verdict("check_inv002", [d("alpha")], st), verdict("check_inv002", [d("beta")], st)]))`,
     );
     assert.deepEqual(r, ["INV-002", null]);
+  });
+
+  const reapThenDispatch = (slots: string) =>
+    pyLoad(
+      CHECK +
+        `reap = {"type": "reap", "slot": "dev_target", "task_id": "x"}\n` +
+        `print(json.dumps(verdict("check_inv002", [reap, d("alpha")], {"slots": ${slots}})))`,
+    );
+
+  test("a bare reap frees its Target's slot although the bare class key is seeded null", () => {
+    assert.equal(reapThenDispatch(`{"dev_target": None, "dev_target@alpha": occ}`), null);
+  });
+
+  test("a bare reap of an occupied bare slot frees no Target slot held by another task", () => {
+    assert.equal(reapThenDispatch(`{"dev_target": occ, "dev_target@alpha": {"task_id": "y"}}`), "INV-002");
   });
 
   test("two same-class dispatches for different Targets in one plan are not a double-fill", () => {
