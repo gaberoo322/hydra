@@ -87,6 +87,8 @@ export const TARGET_TRANSITIONS: readonly TransitionRow[] = [
   { from: L.reframe, to: L.readyForAgent },
   // /hydra-review operator exit from a bare ready-for-human row (#5909).
   { from: L.readyForHuman, to: L.readyForAgent },
+  // /hydra-review operator exit: hold a bare ready-for-human row behind an open blocker (#6124).
+  { from: L.readyForHuman, to: L.blocked },
   // /hydra-review fix-forward (#4739): an open PR closes the issue, so dev_target resumes it.
   { from: L.reframe, to: L.needsDevResume },
   { from: L.inProgress, to: L.needsQa },
