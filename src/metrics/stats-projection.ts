@@ -89,8 +89,7 @@ export function computeEmptyRateFromTrend(
 
 /**
  * Pure projection: tokens-per-merged-PR over a metrics-trend window — the
- * sanctioned cost-per-merge fitness metric under the token plane (ADR-0016;
- * Quota-Weighted Burn). Cost is TOKENS, never dollars (costUsd is retired,
+ * sanctioned cost-per-merge fitness metric under the token plane (ADR-0016). Cost is TOKENS, never dollars (costUsd is retired,
  * #1651/#704) — this projection reads only the `tokenCost` field the trend
  * joins from `hydra:metrics:tokens:cycle:<id>` (issue #2930).
  *

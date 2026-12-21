@@ -14,6 +14,7 @@ const {
   ORCHESTRATOR_LINE,
   attributeDispatch,
   chargeUsage,
+  microsByRootDispatch,
 } = await import("../src/allocation/ledger.ts");
 const { CLASS_STATS_MIN_SAMPLE, CLASS_STATS_WINDOW_MS } = await import("../src/autopilot/class-stats-math.ts");
 const { DEFAULT_GITHUB_REPO } = await import("../src/github/repo-handle.ts");
@@ -297,6 +298,43 @@ describe("chargeUsage — in-flight charge", () => {
   test("a completed dispatch charges its actual as settled", () => {
     const out = chargeUsage({ events: [event(aid(1), 77)], records: [record(aid(1), "dev_orch")], openAgentIds: none, nowMs: NOW });
     assert.deepEqual(out.lines[ORCHESTRATOR_LINE], { settledMicros: 77, inFlightMicros: 0, totalMicros: 77, dispatches: 1 });
+  });
+});
+
+describe("microsByRootDispatch — per-root dispatch micros", () => {
+  test("sums a root's own and nested-child events under the root's agent id", () => {
+    const root = aid(1);
+    const child = aid(2);
+    const got = microsByRootDispatch({
+      events: [
+        event(root, 100),
+        event(child, 40, { parentAgentId: root }),
+      ],
+      records: [record(root, "dev_orch")],
+    });
+    assert.deepEqual([...got], [[root, 140]]);
+  });
+
+  test("an overhead-class root is included (the scoreboard reports its cost)", () => {
+    const root = aid(3);
+    const got = microsByRootDispatch({
+      events: [event(root, 70)],
+      records: [record(root, ALLOCATION_OVERHEAD_CLASSES[0])],
+    });
+    assert.equal(got.get(root), 70);
+  });
+
+  test("non-first-party, agent-less and unresolved events charge no root", () => {
+    const root = aid(4);
+    const got = microsByRootDispatch({
+      events: [
+        event(root, 10, { model: "glm-5" }),
+        event(null, 20),
+        event(aid(5), 30),
+      ],
+      records: [record(root, "dev_orch")],
+    });
+    assert.equal(got.size, 0);
   });
 });
 

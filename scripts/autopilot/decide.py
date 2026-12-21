@@ -1519,7 +1519,7 @@ def make_wait_or_reap(slot: str, task_id: str, age_seconds: int, reason: str = "
     }
 
 
-def _synthesize_worktree_branch(state: dict, slot: str) -> str:
+def _synthesize_worktree_branch(state: dict, slot: str, target_id: str | None = None) -> str:
     """Deterministic branch name for a dispatch action (issue #527).
 
     The Claude harness's `Agent(isolation="worktree", ...)` creates a fresh
@@ -1535,17 +1535,7 @@ def _synthesize_worktree_branch(state: dict, slot: str) -> str:
     dispatch, not the full UUID. If state lacks a run_id (legacy / test
     callers), we fall back to a `local` token so the prefix stays valid.
     """
-    run_id = state.get("run_id") or ""
-    if isinstance(run_id, str) and len(run_id) >= 8:
-        run_token = run_id.replace("-", "")[:8]
-    else:
-        run_token = "local"
-    turn = state.get("turn", 0)
-    try:
-        turn_token = str(int(turn))
-    except (TypeError, ValueError):
-        turn_token = "0"
-    return f"worktree-agent-{run_token}-t{turn_token}-{slot}"
+    return taxonomy.synthesize_dispatch_name(state.get("run_id") or "", state.get("turn", 0), slot, target_id)
 
 
 # Anchor refs the sentinel may carry (issue #5350 INV-3): the sentinel field
@@ -2276,6 +2266,18 @@ def _filter_stale_slot_events(state: dict, now: int) -> int:
     return dropped
 
 
+def _slot_target_for_task(state: dict, key: str, task_id: str) -> str | None:
+    """Target id of the `<cls>@<targetId>` slot stamped with `task_id`, else None.
+
+    `key` is a slot key or a bare class: a key that already names its Target
+    answers directly (INV-11, #6067)."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    if target_id:
+        return target_id
+    found = taxonomy.slot_for_task(state.get("slots"), cls, task_id)
+    return taxonomy.split_slot_key(found)[1] if found else None
+
+
 def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
     """Step 1.5 — hook-delivered slot events (issue #509).
 
@@ -2318,13 +2320,20 @@ def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
             history = state.get("slot_history")
             if not isinstance(history, list):
                 history = []
-            history.append({
+            history_entry = {
                 "slot": slot,
                 "status": status,
                 "task_id": task_id,
                 "summary": summary,
                 "ts_epoch": ts_epoch,
-            })
+            }
+            # ADR-0048 D1: name the Target on a named-Target completion, read off
+            # the occupied `<class>@<targetId>` slot the task id stamped. A legacy
+            # bare-keyed entry stays byte-identical (no `target` field).
+            completing_target = _slot_target_for_task(state, slot, task_id)
+            if completing_target:
+                history_entry["target"] = completing_target
+            history.append(history_entry)
             if len(history) > SLOT_HISTORY_MAX_ENTRIES:
                 history = history[-SLOT_HISTORY_MAX_ENTRIES:]
             state["slot_history"] = history
@@ -3156,6 +3165,9 @@ def _record_admission_refusal(
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
         outcome, reason = "budget", "usage tracker shed"
+    elif gate == admission.GATE_TARGET_PAUSED:
+        out.debug.setdefault("target_paused", []).append(cls)
+        outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
     elif gate == admission.GATE_SCOPE_EXCLUDED:
@@ -3770,7 +3782,7 @@ def _stamp_dispatch_metadata(actions: list[dict], state: dict) -> None:
         if not isinstance(slot, str) or not slot:
             continue
         if not action.get("worktreeBranch"):
-            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot)
+            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot, action.get("targetId"))
         # Issue #4476 INV-3: the playbook passes isolation="worktree" iff this
         # is "worktree", omits it iff "self". Data only — no model/prompt text.
         action["isolation"] = class_isolation(slot)
@@ -4189,7 +4201,7 @@ def _select_for_slot(
 # Bare `<run8>-t<N>-dev_target` dispatch token, with an optional
 # `worktree-agent-` prefix stripped (issue #4653). `run8` is the 8-hex-char
 # run id `bootstrap.sh` mints; `N` is the pipeline slot's 1-based turn index.
-_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target)$")
+_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target(?:-[a-z0-9-]+)?)$")
 
 
 def _qa_target_builder_token(slot: dict) -> str | None:

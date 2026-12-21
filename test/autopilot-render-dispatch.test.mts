@@ -1092,7 +1092,7 @@ describe("render-dispatch.py — CLI contract", () => {
 
   test("the playbook routes the dispatch row through the renderer", () => {
     const row = PLAYBOOK.split("\n").find((l) => l.startsWith("| `dispatch` |"))!;
-    assert.match(row, /python3 scripts\/autopilot\/render-dispatch\.py <slot>/);
+    assert.match(row, /python3 scripts\/autopilot\/render-dispatch\.py <slot-key>/);
     assert.match(row, /stamp-slot\.py/);
   });
 });

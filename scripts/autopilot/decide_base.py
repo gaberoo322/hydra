@@ -64,14 +64,17 @@ def _normalize_target_fleet(raw) -> dict:
     """Normalize the Turn Snapshot's per-Target facts (ADR-0048 D1, #6066).
 
     `raw` is `turn_snapshot.targets(state)`: `{target_id: {signals, risk_surface,
-    degraded}}`. Returns `{target_id: {"signals": dict, "risk_surface":
-    {ok, surface}}}`, running `_normalize_target_risk_surface` UNCHANGED on each
+    paused, degraded}}`. Returns `{target_id: {"signals": dict, "risk_surface":
+    {ok, surface}, "paused": bool}}`, running `_normalize_target_risk_surface` UNCHANGED on each
     entry's risk surface, so the per-Target read keeps the same fail-closed
     behaviour as the legacy blob (absent, malformed, ok:false or empty means
     `{ok: False, surface: None}`). A missing or non-dict `raw` is `{}`; an entry
     that is not a dict reads as fully fail-closed (no signals, closed surface).
 
-    Expand phase: only tests call this until #6067 keys slots by Target id.
+    `paused` is the Target pause (#6067, ADR-0048 D1) and fails CLOSED: only a
+    real boolean `False` reads as running; an absent or non-boolean value is
+    paused. Expand phase: nothing keys slots by Target id yet, so only tests
+    call this.
     """
     if not isinstance(raw, dict):
         return {}
@@ -82,6 +85,7 @@ def _normalize_target_fleet(raw) -> dict:
         fleet[target_id] = {
             "signals": signals if isinstance(signals, dict) else {},
             "risk_surface": _normalize_target_risk_surface(entry.get("risk_surface")),
+            "paused": entry.get("paused") is not False,
         }
     return fleet
 

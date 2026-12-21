@@ -330,6 +330,8 @@ const TargetFleetEntrySchema = z
     signals: TargetSignalsSchema,
     /** The Target Manifest risk surface body, same shape as `blobs.target_risk_surface`; normalised by decide_base.py. */
     risk_surface: z.unknown(),
+    /** The Target's operator pause (#6067). True when paused OR the pause could not be read (fail closed). */
+    paused: z.boolean(),
     degraded: z.array(DegradedSchema),
   })
   .strict();

@@ -27,7 +27,7 @@ Modes:
 
   (default)   — a bare call prints the usage line and exits 0.
 
-  wait-or-reap <slot> <task_id> — silent-wedge handler (issue #5282). Finds
+  wait-or-reap <slot-key> <task_id> — silent-wedge handler (issue #5282). Finds
                 the child transcript `<projectsRoot>/*/*/subagents/agent-
                 <task_id>.jsonl` (projectsRoot = $HYDRA_CLAUDE_PROJECTS_ROOT,
                 else ~/.claude/projects). LIVE (mtime < 1800s): mutates
@@ -1248,96 +1248,6 @@ def _fire_token_record(
         _post_token_record(worktree_branch, skill, total_tokens, cycle_only=True)
 
 
-def _parse_anchor_issue_number(anchor_ref: str | None) -> int | None:
-    """Extract the bare issue number from an `issue-<N>` anchor ref (issue #4126).
-
-    Mirrors the `^issue-(\\d+)$` pattern used throughout this file (e.g.
-    `_dev_orch_pr_exists_for_anchor`). Returns None for a missing anchor or a
-    non-`issue-<N>` shape — both are the caller's "unattributable" signal, not
-    an error.
-    """
-    if not anchor_ref:
-        return None
-    m = re.match(r"^issue-(\d+)$", anchor_ref.strip())
-    if not m:
-        return None
-    try:
-        return int(m.group(1))
-    except ValueError:
-        return None
-
-
-def _post_dispatch_cost_join(anchor_ref: str | None, cls: str, total_tokens: int, skill: str | None = None) -> None:
-    """POST one dispatch -> issue cost-join row (issue #4126, ADR-0032 epic
-    #4123 slice gamma — the prerequisite for the A/B primary endpoint).
-
-    THE producer for `hydra:cost:dispatch-join:*` (`src/redis/cost.ts`'s
-    `DispatchCostJoinRecord`), read by `GET /api/usage/by-issue`
-    (`src/api/usage.ts`). Fires for EVERY completed class — mirrors
-    `_fire_token_record`'s "fired for every completed class, not just
-    code-writing" posture — including `qa_orch` / `sweep_orch` completions on
-    an anchor whose initial coding dispatch ran on the GLM arm (outside
-    reap.py entirely): that issue's real Anthropic-side review/sweep cost
-    still lands in its by-issue ledger this way, rather than reading as free
-    (issue #4126 acceptance criterion).
-
-    `anchor_ref` resolves to an issue number via `_parse_anchor_issue_number`;
-    a miss (no anchor, or a non-`issue-<N>` shape — e.g. a signal class with
-    no anchor at all) posts with `issue: null` so the read surface reports it
-    as an explicit UNATTRIBUTED residual rather than silently dropping it
-    (issue #4126's third open question).
-
-    `dispatchKind` is always `"autopilot-dispatched"` here: `run_completion`
-    only ever runs against a dispatch `decide.py` itself launched, so it can
-    never observe an `operator-invoked` or `interactive` session (the other
-    two `src/cost/token-breakdown.ts` `DispatchKind` values) — those come from
-    the transcript-scan side of the Cost module, not the reap side (see the
-    `DispatchCostJoinRecord` docstring in `src/redis/cost.ts` for the full
-    reasoning).
-
-    `skill` (issue #4126 INV-2) is the SAME `bySkillByModel` cross-tab key
-    already passed to `_fire_token_record` at this call site — carried
-    through so the orchestrator route can look up that skill's 7-day
-    per-family mix and derive `weightedQuotaTokensEstimate`. Omitted (None)
-    degrades the derived figure to the raw identity server-side; it never
-    blocks this POST.
-
-    Posted ONLY when `total_tokens > 0` — the same "0 == unattributed, never
-    a fabricated zero-cost record" posture as `_fire_token_record`.
-    Best-effort: this function MUST NOT block or fail reap.py's completion
-    path — any POST failure (network, non-2xx, orchestrator down) is caught
-    below (never raised past this function) and logged to the run-log via
-    `dispatch_cost_join_skipped`, exactly like the existing
-    `_fire_token_record` / `token_record_skipped` contract.
-    """
-    if total_tokens <= 0:
-        return
-    issue = _parse_anchor_issue_number(anchor_ref)
-    payload = {
-        "issue": issue,
-        "class": cls,
-        "dispatchKind": "autopilot-dispatched",
-        "dispatchTokensEstimate": int(total_tokens),
-        "skill": skill,
-    }
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"{HYDRA_API_BASE}/api/usage/dispatch-cost",
-        data=data,
-        headers={"content-type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            resp.read()
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
-        # Best-effort: caught here and never re-raised, so a dead/unreachable
-        # orchestrator can never fail or block run_completion's caller.
-        msg = f"dispatch_cost_join_skipped issue={issue} class={cls} tokens={total_tokens} err={exc}"
-        print(f"[autopilot] reap: {msg}", file=sys.stderr)
-        _append_log(msg)
-
-
 def _end_dispatch_ledger_row(task_id: str) -> None:
     """End the subagent-dispatch ledger row for a retired task_id (issue #5142).
 
@@ -1672,7 +1582,25 @@ def _claim_release_outcome(cls: str, pr_exists: bool | None, anchor_ref: str | N
     return "released"
 
 
-def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnapshot:
+def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str | None, str]:
+    """Resolve the `<class>` argument of `completion` to `(class, targetId, slotKey)`.
+
+    ADR-0048 D1 (#6067, INV-10/INV-11): the argument is a slot key
+    (`taxonomy.slot_key`) or a bare class. A key names its slot directly. A bare
+    class on a named fleet falls back to the one `<class>@<targetId>` slot whose
+    stamped `task_id` is the completing task, so a hook-synthesised completion
+    (which knows the class, not the Target) still frees the right Target's slot.
+    No match keeps the bare key, exactly as before."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    if target_id is not None:
+        return cls, target_id, key
+    found = taxonomy.slot_for_task(s.get("slots"), cls, task_id)
+    if found is not None:
+        return cls, taxonomy.split_slot_key(found)[1], found
+    return cls, None, key
+
+
+def _snapshot_completion_slot(s: dict, slot_key: str, task_id: str) -> CompletionSnapshot:
     """Phase 1 of run_completion (issue #4304): read every slot-derived field
     into an immutable record, BEFORE any slot mutation.
 
@@ -1712,7 +1640,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     task_id) — pinned by test/autopilot-cycle-record-branch-cycleid.test.mts.
     """
     slots = s.get("slots") or {}
-    slot = slots.get(cls)
+    slot = slots.get(slot_key)
     duration_ms = _compute_duration_ms(slot)
     anchor_ref = slot.get("anchor") if isinstance(slot, dict) else None
     if not anchor_ref:
@@ -1732,7 +1660,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     )
 
 
-def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
+def _release_pipeline_slot(s: dict, slot_key: str, total_tokens: int) -> None:
     """Phase boundary of run_completion (issue #4304): release the pipeline slot.
 
     THE ONLY MUTATION of `s["slots"][cls]` on the completion path — stamps the
@@ -1747,9 +1675,9 @@ def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
     why this null is safe to perform here. `s["slots"]` only ever contains
     pipeline keys.
     """
-    slot = (s.get("slots") or {}).get(cls)
+    slot = (s.get("slots") or {}).get(slot_key)
     if slot is not None:
-        s["slots"][cls] = None
+        s["slots"][slot_key] = None
 
 
 def post_instant_death_notice(notice: str, model: str | None = None) -> bool:
@@ -1847,7 +1775,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     CompletionSnapshot, before any slot mutation. `_release_pipeline_slot`
     then performs the single slot mutation (stamp `tokens` + null). The
     ordered fire steps that follow (slot_complete log, cycle-record,
-    token-record, cost-join, reflection-record, the shared dev_orch PR
+    token-record, reflection-record, the shared dev_orch PR
     fetch, stall check, needs-qa promotion, worktree GC) all read from the
     snapshot, never from the mutable slot — the "read X before you clear Y"
     discipline that the historical comments (#1591/#1820/#3391) enforced in
@@ -1860,6 +1788,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         print(f"[autopilot] reap completion: state missing, skipping task_id={task_id}", file=sys.stderr)
         return 0
 
+    cls, target_id, slot_key = _resolve_completion_slot(s, cls, task_id)
     reaped = ensure_reaped_list(s)
     if task_id in reaped:
         msg = f"dup_skip task_id={task_id} class={cls} skill={skill or '?'} tokens={total_tokens}"
@@ -1893,7 +1822,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # partial state) fails OPEN — a missing field can't prove a mismatch, so
     # we never block a legitimate completion on absent metadata.
     slots_probe = s.get("slots") or {}
-    slot_probe = slots_probe.get(cls)
+    slot_probe = slots_probe.get(slot_key)
     if isinstance(slot_probe, dict):
         occupant_task_id = slot_probe.get("task_id")
         if occupant_task_id and occupant_task_id != task_id:
@@ -1996,7 +1925,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # call site enforces is the ORDER, as a data dependency rather than the
     # prose comments this block replaces.
     # ------------------------------------------------------------------
-    snap = _snapshot_completion_slot(s, cls, task_id)
+    snap = _snapshot_completion_slot(s, slot_key, task_id)
     # Issue #4985: an anchored zero-commit dev_orch dispatch is recorded
     # `empty` too (merged=0). _handle_dev_orch_stall never reads `status`, so
     # the needs-dev-resume handoff is unaffected.
@@ -2009,7 +1938,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # `_release_pipeline_slot` tolerates both.
     # ------------------------------------------------------------------
     if snap.slot_occupied:
-        _release_pipeline_slot(s, cls, total_tokens)
+        _release_pipeline_slot(s, slot_key, total_tokens)
 
     reap_state.persist_state(s)
 
@@ -2104,6 +2033,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         f"duration_ms={snap.duration_ms} task_title={snap.anchor_ref or ''} "
         f"refl_sources={reflection_sources or ''} "
         f"refl_presence={reflection_presence} status={status}{last_seg_field}"
+        f"{f' target={target_id}' if target_id else ''}"
     )
     print(f"[autopilot] {line}")
     _append_log(line)
@@ -2153,18 +2083,6 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # pipeline classes whose metrics record is branch-keyed, not task_id-keyed.
     _fire_token_record(task_id, skill, total_tokens, worktree_branch=snap.worktree_branch)
 
-    # Issue #4126 (ADR-0032 epic #4123 slice gamma): fire the dispatch -> issue
-    # cost-join record — the join key the A/B primary endpoint needs to
-    # produce a number. Uses `cls` (the raw Dispatch-Class Taxonomy name, e.g.
-    # `dev_orch`/`qa_orch`/`sweep_orch`), not `skill`, as the join's class
-    # field — `snap.anchor_ref` was already recovered in the phase-1 snapshot
-    # (issue #2112 recovery, before any slot mutation) so it survives
-    # regardless of class. `skill` IS additionally forwarded (INV-2) — same
-    # variable already passed to `_fire_token_record` above — so the
-    # orchestrator route can split the dispatch's raw tokens across model
-    # families using THAT skill's 7-day mix.
-    _post_dispatch_cost_join(snap.anchor_ref, cls, total_tokens, skill=skill)
-
     # Issue #5142: retire the dispatch's ledger row so the next bootstrap's
     # inflight-slots seed cannot re-load a slot this completion just reaped.
     _end_dispatch_ledger_row(task_id)
@@ -2182,7 +2100,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # every consumer open — no suppression, no relabel, no promotion, never a
     # mutation from any — matching the old per-check fail-open behaviour. The
     # #4090-era ordering guarantee is preserved in substance: run_ledger.persist, the
-    # cycle-record, the token-record and the cost-join have ALL completed
+    # cycle-record, and the token-record have ALL completed
     # before the first `gh` call, so a `gh` hiccup (bounded by `_gh_run`'s
     # timeout) can delay only the reflection/stall/promotion steps, never the
     # accounting writes.
@@ -2447,7 +2365,13 @@ def _slot_occupied_seconds(state: dict | None, slot: str) -> int | None:
 
 def run_wait_or_reap(slot: str, task_id: str) -> int:
     """`wait-or-reap` mode (issue #5282): liveness by transcript mtime, then a
-    forced reap through run_completion when the child is dead."""
+    forced reap through run_completion when the child is dead.
+
+    `slot` is a slot key or a bare class; a bare class on a named fleet resolves
+    to the `<class>@<targetId>` slot stamped with `task_id` BEFORE any skill or
+    occupancy lookup (ADR-0048 D1, INV-10)."""
+    _, slot_target, slot = _resolve_completion_slot(load_state() or {}, slot, task_id)
+    target_note = f" target={slot_target}" if slot_target else ""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
         print(f"[autopilot] wait-or-reap: invalid task_id={task_id!r}", file=sys.stderr)
         return 0
@@ -2468,7 +2392,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
             occupied_s = _slot_occupied_seconds(load_state(), slot)
             max_wall = _wait_or_reap_max_wall_seconds(load_state())
             if occupied_s is None or occupied_s < max_wall:
-                msg = f"wait_or_reap verdict=unknown slot={slot} task_id={task_id} reason=stat-failed"
+                msg = f"wait_or_reap verdict=unknown slot={slot}{target_note} task_id={task_id} reason=stat-failed"
                 print(f"[autopilot] {msg}")
                 _append_log(msg)
                 return 0
@@ -2479,7 +2403,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
                 file=sys.stderr,
             )
     if transcript is not None and age is not None and age < WAIT_OR_REAP_LIVE_WINDOW_S:
-        msg = f"wait_or_reap verdict=live slot={slot} task_id={task_id} transcript_age_s={age}"
+        msg = f"wait_or_reap verdict=live slot={slot}{target_note} task_id={task_id} transcript_age_s={age}"
         print(f"[autopilot] {msg}")
         _append_log(msg)
         return 0
@@ -2496,7 +2420,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
     skill = slot_obj.get("skill") if isinstance(slot_obj, dict) else None
     age_s = "stat-failed" if stat_failed else (str(age) if age is not None else "missing")
     msg = (
-        f"wait_or_reap verdict=reaped slot={slot} task_id={task_id} "
+        f"wait_or_reap verdict=reaped slot={slot}{target_note} task_id={task_id} "
         f"transcript_age_s={age_s} tokens={tokens} token_source={source}"
     )
     print(f"[autopilot] {msg}")
@@ -2508,14 +2432,14 @@ def main(argv: list[str]) -> int:
     # Issue #5075: the bare-invocation hard-cap sweep is deleted (no writer
     # ever populated `partial_tokens`); a bare call prints usage, exits 0.
     if len(argv) <= 1:
-        print("usage: reap.py completion <class> <task_id> <total_tokens> [skill] "
-              "[last_segment_tokens] | wait-or-reap <slot> <task_id> | "
+        print("usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill] "
+              "[last_segment_tokens] | wait-or-reap <slot-key> <task_id> | "
               "grill-crash <task_id>", file=sys.stderr)
         return 0
 
     sub = argv[1]
     if sub == "completion":
-        # Usage: reap.py completion <class> <task_id> <total_tokens> [skill]
+        # Usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill]
         #                            [last_segment_tokens]
         # Issue #3839: last_segment_tokens is an OPTIONAL trailing positional
         # carrying the LATEST segment's token count for a RESUMED dispatch
@@ -2547,7 +2471,7 @@ def main(argv: list[str]) -> int:
         args = positional
         if len(args) < 3:
             print(
-                "[autopilot] reap completion usage: completion <class> <task_id> "
+                "[autopilot] reap completion usage: completion <slot-key> <task_id> "
                 "<total_tokens> [skill] [last_segment_tokens] [--notice TEXT] [--dispatch-model ALIAS]",
                 file=sys.stderr,
             )
@@ -2580,9 +2504,9 @@ def main(argv: list[str]) -> int:
         return rc
 
     if sub == "wait-or-reap":
-        # Usage: reap.py wait-or-reap <slot> <task_id>   (issue #5282)
+        # Usage: reap.py wait-or-reap <slot-key> <task_id>   (issue #5282)
         if len(argv) != 4:
-            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot> <task_id>", file=sys.stderr)
+            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot-key> <task_id>", file=sys.stderr)
             return 0
         return run_wait_or_reap(argv[2], argv[3])
 

@@ -83,4 +83,13 @@ describe("class-stats Redis seam (issue #2943)", () => {
     const got = await getClassScoreboard();
     assert.equal(got, null);
   });
+
+  test("a board persisted before the cost axis reads back null, never served as the current shape", async () => {
+    const board = sampleBoard();
+    const { devExpensiveCostUsdMicrosPerMerge: _dropped, ...oldThresholds } = board.thresholds;
+    const old = { ...board, thresholds: { ...oldThresholds, devExpensiveWeightedQuotaPerMerge: 1 } };
+    await redis.set(classStatsKey(), JSON.stringify(old));
+    const got = await getClassScoreboard();
+    assert.equal(got, null);
+  });
 });
