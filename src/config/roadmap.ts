@@ -17,6 +17,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { logger } from "../logger.ts";
 import { resolveDirectionPath } from "../target/direction.ts";
 
 /**
@@ -25,7 +26,7 @@ import { resolveDirectionPath } from "../target/direction.ts";
 export async function getCurrentMilestoneProgress() {
   const dir = resolveDirectionPath("roadmap.md");
   if (dir.ok === false) {
-    console.error(`[config/roadmap] target unresolvable (${dir.code}): ${dir.errors.join("; ")}`);
+    logger.error({ code: dir.code, errors: dir.errors }, "[config/roadmap] target unresolvable");
     return null;
   }
   try {

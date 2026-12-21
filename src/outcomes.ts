@@ -219,7 +219,7 @@ export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResul
     const dir = resolveDirectionPath("outcomes.yaml");
     if (dir.ok === false) {
       const errors = dir.errors.map((e) => `[outcomes] target unresolvable (${dir.code}): ${e}`);
-      for (const e of errors) console.error(e);
+      logger.error({ code: dir.code, errors: dir.errors }, "[outcomes] target unresolvable");
       return { ok: false, errors };
     }
     resolvedPath = dir.path;

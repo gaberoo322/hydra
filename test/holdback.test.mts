@@ -560,6 +560,19 @@ describe("Outcome Holdback producer (enroll → check)", () => {
     await redis.del(holdbackBaselineKey("ovrsha01"));
   });
 
+  test("checkHoldback reports ok:false, never a hold verdict, when the re-sampled Outcomes file is unreadable", async (t) => {
+    if (!guard(t)) return;
+    const enrollPath = await leadingYaml("unread.txt", 0.5);
+    const sha = "unreadchk01";
+    await enrollHoldback({ commitSha: sha, tier: 2, outcomesFile: enrollPath });
+    await writeFile(enrollPath, "outcomes:\n  - name: broken\n    kind: leading\n");
+    const { bus, events } = captureBus();
+    const res = await checkHoldback(bus, { commitSha: sha, outcomesFile: enrollPath });
+    assert.equal(res.ok, false);
+    assert.equal(events.length, 0, "no holdback event on an unreadable file");
+    await redis.del(holdbackBaselineKey(sha));
+  });
+
   test("regression past epsilon emits holdback.reverted with required payload", async (t) => {
     if (!guard(t)) return;
     const enrollPath = await leadingYaml("rev.txt", 0.5);

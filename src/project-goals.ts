@@ -26,6 +26,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { logger } from "./logger.ts";
 import { resolveDirectionPath } from "./target/direction.ts";
 
 /**
@@ -170,7 +171,7 @@ export function parseProjectGoals(raw: string): ProjectGoalsDoc {
 export async function loadProjectGoals(): Promise<ProjectGoalsDoc | null> {
   const dir = resolveDirectionPath("goals.md");
   if (dir.ok === false) {
-    console.error(`[project-goals] target unresolvable (${dir.code}): ${dir.errors.join("; ")}`);
+    logger.error({ code: dir.code, errors: dir.errors }, "[project-goals] target unresolvable");
     return null;
   }
   let raw: string;

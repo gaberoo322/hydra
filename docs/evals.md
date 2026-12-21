@@ -3,8 +3,8 @@
 The orchestrator's eval harness tests **agent / prompt behavior** — the gap
 between unit tests (`node:test`, which test *code* behavior) and production
 observation. It is [promptfoo](https://promptfoo.dev), pre-endorsed by operator
-direction ("Promptfoo for evals and
-red teaming"; `config/meta.md` declares an `eval` proposal type). Filed by
+direction (Promptfoo for evals and
+red teaming; `config/meta.md` declares an `eval` proposal type). Filed by
 tool-scout in issue #1802.
 
 ## How it runs

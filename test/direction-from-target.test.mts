@@ -134,6 +134,21 @@ describe("direction readers read the active Target's .hydra/direction", () => {
     assert.deepEqual(r, { ok: true, outcomes: [] });
   });
 
+  test("an unresolvable Target is logged through the logger seam, never console.error", async () => {
+    writeRegistry(["onboarding"]);
+    const calls: unknown[][] = [];
+    const orig = console.error;
+    console.error = (...args: unknown[]) => { calls.push(args); };
+    try {
+      await loadOutcomes();
+      await loadProjectGoals();
+      await getCurrentMilestoneProgress();
+    } finally {
+      console.error = orig;
+    }
+    assert.equal(calls.length, 0);
+  });
+
   test("loadProjectGoals reads the Target's goals.md, and is null with no active Target", async () => {
     writeRegistry(["active"]);
     putDirection("goals.md", "# Goals\n\n## Vision\nShip widgets\n");
