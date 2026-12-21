@@ -23,6 +23,14 @@
     },
     {
       "order": 2,
+      "name": "usage-fit-report",
+      "cadence": "every-run",
+      "source": {
+        "path": "src/scheduler/housekeeping.ts"
+      }
+    },
+    {
+      "order": 3,
       "name": "memory-consolidation",
       "cadence": "daily",
       "source": {
@@ -30,7 +38,7 @@
       }
     },
     {
-      "order": 3,
+      "order": 4,
       "name": "design-concept-snapshot",
       "cadence": "every-run",
       "source": {
@@ -38,7 +46,7 @@
       }
     },
     {
-      "order": 4,
+      "order": 5,
       "name": "stale-key-prune",
       "cadence": "daily",
       "source": {
@@ -46,7 +54,7 @@
       }
     },
     {
-      "order": 5,
+      "order": 6,
       "name": "worktree-orphan-prune",
       "cadence": "every-run",
       "source": {
@@ -54,7 +62,7 @@
       }
     },
     {
-      "order": 6,
+      "order": 7,
       "name": "glm-eligibility-sweep",
       "cadence": "every-run",
       "source": {
@@ -62,7 +70,7 @@
       }
     },
     {
-      "order": 7,
+      "order": 8,
       "name": "lifecycle-reconcile",
       "cadence": "every-run",
       "source": {
@@ -70,7 +78,7 @@
       }
     },
     {
-      "order": 8,
+      "order": 9,
       "name": "target-outcomes-publish",
       "cadence": "every-run",
       "source": {
@@ -78,7 +86,7 @@
       }
     },
     {
-      "order": 9,
+      "order": 10,
       "name": "wiring-liveness",
       "cadence": "every-run",
       "source": {
@@ -86,7 +94,7 @@
       }
     },
     {
-      "order": 10,
+      "order": 11,
       "name": "attribution-record",
       "cadence": "every-run",
       "source": {
@@ -94,7 +102,7 @@
       }
     },
     {
-      "order": 11,
+      "order": 12,
       "name": "holdback-merge-watch",
       "cadence": "every-run",
       "source": {
@@ -102,7 +110,7 @@
       }
     },
     {
-      "order": 12,
+      "order": 13,
       "name": "cycle-merge-reconcile",
       "cadence": "every-run",
       "source": {
@@ -110,7 +118,7 @@
       }
     },
     {
-      "order": 13,
+      "order": 14,
       "name": "holdback-merge-event-enrol",
       "cadence": "every-run",
       "source": {
@@ -118,7 +126,7 @@
       }
     },
     {
-      "order": 14,
+      "order": 15,
       "name": "pattern-cue-demotion",
       "cadence": "every-run",
       "source": {
@@ -126,7 +134,7 @@
       }
     },
     {
-      "order": 15,
+      "order": 16,
       "name": "ratchet-tighten",
       "cadence": "daily",
       "source": {

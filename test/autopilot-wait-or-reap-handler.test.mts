@@ -246,7 +246,7 @@ describe("wait_or_reap contract coverage (issue #5282)", () => {
   test("the wait_or_reap row runs reap.py wait-or-reap and the wait row no longer names it", () => {
     const rows = readFileSync(PLAYBOOK, "utf8").split("\n");
     const row = rows.find((l) => l.startsWith("| `wait_or_reap` |")) ?? "";
-    assert.match(row, /reap\.py wait-or-reap <slot> <task_id>/);
+    assert.match(row, /reap\.py wait-or-reap <slot-key> <task_id>/);
     const wait = rows.find((l) => l.startsWith("| `wait` |")) ?? "";
     assert.ok(!wait.includes("wait_or_reap"));
   });
@@ -259,5 +259,51 @@ describe("wait_or_reap contract coverage (issue #5282)", () => {
     ]) {
       assert.ok(!readFileSync(join(REPO_ROOT, rel), "utf8").includes("harness translates"), rel);
     }
+  });
+});
+
+describe("reap.py wait-or-reap on a named fleet (ADR-0048 D1, #6156)", () => {
+  function nameTheFleet(e: { state: string }, slotAgeSec?: number) {
+    const s = readState(e.state);
+    const rec = s.slots.dev_orch;
+    delete s.slots.dev_orch;
+    s.slots["dev_target@alpha"] = {
+      ...rec,
+      ...(slotAgeSec !== undefined ? { started_epoch: Math.floor(Date.now() / 1000) - slotAgeSec } : {}),
+    };
+    s.slots["dev_target@beta"] = { skill: "hydra-target-build", task_id: "other-task", started: "now" };
+    writeFileSync(e.state, JSON.stringify(s));
+  }
+
+  test("a bare class resolves to the Target slot stamped with the task: only that slot is freed and the log names the Target", () => {
+    const e = setup({ transcript: { ageSec: 5000 } });
+    nameTheFleet(e);
+    const r = run(e, ["wait-or-reap", "dev_target", TASK]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /verdict=reaped slot=dev_target@alpha target=alpha task_id=/);
+    const s = readState(e.state);
+    assert.equal(s.slots["dev_target@alpha"], null);
+    assert.equal(s.slots["dev_target@beta"].task_id, "other-task");
+  });
+
+  test("a bare class on a named fleet with a persistent stat failure past the wedge bound still reaps", () => {
+    const e = setup({ slotAgeSec: 7200 });
+    nameTheFleet(e, 7200);
+    const sub = join(e.projects, "-home-x", "sess-uuid", "subagents");
+    mkdirSync(sub, { recursive: true });
+    symlinkSync(join(e.dir, "does-not-exist"), join(sub, `agent-${TASK}.jsonl`));
+    const r = run(e, ["wait-or-reap", "dev_target", TASK]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /verdict=reaped slot=dev_target@alpha .*transcript_age_s=stat-failed/);
+    assert.equal(readState(e.state).slots["dev_target@alpha"], null);
+  });
+
+  test("a slot key names its slot directly", () => {
+    const e = setup({ transcript: { ageSec: 5000 } });
+    nameTheFleet(e);
+    const r = run(e, ["wait-or-reap", "dev_target@alpha", TASK]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /verdict=reaped slot=dev_target@alpha target=alpha /);
+    assert.equal(readState(e.state).slots["dev_target@alpha"], null);
   });
 });

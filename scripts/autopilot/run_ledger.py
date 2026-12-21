@@ -352,6 +352,7 @@ SLOT_FIELDS = [
     {"name": "_source", "type": "str", "required": False},
     {"name": "turn", "type": "int", "required": False},
     {"name": "attempt", "type": "int", "required": False},
+    {"name": "target", "type": "str", "required": False},
 ]
 _SLOT_FIELD_BY_NAME = {f["name"]: f for f in SLOT_FIELDS}
 

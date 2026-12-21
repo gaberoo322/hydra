@@ -185,10 +185,8 @@ def _read(path: str) -> str:
 
 
 def find_dispatch(plan: dict, slot: str) -> dict | None:
-    for action in plan.get("actions") or []:
-        if isinstance(action, dict) and action.get("type") == "dispatch" and action.get("slot") == slot:
-            return action
-    return None
+    """The plan's dispatch action addressed by slot key (one resolver: decide_base)."""
+    return taxonomy.find_dispatch_action(plan, slot)
 
 
 # ---------------------------------------------------------------------------
@@ -816,6 +814,9 @@ def render_prompt(slot: str, action: dict, state: dict, blocks: dict[str, str], 
         parts.append(GENERIC_UNATTENDED_BLOCK)
 
     parts.extend(task_section(slot, action, state, skill))
+    target_id = action.get("targetId")
+    if isinstance(target_id, str) and target_id:
+        parts.append(f"Target: `{target_id}` — this dispatch is charged to that Target; pass `--target {target_id}` to every Target-scoped command.")
     if notes and notes.strip():
         parts.append("Notes from the dispatcher:\n" + notes.strip())
     return "\n\n".join(parts) + "\n"
@@ -860,6 +861,7 @@ def render(slot: str, action: dict, state: dict, playbook: str, fragment: str, n
         "isolation": "worktree" if isolation == "worktree" else None,
         "run_in_background": True,
         "description": describe(slot, action, skill),
+        **({"target": action["targetId"]} if isinstance(action.get("targetId"), str) and action.get("targetId") else {}),
         "prompt": render_prompt(slot, action, state, blocks, skill, notes),
     }
 
@@ -912,14 +914,18 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, run_ledger.LedgerTypeError) as exc:
         print(f"[render-dispatch] cannot read state/plan: {exc}", file=sys.stderr)
         return 2
-    action = find_dispatch(plan, slot)
+    try:
+        action = find_dispatch(plan, slot)
+    except LookupError as exc:
+        print(f"[render-dispatch] {exc}", file=sys.stderr)
+        return 1
     if action is None:
         print(f"[render-dispatch] plan {PLAN_PATH} has no dispatch action for slot {slot!r}", file=sys.stderr)
         return 1
     try:
         playbook = _read(PLAYBOOK_PATH)
         fragment = _read(SELF_ISOLATION_FRAGMENT_PATH)
-        result = render(slot, action, state, playbook, fragment, notes)
+        result = render(taxonomy.split_slot_key(slot)[0], action, state, playbook, fragment, notes)
     except (OSError, RenderError) as exc:
         print(f"[render-dispatch] {exc}", file=sys.stderr)
         return 2
