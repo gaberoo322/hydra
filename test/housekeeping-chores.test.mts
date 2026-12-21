@@ -232,6 +232,8 @@ const noopWork = async () => {};
 const SLOW_CHORE_STUBS = {
   "review-pickup-notify": noopWork,
   "usage-weekly-snapshot": noopWork,
+  // Reads the live OAuth meter + Redis ledger; no composition test may reach the real run.
+  "usage-fit-report": noopWork,
   "holdback-merge-event-enrol": noopWork,
   "pattern-cue-demotion": noopWork,
   // ~2.2 s of live gh/git reconcile per runHousekeeping call (6 calls in this file).
