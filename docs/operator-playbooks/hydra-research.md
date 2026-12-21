@@ -14,6 +14,13 @@ Research improvement opportunities for the Hydra orchestrator (`~/hydra`). Produ
 
 ## Phase 1: Load Context (inline, parallel)
 
+Bind the Target first (`scripts/target/print-target-facts.ts`, ADR-0048): empty `$TARGET_WS` means unresolved, so skip the Target reads below instead of substituting a path.
+
+```bash
+unset TARGET_WS TARGET_APP_DIR
+eval "$(cd ~/hydra && npx tsx scripts/target/print-target-facts.ts --sh)"
+```
+
 1. `~/hydra/CLAUDE.md` — architecture, conventions
 2. `~/hydra/config/orchestrator/architecture-review.md` — known issues, scores
 3. `$TARGET_WS/.hydra/direction/priorities.md` — target project needs
