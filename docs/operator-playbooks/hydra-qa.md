@@ -193,20 +193,20 @@ fi
 
 ### 7. Spawn the review sub-agents in parallel (single message, all Agent calls)
 
-**All `Agent` tool calls MUST be in the same assistant message** so they run in parallel. The upstream `code-review` skill is the contract; do not re-implement its logic.
+**This is the critical step — all `Agent` tool calls MUST be in the same assistant message** so they execute in parallel and do not pollute each other's context. The upstream `code-review` skill (`~/.claude/skills/code-review/SKILL.md`) is the contract; do not re-implement its logic — invoke its process pattern.
 
 **Every `Agent` call in this section MUST pass `run_in_background: false`.** The `Agent` tool defaults to background dispatch, so the spawning call returns immediately and the turn can end while reviewers are still running — a prose instruction to "wait for every reviewer" does not prevent this (a `qa_orch` dispatch said exactly that and exited anyway). `run_in_background: false` makes each spawn itself a **blocking** call, so the message containing all N spawns cannot return control — and the turn cannot end — until every reviewer has produced a result. Never substitute `run_in_background: true` plus a promise to wait; that is the pattern that stalled.
 
 #### 7.0 Build the shared review packet once
 
 ```bash
-PK=$(mktemp); target_id="${target_id:-}"   # empty: Orchestrator PR
-node --no-warnings --experimental-strip-types scripts/qa/packet.ts --preflight "$PF" ${target_id:+--target "$target_id"} > "$PK" \
+PK=$(mktemp)
+node --no-warnings --experimental-strip-types scripts/qa/packet.ts --preflight "$PF" > "$PK" \
   || { echo "[hydra-qa] ERROR: packet failed (standards catalog unreadable?) — exit before any reviewer is spawned" >&2; exit 1; }
 jq '{reviewPacketPath, standardsPacketPath, standardsFound, specInputPath, priorFindings, rereviewDiffBase, degraded}' "$PK"
 ```
 
-A Target PR sets `target_id` from the Target facts seam; exit 1 on an unresolvable surface. `packet.ts` is a pure read (temp files only). It builds the diff + every changed file at the PR head ONCE (no checkout), appends the re-review context (7.0a) and Merge-danger line (7.0b), loads `CODING_STANDARDS.md`, and appends to that catalog a `Baseline-raise check` line (changed ratchet fixtures judged against the PR body; unreadable inputs add `baseline-raise` to `.degraded`). An unreachable PR head or unreadable catalog exits 1 before any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = contents of `.standardsPacketPath` (Standards only: NEVER part of `$REVIEW_PACKET`, never given to the Spec reviewer); `$SPEC_INPUT_JSON` = contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
+`packet.ts` is a pure read (temp files only). It builds the diff + every changed file at the PR head (`.pr.headSha`, via `refs/pull/<N>/head`; no checkout) ONCE, appends the re-review context (7.0a) and Merge-danger line (7.0b), loads `CODING_STANDARDS.md`, and appends to that catalog a `Baseline-raise check` line (changed ratchet fixtures read by `git show`, judged against the PR body; unreadable inputs print `unavailable` and add `baseline-raise` to `.degraded`). An unreachable PR head or unreadable catalog exits 1 **before** any reviewer is spawned. In the prompts below: `$REVIEW_PACKET` = contents of `.reviewPacketPath`; `$STANDARDS_PACKET` = contents of `.standardsPacketPath` (Standards only: NEVER part of `$REVIEW_PACKET`, never given to the Spec reviewer); `$SPEC_INPUT_JSON` = contents of `.specInputPath` (absent when the Spec axis is skipped); `$SPEC_SKIPPED_REASON` = the preflight's `.spec.skippedReason`; `$FIXED_SHA` = the preflight's `.fixedSha`.
 
 **Shared packet discipline (applies to EVERY reviewer sub-agent — both axes,
 every `.fanout.mode`).** Embed `$REVIEW_PACKET` inline at the top of each

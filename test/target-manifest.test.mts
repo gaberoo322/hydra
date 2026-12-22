@@ -45,7 +45,7 @@ function validManifest() {
     },
     riskCritical: {
       surface: ["src/betting/execution.ts"],
-      mutationKillFloor: 60,
+      mutationKillFloor: 0.6,
       acknowledgedNoRiskSurface: false,
     },
   };
@@ -124,26 +124,6 @@ describe("loadManifest (Target Manifest leaf loader, #3015)", () => {
         result.errors.some((e) => e.includes("mutationKillFloor")),
         "the schema error names the offending field path",
       );
-    }
-  });
-
-  test("(4b) a fractional or out-of-range mutationKillFloor => { ok: false } @ mutationKillFloor", () => {
-    for (const bad of [0.6, -1, 101]) {
-      const m = validManifest();
-      m.riskCritical.mutationKillFloor = bad;
-      writeManifest(JSON.stringify(m));
-      const result = loadManifest(rootDir);
-      assert.equal(result.ok, false, String(bad));
-      if (!result.ok) assert.ok(result.errors.some((e) => e.includes("mutationKillFloor")), String(bad));
-    }
-  });
-
-  test("(4c) integer percents 0 and 100 stay valid (sibling shape)", () => {
-    for (const ok of [0, 60, 100]) {
-      const m = validManifest();
-      m.riskCritical.mutationKillFloor = ok;
-      writeManifest(JSON.stringify(m));
-      assert.equal(loadManifest(rootDir).ok, true, String(ok));
     }
   });
 

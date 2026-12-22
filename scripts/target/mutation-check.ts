@@ -118,11 +118,22 @@ const DEFAULT_TIME_BUDGET_MS = 540_000;
 /**
  * The Target's kill floor: a valid `TARGET_MUTATION_KILL_FLOOR` env value (the
  * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`,
- * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; the
- * manifest schema (`src/schemas/target-manifest.ts`) already guarantees an integer percent.
+ * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; a
+ * manifest value is checked by {@link manifestKillFloorError} before it reaches here.
  */
 export function resolveTargetKillFloor(manifestFloor: number | undefined): number {
   return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor ?? DEFAULT_TARGET_KILL_FLOOR);
+}
+
+/**
+ * Why a manifest kill floor is unusable, or null when it is a valid integer
+ * percent. A fraction (0.6) would wave any diff through the gate, so the gate
+ * refuses it fail-closed here rather than widening the manifest schema.
+ */
+export function manifestKillFloorError(floor: number): string | null {
+  return Number.isInteger(floor) && floor >= 0 && floor <= 100
+    ? null
+    : `riskCritical.mutationKillFloor: ${floor} is not an integer percent in 0..100`;
 }
 
 /**
@@ -352,6 +363,14 @@ async function main(): Promise<number> {
     return 1;
   }
   const manifest = manifestResult.manifest;
+  const floorError = manifestKillFloorError(manifest.riskCritical.mutationKillFloor);
+  if (floorError !== null) {
+    process.stdout.write(
+      JSON.stringify({ status: "error", reason: "invalid manifest kill floor", errors: [floorError] }) + "\n",
+    );
+    process.stderr.write(`TARGET MUTATION GATE ERROR: ${floorError} (fail-closed)\n`);
+    return 1;
+  }
   const surfaceResult = { surface: manifest.riskCritical.surface, appSubdir: manifest.verify.appSubdir };
 
   // Issue #1057: diff-scope to money-critical paths only. A PR that touches no

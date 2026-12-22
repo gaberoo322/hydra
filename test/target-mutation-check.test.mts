@@ -28,6 +28,7 @@ import {
   buildScopedTestCommand,
   DEFAULT_TARGET_KILL_FLOOR,
   resolveTargetKillFloor,
+  manifestKillFloorError,
 } from "../scripts/target/mutation-check.ts";
 // Issue #4346: classifyTimedOut + parseChangedFiles moved to the shared leaf
 // imported by both gates — retarget these imports, assertions unchanged.
@@ -800,7 +801,7 @@ describe("resolveTargetKillFloor — env override > manifest > default (issue #6
   });
 });
 
-describe("mutation-check CLI — a fractional manifest floor is refused by the manifest loader, fail-closed", () => {
+describe("mutation-check CLI — a fractional manifest floor is refused by the gate itself, fail-closed", () => {
   const makeTmpDir = tmpDirTracker();
 
   function runGate(mutationKillFloor: number) {
@@ -838,5 +839,17 @@ describe("mutation-check CLI — a fractional manifest floor is refused by the m
     const r = runGate(101);
     assert.equal(r.status, 1, r.stderr);
     assert.equal(JSON.parse(r.stdout.trim().split("\n")[0]).status, "error");
+  });
+});
+
+describe("manifestKillFloorError — integer percent 0..100 only", () => {
+  test("integer percents 0, 60 and 100 are valid (sibling shape keeps its verdict)", () => {
+    for (const ok of [0, 60, 100]) assert.equal(manifestKillFloorError(ok), null, String(ok));
+  });
+
+  test("a fraction or an out-of-range floor is refused naming mutationKillFloor", () => {
+    for (const bad of [0.6, -1, 101]) {
+      assert.match(manifestKillFloorError(bad) ?? "", /mutationKillFloor/, String(bad));
+    }
   });
 });
