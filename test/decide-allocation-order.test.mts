@@ -1,0 +1,223 @@
+/**
+ * Global concurrency cap and cross-line order (ADR-0048 Decision 5, #6068): the
+ * pure arbiter in scripts/autopilot/decide_allocation.py, table-tested directly.
+ */
+import test, { describe } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { ALLOCATION_OVERHEAD_CLASS_NAMES } from "../src/taxonomy/classes.ts";
+
+const AUTOPILOT = join(resolve(import.meta.dirname, ".."), "scripts", "autopilot");
+
+/** Run a Python snippet inside scripts/autopilot; the result is JSON on stdout. */
+function py(code: string): any {
+  const r = spawnSync("python3", ["-c", code], { cwd: AUTOPILOT, encoding: "utf-8" });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout.trim());
+}
+
+interface LineSpec {
+  line: string;
+  setShare: number;
+  normalizedDeficit: number;
+  inFlight: number;
+}
+
+function field(lines: LineSpec[], over: Record<string, unknown> = {}): unknown {
+  return {
+    ok: true,
+    value: { metered: true, unmeteredReason: null, concurrencyCap: 8, lines, ...over },
+  };
+}
+
+/** Arbitrate `proposals` (slot key -> line, in emission order) against `alloc` with `free` slots. */
+function arbitrate(alloc: unknown, proposals: Array<[string, string]>, free: number) {
+  return py(`
+import json, decide_allocation as da
+alloc = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(alloc))}))
+props = [da.Proposal(k, l) for k, l in json.loads(${JSON.stringify(JSON.stringify(proposals))})]
+r = da.arbitrate(alloc, props, ${free})
+print(json.dumps({"admitted": list(r.admitted), "held": list(r.held), "lineOrder": list(r.line_order), "marker": r.marker}))
+`);
+}
+
+const ORCH = (over: Partial<LineSpec> = {}): LineSpec => ({ line: "orchestrator", setShare: 25, normalizedDeficit: 0, inFlight: 0, ...over });
+const CSB = (over: Partial<LineSpec> = {}): LineSpec => ({ line: "csb", setShare: 75, normalizedDeficit: 0, inFlight: 0, ...over });
+
+describe("read_allocation", () => {
+  test("a missing allocation key reads as None so decide stays inert", () => {
+    assert.equal(py(`import decide_allocation as da, json; print(json.dumps(da.read_allocation(None)))`), null);
+  });
+
+  test("an invalid allocation file reads as unusable with the reason", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation({"ok": True, "value": {"concurrencyCap": None, "unmeteredReason": "allocation-invalid", "lines": []}})
+print(json.dumps([a.usable, a.reason]))`);
+    assert.deepEqual(r, [false, "allocation-invalid"]);
+  });
+
+  test("a degraded allocation field and a malformed one are unusable and never raise", () => {
+    const r = py(`
+import json, decide_allocation as da
+out = [da.read_allocation({"ok": False, "reason": "fetch-failed"}), da.read_allocation("nope"), da.read_allocation({"ok": True, "value": {"concurrencyCap": 8, "lines": "x"}})]
+print(json.dumps([[a.usable, a.reason] for a in out]))`);
+    assert.deepEqual(r, [
+      [false, "fetch-failed"],
+      [false, "malformed"],
+      [false, "malformed"],
+    ]);
+  });
+});
+
+describe("free_slots", () => {
+  const free = (alloc: unknown, a: number, b: number, c: number) =>
+    py(`
+import json, decide_allocation as da
+alloc = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(alloc))}))
+print(json.dumps(da.free_slots(alloc, plan_reaped_in_flight=${a}, occupied_pipeline_slots=${b}, plan_redispatched=${c})))`);
+
+  test("a reaped non-overhead dispatch frees its slot for this turn", () => {
+    assert.deepEqual(free(field([ORCH({ inFlight: 5 }), CSB({ inFlight: 3 })]), 2, 0, 0), [6, 2]);
+  });
+
+  test("occupied pipeline slots floor the snapshot's in-flight count", () => {
+    assert.deepEqual(free(field([ORCH({ inFlight: 1 })]), 0, 4, 0), [4, 4]);
+  });
+
+  test("escalation and instant-death re-dispatches count toward in-flight", () => {
+    assert.deepEqual(free(field([ORCH({ inFlight: 2 })]), 0, 0, 3), [5, 3]);
+  });
+
+  test("a full cap leaves zero free and never goes negative", () => {
+    assert.deepEqual(free(field([ORCH({ inFlight: 12 })]), 0, 0, 0), [12, 0]);
+  });
+});
+
+describe("arbitrate — metered order", () => {
+  const props: Array<[string, string]> = [
+    ["dev_orch", "orchestrator"],
+    ["dev_target@csb", "csb"],
+    ["research_orch", "orchestrator"],
+  ];
+
+  test("with the cap full the line with the largest normalized deficit gets the next free slot", () => {
+    const r = arbitrate(field([ORCH({ normalizedDeficit: -0.2 }), CSB({ normalizedDeficit: 0.4 })]), props, 1);
+    assert.deepEqual(r.admitted, ["dev_target@csb"]);
+    assert.deepEqual(r.held, ["dev_orch", "research_orch"]);
+  });
+
+  test("equal deficits keep emission order, and one line's proposals keep their class order", () => {
+    const r = arbitrate(field([ORCH(), CSB()]), props, 2);
+    assert.deepEqual(r.admitted, ["dev_orch", "dev_target@csb"]);
+    assert.deepEqual(r.held, ["research_orch"]);
+  });
+
+  test("an over-share line is admitted into a free slot when no under-share line holds a proposal", () => {
+    const r = arbitrate(field([ORCH({ normalizedDeficit: -0.9 }), CSB({ normalizedDeficit: 0.5 })]), [["dev_orch", "orchestrator"]], 1);
+    assert.deepEqual(r.admitted, ["dev_orch"]);
+    assert.deepEqual(r.held, []);
+  });
+
+  test("more free slots than proposals holds nothing", () => {
+    const r = arbitrate(field([ORCH(), CSB()]), props, 8);
+    assert.equal(r.held.length, 0);
+    assert.equal(r.admitted.length, 3);
+  });
+
+  test("zero free slots holds every proposal", () => {
+    const r = arbitrate(field([ORCH(), CSB()]), props, 0);
+    assert.deepEqual(r.admitted, []);
+    assert.equal(r.held.length, 3);
+  });
+
+  test("a metered arbitration owes no reason marker", () => {
+    assert.equal(arbitrate(field([ORCH(), CSB()]), props, 1).marker, null);
+  });
+});
+
+describe("arbitrate — unmetered weighted round-robin", () => {
+  const unmetered = (lines: LineSpec[]) => field(lines, { metered: false, unmeteredReason: "ledger-empty" });
+
+  test("free slots split in proportion to set share and name the unmetered reason", () => {
+    const props: Array<[string, string]> = [
+      ["a1", "orchestrator"],
+      ["a2", "orchestrator"],
+      ["b1", "csb"],
+      ["b2", "csb"],
+      ["b3", "csb"],
+      ["b4", "csb"],
+    ];
+    const r = arbitrate(unmetered([ORCH(), CSB()]), props, 4);
+    assert.deepEqual(r.admitted.sort(), ["a1", "b1", "b2", "b3"]);
+    assert.equal(r.marker, "allocation-unmetered:ledger-empty");
+  });
+
+  test("the line with fewer in-flight dispatches per share is served first", () => {
+    const r = arbitrate(unmetered([ORCH({ inFlight: 3 }), CSB({ inFlight: 0 })]), [["a", "orchestrator"], ["b", "csb"]], 1);
+    assert.deepEqual(r.admitted, ["b"]);
+  });
+
+  test("equal cost ties go to the earlier proposal", () => {
+    const r = arbitrate(unmetered([ORCH({ setShare: 50 }), CSB({ setShare: 50 })]), [["a", "orchestrator"], ["b", "csb"]], 1);
+    assert.deepEqual(r.admitted, ["a"]);
+  });
+});
+
+describe("mothballed lines and the line of a class", () => {
+  test("a Target line at 0% or absent from the file is mothballed; the orchestrator line never is", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(field([ORCH(), CSB({ setShare: 0 })])))}))
+print(json.dumps([da.is_mothballed(a, "csb"), da.is_mothballed(a, "unlisted"), da.is_mothballed(a, "orchestrator")]))`);
+    assert.deepEqual(r, [true, true, false]);
+  });
+
+  test("an _orch class is charged to the orchestrator line and a _target class to its lane's Target", () => {
+    const r = py(`
+import json, taxonomy as t, decide_allocation as da
+rows = t.load_taxonomy()
+print(json.dumps([da.line_of("dev_orch", None, rows), da.line_of("dev_target", "csb", rows)]))`);
+    assert.deepEqual(r, ["orchestrator", "csb"]);
+  });
+});
+
+describe("allocation overhead column", () => {
+  test("taxonomy.py and src/taxonomy/classes.ts read the same overhead classes from classes.json", () => {
+    const py_ = py(`
+import json, taxonomy as t
+print(json.dumps(sorted(t.allocation_overhead_classes(t.load_taxonomy()))))`);
+    assert.deepEqual(py_, [...ALLOCATION_OVERHEAD_CLASS_NAMES].sort());
+    assert.ok(py_.length > 0);
+  });
+});
+
+describe("slot-wait bookkeeping", () => {
+  const step = (open: Record<string, number>, now: number, props: Array<[string, string]>, admitted: string[]) =>
+    py(`
+import json, decide_allocation as da
+props = [da.Proposal(k, l) for k, l in json.loads(${JSON.stringify(JSON.stringify(props))})]
+o, s = da.slot_wait_step(json.loads(${JSON.stringify(JSON.stringify(open))}), ${now}, props, json.loads(${JSON.stringify(JSON.stringify(admitted))}))
+print(json.dumps([o, s]))`);
+
+  test("a line whose proposals are all held opens a wait at now", () => {
+    assert.deepEqual(step({}, 1000, [["a", "csb"]], []), [{ csb: 1000 }, []]);
+  });
+
+  test("a line already waiting keeps its first-held time while still held", () => {
+    assert.deepEqual(step({ csb: 900 }, 1000, [["a", "csb"]], []), [{ csb: 900 }, []]);
+  });
+
+  test("an admitted proposal closes the wait with one sample in milliseconds", () => {
+    assert.deepEqual(step({ csb: 900 }, 1000, [["a", "csb"]], ["a"]), [{}, [{ line: "csb", waitMs: 100000 }]]);
+  });
+
+  test("a line with no proposal drops its open wait and records no sample", () => {
+    assert.deepEqual(step({ csb: 900 }, 1000, [["a", "orchestrator"]], ["a"]), [{}, []]);
+  });
+
+  test("a line admitted on its first turn records no sample", () => {
+    assert.deepEqual(step({}, 1000, [["a", "csb"]], ["a"]), [{}, []]);
+  });
+});

@@ -1155,6 +1155,16 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
     }
   });
 
+  test("parseClassTaxonomy rejects a non-boolean allocationOverhead and accepts its absence", () => {
+    const rows = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"));
+    const wrongType = structuredClone(rows);
+    wrongType.classes[0].allocationOverhead = "yes";
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(wrongType)), /allocationOverhead must be a boolean/);
+    const absent = structuredClone(rows);
+    for (const r of absent.classes) delete r.allocationOverhead;
+    assert.deepEqual(parseClassTaxonomy(JSON.stringify(absent)).filter((r) => r.allocationOverhead), []);
+  });
+
   test("CLASSES_WITHOUT_CYCLE_RECORD is the exact complement, in file order", () => {
     const expected = DISPATCH_CLASSES.filter(
       (r) => !r.cycleRecord,

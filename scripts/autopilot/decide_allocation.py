@@ -1,0 +1,234 @@
+"""decide_allocation.py -- the global concurrency cap and cross-line order (ADR-0048 D5, #6068).
+
+PURE: stdlib + the taxonomy leaf only. No I/O, no state reads beyond the arguments.
+Malformed allocation input never raises; it reads as UNUSABLE and the caller applies
+no cap, no order and no mothball gate (fail open).
+
+What lives here, and nothing else:
+
+  * `read_allocation`   -- the Turn Snapshot's `allocation` field as a typed view.
+  * `line_of`           -- which Allocation line a dispatch class is charged to.
+  * `free_slots`        -- the dispatch slots the global cap leaves free this turn.
+  * `arbitrate`         -- which proposals get the free slots, and in what order.
+  * `slot_wait_step`    -- the open/close bookkeeping of one line's slot-wait.
+
+decide.py owns the probe-and-replay that feeds these (a later slice); this module
+owns the arithmetic, so it is table-testable on its own.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+from typing import Iterable, Mapping, NamedTuple
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import taxonomy  # noqa: E402
+
+ORCHESTRATOR_LINE = "orchestrator"
+
+
+class LineState(NamedTuple):
+    line: str
+    set_share: int
+    normalized_deficit: float
+    in_flight: int
+
+
+class Allocation(NamedTuple):
+    """`usable` False means `reason` says why and every other field is a neutral default."""
+
+    usable: bool
+    reason: str
+    metered: bool
+    unmetered_reason: str | None
+    cap: int | None
+    lines: Mapping[str, LineState]
+
+
+UNUSABLE_ABSENT = Allocation(False, "absent", False, None, None, {})
+
+
+def _unusable(reason: str) -> Allocation:
+    return Allocation(False, reason, False, None, None, {})
+
+
+def _num(value, default=0.0) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return float(value) if math.isfinite(value) else default
+
+
+def read_allocation(field) -> Allocation | None:
+    """The Turn Snapshot's `allocation` field as an `Allocation`.
+
+    None when the snapshot carries no `allocation` key (the inert legacy fallback).
+    An `ok:false` field, an invalid allocation file (`concurrencyCap` null) or any
+    malformed value is an UNUSABLE `Allocation` carrying the reason."""
+    if field is None:
+        return None
+    if not isinstance(field, dict):
+        return _unusable("malformed")
+    if field.get("ok") is not True:
+        return _unusable(str(field.get("reason") or "degraded"))
+    value = field.get("value")
+    if not isinstance(value, dict):
+        return _unusable("malformed")
+    cap = value.get("concurrencyCap")
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+        return _unusable(str(value.get("unmeteredReason") or "allocation-invalid"))
+    raw_lines = value.get("lines")
+    if not isinstance(raw_lines, list):
+        return _unusable("malformed")
+    lines: dict[str, LineState] = {}
+    for entry in raw_lines:
+        if not isinstance(entry, dict) or not isinstance(entry.get("line"), str):
+            return _unusable("malformed")
+        in_flight = entry.get("inFlight")
+        lines[entry["line"]] = LineState(
+            entry["line"],
+            int(_num(entry.get("setShare"))),
+            _num(entry.get("normalizedDeficit")),
+            in_flight if isinstance(in_flight, int) and not isinstance(in_flight, bool) and in_flight >= 0 else 0,
+        )
+    reason = value.get("unmeteredReason")
+    return Allocation(
+        True, "", value.get("metered") is True, reason if isinstance(reason, str) else None, cap, lines
+    )
+
+
+def line_of(cls: str, target_id: str | None, rows: Iterable[dict]) -> str:
+    """The Allocation line a dispatch of `cls` is charged to: a `_target` class is its
+    lane's Target id, every other class is the orchestrator line."""
+    scope = next((r["scope"] for r in rows if r["name"] == cls), "orch")
+    if scope == "target" and target_id:
+        return target_id
+    return ORCHESTRATOR_LINE
+
+
+def is_mothballed(alloc: Allocation, line: str) -> bool:
+    """A Target line at 0% or absent from the allocation file receives nothing. The
+    orchestrator line is never mothballed (its schema minimum is above 0)."""
+    if line == ORCHESTRATOR_LINE:
+        return False
+    state = alloc.lines.get(line)
+    return state is None or state.set_share <= 0
+
+
+def free_slots(
+    alloc: Allocation,
+    *,
+    plan_reaped_in_flight: int,
+    occupied_pipeline_slots: int,
+    plan_redispatched: int,
+) -> tuple[int, int]:
+    """`(in_flight_now, free)` under the global cap.
+
+    `in_flight_now` is the larger of the snapshot's root-dispatch count (minus the
+    non-overhead reaps already in this Plan, whose slots refill this turn) and the
+    occupied non-overhead pipeline slots this Plan does not reap, plus the
+    non-overhead escalation and instant-death re-dispatches already in this Plan."""
+    snapshot_in_flight = sum(s.in_flight for s in alloc.lines.values())
+    base = max(snapshot_in_flight - max(0, plan_reaped_in_flight), max(0, occupied_pipeline_slots))
+    in_flight_now = base + max(0, plan_redispatched)
+    return in_flight_now, max(0, (alloc.cap or 0) - in_flight_now)
+
+
+class Proposal(NamedTuple):
+    """One candidate dispatch, in master's emission order. `key` is its slot key."""
+
+    key: str
+    line: str
+
+
+class Arbitration(NamedTuple):
+    admitted: tuple[str, ...]  # slot keys, in admission order
+    held: tuple[str, ...]  # slot keys, in emission order
+    line_order: tuple[str, ...]  # distinct lines, in the order their first proposal was admitted or ranked
+    marker: str | None  # the one plan.reasons marker this arbitration owes, if any
+
+
+def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int) -> Arbitration:
+    """Admit the first `free` proposals by line order; hold the rest.
+
+    Metered: stable-sort by the line's normalized deficit, largest first (equal
+    deficits and one line's own proposals keep emission order). Unmetered: greedy
+    weighted round-robin -- each free slot goes to the proposal whose line has the
+    lowest (in-flight + admitted this turn) / set share, ties by emission order.
+    A share is a target, never a ceiling: nothing here holds a proposal unless there
+    are more proposals than free slots."""
+    if not proposals:
+        return Arbitration((), (), (), None)
+    free = max(0, free)
+    if alloc.metered:
+        ranked = sorted(
+            range(len(proposals)),
+            key=lambda i: -(alloc.lines[proposals[i].line].normalized_deficit if proposals[i].line in alloc.lines else 0.0),
+        )
+        chosen = ranked[:free]
+        marker = None
+    else:
+        taken: dict[str, int] = {}
+        remaining = list(range(len(proposals)))
+        chosen = []
+        for _ in range(min(free, len(proposals))):
+            best = min(
+                remaining,
+                key=lambda i: (_round_robin_cost(alloc, proposals[i].line, taken), i),
+            )
+            remaining.remove(best)
+            chosen.append(best)
+            line = proposals[best].line
+            taken[line] = taken.get(line, 0) + 1
+        marker = f"allocation-unmetered:{alloc.unmetered_reason or 'unknown'}"
+    admitted_set = set(chosen)
+    line_order: list[str] = []
+    for i in chosen + [i for i in range(len(proposals)) if i not in admitted_set]:
+        if proposals[i].line not in line_order:
+            line_order.append(proposals[i].line)
+    return Arbitration(
+        tuple(proposals[i].key for i in chosen),
+        tuple(p.key for i, p in enumerate(proposals) if i not in admitted_set),
+        tuple(line_order),
+        marker,
+    )
+
+
+def _round_robin_cost(alloc: Allocation, line: str, taken: Mapping[str, int]) -> float:
+    state = alloc.lines.get(line)
+    if state is None or state.set_share <= 0:
+        return math.inf
+    return (state.in_flight + taken.get(line, 0)) / state.set_share
+
+
+def slot_wait_step(
+    open_waits: Mapping[str, object] | None,
+    now: int,
+    proposals: list[Proposal],
+    admitted: Iterable[str],
+) -> tuple[dict[str, int], list[dict]]:
+    """One engaged turn of slot-wait bookkeeping (ADR-0048 D6).
+
+    Per line: a wait OPENS at `now` when the line has proposals, all held by the cap
+    and none admitted, and no wait is open; it CLOSES with one sample
+    `{line, waitMs}` when the line has an admitted proposal; it is DROPPED, with no
+    sample, when the line has no proposal. Returns `(new_open_waits, samples)`."""
+    admitted_keys = set(admitted)
+    by_line: dict[str, list[bool]] = {}
+    for p in proposals:
+        by_line.setdefault(p.line, []).append(p.key in admitted_keys)
+    carried: dict[str, int] = {}
+    if isinstance(open_waits, Mapping):
+        for line, first in open_waits.items():
+            if isinstance(line, str) and isinstance(first, (int, float)) and not isinstance(first, bool):
+                carried[line] = int(first)
+    new_open: dict[str, int] = {}
+    samples: list[dict] = []
+    for line, flags in by_line.items():
+        if any(flags):
+            if line in carried:
+                samples.append({"line": line, "waitMs": max(0, (now - carried[line]) * 1000)})
+        else:
+            new_open[line] = carried.get(line, now)
+    return new_open, samples

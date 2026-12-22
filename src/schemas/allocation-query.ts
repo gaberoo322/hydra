@@ -12,13 +12,24 @@ import { SLUG_PATTERN, TARGET_LIFECYCLES } from "./target-registry.ts";
 /** Most line ids one turn's record may carry (the allocation file holds far fewer). */
 export const ACTIVE_LINES_MAX = 64;
 
-/** Body of `POST /api/allocation/turns`: the lines active this turn, deduped. */
+/** One slot-wait sample: how long a line's dispatch was held back only by the global cap. */
+export const SlotWaitSampleSchema = z
+  .object({
+    line: z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"),
+    waitMs: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type SlotWaitSample = z.infer<typeof SlotWaitSampleSchema>;
+
+/** Body of `POST /api/allocation/turns`: the lines active this turn, deduped, plus that turn's slot-wait samples. */
 export const ActiveLinesBodySchema = z
   .object({
     activeLines: z
       .array(z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"))
       .max(ACTIVE_LINES_MAX)
       .transform((lines) => [...new Set(lines)]),
+    slotWaits: z.array(SlotWaitSampleSchema).max(ACTIVE_LINES_MAX).optional(),
   })
   .strict();
 
@@ -46,6 +57,9 @@ export const AllocationLineStateSchema = z
     normalizedDeficit: z.number(),
     /** Count of open dispatches charged to the line. */
     inFlight: z.number().int().nonnegative(),
+    /** Nearest-rank p50 / p95 of the line's slot-wait samples over the window; null with no samples. */
+    slotWaitP50Ms: z.number().nonnegative().nullable().optional(),
+    slotWaitP95Ms: z.number().nonnegative().nullable().optional(),
   })
   .strict();
 

@@ -187,6 +187,25 @@ describe("computeAllocation — degraded inputs", () => {
     assert.deepEqual([orch.setShare, orch.actualMicros, orch.expectedMicros, orch.deficitMicros, orch.normalizedDeficit], [100, 0, 0, 0, 0]);
   });
 
+  test("open dispatches count as in flight while the ledger is empty, with metered false and zero deficits", () => {
+    const snap = computeAllocation({ ...base, usage: usage([], records, [ORCH]) });
+    assert.equal(snap.unmeteredReason, "ledger-empty");
+    const orch = lineOf(snap, ORCHESTRATOR_LINE);
+    assert.equal(orch.inFlight, 1);
+    assert.deepEqual([orch.deficitMicros, orch.expectedMicros], [0, 0]);
+  });
+
+  test("open dispatches count as in flight while the registry is unreadable", () => {
+    const snap = computeAllocation({ ...base, registry: { ok: false }, usage: usage([event(ORCH, 5, NOW - 1000)], records, [ORCH]) });
+    assert.equal(snap.unmeteredReason, "registry-unreadable");
+    assert.equal(lineOf(snap, ORCHESTRATOR_LINE).inFlight, 1);
+  });
+
+  test("a failed usage read reports no in-flight dispatches", () => {
+    const snap = computeAllocation({ ...base, usage: { ok: false } });
+    assert.equal(lineOf(snap, ORCHESTRATOR_LINE).inFlight, 0);
+  });
+
   test("an unreadable ledger is not metered and does not throw", () => {
     const snap = computeAllocation({ ...base, usage: { ok: false } });
     assert.equal(snap.unmeteredReason, "ledger-unreadable");
@@ -259,9 +278,38 @@ function fakeDeps(over: Record<string, unknown> = {}) {
     listDispatchAgents: async () => records,
     listActiveSubagentDispatches: async () => [],
     listActiveLineTurns: async () => [{ turnMs: NOW - 3 * DAY, lines: [ORCHESTRATOR_LINE, "csb"] }],
+    listSlotWaits: async () => [],
     ...over,
   } as never;
 }
+
+describe("computeAllocation — slot-wait percentiles", () => {
+  const input = (slotWaits: Array<{ turnMs: number; line: string; waitMs: number }>) => ({
+    nowMs: NOW,
+    allocation: file([[ORCHESTRATOR_LINE, 25], ["csb", 75]]),
+    registry: registry([["csb", "active"]]),
+    usage: usage([]),
+    turns: [],
+    slotWaits,
+  });
+
+  test("a line's p50 and p95 are nearest-rank over its own samples", () => {
+    const waits = [1000, 2000, 3000, 4000, 5000].map((waitMs, i) => ({ turnMs: NOW - 1000 * (i + 1), line: "csb", waitMs }));
+    const snap = computeAllocation(input([...waits, { turnMs: NOW - 500, line: ORCHESTRATOR_LINE, waitMs: 7 }]));
+    assert.deepEqual([lineOf(snap, "csb").slotWaitP50Ms, lineOf(snap, "csb").slotWaitP95Ms], [3000, 5000]);
+    assert.deepEqual([lineOf(snap, ORCHESTRATOR_LINE).slotWaitP50Ms, lineOf(snap, ORCHESTRATOR_LINE).slotWaitP95Ms], [7, 7]);
+  });
+
+  test("a line with no samples reads null", () => {
+    const snap = computeAllocation(input([]));
+    assert.deepEqual([lineOf(snap, "csb").slotWaitP50Ms, lineOf(snap, "csb").slotWaitP95Ms], [null, null]);
+  });
+
+  test("a sample older than the window is not counted", () => {
+    const snap = computeAllocation(input([{ turnMs: NOW - CLASS_STATS_WINDOW_MS - 1, line: "csb", waitMs: 9 }]));
+    assert.equal(lineOf(snap, "csb").slotWaitP50Ms, null);
+  });
+});
 
 describe("readAllocation — the assembler", () => {
   test("a throwing usage read gives metered false with reason ledger-unreadable and no exception", async () => {
@@ -344,7 +392,7 @@ describe("allocation routes and snapshot", () => {
 
   test("POST /allocation/turns rejects a bad body with 400 schema-validation-failed", async () => {
     await withServer(createAllocationRouter({ deps: fakeDeps() }), async (base) => {
-      for (const body of [{ activeLines: ["Not A Slug"] }, { activeLines: "orchestrator" }, { activeLines: [], extra: 1 }]) {
+      for (const body of [{ activeLines: ["Not A Slug"] }, { activeLines: "orchestrator" }, { activeLines: [], extra: 1 }, { activeLines: [], slotWaits: [{ line: "csb", waitMs: -1 }] }]) {
         const res = await fetch(`${base}/allocation/turns`, {
           method: "POST",
           headers: { "content-type": "application/json" },

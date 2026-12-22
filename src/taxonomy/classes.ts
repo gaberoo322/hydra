@@ -119,6 +119,11 @@ export interface DispatchClassRow {
   readonly cycleRecord: boolean;
   readonly worktreeGc: boolean;
   readonly reflectionDeposit: boolean;
+  /**
+   * OPTIONAL (absent = false). The class's usage is Allocation overhead, charged to no
+   * line and never held by the global concurrency cap (ADR-0048 D5/D6). Today only `health`.
+   */
+  readonly allocationOverhead?: boolean;
   /** Free-form design rationale (formerly inline comments in decide.py). */
   readonly notes?: string;
 }
@@ -314,6 +319,9 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
         fail(`${name}: ${col} must be a boolean`);
       }
     }
+    if ("allocationOverhead" in row && typeof row.allocationOverhead !== "boolean") {
+      fail(`${name}: allocationOverhead must be a boolean`);
+    }
     const cooldown = row.cooldownSeconds;
     if (row.kind === "signal") {
       if (typeof cooldown !== "number" || !Number.isInteger(cooldown) || cooldown < 0) {
@@ -343,6 +351,7 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
       cycleRecord: row.cycleRecord as boolean,
       worktreeGc: row.worktreeGc as boolean,
       reflectionDeposit: row.reflectionDeposit as boolean,
+      ...(row.allocationOverhead === true ? { allocationOverhead: true } : {}),
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
     });
   }
@@ -377,6 +386,11 @@ export const DISPATCH_CLASSES: readonly DispatchClassRow[] = loadClassTaxonomy()
 /** Pipeline-slot names, in slot order — mirrors decide.py `PIPELINE_SLOTS`. */
 export const PIPELINE_SLOT_NAMES: readonly string[] = Object.freeze(
   DISPATCH_CLASSES.filter((r) => r.kind === "pipeline").map((r) => r.name),
+);
+
+/** Classes whose usage is Allocation overhead — DERIVED from the `allocationOverhead` column. */
+export const ALLOCATION_OVERHEAD_CLASS_NAMES: readonly string[] = Object.freeze(
+  DISPATCH_CLASSES.filter((r) => r.allocationOverhead === true).map((r) => r.name),
 );
 
 /** Signal-class names, in order — mirrors decide.py `SIGNAL_CLASSES`. */

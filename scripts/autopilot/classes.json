@@ -135,6 +135,7 @@
       "skill": "hydra-doctor",
       "stage": "ops",
       "model": "sonnet",
+      "allocationOverhead": true,
       "cycleRecord": false,
       "worktreeGc": false,
       "reflectionDeposit": false,
