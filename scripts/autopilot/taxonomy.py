@@ -310,15 +310,6 @@ def signal_cooldowns(rows: Iterable[dict]) -> dict[str, int]:
 _SCOPE_EXCLUDES = {"orch-only": "target", "target-only": "orch"}
 
 
-def allocation_overhead_classes(rows: Iterable[dict]) -> tuple[str, ...]:
-    """Class names whose row carries ``allocationOverhead: true`` (ADR-0048 D5/D6).
-
-    The one Python home of the overhead list: derived from the classes.json
-    column, never hand-copied (STD-DESIGN-NO-REIMPLEMENT).
-    """
-    return tuple(r["name"] for r in rows if r["allocationOverhead"])
-
-
 def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> bool:
     """Is class `cls` excluded under the autopilot `scope`?
 
