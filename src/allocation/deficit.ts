@@ -44,7 +44,7 @@ export interface ComputeAllocationInput {
   usage: UsageRead;
   /** Recorded active-line turns; must include the newest record before the window start. */
   turns: readonly ActiveLineTurn[];
-  /** Recorded slot-wait samples (optional; absent reads as none). */
+  /** Recorded slot-wait samples (the 7-day window is applied here). Absent reads as none. */
   slotWaits?: readonly SlotWaitRecord[];
 }
 
@@ -144,9 +144,11 @@ export function computeAllocation(input: ComputeAllocationInput): AllocationSnap
     }
   }
 
-  // In-flight counts need only the open-dispatch registry, not a metered ledger: the global
-  // concurrency cap reads them while the ledger is empty (ADR-0048 D5). Only a failed usage read zeroes them.
-  const inFlightCharges = charges ? charges.inFlight : usage.ok ? chargeUsage({ events: usage.events, records: usage.records, openAgentIds: usage.openAgentIds, nowMs }).inFlight : [];
+  // Open dispatches are countable whenever the usage read succeeded, metered or not (ADR-0048 D5):
+  // the concurrency cap must bind while the ledger is still empty.
+  const inFlightCharges: AllocationCharges | null =
+    charges ??
+    (usage.ok ? chargeUsage({ events: usage.events, records: usage.records, openAgentIds: usage.openAgentIds, nowMs }) : null);
 
   const waitsByLine = new Map<string, number[]>();
   for (const w of input.slotWaits ?? []) {
@@ -171,7 +173,7 @@ export function computeAllocation(input: ComputeAllocationInput): AllocationSnap
       actualShare: totalCharged > 0 ? actual / totalCharged : 0,
       deficitMicros,
       normalizedDeficit: expectedMicros === 0 ? 0 : deficitMicros / expectedMicros,
-      inFlight: inFlightCharges.filter((f) => f.line === line).length,
+      inFlight: inFlightCharges ? inFlightCharges.inFlight.filter((f) => f.line === line).length : 0,
       slotWaitP50Ms: percentileNearestRank(waitsByLine.get(line) ?? [], 50),
       slotWaitP95Ms: percentileNearestRank(waitsByLine.get(line) ?? [], 95),
     };

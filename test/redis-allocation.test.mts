@@ -10,8 +10,9 @@ import type { AddressInfo } from "node:net";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
-const { recordActiveLines, listActiveLineTurns, recordSlotWaits, listSlotWaits, slotWaitsDayKey, activeLinesDayKey, activeLinesExpireAtSec, ACTIVE_LINE_RETENTION_DAYS, DAY_MS } =
+const { recordActiveLines, listActiveLineTurns, activeLinesDayKey, activeLinesExpireAtSec, ACTIVE_LINE_RETENTION_DAYS, DAY_MS } =
   await import("../src/redis/allocation.ts");
+const { recordSlotWaits, listSlotWaits, slotWaitsDayKey } = await import("../src/redis/allocation.ts");
 const { createAllocationRouter } = await import("../src/api/allocation.ts");
 
 // Fixture turns sit on the current UTC day. The accessor sets each day key's
@@ -23,7 +24,10 @@ let testRedis: any;
 const redis = () => (testRedis ??= new Redis(process.env.REDIS_URL as string));
 
 beforeEach(async () => {
-  const keys = [...(await redis().keys("hydra:allocation:active-lines:day:*")), ...(await redis().keys("hydra:allocation:slot-waits:day:*"))];
+  const keys = [
+    ...(await redis().keys("hydra:allocation:active-lines:day:*")),
+    ...(await redis().keys("hydra:allocation:slot-waits:day:*")),
+  ];
   if (keys.length > 0) await redis().del(...keys);
 });
 after(async () => {
@@ -56,50 +60,7 @@ describe("active-line record accessor", () => {
   });
 });
 
-describe("slot-wait sample accessor", () => {
-  test("samples are listed oldest first within [since, until) with their line and wait", async () => {
-    await recordSlotWaits(T0 + 10, [{ line: "csb", waitMs: 5000 }]);
-    await recordSlotWaits(T0, [{ line: "orchestrator", waitMs: 1000 }, { line: "csb", waitMs: 2000 }]);
-    assert.deepEqual(await listSlotWaits(T0, T0 + 11), [
-      { turnMs: T0, line: "orchestrator", waitMs: 1000 },
-      { turnMs: T0, line: "csb", waitMs: 2000 },
-      { turnMs: T0 + 10, line: "csb", waitMs: 5000 },
-    ]);
-    assert.deepEqual((await listSlotWaits(T0 + 1, T0 + 11)).map((r) => r.waitMs), [5000]);
-  });
-
-  test("storing the same turn's samples twice keeps the first", async () => {
-    assert.equal(await recordSlotWaits(T0, [{ line: "csb", waitMs: 1 }]), 1);
-    assert.equal(await recordSlotWaits(T0, [{ line: "csb", waitMs: 999 }]), 0);
-    assert.deepEqual((await listSlotWaits(T0, T0 + 1)).map((r) => r.waitMs), [1]);
-  });
-
-  test("the day key carries the active-line record's expiry", async () => {
-    await recordSlotWaits(T0, [{ line: "csb", waitMs: 1 }]);
-    assert.equal(Number(await redis().expiretime(slotWaitsDayKey(T0))), activeLinesExpireAtSec(T0));
-  });
-});
-
 describe("POST /api/allocation/turns", () => {
-  test("slot-wait samples in the body are stored beside the turn", async () => {
-    const app = express();
-    app.use(express.json());
-    app.use("/api", createAllocationRouter({ now: () => T0 }));
-    const server = app.listen(0);
-    try {
-      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-      const res = await fetch(`${base}/allocation/turns`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ activeLines: ["csb"], slotWaits: [{ line: "csb", waitMs: 4000 }] }),
-      });
-      assert.equal(res.status, 200);
-      assert.deepEqual(await listSlotWaits(T0, T0 + 1), [{ turnMs: T0, line: "csb", waitMs: 4000 }]);
-    } finally {
-      server.close();
-    }
-  });
-
   test("a valid body answers 200, stamps the server clock and stores the turn", async () => {
     const app = express();
     app.use(express.json());
@@ -124,6 +85,51 @@ describe("POST /api/allocation/turns", () => {
       assert.equal(body.turnMs, T0);
       assert.equal(body.outcome, "recorded");
       assert.deepEqual(await listActiveLineTurns(T0, T0 + 1), [{ turnMs: T0, lines: ["orchestrator", "csb"] }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("slot-wait sample accessor", () => {
+  test("samples round-trip by window and the first write per (turn, line) wins", async () => {
+    assert.equal(await recordSlotWaits(T0, [{ line: "orchestrator", waitMs: 1500 }, { line: "csb", waitMs: 40 }]), 2);
+    assert.equal(await recordSlotWaits(T0, [{ line: "orchestrator", waitMs: 9999 }]), 0);
+    const all = await listSlotWaits(T0, T0 + 1);
+    assert.deepEqual(
+      all.map((s) => [s.line, s.waitMs]).sort(),
+      [["csb", 40], ["orchestrator", 1500]],
+    );
+    assert.deepEqual(await listSlotWaits(T0 + 1, T0 + 2), []);
+  });
+
+  test("the day key carries the same expiry as the active-line record", async () => {
+    await recordSlotWaits(T0, [{ line: "orchestrator", waitMs: 5 }]);
+    const ttl = await redis().expiretime(slotWaitsDayKey(T0));
+    assert.equal(ttl, activeLinesExpireAtSec(T0));
+    assert.ok(ACTIVE_LINE_RETENTION_DAYS > 0);
+  });
+
+  test("a negative waitMs is refused with invalid-argument before any write", async () => {
+    await assert.rejects(recordSlotWaits(T0, [{ line: "orchestrator", waitMs: -1 }]), (err: { code?: string }) => err.code === "invalid-argument");
+    assert.deepEqual(await listSlotWaits(T0, T0 + 1), []);
+  });
+
+  test("POST /allocation/turns stores the posted slotWaits beside the active lines", async () => {
+    const app = express();
+    app.use(express.json());
+    app.use("/api", createAllocationRouter({ now: () => T0 }));
+    const server = app.listen(0);
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const res = await fetch(`http://127.0.0.1:${port}/api/allocation/turns`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ activeLines: ["orchestrator"], slotWaits: [{ line: "orchestrator", waitMs: 777 }] }),
+      });
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).slotWaitsStored, 1);
+      assert.deepEqual((await listSlotWaits(T0, T0 + 1)).map((s) => s.waitMs), [777]);
     } finally {
       server.close();
     }

@@ -120,10 +120,11 @@ export interface DispatchClassRow {
   readonly worktreeGc: boolean;
   readonly reflectionDeposit: boolean;
   /**
-   * OPTIONAL (absent = false). The class's usage is Allocation overhead, charged to no
-   * line and never held by the global concurrency cap (ADR-0048 D5/D6). Today only `health`.
+   * Allocation overhead (ADR-0048 D5/D6): the class's usage is charged to no
+   * allocation line and the global concurrency cap never holds or counts it.
+   * The one home of the overhead class list (`allocationOverheadClasses`).
    */
-  readonly allocationOverhead?: boolean;
+  readonly allocationOverhead: boolean;
   /** Free-form design rationale (formerly inline comments in decide.py). */
   readonly notes?: string;
 }
@@ -146,6 +147,7 @@ const REQUIRED_COLUMNS = [
   "cycleRecord",
   "worktreeGc",
   "reflectionDeposit",
+  "allocationOverhead",
 ] as const;
 
 /** The three boolean completion-obligation columns (issue #5473). */
@@ -319,7 +321,7 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
         fail(`${name}: ${col} must be a boolean`);
       }
     }
-    if ("allocationOverhead" in row && typeof row.allocationOverhead !== "boolean") {
+    if (typeof row.allocationOverhead !== "boolean") {
       fail(`${name}: allocationOverhead must be a boolean`);
     }
     const cooldown = row.cooldownSeconds;
@@ -351,7 +353,7 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
       cycleRecord: row.cycleRecord as boolean,
       worktreeGc: row.worktreeGc as boolean,
       reflectionDeposit: row.reflectionDeposit as boolean,
-      ...(row.allocationOverhead === true ? { allocationOverhead: true } : {}),
+      allocationOverhead: row.allocationOverhead as boolean,
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
     });
   }
@@ -386,11 +388,6 @@ export const DISPATCH_CLASSES: readonly DispatchClassRow[] = loadClassTaxonomy()
 /** Pipeline-slot names, in slot order — mirrors decide.py `PIPELINE_SLOTS`. */
 export const PIPELINE_SLOT_NAMES: readonly string[] = Object.freeze(
   DISPATCH_CLASSES.filter((r) => r.kind === "pipeline").map((r) => r.name),
-);
-
-/** Classes whose usage is Allocation overhead — DERIVED from the `allocationOverhead` column. */
-export const ALLOCATION_OVERHEAD_CLASS_NAMES: readonly string[] = Object.freeze(
-  DISPATCH_CLASSES.filter((r) => r.allocationOverhead === true).map((r) => r.name),
 );
 
 /** Signal-class names, in order — mirrors decide.py `SIGNAL_CLASSES`. */
@@ -455,6 +452,15 @@ export const CLASSES_WITHOUT_CYCLE_RECORD: readonly string[] = Object.freeze(
   DISPATCH_CLASSES.filter((r) => !r.cycleRecord).map(
     (r) => r.name,
   ),
+);
+
+/**
+ * Allocation overhead classes (ADR-0048 D5/D6) — DERIVED from the
+ * `allocationOverhead` column, never hand-listed. Their usage is charged to no
+ * allocation line and the global concurrency cap never holds or counts them.
+ */
+export const ALLOCATION_OVERHEAD_CLASS_NAMES: readonly string[] = Object.freeze(
+  DISPATCH_CLASSES.filter((r) => r.allocationOverhead).map((r) => r.name),
 );
 
 // ---------------------------------------------------------------------------

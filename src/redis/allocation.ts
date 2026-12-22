@@ -99,13 +99,14 @@ export async function listActiveLineTurns(sinceMs: number, untilMs: number): Pro
 }
 
 // ---------------------------------------------------------------------------
-// Slot-wait samples (ADR-0048 D6)
+// Slot-wait samples (ADR-0048 Decision 6)
 // ---------------------------------------------------------------------------
 
 /**
- * hydra:allocation:slot-waits:day:{YYYY-MM-DD}   hash, UTC day of the turn that closed the wait;
- *   field = `<turnMs>:<index>`, value = JSON `{line, waitMs}`. HSETNX per sample (first write wins)
- *   plus EXPIREAT in one Lua script, with the active-line record's TTL.
+ *   hydra:allocation:slot-waits:day:{YYYY-MM-DD}   hash, UTC day of the turn;
+ *       field = `{turnMs}:{line}`, value = waitMs. HSETNX per sample (first
+ *       write wins) and one EXPIREAT, in one Lua script, with the same expiry as
+ *       the active-line record so a sample never outlives the window it feeds.
  */
 export interface SlotWaitRecord {
   turnMs: number;
@@ -126,19 +127,24 @@ redis.call('EXPIREAT', KEYS[1], ARGV[1])
 return added
 `;
 
-/** Store one turn's slot-wait samples. Returns how many were newly stored. Throws InvalidArgumentError on a bad `turnMs`. */
+/** Store the samples one turn closed; returns how many were newly stored. Throws InvalidArgumentError on a bad `turnMs` or `waitMs`. */
 export async function recordSlotWaits(turnMs: number, samples: ReadonlyArray<{ line: string; waitMs: number }>): Promise<number> {
   if (!Number.isSafeInteger(turnMs) || turnMs < 0) {
     throw new InvalidArgumentError(`slot-wait turnMs must be a non-negative safe integer, got ${turnMs}`);
   }
   if (samples.length === 0) return 0;
   const args: string[] = [String(activeLinesExpireAtSec(turnMs))];
-  samples.forEach((s, i) => args.push(`${turnMs}:${i}`, JSON.stringify({ line: s.line, waitMs: s.waitMs })));
+  for (const s of samples) {
+    if (!Number.isSafeInteger(s.waitMs) || s.waitMs < 0) {
+      throw new InvalidArgumentError(`slot-wait waitMs must be a non-negative safe integer, got ${s.waitMs}`);
+    }
+    args.push(`${turnMs}:${s.line}`, String(s.waitMs));
+  }
   const added = await getRedisConnection().eval(SLOT_WAIT_LUA, 1, slotWaitsDayKey(turnMs), ...args);
   return Number(added);
 }
 
-/** Every sample with `sinceMs <= turnMs < untilMs`, oldest first. An undecodable value is logged and skipped. */
+/** Every sample with `sinceMs <= turnMs < untilMs`, oldest first. An undecodable entry is logged and skipped. */
 export async function listSlotWaits(sinceMs: number, untilMs: number): Promise<SlotWaitRecord[]> {
   if (!(untilMs > sinceMs)) return [];
   const r = getRedisConnection();
@@ -152,22 +158,14 @@ export async function listSlotWaits(sinceMs: number, untilMs: number): Promise<S
       logger.error({ err, dayMs: d }, "[allocation] slot-wait day read failed; skipping day");
       continue;
     }
-    for (const [field, json] of Object.entries(raw)) {
-      try {
-        const turnMs = Number(field.split(":")[0]);
-        const v = JSON.parse(json) as { line?: unknown; waitMs?: unknown };
-        if (
-          Number.isSafeInteger(turnMs) &&
-          turnMs >= sinceMs &&
-          turnMs < untilMs &&
-          typeof v.line === "string" &&
-          typeof v.waitMs === "number" &&
-          Number.isFinite(v.waitMs)
-        ) {
-          out.push({ turnMs, line: v.line, waitMs: v.waitMs });
-        }
-      } catch (err) {
-        logger.error({ err, field }, "[allocation] skipping undecodable slot-wait record");
+    for (const [field, value] of Object.entries(raw)) {
+      const sep = field.indexOf(":");
+      const turnMs = Number(field.slice(0, sep));
+      const waitMs = Number(value);
+      if (sep > 0 && Number.isSafeInteger(turnMs) && Number.isSafeInteger(waitMs) && waitMs >= 0) {
+        if (turnMs >= sinceMs && turnMs < untilMs) out.push({ turnMs, line: field.slice(sep + 1), waitMs });
+      } else {
+        logger.error({ field }, "[allocation] skipping undecodable slot-wait record");
       }
     }
   }

@@ -107,7 +107,7 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
   try {
     slotWaits = await deps.listSlotWaits(lo, nowMs);
   } catch (err) {
-    logger.error({ err }, "[allocation] slot-wait read failed; slot-wait percentiles read null");
+    logger.error({ err }, "[allocation] slot-wait read failed; every slot-wait percentile reads null");
   }
 
   return computeAllocation({ nowMs, allocation, registry, usage, turns, slotWaits });

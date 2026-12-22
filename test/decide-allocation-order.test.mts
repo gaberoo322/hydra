@@ -182,16 +182,6 @@ print(json.dumps([da.line_of("dev_orch", None, rows), da.line_of("dev_target", "
   });
 });
 
-describe("allocation overhead column", () => {
-  test("taxonomy.py reads the overhead classes from the allocationOverhead column", () => {
-    const got = py(`
-import json, taxonomy as t
-print(json.dumps(sorted(t.allocation_overhead_classes(t.load_taxonomy()))))`);
-    assert.deepEqual(got, ["health"]);
-  });
-});
-
-describe("slot-wait bookkeeping", () => {
   const step = (open: Record<string, number>, now: number, props: Array<[string, string]>, admitted: string[]) =>
     py(`
 import json, decide_allocation as da
@@ -217,5 +207,59 @@ print(json.dumps([o, s]))`);
 
   test("a line admitted on its first turn records no sample", () => {
     assert.deepEqual(step({}, 1000, [["a", "csb"]], ["a"]), [{}, []]);
+  });
+});
+
+describe("arbitrate — overhead bypass and unusable allocation", () => {
+  const run = (alloc: unknown, props: Array<[string, string, boolean]>, free: number | null) =>
+    py(`
+import json, decide_allocation as da
+alloc = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(alloc))}))
+props = [da.Proposal(k, l, o) for k, l, o in json.loads(${JSON.stringify(JSON.stringify(props))})]
+r = da.arbitrate(alloc, props, ${free === null ? "None" : free})
+print(json.dumps({"admitted": list(r.admitted), "held": list(r.held), "lineOrder": list(r.line_order), "marker": r.marker}))
+`);
+
+  test("an overhead proposal is admitted outside the free slots and never held", () => {
+    const r = run(field([ORCH(), CSB()]), [["dev_orch", "orchestrator", false], ["health", "orchestrator", true]], 0);
+    assert.deepEqual(r.admitted, ["health"]);
+    assert.deepEqual(r.held, ["dev_orch"]);
+  });
+
+  test("an overhead proposal does not consume a free slot or enter the line order", () => {
+    const r = run(
+      field([ORCH({ normalizedDeficit: 0.1 }), CSB({ normalizedDeficit: 0.5 })]),
+      [["health", "csb", true], ["dev_orch", "orchestrator", false], ["dev_target@csb", "csb", false]],
+      1,
+    );
+    assert.deepEqual(r.admitted, ["health", "dev_target@csb"]);
+    assert.deepEqual(r.held, ["dev_orch"]);
+  });
+
+  test("a non-overhead proposal is still held by a zero cap", () => {
+    const r = run(field([ORCH()]), [["dev_orch", "orchestrator", false]], 0);
+    assert.deepEqual([r.admitted, r.held], [[], ["dev_orch"]]);
+  });
+
+  test("an unusable allocation admits every proposal in emission order with no marker", () => {
+    const r = run({ ok: false, reason: "allocation-invalid" }, [["a", "csb", false], ["b", "orchestrator", false]], 0);
+    assert.deepEqual([r.admitted, r.held, r.marker], [["a", "b"], [], null]);
+  });
+
+  test("free_slots on an unusable allocation reports no cap", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation({"ok": False, "reason": "degraded"})
+print(json.dumps(da.free_slots(a, plan_reaped_in_flight=0, occupied_pipeline_slots=0, plan_redispatched=0)))`);
+    assert.deepEqual(r, [0, null]);
+  });
+
+  test("a non-finite open-wait time is ignored instead of raising", () => {
+    const r = py(`
+import json, decide_allocation as da
+props = [da.Proposal("a", "csb")]
+o, s = da.slot_wait_step({"csb": float("inf")}, 1000, props, ["a"])
+print(json.dumps([o, s]))`);
+    assert.deepEqual(r, [{}, []]);
   });
 });

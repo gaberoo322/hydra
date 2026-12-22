@@ -2,7 +2,7 @@
  * Allocation routes (issue #6065, epic #6055, ADR-0048 Decisions 5 and 6).
  *
  *   GET  /api/allocation        the one allocation object (HTTP 200 in every degraded case)
- *   POST /api/allocation/turns  record the lines active this turn (and its slot-wait samples); the server stamps the turn time
+ *   POST /api/allocation/turns  record the lines active this turn and the slot-wait samples it closed; the server stamps the turn time
  *
  * Neither route computes anything: the object is `readAllocation`'s
  * (`src/allocation/snapshot.ts`), the Turn Snapshot carries the same body.
@@ -34,10 +34,9 @@ export function createAllocationRouter(options: AllocationRouterDeps = {}) {
     const turnMs = now();
     return isolateAggregator(res, "api/allocation/turns", async () => {
       const outcome = await recordActiveLines({ turnMs, lines: parsed.data.activeLines });
-      // A deduped turn already stored its samples; storing them again would only no-op, so skip the write.
       const slotWaits = parsed.data.slotWaits ?? [];
-      if (outcome === "recorded" && slotWaits.length > 0) await recordSlotWaits(turnMs, slotWaits);
-      return { ok: true, turnMs, lines: parsed.data.activeLines, slotWaits: slotWaits.length, outcome };
+      const slotWaitsStored = await recordSlotWaits(turnMs, slotWaits);
+      return { ok: true, turnMs, lines: parsed.data.activeLines, outcome, slotWaitsStored };
     });
   });
 

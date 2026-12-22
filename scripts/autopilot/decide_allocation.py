@@ -1,6 +1,6 @@
 """decide_allocation.py -- the global concurrency cap and cross-line order (ADR-0048 D5, #6068).
 
-PURE: stdlib + the taxonomy leaf only. No I/O, no state reads beyond the arguments.
+PURE: stdlib only. No I/O, no state reads beyond the arguments.
 Malformed allocation input never raises; it reads as UNUSABLE and the caller applies
 no cap, no order and no mothball gate (fail open).
 
@@ -19,12 +19,7 @@ owns the arithmetic, so it is table-testable on its own.
 from __future__ import annotations
 
 import math
-import os
-import sys
 from typing import Iterable, Mapping, NamedTuple
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import taxonomy  # noqa: E402
 
 ORCHESTRATOR_LINE = "orchestrator"
 
@@ -45,9 +40,6 @@ class Allocation(NamedTuple):
     unmetered_reason: str | None
     cap: int | None
     lines: Mapping[str, LineState]
-
-
-UNUSABLE_ABSENT = Allocation(False, "absent", False, None, None, {})
 
 
 def _unusable(reason: str) -> Allocation:
@@ -122,13 +114,17 @@ def free_slots(
     plan_reaped_in_flight: int,
     occupied_pipeline_slots: int,
     plan_redispatched: int,
-) -> tuple[int, int]:
+) -> tuple[int, int | None]:
     """`(in_flight_now, free)` under the global cap.
 
     `in_flight_now` is the larger of the snapshot's root-dispatch count (minus the
     non-overhead reaps already in this Plan, whose slots refill this turn) and the
     occupied non-overhead pipeline slots this Plan does not reap, plus the
-    non-overhead escalation and instant-death re-dispatches already in this Plan."""
+    non-overhead escalation and instant-death re-dispatches already in this Plan.
+
+    An UNUSABLE allocation has no cap: `(0, None)`, where `None` free means "no cap"."""
+    if not alloc.usable:
+        return 0, None
     snapshot_in_flight = sum(s.in_flight for s in alloc.lines.values())
     base = max(snapshot_in_flight - max(0, plan_reaped_in_flight), max(0, occupied_pipeline_slots))
     in_flight_now = base + max(0, plan_redispatched)
@@ -140,6 +136,7 @@ class Proposal(NamedTuple):
 
     key: str
     line: str
+    overhead: bool = False  # Allocation overhead: never capped, never ordered (INV-4)
 
 
 class Arbitration(NamedTuple):
@@ -149,7 +146,7 @@ class Arbitration(NamedTuple):
     marker: str | None  # the one plan.reasons marker this arbitration owes, if any
 
 
-def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int) -> Arbitration:
+def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) -> Arbitration:
     """Admit the first `free` proposals by line order; hold the rest.
 
     Metered: stable-sort by the line's normalized deficit, largest first (equal
@@ -157,9 +154,19 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int) -> Arbitr
     weighted round-robin -- each free slot goes to the proposal whose line has the
     lowest (in-flight + admitted this turn) / set share, ties by emission order.
     A share is a target, never a ceiling: nothing here holds a proposal unless there
-    are more proposals than free slots."""
+    are more proposals than free slots.
+
+    Overhead proposals are admitted first, in emission order, outside the free slots
+    and the line order. An UNUSABLE allocation (or a `None` free) applies no cap and
+    no order: every proposal is admitted in emission order, with no marker."""
     if not proposals:
         return Arbitration((), (), (), None)
+    if not alloc.usable or free is None:
+        return Arbitration(tuple(p.key for p in proposals), (), (), None)
+    overhead_keys = tuple(p.key for p in proposals if p.overhead)
+    proposals = [p for p in proposals if not p.overhead]
+    if not proposals:
+        return Arbitration(overhead_keys, (), (), None)
     free = max(0, free)
     if alloc.metered:
         ranked = sorted(
@@ -188,7 +195,7 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int) -> Arbitr
         if proposals[i].line not in line_order:
             line_order.append(proposals[i].line)
     return Arbitration(
-        tuple(proposals[i].key for i in chosen),
+        overhead_keys + tuple(proposals[i].key for i in chosen),
         tuple(p.key for i, p in enumerate(proposals) if i not in admitted_set),
         tuple(line_order),
         marker,
@@ -204,13 +211,13 @@ def _round_robin_cost(alloc: Allocation, line: str, taken: Mapping[str, int]) ->
 
 def slot_wait_step(
     open_waits: Mapping[str, object] | None,
-    now: int,
+    now_s: int,
     proposals: list[Proposal],
     admitted: Iterable[str],
 ) -> tuple[dict[str, int], list[dict]]:
     """One engaged turn of slot-wait bookkeeping (ADR-0048 D6).
 
-    Per line: a wait OPENS at `now` when the line has proposals, all held by the cap
+    Per line: a wait OPENS at `now_s` (epoch seconds) when the line has proposals, all held by the cap
     and none admitted, and no wait is open; it CLOSES with one sample
     `{line, waitMs}` when the line has an admitted proposal; it is DROPPED, with no
     sample, when the line has no proposal. Returns `(new_open_waits, samples)`."""
@@ -221,14 +228,19 @@ def slot_wait_step(
     carried: dict[str, int] = {}
     if isinstance(open_waits, Mapping):
         for line, first in open_waits.items():
-            if isinstance(line, str) and isinstance(first, (int, float)) and not isinstance(first, bool):
+            if (
+                isinstance(line, str)
+                and isinstance(first, (int, float))
+                and not isinstance(first, bool)
+                and math.isfinite(first)
+            ):
                 carried[line] = int(first)
     new_open: dict[str, int] = {}
     samples: list[dict] = []
     for line, flags in by_line.items():
         if any(flags):
             if line in carried:
-                samples.append({"line": line, "waitMs": max(0, (now - carried[line]) * 1000)})
+                samples.append({"line": line, "waitMs": max(0, int(round((now_s - carried[line]) * 1000)))})
         else:
-            new_open[line] = carried.get(line, now)
+            new_open[line] = carried.get(line, int(now_s))
     return new_open, samples

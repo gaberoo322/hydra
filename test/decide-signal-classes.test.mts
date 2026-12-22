@@ -2277,6 +2277,7 @@ describe("experiment_target pipeline slot", () => {
       cycleRecord: false,
       worktreeGc: true,
       reflectionDeposit: false,
+      allocationOverhead: false,
       costClass: "dev-target",
       learningAgent: null,
       cooldownSeconds: null,

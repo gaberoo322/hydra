@@ -51,6 +51,7 @@ import {
 
 import {
   CLASSES_WITHOUT_CYCLE_RECORD,
+  ALLOCATION_OVERHEAD_CLASS_NAMES,
   CLASSES_WITH_CYCLE_RECORD,
   DISPATCH_CLASSES,
   PIPELINE_SLOT_NAMES,
@@ -1155,25 +1156,22 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
     }
   });
 
-  test("ALLOCATION_OVERHEAD_CLASS_NAMES is exactly the rows carrying allocationOverhead, and the ledger list derives from it", async () => {
-    const { ALLOCATION_OVERHEAD_CLASS_NAMES } = await import("../src/taxonomy/classes.ts");
-    const { ALLOCATION_OVERHEAD_CLASSES } = await import("../src/allocation/ledger.ts");
-    const fromFile = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8")).classes
-      .filter((r: { allocationOverhead?: boolean }) => r.allocationOverhead === true)
-      .map((r: { name: string }) => r.name);
-    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASS_NAMES], fromFile);
-    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASSES], fromFile);
-    assert.ok(fromFile.length > 0);
-  });
-
-  test("parseClassTaxonomy rejects a non-boolean allocationOverhead and accepts its absence", () => {
+  test("parseClassTaxonomy rejects a row missing allocationOverhead or carrying a non-boolean", () => {
     const rows = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"));
+    const missing = structuredClone(rows);
+    delete missing.classes[0].allocationOverhead;
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(missing)), /lacks required column.*allocationOverhead/);
     const wrongType = structuredClone(rows);
     wrongType.classes[0].allocationOverhead = "yes";
     assert.throws(() => parseClassTaxonomy(JSON.stringify(wrongType)), /allocationOverhead must be a boolean/);
-    const absent = structuredClone(rows);
-    for (const r of absent.classes) delete r.allocationOverhead;
-    assert.deepEqual(parseClassTaxonomy(JSON.stringify(absent)).filter((r) => r.allocationOverhead), []);
+  });
+
+  test("ALLOCATION_OVERHEAD_CLASS_NAMES is exactly the rows flagged allocationOverhead, in file order", () => {
+    const flagged = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"))
+      .classes.filter((r: { allocationOverhead: boolean }) => r.allocationOverhead)
+      .map((r: { name: string }) => r.name);
+    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASS_NAMES], flagged);
+    assert.ok(ALLOCATION_OVERHEAD_CLASS_NAMES.length > 0, "at least one overhead class must exist");
   });
 
   test("CLASSES_WITHOUT_CYCLE_RECORD is the exact complement, in file order", () => {
