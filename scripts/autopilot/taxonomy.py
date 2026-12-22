@@ -50,6 +50,7 @@ _TAXONOMY_REQUIRED_COLUMNS = (
     "cycleRecord",
     "worktreeGc",
     "reflectionDeposit",
+    "allocationOverhead",
 )
 
 # The three completion-obligation columns (#5473): required booleans that
@@ -179,6 +180,10 @@ def load_taxonomy(path: str | None = None) -> tuple[dict, ...]:
         for col in _TAXONOMY_OBLIGATION_COLUMNS:
             if not isinstance(row[col], bool):
                 raise _fail(f"{name}: {col} must be a boolean, got {row[col]!r}")
+        if not isinstance(row["allocationOverhead"], bool):
+            raise _fail(
+                f"{name}: allocationOverhead must be a boolean, got {row['allocationOverhead']!r}"
+            )
         if not isinstance(row["costClass"], str) or not row["costClass"]:
             raise _fail(f"{name}: costClass must be a non-empty string")
         if row["learningAgent"] is not None and (
@@ -303,6 +308,15 @@ def signal_cooldowns(rows: Iterable[dict]) -> dict[str, int]:
 # autopilot scope -> the row scope it excludes. `all` excludes nothing and
 # `scope: both` rows (health) are never excluded under any scope.
 _SCOPE_EXCLUDES = {"orch-only": "target", "target-only": "orch"}
+
+
+def allocation_overhead_classes(rows: Iterable[dict]) -> tuple[str, ...]:
+    """Class names whose row carries ``allocationOverhead: true`` (ADR-0048 D5/D6).
+
+    The one Python home of the overhead list: derived from the classes.json
+    column, never hand-copied (STD-DESIGN-NO-REIMPLEMENT).
+    """
+    return tuple(r["name"] for r in rows if r["allocationOverhead"])
 
 
 def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> bool:
