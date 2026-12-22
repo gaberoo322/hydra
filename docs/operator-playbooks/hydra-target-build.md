@@ -148,7 +148,8 @@ export HYDRA_GATE_DIR="${TARGET_WT}.hydra-gate"
 ```bash
 # Fail closed: a missing or malformed manifest prints nothing exportable and
 # exits 1, so the build aborts instead of guessing a verify command.
-_target_seam_sh=$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --manifest-root "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}") || { echo "ABORT: [target-manifest] no valid manifest in $TARGET_WT (see ADR-0026)" >&2; exit 1; }
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
+_target_seam_sh=$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --manifest-root "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" ${TARGET_ID:+--target "$TARGET_ID"}) || { echo "ABORT: [target-manifest] no valid manifest in $TARGET_WT (see ADR-0026)" >&2; exit 1; }
 eval "$_target_seam_sh"
 unset _target_seam_sh
 ```
