@@ -1911,8 +1911,12 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # soft-cap `failed` wins, and every other class keeps `completed`.
     if status == "completed" and cls == "dev_orch" and _dispatch_made_no_work(task_id, total_tokens) is True:
         status = "empty"
-    if soft_cap_hit and cls not in s.get("burned_classes", []):
-        s.setdefault("burned_classes", []).append(cls)
+    # A named Target's burn is keyed by its slot key (design-concept INV-5) so one
+    # Target's runaway never stops the class on another; bare `cls` stays for
+    # legacy and signal reaps (`decide_lanes.burned_view` reads both shapes).
+    burn_key = slot_key if target_id else cls
+    if soft_cap_hit and burn_key not in s.get("burned_classes", []):
+        s.setdefault("burned_classes", []).append(burn_key)
 
     # ------------------------------------------------------------------
     # Phase 1 — SNAPSHOT (issue #4304). Every slot-derived field the fire
