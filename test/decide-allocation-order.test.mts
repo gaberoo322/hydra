@@ -263,4 +263,54 @@ o, s = da.slot_wait_step({"csb": float("inf")}, 1000, props, ["a"])
 print(json.dumps([o, s]))`);
     assert.deepEqual(r, [{}, []]);
   });
+
+  test("an int beyond float range as an open-wait time is ignored instead of raising", () => {
+    const r = py(`
+import json, decide_allocation as da
+props = [da.Proposal("a", "csb")]
+o, s = da.slot_wait_step({"csb": 10**400}, 1000, props, ["a"])
+print(json.dumps([o, s]))`);
+    assert.deepEqual(r, [{}, []]);
+  });
+});
+
+describe("read_allocation — huge numbers", () => {
+  test("an int beyond float range in a line's share reads as the default instead of raising", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation({"ok": True, "value": {"metered": True, "unmeteredReason": None, "concurrencyCap": 8, "lines": [{"line": "csb", "setShare": 10**400, "normalizedDeficit": 10**400, "inFlight": 0}]}})
+print(json.dumps(a is not None))`);
+    assert.equal(r, true);
+  });
+
+  test("a finite share still reads through unchanged", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation({"ok": True, "value": {"metered": True, "unmeteredReason": None, "concurrencyCap": 8, "lines": [{"line": "csb", "setShare": 75, "normalizedDeficit": 0.5, "inFlight": 0}]}})
+print(json.dumps([a.lines["csb"].set_share, a.lines["csb"].normalized_deficit]))`);
+    assert.deepEqual(r, [75, 0.5]);
+  });
+});
+
+describe("arbitrate — metered ranking of lines receiving nothing", () => {
+  const props: Array<[string, string]> = [
+    ["dev_target@ghost", "ghost"],
+    ["dev_target@zero", "zero"],
+    ["dev_orch", "orchestrator"],
+  ];
+
+  test("an absent line and a 0%-share line rank after an under-share line", () => {
+    const r = arbitrate(
+      field([ORCH({ normalizedDeficit: -0.3 }), CSB({ line: "zero", setShare: 0, normalizedDeficit: 0.9 })]),
+      props,
+      1,
+    );
+    assert.deepEqual(r.admitted, ["dev_orch"]);
+    assert.deepEqual(r.held, ["dev_target@ghost", "dev_target@zero"]);
+  });
+
+  test("a funded line with a zero deficit still outranks nothing-lines and keeps emission order among funded ties", () => {
+    const r = arbitrate(field([ORCH(), CSB()]), [["dev_target@csb", "csb"], ["dev_orch", "orchestrator"]], 2);
+    assert.deepEqual(r.admitted, ["dev_target@csb", "dev_orch"]);
+  });
 });

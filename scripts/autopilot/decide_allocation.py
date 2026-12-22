@@ -46,10 +46,20 @@ def _unusable(reason: str) -> Allocation:
     return Allocation(False, reason, False, None, None, {})
 
 
-def _num(value, default=0.0) -> float:
+def _finite(value) -> float | None:
+    """`value` as a finite float, or None for a bool, non-number, NaN/inf or an int too big for a float."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default
-    return float(value) if math.isfinite(value) else default
+        return None
+    try:
+        out = float(value)
+    except OverflowError:  # intentional: an int beyond float range is malformed input, read as unusable
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _num(value, default=0.0) -> float:
+    out = _finite(value)
+    return default if out is None else out
 
 
 def read_allocation(field) -> Allocation | None:
@@ -171,7 +181,7 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
     if alloc.metered:
         ranked = sorted(
             range(len(proposals)),
-            key=lambda i: -(alloc.lines[proposals[i].line].normalized_deficit if proposals[i].line in alloc.lines else 0.0),
+            key=lambda i: _metered_rank(alloc, proposals[i].line),
         )
         chosen = ranked[:free]
         marker = None
@@ -202,10 +212,22 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
     )
 
 
-def _round_robin_cost(alloc: Allocation, line: str, taken: Mapping[str, int]) -> float:
+def _receives_nothing(alloc: Allocation, line: str) -> bool:
+    """A line absent from the allocation or with a 0% share (mothballed): it ranks after every funded line."""
     state = alloc.lines.get(line)
-    if state is None or state.set_share <= 0:
+    return state is None or state.set_share <= 0
+
+
+def _metered_rank(alloc: Allocation, line: str) -> tuple[bool, float]:
+    if _receives_nothing(alloc, line):
+        return (True, 0.0)
+    return (False, -alloc.lines[line].normalized_deficit)
+
+
+def _round_robin_cost(alloc: Allocation, line: str, taken: Mapping[str, int]) -> float:
+    if _receives_nothing(alloc, line):
         return math.inf
+    state = alloc.lines[line]
     return (state.in_flight + taken.get(line, 0)) / state.set_share
 
 
@@ -228,13 +250,9 @@ def slot_wait_step(
     carried: dict[str, int] = {}
     if isinstance(open_waits, Mapping):
         for line, first in open_waits.items():
-            if (
-                isinstance(line, str)
-                and isinstance(first, (int, float))
-                and not isinstance(first, bool)
-                and math.isfinite(first)
-            ):
-                carried[line] = int(first)
+            first_s = _finite(first)
+            if isinstance(line, str) and first_s is not None:
+                carried[line] = int(first_s)
     new_open: dict[str, int] = {}
     samples: list[dict] = []
     for line, flags in by_line.items():
