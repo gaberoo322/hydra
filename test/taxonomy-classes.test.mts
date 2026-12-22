@@ -1155,6 +1155,17 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
     }
   });
 
+  test("ALLOCATION_OVERHEAD_CLASS_NAMES is exactly the rows carrying allocationOverhead, and the ledger list derives from it", async () => {
+    const { ALLOCATION_OVERHEAD_CLASS_NAMES } = await import("../src/taxonomy/classes.ts");
+    const { ALLOCATION_OVERHEAD_CLASSES } = await import("../src/allocation/ledger.ts");
+    const fromFile = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8")).classes
+      .filter((r: { allocationOverhead?: boolean }) => r.allocationOverhead === true)
+      .map((r: { name: string }) => r.name);
+    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASS_NAMES], fromFile);
+    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASSES], fromFile);
+    assert.ok(fromFile.length > 0);
+  });
+
   test("parseClassTaxonomy rejects a non-boolean allocationOverhead and accepts its absence", () => {
     const rows = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"));
     const wrongType = structuredClone(rows);

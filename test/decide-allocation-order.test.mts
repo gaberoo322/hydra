@@ -6,7 +6,6 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
-import { ALLOCATION_OVERHEAD_CLASS_NAMES } from "../src/taxonomy/classes.ts";
 
 const AUTOPILOT = join(resolve(import.meta.dirname, ".."), "scripts", "autopilot");
 
@@ -184,12 +183,11 @@ print(json.dumps([da.line_of("dev_orch", None, rows), da.line_of("dev_target", "
 });
 
 describe("allocation overhead column", () => {
-  test("taxonomy.py and src/taxonomy/classes.ts read the same overhead classes from classes.json", () => {
-    const py_ = py(`
+  test("taxonomy.py reads the overhead classes from the allocationOverhead column", () => {
+    const got = py(`
 import json, taxonomy as t
 print(json.dumps(sorted(t.allocation_overhead_classes(t.load_taxonomy()))))`);
-    assert.deepEqual(py_, [...ALLOCATION_OVERHEAD_CLASS_NAMES].sort());
-    assert.ok(py_.length > 0);
+    assert.deepEqual(got, ["health"]);
   });
 });
 
