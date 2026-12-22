@@ -182,6 +182,7 @@ print(json.dumps([da.line_of("dev_orch", None, rows), da.line_of("dev_target", "
   });
 });
 
+describe("slot-wait bookkeeping", () => {
   const step = (open: Record<string, number>, now: number, props: Array<[string, string]>, admitted: string[]) =>
     py(`
 import json, decide_allocation as da
