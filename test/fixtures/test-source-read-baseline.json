@@ -73,7 +73,7 @@
   "pins\ttest/target-playbook-capability-branches.test.mts\tcode": 2,
   "pins\ttest/target-qa-verdict.test.mts\tprompt": 2,
   "pins\ttest/target-wire-or-retire-lane-invariant.test.mts\tprompt": 10,
-  "pins\ttest/taxonomy-classes.test.mts\tcode": 6,
+  "pins\ttest/taxonomy-classes.test.mts\tcode": 4,
   "pins\ttest/transcript-store.test.mts\tcode": 2,
   "pins\ttest/turn-snapshot-picks.test.mts\tcode": 2,
   "pins\ttest/watchdog-claude-hooks.test.mts\tcode": 5,

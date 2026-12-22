@@ -502,6 +502,7 @@
           "SentryWebhookPayloadSchema",
           "ServiceStripResponseSchema",
           "SlotEventsQuerySchema",
+          "SlotWaitSampleSchema",
           "StuckSignalSchema",
           "SubagentDispatchPostBodySchema",
           "SubagentFrictionBodySchema",

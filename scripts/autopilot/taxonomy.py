@@ -50,6 +50,7 @@ _TAXONOMY_REQUIRED_COLUMNS = (
     "cycleRecord",
     "worktreeGc",
     "reflectionDeposit",
+    "allocationOverhead",
 )
 
 # The three completion-obligation columns (#5473): required booleans that
@@ -179,6 +180,10 @@ def load_taxonomy(path: str | None = None) -> tuple[dict, ...]:
         for col in _TAXONOMY_OBLIGATION_COLUMNS:
             if not isinstance(row[col], bool):
                 raise _fail(f"{name}: {col} must be a boolean, got {row[col]!r}")
+        if not isinstance(row["allocationOverhead"], bool):
+            raise _fail(
+                f"{name}: allocationOverhead must be a boolean, got {row['allocationOverhead']!r}"
+            )
         if not isinstance(row["costClass"], str) or not row["costClass"]:
             raise _fail(f"{name}: costClass must be a non-empty string")
         if row["learningAgent"] is not None and (

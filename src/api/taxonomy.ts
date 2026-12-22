@@ -103,6 +103,7 @@ export function deriveTaxonomyClasses(
     cycleRecord: r.cycleRecord,
     worktreeGc: r.worktreeGc,
     reflectionDeposit: r.reflectionDeposit,
+    allocationOverhead: r.allocationOverhead,
     ...(typeof r.notes === "string" ? { notes: r.notes } : {}),
   }));
   return {
