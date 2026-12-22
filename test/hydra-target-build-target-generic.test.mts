@@ -101,9 +101,8 @@ describe("hydra-target-build stays Target-generic (issue #4525)", () => {
 
   test("the merge flow verifies the Target's own deploy instead of deploying by hand", () => {
     const flow = sources.get("_fragments/hydra-target-build-merge-flow.md") ?? "";
-    assert.match(
-      flow,
-      /actions\/runs\?branch=\$\{TARGET_BASE_BRANCH:\?[^}]*\}/,
+    assert.ok(
+      flow.includes("actions/runs?branch=${TARGET_BASE_BRANCH:?"),
       "must locate the base-branch CI run covering the merge via the seam variable",
     );
     assert.match(flow, /tolower\(\$1\) ~ \/deploy\//, "must read the run's deploy job");

@@ -900,6 +900,17 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
     assert.deepEqual(bare('```bash\nnpx tsx scripts/target/print-target-facts.ts --sh \\\n  --target "$X"\n```'), []);
   });
 
+  test("the canonical TARGET_ID conditional --target is the empty-id arm and is clean", () => {
+    assert.deepEqual(bare('```bash\nnpx tsx scripts/target/print-target-facts.ts --sh ${TARGET_ID:+--target "$TARGET_ID"}\n```'), []);
+  });
+
+  test("a conditional --target on any other variable is still a bare call", () => {
+    assert.deepEqual(
+      bare('```bash\nnpx tsx scripts/target/print-target-facts.ts --sh ${OTHER:+--target "$OTHER"}\n```'),
+      ["print-target-facts.ts"],
+    );
+  });
+
   test("a call through a variable the file assigns a CLI path to is a bare call", () => {
     const text = '```bash\nDC_CLI="${GATE:-}/gate/target-design-concept.ts"\nnode --experimental-strip-types "$DC_CLI" parse "$E"\n```';
     assert.deepEqual(bare(text), ["$DC_CLI"]);

@@ -380,7 +380,7 @@ HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$TARGET_WEB_URL/api/health")
 
 ### 8. Post-merge verify — the main-branch CI run (revert PR on regression)
 
-Post-merge verification is the **non-deploy jobs of the same main-branch CI run**
+Post-merge verification is the **non-deploy jobs of the same base-branch CI run**
 from Step 7.5(c) — the Target's declared checks re-run on the merged commit. Do
 NOT run the test suite in `$TARGET_WS` (the serving tree) and do NOT treat the
 PR's pre-merge run as post-merge proof.

@@ -885,10 +885,23 @@ function invocationUnits(text: string): Array<{ line: number; unit: string }> {
   return units;
 }
 
+/** The one conditional form that stands for the seam's empty-id arm: `--target` only when `TARGET_ID` is set. */
+const SEAM_CONDITIONAL_TARGET = '${TARGET_ID:+--target "$TARGET_ID"}';
+
+/**
+ * Whether a unit passes `--target`. An unconditional `--target` always does; a conditional `${VAR:+--target ...}` does
+ * only in the canonical `TARGET_ID` form (the empty-id arm INV-2 allows), so any other conditional stays a bare call. Pure.
+ */
+function dischargesTarget(unit: string): boolean {
+  const withoutSeamArm = unit.split(SEAM_CONDITIONAL_TARGET).join(" ");
+  if (withoutSeamArm !== unit) return true;
+  return /(?<![\w-])--target(?:=|\s|$)/.test(unit) && !/:\+\s*--target/.test(unit.replace(SEAM_CONDITIONAL_TARGET, ""));
+}
+
 /**
  * Every invocation in one Target playbook or fragment of a `--target` CLI that passes no `--target`, fenced or inline.
  * A unit is an invocation when it names a CLI (by base name, or through a variable the same file assigns a path to the
- * CLI) beside a shell runner; `--target` anywhere in the unit discharges it. Pure.
+ * CLI) beside a shell runner; `--target` (unconditional, or the canonical `TARGET_ID` conditional) discharges it. Pure.
  */
 export function findBareTargetCalls(text: string, clis: readonly string[]): BareCall[] {
   const names = clis.map(escapeRegExp).join("|");
@@ -902,7 +915,7 @@ export function findBareTargetCalls(text: string, clis: readonly string[]): Bare
     const viaName = cliRe.exec(unit);
     const viaVar = varRe ? varRe.exec(unit) : null;
     if (!viaName && !viaVar) continue;
-    if (/(?<![\w-])--target(?:=|\s|$)/.test(unit)) continue;
+    if (dischargesTarget(unit)) continue;
     out.push({ line, cli: viaName ? viaName[1] : (viaVar as RegExpExecArray)[0], unit: unit.trim().slice(0, 160) });
   }
   return out;
