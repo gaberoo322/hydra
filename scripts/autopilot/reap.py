@@ -1587,17 +1587,15 @@ def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str 
 
     ADR-0048 D1 (#6067, INV-10/INV-11): the argument is a slot key
     (`taxonomy.slot_key`) or a bare class. A key names its slot directly. A bare
-    class on a named fleet falls back to the one `<class>@<targetId>` slot whose
-    stamped `task_id` is the completing task, so a hook-synthesised completion
+    class on a named fleet falls back to the `<class>@<targetId>` record whose
+    stamped `task_id` is the completing task (`taxonomy.resolve_slot_key`), so a hook-synthesised completion
     (which knows the class, not the Target) still frees the right Target's slot.
     No match keeps the bare key, exactly as before."""
     cls, target_id = taxonomy.split_slot_key(key)
     if target_id is not None:
         return cls, target_id, key
-    found = taxonomy.slot_for_task(s.get("slots"), cls, task_id)
-    if found is not None:
-        return cls, taxonomy.split_slot_key(found)[1], found
-    return cls, None, key
+    found = taxonomy.resolve_slot_key(s, key, task_id)
+    return cls, taxonomy.split_slot_key(found)[1], found
 
 
 def _snapshot_completion_slot(s: dict, slot_key: str, task_id: str) -> CompletionSnapshot:
@@ -1913,8 +1911,12 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # soft-cap `failed` wins, and every other class keeps `completed`.
     if status == "completed" and cls == "dev_orch" and _dispatch_made_no_work(task_id, total_tokens) is True:
         status = "empty"
-    if soft_cap_hit and cls not in s.get("burned_classes", []):
-        s.setdefault("burned_classes", []).append(cls)
+    # A named Target's burn is keyed by its slot key (design-concept INV-5) so one
+    # Target's runaway never stops the class on another; bare `cls` stays for
+    # legacy and signal reaps (`decide_lanes.burned_view` reads both shapes).
+    burn_key = slot_key if target_id else cls
+    if soft_cap_hit and burn_key not in s.get("burned_classes", []):
+        s.setdefault("burned_classes", []).append(burn_key)
 
     # ------------------------------------------------------------------
     # Phase 1 — SNAPSHOT (issue #4304). Every slot-derived field the fire
