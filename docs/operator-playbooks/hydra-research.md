@@ -14,10 +14,9 @@ Research improvement opportunities for the Hydra orchestrator (`~/hydra`). Produ
 
 ## Phase 1: Load Context (inline, parallel)
 
-Bind the Target first (`scripts/target/print-target-facts.ts`, ADR-0048): empty `$TARGET_WS` means unresolved, so skip the Target reads below instead of substituting a path.
+Bind the Target seam first (`scripts/target/print-target-facts.ts`); an empty `$TARGET_WS` skips the Target reads.
 
 ```bash
-unset TARGET_WS TARGET_APP_DIR
 eval "$(cd ~/hydra && npx tsx scripts/target/print-target-facts.ts --sh)"
 ```
 
