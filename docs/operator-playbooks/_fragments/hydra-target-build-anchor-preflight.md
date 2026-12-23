@@ -225,8 +225,8 @@ names, never against the banner'd doc.
 # plan cites as its premise. Empty list ⇒ the check is a no-op (nothing planned
 # from a doc). SUBSTITUTE the real paths your plan grounds on:
 GROUND_DOCS="$TARGET_WS/docs/north-star.md
-$HOME/hydra/config/direction/priorities.md
-$HOME/hydra/config/direction/vision.md"
+$TARGET_WS/.hydra/direction/priorities.md
+$TARGET_WS/.hydra/direction/vision.md"
 
 HIT_DOCS=""
 while IFS= read -r doc; do

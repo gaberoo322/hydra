@@ -5,7 +5,7 @@
  * fans out to, a sibling of the timer-diff path (`wiring-liveness.ts`) and the
  * output-series path (`wiring-liveness-output.ts`). Where the output check
  * catches a live source pinned at/below a floor, THIS check catches a declared
- * `kind: leading` outcome (`config/direction/outcomes.yaml`) whose current
+ * `kind: leading` outcome (`.hydra/direction/outcomes.yaml`) whose current
  * reading is `null` — i.e. the metric has NO reading at all: its producer never
  * wrote the metric file, or the file went missing/unparseable.
  *
@@ -32,7 +32,6 @@
 import {
   loadOutcomes,
   getOutcomeValue,
-  DEFAULT_OUTCOMES_FILE,
   type Outcome,
   type LoadOutcomesResult,
 } from "../../outcomes.ts";
@@ -98,7 +97,7 @@ export interface DarkOutcomesDeps {
   loadOutcomes?: OutcomesLoader;
   /** Injectable per-outcome value reader; defaults to {@link getOutcomeValue}. */
   readOutcomeValue?: OutcomeValueReader;
-  /** Path to the outcomes manifest; defaults to {@link DEFAULT_OUTCOMES_FILE}. */
+  /** Path to the outcomes manifest; defaults to the active Target's `.hydra/direction/outcomes.yaml`. */
   outcomesPath?: string;
   /**
    * Grace window (ms) beyond which a finite reading's file mtime marks it STALE.
@@ -166,7 +165,7 @@ export async function evaluateDarkOutcomes(
 ): Promise<OutcomeEvaluation> {
   const load = deps.loadOutcomes ?? loadOutcomes;
   const readValue = deps.readOutcomeValue ?? getOutcomeValue;
-  const outcomesPath = deps.outcomesPath ?? DEFAULT_OUTCOMES_FILE;
+  const outcomesPath = deps.outcomesPath;
   const maxStaleMs = deps.maxStaleMs ?? DEFAULT_OUTCOME_MAX_STALE_MS;
   const nowMs = (deps.now ?? Date.now)();
 

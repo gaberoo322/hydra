@@ -82,6 +82,41 @@ function runHook(
   };
 }
 
+/**
+ * The commands the hook looks up on PATH during one call, sorted. PATH holds only
+ * recording wrappers for the commands the hook needs; bash hands every other
+ * lookup to `command_not_found_handle`, which records it too.
+ */
+function commandsStartedBy(payload: Record<string, unknown>): string[] {
+  const bin = mkdtempSync(join(FIXTURE_DIR, "recorded-path-"));
+  const lookup = (name: string): string => {
+    const found = spawnSync("bash", ["-c", 'command -v "$1"', "lookup", name], { encoding: "utf8" });
+    assert.equal(found.status, 0, `${name} must be on PATH`);
+    return found.stdout.trim();
+  };
+  const bash = lookup("bash");
+  for (const name of ["cat", "python3", "realpath"]) {
+    writeFileSync(
+      join(bin, name),
+      `#!${bash}\nprintf '%s\\n' ${name} >&3\nexec "${lookup(name)}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
+  const r = spawnSync(bash, [HOOK], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe", "pipe"], // fd 3 carries the recorded names
+    env: {
+      ...process.env,
+      PATH: bin,
+      HYDRA_FENCE_ROOTS_FILE: ROOTS_FILE,
+      "BASH_FUNC_command_not_found_handle%%": `() { printf '%s\\n' "$1" >&3; return 127; }`,
+    },
+  });
+  assert.equal(r.status, 0, `expected exit 0, got ${r.status}; stderr=${r.stderr}`);
+  return (r.output[3] ?? "").split("\n").filter(Boolean).sort();
+}
+
 describe("worktree-write-fence — pass-through cases", () => {
   test("operator session (cwd == main hydra tree) is unaffected", () => {
     const r = runHook({
@@ -447,24 +482,23 @@ describe("worktree-write-fence — Target roots file (issue #6020)", () => {
   });
 });
 
-describe("worktree-write-fence — performance", () => {
-  test("typical invocation completes in under 250ms", () => {
-    // PreToolUse hooks run synchronously and stall every tool call. A python
-    // shell-out per parse field puts us in the ~30-80ms range; we leave
-    // generous headroom for cold-cache CI runners.
-    const start = Date.now();
-    const r = runHook({
+describe("worktree-write-fence — process budget", () => {
+  test("an allowed call starts one cat, one python3 per payload field, one realpath per compared path, and nothing else", () => {
+    // PreToolUse hooks run synchronously and stall every tool call, and process
+    // starts are this hook's cost. Counting them does not depend on host load.
+    const calls = commandsStartedBy({
       cwd: "/home/gabe/hydra/.claude/worktrees/agent-abc123",
       tool_name: "Edit",
       tool_input: {
         file_path: "/home/gabe/hydra/.claude/worktrees/agent-abc123/src/foo.ts",
       },
     }); // INV-13: runs with the roots file present
-    const elapsed = Date.now() - start;
-    assert.equal(r.status, 0);
-    assert.ok(
-      elapsed < 250,
-      `fence ran in ${elapsed}ms — too slow for a per-tool-call hook`,
-    );
+    const payloadFields = ["cwd", "tool_name", "file_path", "agent_id"];
+    const comparedPaths = ["cwd", "file_path"];
+    assert.deepEqual(calls, [
+      "cat",
+      ...payloadFields.map(() => "python3"),
+      ...comparedPaths.map(() => "realpath"),
+    ]);
   });
 });

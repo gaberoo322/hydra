@@ -39,9 +39,9 @@
  *                                   (issue #3803; see `parseChangedFiles`).
  *   TARGET_MUTATION_KILL_FLOOR    — operator override of the kill-rate floor
  *                                   (integer percent). The floor's home is the
- *                                   Target Manifest's riskCritical.mutationKillFloor;
- *                                   DEFAULT_TARGET_KILL_FLOOR applies only when
- *                                   the manifest omits it.
+ *                                   Target Manifest's riskCritical.mutationKillFloor.
+ *                                   There is no default: a manifest that omits it
+ *                                   is invalid and the gate exits 1.
  *   TARGET_PROJECT_DIR            — absolute path to the Target repo checkout
  *                                   to mutate (default: cwd). The runner reuses
  *                                   it to read source + run the test command.
@@ -112,17 +112,16 @@ import {
 } from "../../src/mutation-gate-inputs.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
-export const DEFAULT_TARGET_KILL_FLOOR = 60;
 const DEFAULT_TIME_BUDGET_MS = 540_000;
 
 /**
  * The Target's kill floor: a valid `TARGET_MUTATION_KILL_FLOOR` env value (the
- * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`,
- * else {@link DEFAULT_TARGET_KILL_FLOOR} (a manifest that omits it). Pure; a
- * manifest value is checked by {@link manifestKillFloorError} before it reaches here.
+ * operator override) wins, else the manifest's `riskCritical.mutationKillFloor`.
+ * Reads that one env var, no IO. The manifest schema refuses an omitted floor and
+ * {@link manifestKillFloorError} an invalid one before either reaches here.
  */
-export function resolveTargetKillFloor(manifestFloor: number | undefined): number {
-  return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor ?? DEFAULT_TARGET_KILL_FLOOR);
+export function resolveTargetKillFloor(manifestFloor: number): number {
+  return parseIntEnv("TARGET_MUTATION_KILL_FLOOR", manifestFloor);
 }
 
 /**
@@ -146,8 +145,8 @@ export function manifestKillFloorError(floor: number): string | null {
  * risk-critical test file or declaration never becomes a mutation target. Order
  * and de-duplication follow `classifyRisk`'s matched-path contract (input order,
  * de-duplicated). The caller sources `surface`/`appSubdir` from
- * `.hydra/manifest.json` via `loadRiskSurface` (issue #3018) — no hardcoded
- * betting const.
+ * `.hydra/manifest.json` via `resolveManifestRoot` + `loadManifest` (issue
+ * #3018) — no hardcoded betting const.
  *
  * hydra-betting roots its source tree at `web/`, so a real diff path is
  * `web/src/lib/providers/...`. `classifyTargetRisk().matchedPaths` deliberately
@@ -319,7 +318,8 @@ async function main(): Promise<number> {
   }
 
   // Issue #3018: source the risk surface from the target's
-  // `.hydra/manifest.json` (via loadRiskSurface) instead of a hardcoded const.
+  // `.hydra/manifest.json` (via resolveManifestRoot + loadManifest, below)
+  // instead of a hardcoded const.
   // Fail LOUD, fail CLOSED (ADR-0026 decision 7): a missing/malformed manifest
   // aborts the gate with an operator-facing error rather than silently
   // classifying every path as "safe" (which would skip mutation on a
@@ -400,9 +400,7 @@ async function main(): Promise<number> {
   }
 
   // Issue #1057: a single floor — explicitly NOT a tier ladder. Either the
-  // changed money-critical files clear this bar or the build fails. The default
-  // is higher than the Orchestrator base floor because every file we reach here
-  // handles real money.
+  // changed money-critical files clear this bar or the build fails.
   const killFloor = resolveTargetKillFloor(manifest.riskCritical.mutationKillFloor);
   const timeBudgetMs = parseIntEnv("MUTATION_TIME_BUDGET_MS", DEFAULT_TIME_BUDGET_MS);
   const maxMutantsRaw = process.env.MUTATION_MAX_MUTANTS;

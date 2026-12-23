@@ -43,7 +43,7 @@ import { compareMergeDanger, parseMergeDangerField } from "../../src/qa/change-s
 import { isMechanicalCompanion } from "../../src/scope-section.ts";
 import { detectOneWayDoor, type OneWayDoorInput } from "../../src/qa/one-way-door.ts";
 import { InvalidArgumentError, GateInvariantError } from "../../src/errors.ts";
-import { loadRiskSurface, parseTargetFlags } from "../target/target-risk-surface.ts";
+import { loadRiskSurface, parseTargetFlags, resolveCliTarget } from "../target/target-risk-surface.ts";
 import { loadCodingStandards, type LoadResult } from "../../src/qa/standards-loader.ts";
 import {
   evaluateBaselineRaise,
@@ -73,7 +73,8 @@ export interface PacketDeps {
 /**
  * Resolve the dispatch Target's risk surface from `--target <id>` (ADR-0048 D7).
  * Never implicit: without `--target` there is NO surface, so an Orchestrator PR
- * is never judged against a Target's. A bare `--target`, an unknown / retired /
+ * is never judged against a Target's. The surface comes from the named Target's
+ * registry workspace, never from TARGET_MANIFEST_ROOT. A bare `--target`, an unknown / retired /
  * onboarding id (unless `--allow-onboarding`) or an unreadable manifest throws,
  * and the caller runs this BEFORE any packet file is written.
  */
@@ -81,12 +82,12 @@ export function resolvePacketRiskSurface(argv: readonly string[]): OneWayDoorInp
   const flags = parseTargetFlags(argv);
   if (flags.targetId === undefined) return undefined;
   if (flags.targetId === null) throw new InvalidArgumentError("--target needs a Target id");
-  const loaded = loadRiskSurface({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
-  if (loaded.ok === false) {
-    throw new GateInvariantError(
-      `cannot resolve the risk surface for Target '${flags.targetId}': ${(loaded as { ok: false; errors: string[] }).errors.join("; ")}`,
-    );
-  }
+  const unresolved = (errors: string[]) =>
+    new GateInvariantError(`cannot resolve the risk surface for Target '${flags.targetId}': ${errors.join("; ")}`);
+  const cli = resolveCliTarget({ targetId: flags.targetId, allowOnboarding: flags.allowOnboarding });
+  if (cli.ok === false) throw unresolved(cli.errors);
+  const loaded = loadRiskSurface({ ...cli.selector, root: cli.workspace });
+  if (loaded.ok === false) throw unresolved(loaded.errors);
   return { surface: loaded.surface, appSubdir: loaded.appSubdir };
 }
 
@@ -277,7 +278,7 @@ if (isEntrypoint(import.meta.url)) {
   await runCli("qa-packet", async () => {
     const argv = process.argv.slice(2);
     const file = flagValue(argv, "--preflight");
-    if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name] [--target <id>]");
+    if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name] [--target <id> [--allow-onboarding]]");
     const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
     const riskSurface = resolvePacketRiskSurface(argv);
     const pre = readPreflight(file);

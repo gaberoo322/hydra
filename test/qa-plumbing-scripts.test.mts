@@ -681,18 +681,22 @@ const FLEET_SURFACE = { surface: ["ledger/", "settle.ts"], appSubdir: "app" };
 
 /**
  * A fixture Target registry under `dir`: one Target per lifecycle, each with a valid manifest declaring
- * {@link FLEET_SURFACE}, plus two active Targets whose manifest is missing or malformed. Returns the registry path.
+ * {@link FLEET_SURFACE}, an active `other` declaring a different surface, and two active Targets whose manifest is
+ * missing or malformed. Returns the registry path.
  */
 function fleetRegistry(dir: string): string {
-  const manifest = JSON.stringify({
-    version: 1,
-    verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: FLEET_SURFACE.appSubdir },
-    riskCritical: { surface: FLEET_SURFACE.surface, mutationKillFloor: 60 },
-  });
+  const declaring = (surface: string[]) =>
+    JSON.stringify({
+      version: 1,
+      verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: FLEET_SURFACE.appSubdir },
+      riskCritical: { surface, mutationKillFloor: 60 },
+    });
+  const manifest = declaring(FLEET_SURFACE.surface);
   const rows: Array<{ id: string; lifecycle: string; manifest: string | null }> = [
     { id: "live", lifecycle: "active", manifest },
     { id: "fresh", lifecycle: "onboarding", manifest },
     { id: "old", lifecycle: "retired", manifest },
+    { id: "other", lifecycle: "active", manifest: declaring(["pricing/"]) },
     { id: "bare", lifecycle: "active", manifest: null },
     { id: "garbled", lifecycle: "active", manifest: "{ not json" },
   ];
@@ -915,22 +919,24 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
   });
 
   test("packet: without --target no risk surface is resolved, even when the registry has an active Target", () => {
-    assert.equal(resolvePacketRiskSurface(["--preflight", "x.json"]), undefined);
+    withFleet(() => assert.equal(resolvePacketRiskSurface(["--preflight", "x.json"]), undefined));
   });
 
-  test("packet: a bare --target and an unknown Target id throw before anything is written", () => {
-    assert.throws(() => resolvePacketRiskSurface(["--target"]), (e: unknown) => (e as { code?: string }).code === "invalid-argument");
-    assert.throws(() => resolvePacketRiskSurface(["--target", "no-such-target-6060"]), (e: unknown) => (e as { code?: string }).code === "gate-invariant");
+  test("packet: a bare --target and an unknown Target id throw typed errors", () => {
+    withFleet(() => {
+      assert.throws(() => resolvePacketRiskSurface(["--target"]), (e: unknown) => (e as { code?: string }).code === "invalid-argument");
+      assert.throws(() => resolvePacketRiskSurface(["--target", "no-such-target"]), isGateInvariant);
+    });
   });
 
   /** Run `body` in-process against {@link fleetRegistry}, with no ambient manifest root; the env is restored after. */
-  function withFleet(body: () => void): void {
+  function withFleet(body: (dir: string) => void): void {
     const dir = mkdtempSync(join(tmpdir(), "qa-packet-fleet-"));
     const saved = { [TARGET_REGISTRY_PATH_ENV]: process.env[TARGET_REGISTRY_PATH_ENV], TARGET_MANIFEST_ROOT: process.env.TARGET_MANIFEST_ROOT };
     try {
       process.env[TARGET_REGISTRY_PATH_ENV] = fleetRegistry(dir);
       delete process.env.TARGET_MANIFEST_ROOT;
-      body();
+      body(dir);
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
@@ -943,6 +949,13 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
 
   test("packet: a valid --target id resolves to its manifest's surface and app subdir", () => {
     withFleet(() => assert.deepEqual(resolvePacketRiskSurface(["--target", "live"]), FLEET_SURFACE));
+  });
+
+  test("packet: an exported TARGET_MANIFEST_ROOT never overrides the Target that --target names", () => {
+    withFleet((dir) => {
+      process.env.TARGET_MANIFEST_ROOT = join(dir, "other");
+      assert.deepEqual(resolvePacketRiskSurface(["--target", "live"]), FLEET_SURFACE);
+    });
   });
 
   test("packet: a retired --target id throws even with --allow-onboarding", () => {
@@ -1918,17 +1931,28 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
     }
   });
 
-  test("packet CLI: a --target that does not resolve exits 1 with no packet file written; one that resolves writes the packet", () => {
-    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
-    try {
-      const registry = fleetRegistry(dir);
-      const scratch = join(dir, "tmp"); // the CLI's TMPDIR: the only place it creates packet files
-      mkdirSync(scratch);
-      for (const bin of ["git", "gh"]) fakeBin(dir, bin, "exit 0");
-      const pre = join(dir, "pre.json");
-      writeFileSync(pre, JSON.stringify(readyPre()));
-      const run = (id: string) =>
-        spawnScript("packet.ts", ["--preflight", pre, "--repo", "owner/repo", "--target", id], {
+  /** `packet.ts` over {@link fleetRegistry}, with fake git/gh serving a one-file diff under `live`'s risk surface. */
+  function fleetPacketCli(dir: string) {
+    const registry = fleetRegistry(dir);
+    const scratch = join(dir, "tmp"); // the CLI's TMPDIR: the only place it creates packet files
+    mkdirSync(scratch);
+    const file = `${FLEET_SURFACE.appSubdir}/${FLEET_SURFACE.surface[0]}book.ts`;
+    fakeBin(
+      dir,
+      "git",
+      [
+        'case "$*" in',
+        `  *"diff "*--name-only*) echo "${file}" ;;`,
+        `  *"diff "*) printf '%s\\n' "diff --git a/${file} b/${file}" "--- a/${file}" "+++ b/${file}" "@@ -1,1 +1,1 @@" "-old" "+new" ;;`,
+        "esac",
+      ].join("\n"),
+    );
+    fakeBin(dir, "gh", "exit 0");
+    const pre = join(dir, "pre.json");
+    writeFileSync(pre, JSON.stringify(readyPre()));
+    return {
+      run: (targetArgs: string[]) =>
+        spawnScript("packet.ts", ["--preflight", pre, "--repo", "owner/repo", ...targetArgs], {
           dir,
           env: {
             TMPDIR: scratch,
@@ -1938,19 +1962,42 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
             TARGET_MANIFEST_ROOT: "",
             [TARGET_REGISTRY_PATH_ENV]: registry,
           },
-        });
-      const packetDirs = () => readdirSync(scratch).filter((f) => f.startsWith("qa-packet-"));
+        }),
+      packetDirs: () => readdirSync(scratch).filter((f) => f.startsWith("qa-packet-")),
+    };
+  }
 
-      for (const id of ["no-such-target", "old", "fresh", "bare"]) {
-        const r = run(id);
-        assert.equal(r.status, 1, `${id}: ${r.stderr}`);
-        assert.equal(r.stdout, "", id);
-        assert.deepEqual(packetDirs(), [], `${id}: no packet file`);
+  test("packet CLI: a --target that does not resolve exits 1 with no packet file written; one that resolves writes the packet", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
+    try {
+      const { run, packetDirs } = fleetPacketCli(dir);
+      for (const args of [["--target"], ...["no-such-target", "old", "fresh", "bare"].map((id) => ["--target", id])]) {
+        const r = run(args);
+        assert.equal(r.status, 1, `${args}: ${r.stderr}`);
+        assert.equal(r.stdout, "", String(args));
+        assert.deepEqual(packetDirs(), [], `${args}: no packet file`);
       }
       // The same invocation with a resolvable id does write there, so the empty listings above mean something.
-      const good = run("live");
+      const good = run(["--target", "live"]);
       assert.equal(good.status, 0, good.stderr);
       assert.equal(packetDirs().length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("packet CLI: the one-way-door detector judges the diff against the --target surface only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
+    try {
+      const { run } = fleetPacketCli(dir);
+      const detector = (args: string[]) => {
+        const r = run(args);
+        assert.equal(r.status, 0, r.stderr);
+        return /detector=([\w-]+)/.exec(readFileSync(JSON.parse(r.stdout).reviewPacketPath, "utf8"))?.[1];
+      };
+      assert.equal(detector(["--target", "live"]), "one-way");
+      assert.equal(detector(["--target", "other"]), "two-way", "a Target whose surface omits the path");
+      assert.equal(detector([]), "two-way", "no Target named");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

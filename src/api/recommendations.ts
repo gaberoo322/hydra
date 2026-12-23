@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { readFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { resolve } from "node:path";
+import { resolveDirectionPath } from "../target/direction.ts";
 
 import { getStatus as getSchedulerStatus } from "../scheduler/heartbeat.ts";
 import { logger } from "../logger.ts";
@@ -24,7 +25,6 @@ import { logger } from "../logger.ts";
 // health-diagnostics.ts.
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME, "hydra");
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
 
 /**
  * The narrow I/O readers the handler depends on. Each defaults to the real
@@ -39,7 +39,12 @@ export interface RecommendationsReaderDeps {
 }
 
 async function defaultReadPriorities(): Promise<string> {
-  return readFile(join(CONFIG_PATH, "direction", "priorities.md"), "utf-8");
+  const dir = resolveDirectionPath("priorities.md");
+  if (dir.ok === false) {
+    logger.warn({ code: dir.code, errors: dir.errors }, "[API] recommendations: target unresolvable for priorities.md");
+    return "";
+  }
+  return readFile(dir.path, "utf-8");
 }
 
 export function createRecommendationsRouter(deps: RecommendationsReaderDeps = {}) {

@@ -26,7 +26,6 @@ import {
   filterMoneyCriticalCandidates as filterRaw,
   classifyNoSignal,
   buildScopedTestCommand,
-  DEFAULT_TARGET_KILL_FLOOR,
   resolveTargetKillFloor,
   manifestKillFloorError,
 } from "../scripts/target/mutation-check.ts";
@@ -766,9 +765,9 @@ describe("parseChangedFiles → filterMoneyCriticalCandidates — space-separate
   });
 });
 
-describe("resolveTargetKillFloor — env override > manifest > default (issue #6060)", () => {
+describe("resolveTargetKillFloor — env override > manifest (issue #6060)", () => {
   const KEY = "TARGET_MUTATION_KILL_FLOOR";
-  const MANIFEST_FLOOR = DEFAULT_TARGET_KILL_FLOOR + 15;
+  const MANIFEST_FLOOR = 75;
   const ENV_FLOOR = MANIFEST_FLOOR + 5;
 
   /** Run `body` with the env var set (or unset), restoring the caller's value after. */
@@ -792,19 +791,16 @@ describe("resolveTargetKillFloor — env override > manifest > default (issue #6
     assert.equal(withEnv(String(ENV_FLOOR), () => resolveTargetKillFloor(MANIFEST_FLOOR)), ENV_FLOOR);
   });
 
-  test("no manifest floor and no env value uses the default", () => {
-    assert.equal(withEnv(undefined, () => resolveTargetKillFloor(undefined)), DEFAULT_TARGET_KILL_FLOOR);
-  });
-
-  test("an invalid env value falls back to the manifest floor, not the default", () => {
+  test("an invalid env value falls back to the manifest floor", () => {
     assert.equal(withEnv("not-a-number", () => resolveTargetKillFloor(MANIFEST_FLOOR)), MANIFEST_FLOOR);
   });
 });
 
-describe("mutation-check CLI — a fractional manifest floor is refused by the gate itself, fail-closed", () => {
+describe("mutation-check CLI — the gate takes its floor from the manifest and fails closed without a valid one", () => {
   const makeTmpDir = tmpDirTracker();
 
-  function runGate(mutationKillFloor: number) {
+  /** Run the gate over a manifest declaring `mutationKillFloor` (undefined omits the key), with `envFloor` as the override. */
+  function runGate(mutationKillFloor: number | undefined, envFloor = "") {
     const root = makeTmpDir("mutation-floor-");
     mkdirSync(join(root, ".hydra"));
     writeFileSync(
@@ -821,11 +817,34 @@ describe("mutation-check CLI — a fractional manifest floor is refused by the g
       {
         cwd: process.cwd(),
         encoding: "utf8",
-        env: { ...process.env, CHANGED_FILES: "src/money/ledger.ts", TARGET_MANIFEST_ROOT: root, PR_BODY: "" },
+        env: { ...process.env, CHANGED_FILES: "src/money/ledger.ts", TARGET_MANIFEST_ROOT: root, TARGET_MUTATION_KILL_FLOOR: envFloor, PR_BODY: "" },
         timeout: 60_000,
       },
     );
   }
+
+  test("the manifest's floor is the floor the run uses", () => {
+    const r = runGate(75);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
+  });
+
+  test("an env override beats the manifest's floor in the run", () => {
+    const r = runGate(75, "80");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=80%/);
+  });
+
+  test("a manifest that omits the floor exits 1 naming the missing field, even with an env override set", () => {
+    for (const envFloor of ["", "80"]) {
+      const r = runGate(undefined, envFloor);
+      assert.equal(r.status, 1, r.stderr);
+      const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+      assert.equal(out.status, "error");
+      assert.ok(out.errors.some((e: string) => e.includes("mutationKillFloor")), r.stdout);
+      assert.match(r.stderr, /mutationKillFloor/);
+    }
+  });
 
   test("a 0.6 fraction exits 1 with status error", () => {
     const r = runGate(0.6);

@@ -116,7 +116,6 @@
       },
       "failedServices": 0
     },
-    "direction_drift": false,
     "scheduler": {
       "codex_running": {
         "ok": false,

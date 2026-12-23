@@ -1,6 +1,6 @@
 /**
  * turn-snapshot/passthrough.ts — the HTTP-passthrough Turn Snapshot collectors
- * (ADR-0043 slice 5, #4933): health, direction drift, scout alerts, realm
+ * (ADR-0043 slice 5, #4933): health, scout alerts, realm
  * share, usage eligibility, emergency brake, class stats, allocation, scheduler,
  * recommendations and slot events.
  *
@@ -17,11 +17,6 @@
  * test/fixtures/turn-snapshot/passthrough/ pin them):
  *   - health: the `/health` `status` + `redis` fields, or a failed read;
  *     `failedServices` = lines matching "hydra" in the failed systemd user units.
- *   - direction drift (#1791): `true` when a readable live Target direction doc
- *     (`$HYDRA_TARGET_REPO/direction/{priorities,roadmap}.md`, else the Target
- *     workspace from src/target-config.ts) differs byte-wise from its readable
- *     committed copy under `${HYDRA_CONFIG_PATH:-$HOME/hydra/config}/direction`;
- *     a missing side never drifts. Read-only.
  *   - realm share (#4161): orch dispatch tokens over orch+target dispatch
  *     tokens from `/usage` `bySkillByModel`, folded through the taxonomy
  *     `scope` column of scripts/autopilot/classes.json ("both" and unknown
@@ -35,7 +30,7 @@
  *     consecutive non-merges ({@link stallBand}: <5 ok / 5-7 alert / >=8 hard-stop).
  *   - recommendations: the count and the first action (sliced to 60).
  *
- * The last three plus direction drift have no decide.py reader; they land in
+ * The last three have no decide.py reader; they land in
  * the snapshot's `observability` section (the operator's per-turn record).
  *   - slot events (#509, #4510): `/autopilot/slot-events?last_id=<cursor>&count=<n>`,
  *     the cursor from HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID (default `0`,
@@ -46,7 +41,6 @@
  * catches an unexpected throw and returns that collector's full fallback value.
  */
 
-import { join } from "node:path";
 import { DEGRADE, degradeDetail, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { parseJsonRead } from "./github-port.ts";
 import { isSet } from "./json-values.ts";
@@ -62,9 +56,6 @@ export const SLOT_EVENTS_FALLBACK = '{"events": [], "last_id": null}';
 
 /** Raw env the passthrough collectors read (values as `process.env` holds them). */
 export interface PassthroughEnv {
-  readonly HOME?: string;
-  readonly HYDRA_CONFIG_PATH?: string;
-  readonly HYDRA_TARGET_REPO?: string;
   readonly HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID?: string;
   readonly HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT?: string;
 }
@@ -76,8 +67,6 @@ export interface PassthroughDeps {
   readonly env: PassthroughEnv;
   /** Absolute path of the class taxonomy (scripts/autopilot/classes.json). */
   readonly taxonomyPath: string;
-  /** The Target workspace when HYDRA_TARGET_REPO is unset (src/target-config.ts in production). */
-  readonly targetWorkspace: () => string;
 }
 
 // ---------------------------------------------------------------------------
@@ -254,22 +243,6 @@ async function collectHealth(deps: PassthroughDeps): Promise<CollectorOutcome<He
   return outcome("health", { service, failedServices: foldFailedServices(units) }, degraded);
 }
 
-const DIRECTION_DOCS = ["priorities.md", "roadmap.md"] as const;
-
-export async function collectDirectionDrift(deps: PassthroughDeps): Promise<CollectorOutcome<boolean>> {
-  const targetDir = join(deps.env.HYDRA_TARGET_REPO || deps.targetWorkspace(), "direction");
-  const orchDir = join(deps.env.HYDRA_CONFIG_PATH || join(deps.env.HOME ?? "", "hydra", "config"), "direction");
-  let drift = false;
-  for (const doc of DIRECTION_DOCS) {
-    const [live, copy] = await Promise.all([deps.host.readFile(join(targetDir, doc)), deps.host.readFile(join(orchDir, doc))]);
-    if (live !== null && copy !== null && !live.equals(copy)) {
-      drift = true;
-      break;
-    }
-  }
-  return outcome("direction-drift", drift, []);
-}
-
 async function collectRealmShare(deps: PassthroughDeps): Promise<CollectorOutcome<Classified<number>>> {
   const [read, taxonomyBytes] = await Promise.all([deps.hydra.get("/usage"), deps.host.readFile(deps.taxonomyPath)]);
   let taxonomy: Parsed;
@@ -321,7 +294,6 @@ export async function collectSlotEvents(deps: PassthroughDeps): Promise<Collecto
 /** Each passthrough collector's typed value (the JSON Turn Snapshot is built from these, ADR-0043 slice 6). */
 export interface PassthroughValueMap {
   health: HealthValue;
-  "direction-drift": boolean;
   "realm-share": Classified<number>;
   "usage-eligibility": Classified<string>;
   "emergency-brake": Classified<string>;
@@ -352,7 +324,6 @@ const FAILED: Classified<never> = { ok: false, reason: DEGRADE.ALL_READS_FAILED 
 /** Collector name → collect + fallback value, in no particular order (the caller's order is the output order). */
 export const PASSTHROUGH_COLLECTORS: { readonly [K in PassthroughName]: PassthroughEntry<K> } = {
   health: entry<"health">(collectHealth, { service: FAILED, failedServices: 0 }),
-  "direction-drift": entry<"direction-drift">(collectDirectionDrift, false),
   "realm-share": entry<"realm-share">(collectRealmShare, FAILED),
   "usage-eligibility": entry<"usage-eligibility">(collectUsageEligibility, FAILED),
   "emergency-brake": entry<"emergency-brake">(collectEmergencyBrake, FAILED),

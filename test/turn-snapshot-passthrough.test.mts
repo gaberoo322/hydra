@@ -5,7 +5,7 @@
  *
  * 1. GOLDEN (ADR-0043 Decision 4): every file under
  *    test/fixtures/turn-snapshot/passthrough/ was captured by running the OLD
- *    bash collectors (collect_health, collect_direction_drift,
+ *    bash collectors (collect_health,
  *    collect_realm_share, collect_usage_eligibility,
  *    collect_emergency_brake, collect_class_stats, the allocation collector,
  *    collect_scheduler, collect_recommendations, collect_slot_events) at the
@@ -32,7 +32,6 @@ import { join, resolve } from "node:path";
 
 import { main, parseArgs, type CliDeps } from "../scripts/autopilot/turn-snapshot.ts";
 import {
-  collectDirectionDrift,
   collectSlotEvents,
   percentEncode,
   PASSTHROUGH_COLLECTORS,
@@ -100,9 +99,8 @@ function goldenDeps(g: Golden, calls: string[]): PassthroughDeps {
   return {
     hydra: createTurnSnapshotHydra({ baseUrl: BASE, transport }),
     host,
-    env: { HOME: `${ROOT}/home`, HYDRA_CONFIG_PATH: `${ROOT}/config`, HYDRA_TARGET_REPO: `${ROOT}/target`, ...g.env },
+    env: { ...g.env },
     taxonomyPath: `${ROOT}/autopilot/classes.json`,
-    targetWorkspace: () => assert.fail("HYDRA_TARGET_REPO is set in every golden"),
   };
 }
 
@@ -119,7 +117,7 @@ const loadGolden = (f: string) => JSON.parse(readFileSync(join(GOLDEN_DIR, f), "
 
 describe("Turn Snapshot passthrough — golden files from the bash collectors (ADR-0043 D4)", () => {
   test("the golden corpus is present and covers every collector (guards a vacuous pass)", () => {
-    assert.ok(goldenFiles.length >= 90, `expected the captured corpus, found ${goldenFiles.length} files`);
+    assert.ok(goldenFiles.length >= 80, `expected the captured corpus, found ${goldenFiles.length} files`);
     const covered = new Set(goldenFiles.flatMap((f) => loadGolden(f).collectors));
     assert.deepEqual([...covered].sort(), Object.keys(PASSTHROUGH_COLLECTORS).sort());
   });
@@ -159,7 +157,7 @@ function slotDeps(env: PassthroughEnv, reply: (path: string) => { status: number
     },
   });
   const host: TurnSnapshotHost = { failedServiceUnits: async () => ({ ok: true, stdout: "" }), readFile: async () => null };
-  return { hydra, host, env, taxonomyPath: "/nonexistent", targetWorkspace: () => "/nonexistent" };
+  return { hydra, host, env, taxonomyPath: "/nonexistent" };
 }
 
 async function slotEventsValue(deps: PassthroughDeps): Promise<unknown> {
@@ -253,33 +251,6 @@ describe("Turn Snapshot passthrough — path and band helpers", () => {
   });
 });
 
-describe("Turn Snapshot direction-drift — env precedence", () => {
-  function driftDeps(env: PassthroughEnv, files: Record<string, string>, workspace = "/ws"): PassthroughDeps {
-    return {
-      hydra: createTurnSnapshotHydra({ transport: async () => assert.fail("no HTTP read") }),
-      host: {
-        failedServiceUnits: async () => ({ ok: true, stdout: "" }),
-        readFile: async (p) => (files[p] === undefined ? null : Buffer.from(files[p] as string)),
-      },
-      env,
-      taxonomyPath: "/x",
-      targetWorkspace: () => workspace,
-    };
-  }
-
-  test("HYDRA_TARGET_REPO unset or empty → the Target workspace from the config seam", async () => {
-    const files = { "/ws/direction/roadmap.md": "new", "/cfg/direction/roadmap.md": "old" };
-    assert.equal((await collectDirectionDrift(driftDeps({ HYDRA_CONFIG_PATH: "/cfg" }, files))).value, true);
-    assert.equal((await collectDirectionDrift(driftDeps({ HYDRA_CONFIG_PATH: "/cfg", HYDRA_TARGET_REPO: "" }, files))).value, true);
-    assert.equal((await collectDirectionDrift(driftDeps({ HYDRA_CONFIG_PATH: "/cfg", HYDRA_TARGET_REPO: "/elsewhere" }, files))).value, false);
-  });
-
-  test("HYDRA_CONFIG_PATH unset → $HOME/hydra/config", async () => {
-    const files = { "/t/direction/priorities.md": "a", "/home/u/hydra/config/direction/priorities.md": "b" };
-    assert.equal((await collectDirectionDrift(driftDeps({ HOME: "/home/u", HYDRA_TARGET_REPO: "/t" }, files))).value, true);
-  });
-});
-
 describe("Turn Snapshot passthrough — CLI and fail-open runner", () => {
   test("a collector that throws returns its full fallback plus a note; the others still read", async () => {
     const deps = slotDeps({}, () => ({ status: 200, body: '{"engaged":true}' }), []);
@@ -315,7 +286,7 @@ describe("Turn Snapshot passthrough — CLI and fail-open runner", () => {
       JSON.parse(JSON.stringify(v), (k, x) => (k === "reason" && typeof x === "string" ? "<reason>" : x));
     const fb = (names: string[]) => noReasons(Object.fromEntries(names.map((n) => [n, PASSTHROUGH_COLLECTORS[n as keyof typeof PASSTHROUGH_COLLECTORS].fallbackValue])));
     const tailNames = ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"];
-    assert.deepEqual(fb(["health", "direction-drift"]), noReasons(loadGolden("passthrough-group-head-all-failed.json").expected.values));
+    assert.deepEqual(fb(["health"]), noReasons(loadGolden("passthrough-group-head-all-failed.json").expected.values));
     assert.deepEqual(fb(tailNames), noReasons(loadGolden("passthrough-group-tail-all-failed.json").expected.values));
   });
 });
@@ -332,7 +303,7 @@ describe("Turn Snapshot passthrough — a malformed payload degrades, never thro
       failedServiceUnits: async () => ({ ok: true, stdout: "" }),
       readFile: async (p) => (p === "/tax.json" && taxonomy !== null ? Buffer.from(taxonomy) : null),
     };
-    return { hydra, host, env: { HYDRA_TARGET_REPO: "/t", HYDRA_CONFIG_PATH: "/c" }, taxonomyPath: "/tax.json", targetWorkspace: () => "/t" };
+    return { hydra, host, env: {}, taxonomyPath: "/tax.json" };
   }
   const MALFORMED_BODIES = [
     "not json",

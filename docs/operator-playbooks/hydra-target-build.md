@@ -250,29 +250,14 @@ git status --short
 ```
 
 Load context (parallel):
-- `~/hydra/config/direction/priorities.md`
-- `~/hydra/config/direction/vision.md`
+- `$TARGET_WS/.hydra/direction/priorities.md`
+- `$TARGET_WS/.hydra/direction/vision.md`
 - The Target board (open issues), via **REST** — never `gh --json` / GraphQL (ADR-0031 Decision 6): `gh api -X GET search/issues -f q="repo:$TARGET_GH_REPO is:issue is:open" --jq '.items[] | "#\(.number) [\(.labels | map(.name) | join(","))] \(.title)"'`.
 
-> **Direction docs are a mirror — refresh if stale.** The
-> `~/hydra/config/direction/priorities.md` file loaded above is the
-> orchestrator's COMMITTED copy and the runtime source of truth for the
-> in-process readers. The LIVE docs that
-> `/hydra-target-research` writes each cycle live in the Target repo at
-> `$HYDRA_TARGET_REPO/direction/` (falls back to `$TARGET_WS/direction/` when
-> `HYDRA_TARGET_REPO` is unset — see `src/target-config.ts`).
-> Nothing auto-syncs the two, so the orch copy can lag the research cycle by
-> milestones. The
-> Turn Snapshot's `direction-drift` collector sets `direction_drift` true when the
-> committed orch copy differs from the live Target docs. When you see that
-> signal (or notice the loaded `priorities.md` frontmatter `updated:` lagging
-> the Target's), refresh the committed copy on a feature branch and open a PR —
-> never write into `config/direction/` from a read-only collector or from the
-> deploy tree (a dirty serving tree blocks the deploy):
->
-> ```bash
-> cp "${HYDRA_TARGET_REPO:-$TARGET_WS}"/direction/priorities.md ~/hydra/config/direction/priorities.md
-> ```
+> **Direction docs live in the Target.** They are read straight from the active
+> Target's `.hydra/direction/` through the Target Registry (`src/target/direction.ts`),
+> fresh on every read; the orchestrator keeps no copy, so there is nothing to
+> refresh or mirror.
 
 > **Superseded direction docs are non-groundable — check the banner before you plan from a doc.** A direction doc whose premise has been retired carries a machine-readable header banner as its first non-blank content line:
 >
@@ -866,7 +851,7 @@ Step 8.5 worktree cleanup runs on every successful build, the resume arm include
 
 - **Hydra orchestrator**: `~/hydra/` (TS, ESM, node:test)
 - **Target**: `$TARGET_APP_DIR` (verify commands per the target's own `.hydra/manifest.json`; stack, framework versions, and conventions per the Target's own docs — `$TARGET_WS/CONTEXT.md`, plus `$TARGET_APP_DIR/AGENTS.md` / `CLAUDE.md` when present)
-- **Config**: `~/hydra/config/direction/`
+- **Direction docs**: `$TARGET_WS/.hydra/direction/`
 - **Backlog/API**: `bin/hydra` → http://localhost:4000
 - **Redis**: `docker exec hydra-redis-1 redis-cli`
 

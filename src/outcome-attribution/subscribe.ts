@@ -61,10 +61,10 @@
  */
 
 import {
-  snapshotLeadingOutcomes,
-  type LeadingOutcomeSample,
+  snapshotLeadingOutcomesChecked,
+  type LeadingOutcomeSnapshot,
 } from "../outcome-regression.ts";
-import { loadOutcomes, DEFAULT_OUTCOMES_FILE } from "../outcomes.ts";
+import { loadOutcomes } from "../outcomes.ts";
 import {
   redisAttributionLedger,
   type AttributionLedger,
@@ -103,8 +103,8 @@ export interface AttributionRecordDeps {
   listPending?: typeof pendingEnrollList;
   /** Fetch a PR's merge-landing status. Defaults to a `gh pr view` call. */
   fetchMergeStatus?: (prNumber: number) => Promise<MergeStatus | null>;
-  /** Snapshot the leading outcomes. Defaults to `snapshotLeadingOutcomes`. */
-  snapshot?: (filePath?: string) => Promise<LeadingOutcomeSample[]>;
+  /** Snapshot the leading outcomes. Defaults to `snapshotLeadingOutcomesChecked`. */
+  snapshot?: (filePath?: string) => Promise<LeadingOutcomeSnapshot>;
   /** Load the outcomes config (for per-metric window durations). */
   loadOutcomesFn?: typeof loadOutcomes;
   /** Persist an opened window. Defaults to `openWindow`. */
@@ -157,14 +157,14 @@ export async function runAttributionRecord(
   const ledger = deps.ledger ?? redisAttributionLedger;
   const listPending = deps.listPending ?? pendingEnrollList;
   const fetchMergeStatus = deps.fetchMergeStatus ?? fetchMergeStatusViaGh;
-  const snapshot = deps.snapshot ?? snapshotLeadingOutcomes;
+  const snapshot = deps.snapshot ?? snapshotLeadingOutcomesChecked;
   const loadOutcomesFn = deps.loadOutcomesFn ?? loadOutcomes;
   const openWindowFn = deps.openWindowFn ?? openWindow;
   const listWindowsFn = deps.listWindowsFn ?? listOpenWindows;
   const closeWindowFn = deps.closeWindowFn ?? closeWindow;
   const listRevertedFn = deps.listRevertedFn ?? listRevertedMerges;
   const removeRevertedFn = deps.removeRevertedFn ?? removeRevertedMerge;
-  const outcomesFile = deps.outcomesFile ?? DEFAULT_OUTCOMES_FILE;
+  const outcomesFile = deps.outcomesFile;
   const nowMs = deps.nowMs ?? Date.now();
 
   const result: AttributionRecordResult = {

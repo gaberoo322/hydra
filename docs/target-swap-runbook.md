@@ -15,7 +15,7 @@ Use this to **smoke-test a swap** before investing in the unbuilt "fleet" (concu
 | Concern | Swaps with the target | Stays (builder-self) |
 |---|---|---|
 | Workspace / repo / web URL | ✅ env vars (Step 2) | — |
-| Direction docs (vision, outcomes) | ✅ `HYDRA_CONFIG_PATH` (Step 2) | — |
+| Direction docs (vision, outcomes) | ✅ live in the target repo (`.hydra/direction/`), read through the Target Registry | — |
 | Manifest (build/gate facts) | ✅ lives in target repo (`.hydra/manifest.json`) | — |
 | Backlog, work-queue, cycle locks | ✅ Redis reset (Step 3) | — |
 | Patterns / lessons / class-stats / usage / attribution | — | ✅ keep (it's about the *builder*, not the target) |
@@ -28,7 +28,7 @@ The awkwardness — you reset *some* `hydra:*` keys and preserve others, with no
 
 - [ ] The new Target repo exists on GitHub (e.g. `gaberoo322/hydra-gaming`) with: a `main` branch, a working `package.json`, a real test command, and `npm run typecheck`.
 - [ ] The new Target repo contains `.hydra/manifest.json`: a `version` (int), a `verify` block (`install`, `test`, `typecheck`, `build`, `appSubdir` — `""` for a repo-root target — and the optional `lint`, run by the build when declared; #4526), and a `riskCritical` block (`surface[]`, `mutationKillFloor`; an empty `surface` requires `acknowledgedNoRiskSurface: true`, so the risk gate cannot be silently disabled). Schema: `src/schemas/target-manifest.ts`; the shipped betting manifest (`~/hydra-betting/.hydra/manifest.json`) is the worked example. The orchestrator reads the verify commands (#3019) and the risk surface (#3017) from this file; a few remaining gate/script sites still fall back to built-in defaults **until #3018 lands**, so double-check those sites when swapping to a non-betting target before #3018 merges.
-- [ ] The new Target's direction docs are authored: `vision.md` + `outcomes.yaml` (with at least one **leading** outcome, or Tier-2 Outcome Holdback cannot run). See the [outcome-measurability caveat](#outcome-measurability-caveat).
+- [ ] The new Target's direction docs are authored in its repo under `.hydra/direction/`: `vision.md` + `outcomes.yaml` (with at least one **leading** outcome, or Tier-2 Outcome Holdback cannot run). See the [outcome-measurability caveat](#outcome-measurability-caveat).
 - [ ] You have a maintenance window — the current target stops making progress during and after the swap.
 
 ---
@@ -68,19 +68,8 @@ Set these for the service (in the unit's `Environment=` / the `.env` that `bin/s
 | `HYDRA_PROJECT_WORKSPACE` | `/home/gabe/hydra-gaming` | absolute path to the checked-out target |
 | `HYDRA_TARGET_GITHUB_REPO` | `gaberoo322/hydra-gaming` | `owner/repo` |
 | `HYDRA_TARGET_WEB_URL` | `http://localhost:3334` | canonical (#3020); legacy `HYDRA_BETTING_URL` still resolves via `getTargetWebUrl()` but emits a one-time deprecation warning |
-| `HYDRA_CONFIG_PATH` | `/home/gabe/hydra-gaming-config` | external config dir (Step 2a) |
 
-**Step 2a — external config dir** (keeps gaming's direction docs out of the shared orchestrator repo):
-
-```bash
-# config/ holds BOTH orchestrator-self config (agents, feedback, orchestrator/vision.md)
-# AND per-target direction/. Copy the whole tree, then swap only direction/.
-cp -r ~/hydra/config ~/hydra-gaming-config
-rm -rf ~/hydra-gaming-config/direction
-cp -r /path/to/gaming/direction ~/hydra-gaming-config/direction   # vision.md, outcomes.yaml, ...
-```
-
-> This copy is a swap-mode workaround. The clean end-state (per the manifest philosophy) is per-target direction living *in the target repo* — tracked as the config-externalization follow-on to #3014.
+**Step 2a — direction docs.** Nothing to copy: the orchestrator reads `<workspace>/.hydra/direction/` (vision, outcomes, priorities, roadmap) from the new target's own repo, fresh on every read, through the Target Registry (`src/target/direction.ts`). Commit those docs to the target repo before activating it.
 
 ### Step 3 — Reset target work-state in Redis (keep builder-self state)
 
