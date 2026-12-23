@@ -1,10 +1,10 @@
 /**
  * Project Goals
  *
- * Loads and parses the project goals document from config/direction/.
+ * Loads and parses the project goals document from the Target's .hydra/direction/.
  * This is the "compass" that guides research and prioritization.
  *
- * Expected file: {HYDRA_PATH}/direction/goals.md
+ * Expected file: <active Target workspace>/.hydra/direction/goals.md
  *
  * Format:
  * ---

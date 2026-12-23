@@ -2,7 +2,7 @@
  * Target Outcomes loader (issue #241, ADR-0004 work-order step 1).
  *
  * Declares the structured contract between the target vision (prose) and
- * the orchestrator's behavior (code). Reads `config/direction/outcomes.yaml`,
+ * the orchestrator's behavior (code). Reads `.hydra/direction/outcomes.yaml`,
  * validates schema, and exposes a typed value-fetch adapter for the `file`
  * source.
  *
@@ -281,7 +281,7 @@ export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResul
 //   1. widen `OutcomeSource` to the new union member,
 //   2. add its `case` arm + a real adapter below,
 //   3. add it back to `VALID_SOURCES`,
-//   4. update the `source` field doc in `config/direction/outcomes.yaml`.
+//   4. update the `source` field doc in `.hydra/direction/outcomes.yaml`.
 // That second adapter is the "two adapters means a real seam" trigger that
 // re-opens the dispatch switch for a genuine reason.
 // ---------------------------------------------------------------------------

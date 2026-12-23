@@ -2,8 +2,8 @@
  * Metrics file publisher (issue #315).
  *
  * Bridges the runtime capacity-floor history (Redis) to the `file` adapter
- * of the Target Outcomes loader (`src/outcomes.ts`). `config/direction/
- * outcomes.yaml` seeds one leading outcome — `orchestrator-self-improvement-
+ * of the Target Outcomes loader (`src/outcomes.ts`). The Target's
+ * `.hydra/direction/outcomes.yaml` seeds one leading outcome — `orchestrator-self-improvement-
  * share` — backed by `source: file` reading `metrics/orchestrator-share.txt`.
  * Until that file exists, the adapter logs an ENOENT every Meta-analysis
  * tick. (The stuckness detector that originally consumed this signal was

@@ -5,7 +5,7 @@
  * fans out to, a sibling of the timer-diff path (`wiring-liveness.ts`) and the
  * output-series path (`wiring-liveness-output.ts`). Where the output check
  * catches a live source pinned at/below a floor, THIS check catches a declared
- * `kind: leading` outcome (`config/direction/outcomes.yaml`) whose current
+ * `kind: leading` outcome (`.hydra/direction/outcomes.yaml`) whose current
  * reading is `null` — i.e. the metric has NO reading at all: its producer never
  * wrote the metric file, or the file went missing/unparseable.
  *

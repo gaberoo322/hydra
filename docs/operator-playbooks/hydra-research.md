@@ -12,13 +12,11 @@ Research improvement opportunities for the Hydra orchestrator (`~/hydra`). Produ
 
 **Goal: keep the orchestrator issue board at 5+ ready-for-agent issues so `/hydra-dev` never idles.**
 
+## Resolve the Target seam (run this first)
+
+@include _fragments/target-seam-preamble.md
+
 ## Phase 1: Load Context (inline, parallel)
-
-Bind the Target seam first (`scripts/target/print-target-facts.ts`); an empty `$TARGET_WS` skips the Target reads.
-
-```bash
-eval "$(cd ~/hydra && npx tsx scripts/target/print-target-facts.ts --sh)"
-```
 
 1. `~/hydra/CLAUDE.md` — architecture, conventions
 2. `~/hydra/config/orchestrator/architecture-review.md` — known issues, scores

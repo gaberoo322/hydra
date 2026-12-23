@@ -127,7 +127,6 @@
   "unguarded-await\tsrc/outcome-attribution/subscribe.ts\trunAttributionRecord\tawait closeDueWindows({ ledger, snapshot, listWindowsFn, closeWindowFn, outcomesFile, nowMs, result, })": 1,
   "unguarded-await\tsrc/outcome-attribution/subscribe.ts\trunAttributionRecord\tawait openWindowsForLandedMerges({ listPending, fetchMergeStatus, snapshot, loadOutcomesFn, openWindowFn, listWindowsFn, outcomesFile, nowMs, result, })": 1,
   "unguarded-await\tsrc/outcome-attribution/subscribe.ts\trunAttributionRecord\tawait voidRevertedMerges({ ledger, listRevertedFn, removeRevertedFn, nowMs, result, })": 1,
-  "unguarded-await\tsrc/outcome-regression.ts\tsnapshotLeadingOutcomes\tawait loadOutcomes(filePath)": 1,
   "unguarded-await\tsrc/pattern-memory/agent-memory.ts\trecordPattern\tawait loadPatterns(agentName, namespace)": 1,
   "unguarded-await\tsrc/pattern-memory/agent-memory.ts\trecordPattern\tawait savePatterns(agentName, patterns, namespace)": 1,
   "unguarded-await\tsrc/redis/attribution-ledger.ts\tgetObservations\tawait getLedger()": 1,

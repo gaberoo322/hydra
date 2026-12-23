@@ -40,6 +40,7 @@ import {
   HOLDBACK_MAX_REVERTS_PER_DAY,
   type HoldbackBaseline,
 } from "./redis/holdback.ts";
+import { logger } from "./logger.ts";
 
 // ---------------------------------------------------------------------------
 // Snapshot + regression detection
@@ -94,24 +95,30 @@ export async function snapshotLeadingOutcomesChecked(
   filePath?: string,
   opts: SnapshotLeadingOutcomesOptions = {},
 ): Promise<LeadingOutcomeSnapshot> {
-  const result = await loadOutcomes(filePath);
-  if (result.ok === false) return { ok: false, errors: result.errors };
-  const select = opts.select;
-  const leading = result.outcomes.filter(
-    (o) => o.kind === "leading" && (select === undefined || select(o)),
-  );
-  const samples = await Promise.all(
-    leading.map(async (o) => {
-      const reading = await getOutcomeValue(o);
-      return {
-        name: o.name,
-        direction: o.direction,
-        noiseEpsilon: o.noise_epsilon,
-        value: reading?.value ?? null,
-      };
-    }),
-  );
-  return { ok: true, samples };
+  try {
+    const result = await loadOutcomes(filePath);
+    if (result.ok === false) return { ok: false, errors: result.errors };
+    const select = opts.select;
+    const leading = result.outcomes.filter(
+      (o) => o.kind === "leading" && (select === undefined || select(o)),
+    );
+    const samples = await Promise.all(
+      leading.map(async (o) => {
+        const reading = await getOutcomeValue(o);
+        return {
+          name: o.name,
+          direction: o.direction,
+          noiseEpsilon: o.noise_epsilon,
+          value: reading?.value ?? null,
+        };
+      }),
+    );
+    return { ok: true, samples };
+  } catch (err: any) {
+    const msg = `[outcomes] leading-outcome snapshot failed: ${err?.message || String(err)}`;
+    logger.error({ err }, "[outcomes] leading-outcome snapshot failed");
+    return { ok: false, errors: [msg] };
+  }
 }
 
 /**

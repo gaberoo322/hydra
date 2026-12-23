@@ -114,7 +114,7 @@ export interface WiringLivenessDeps {
   /**
    * Injectable dark-outcome check deps (issue #2753). Tests pass a fake outcomes
    * loader + value reader so dark vs live leading-outcome cases are reproducible
-   * without a real `config/direction/outcomes.yaml` or metric files. When omitted,
+   * without a real `.hydra/direction/outcomes.yaml` or metric files. When omitted,
    * the check uses the real outcomes loader + `getOutcomeValue` seam — it reads
    * every declared `kind: leading` outcome and flags DARK when its reading is
    * `null` (no data ever produced / file missing/unparseable).
@@ -182,7 +182,7 @@ export async function runWiringLiveness(
     const outputs = await evaluateOutputs(loaded.manifest.entries, readOutput);
 
     // Issue #2753: dark leading-outcome check. Reads every declared
-    // `kind: leading` outcome from `config/direction/outcomes.yaml` and flags
+    // `kind: leading` outcome from `.hydra/direction/outcomes.yaml` and flags
     // DARK when its current reading is null (no data ever produced / file
     // missing). Advisory only — a dark leading outcome is silent holdback
     // blindness (every baseline carries `value: null`), never a merge gate. Its
