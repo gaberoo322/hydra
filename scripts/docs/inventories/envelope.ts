@@ -99,6 +99,8 @@ export interface ClassRow {
   cycleRecord: boolean;
   worktreeGc: boolean;
   reflectionDeposit: boolean;
+  /** Allocation overhead class (ADR-0048): charged to no line, never capped. */
+  allocationOverhead: boolean;
   notes: string | null;
   /** The cockpit page every class's live state lives on — one constant rule (INV-13). */
   home: string;

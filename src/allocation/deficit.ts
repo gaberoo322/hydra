@@ -17,7 +17,8 @@
  */
 import { CLASS_STATS_WINDOW_MS } from "../autopilot/class-stats-math.ts";
 import type { DispatchAgentRecord } from "../redis/dispatch-agents.ts";
-import type { ActiveLineTurn } from "../redis/allocation.ts";
+import type { ActiveLineTurn, SlotWaitRecord } from "../redis/allocation.ts";
+import { percentileNearestRank } from "../metrics/math.ts";
 import type { LoadAllocationResult } from "../allocation.ts";
 import type { AllocationLineState, AllocationSnapshot, UnmeteredReason } from "../schemas/allocation-query.ts";
 import type { ApiRequestRow } from "../schemas/otel.ts";
@@ -43,6 +44,8 @@ export interface ComputeAllocationInput {
   usage: UsageRead;
   /** Recorded active-line turns; must include the newest record before the window start. */
   turns: readonly ActiveLineTurn[];
+  /** Recorded slot-wait samples (the 7-day window is applied here). Absent reads as none. */
+  slotWaits?: readonly SlotWaitRecord[];
 }
 
 function emptyOverhead(): AllocationSnapshot["overhead"] {
@@ -141,6 +144,20 @@ export function computeAllocation(input: ComputeAllocationInput): AllocationSnap
     }
   }
 
+  // Open dispatches are countable whenever the usage read succeeded, metered or not (ADR-0048 D5):
+  // the concurrency cap must bind while the ledger is still empty.
+  const inFlightCharges: AllocationCharges | null =
+    charges ??
+    (usage.ok ? chargeUsage({ events: usage.events, records: usage.records, openAgentIds: usage.openAgentIds, nowMs }) : null);
+
+  const waitsByLine = new Map<string, number[]>();
+  for (const w of input.slotWaits ?? []) {
+    if (w.turnMs < lo || w.turnMs >= nowMs) continue;
+    const list = waitsByLine.get(w.line);
+    if (list) list.push(w.waitMs);
+    else waitsByLine.set(w.line, [w.waitMs]);
+  }
+
   const totalCharged = charges ? Object.values(charges.lines).reduce((a, l) => a + l.totalMicros, 0) : 0;
   const lines: AllocationLineState[] = order.map((line) => {
     const actual = charges?.lines[line]?.totalMicros ?? 0;
@@ -156,7 +173,9 @@ export function computeAllocation(input: ComputeAllocationInput): AllocationSnap
       actualShare: totalCharged > 0 ? actual / totalCharged : 0,
       deficitMicros,
       normalizedDeficit: expectedMicros === 0 ? 0 : deficitMicros / expectedMicros,
-      inFlight: charges ? charges.inFlight.filter((f) => f.line === line).length : 0,
+      inFlight: inFlightCharges ? inFlightCharges.inFlight.filter((f) => f.line === line).length : 0,
+      slotWaitP50Ms: percentileNearestRank(waitsByLine.get(line) ?? [], 50),
+      slotWaitP95Ms: percentileNearestRank(waitsByLine.get(line) ?? [], 95),
     };
   });
 

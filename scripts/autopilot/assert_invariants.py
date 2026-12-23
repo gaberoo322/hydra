@@ -117,7 +117,9 @@ def check_inv002(actions: list[dict], state: dict) -> None:
     """
     slots = state.get("slots") or {}
     # Track within-plan dispatches as occupying the slot, so a single plan
-    # can't double-fill the same slot.
+    # can't double-fill the same slot. Slots are addressed by slot key (ADR-0048
+    # D1, #6067): `<class>@<targetId>` for a named-Target dispatch, the bare class
+    # otherwise.
     occupied = {k for k, v in slots.items() if v is not None}
     for a in actions:
         if a.get("type") == "reap":
@@ -126,8 +128,11 @@ def check_inv002(actions: list[dict], state: dict) -> None:
             # instant-death replay reaps the dead dispatch then dispatches into
             # the same slot. A different/missing task_id frees nothing.
             reap_slot = a.get("slot") or a.get("class")
-            held = slots.get(reap_slot)
             tid = a.get("task_id")
+            if isinstance(reap_slot, str):
+                # A bare class naming a Target's slot resolves through its task id.
+                reap_slot = taxonomy.resolve_slot_key(state, reap_slot, tid)
+            held = slots.get(reap_slot)
             if (
                 reap_slot in occupied
                 and isinstance(held, dict)
@@ -139,9 +144,13 @@ def check_inv002(actions: list[dict], state: dict) -> None:
         if a.get("type") != "dispatch":
             continue
         slot = a.get("slot")
-        if slot in occupied:
-            raise InvariantError("INV-002", f"dispatch into busy slot {slot!r}")
-        occupied.add(slot)
+        key = taxonomy.slot_key(slot, a.get("targetId")) if isinstance(slot, str) else slot
+        if key in occupied:
+            raise InvariantError("INV-002", f"dispatch into busy slot {key!r}")
+        if key != slot and slot in occupied:
+            # An occupied bare `_target` slot is unattributed: busy for every Target (#6067 INV-7).
+            raise InvariantError("INV-002", f"dispatch for {key!r} into unattributed busy slot {slot!r}")
+        occupied.add(key)
 
 
 def check_inv003(actions: list[dict], state: dict) -> None:
@@ -151,8 +160,9 @@ def check_inv003(actions: list[dict], state: dict) -> None:
         if a.get("type") != "dispatch":
             continue
         slot = a.get("slot")
-        if slot in burned:
-            raise InvariantError("INV-003", f"dispatch into burned class {slot!r}")
+        key = taxonomy.slot_key(slot, a.get("targetId")) if isinstance(slot, str) else slot
+        if slot in burned or key in burned:
+            raise InvariantError("INV-003", f"dispatch into burned class {key!r}")
 
 
 def check_inv004(actions: list[dict], state: dict) -> None:

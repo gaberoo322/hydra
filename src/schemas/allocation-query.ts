@@ -12,13 +12,27 @@ import { SLUG_PATTERN, TARGET_LIFECYCLES } from "./target-registry.ts";
 /** Most line ids one turn's record may carry (the allocation file holds far fewer). */
 export const ACTIVE_LINES_MAX = 64;
 
-/** Body of `POST /api/allocation/turns`: the lines active this turn, deduped. */
+/** One closed slot-wait: how long a line's proposals were held back only by the global cap. */
+export const SlotWaitSampleSchema = z
+  .object({
+    line: z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"),
+    waitMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+
+export type SlotWaitSample = z.infer<typeof SlotWaitSampleSchema>;
+
+/**
+ * Body of `POST /api/allocation/turns`: the lines active this turn, deduped,
+ * plus the slot-wait samples the turn closed (ADR-0048 D6; at most one per line).
+ */
 export const ActiveLinesBodySchema = z
   .object({
     activeLines: z
       .array(z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"))
       .max(ACTIVE_LINES_MAX)
       .transform((lines) => [...new Set(lines)]),
+    slotWaits: z.array(SlotWaitSampleSchema).max(ACTIVE_LINES_MAX).optional(),
   })
   .strict();
 
@@ -46,6 +60,9 @@ export const AllocationLineStateSchema = z
     normalizedDeficit: z.number(),
     /** Count of open dispatches charged to the line. */
     inFlight: z.number().int().nonnegative(),
+    /** Slot-wait percentiles (nearest rank) over the 7-day window; null with no samples. */
+    slotWaitP50Ms: z.number().int().nonnegative().nullable(),
+    slotWaitP95Ms: z.number().int().nonnegative().nullable(),
   })
   .strict();
 

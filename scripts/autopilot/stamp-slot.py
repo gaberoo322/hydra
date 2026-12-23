@@ -157,6 +157,11 @@ def stamp(state: dict, plan: dict, slot: str, task_id: str, model: str, now: int
         slots[key] = record
     else:
         state.setdefault("signal_last_fired", {})[key] = now
+        # A signal class has no slot record, so a named Target's completion (bare
+        # class + task id) joins back through this dispatch record (#6067).
+        recorded = (state.get("last_dispatch_by_class") or {}).get(key)
+        if key != cls and isinstance(recorded, dict):
+            recorded["task_id"] = task_id
         record = {"signal_last_fired": now, "skill": effective_skill(action), "task_id": task_id}
     state["dispatches"] = int(state.get("dispatches") or 0) + 1
     return record

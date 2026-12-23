@@ -48,6 +48,7 @@ const DEV_ROW: DispatchClassRow = {
   cycleRecord: true,
   worktreeGc: true,
   reflectionDeposit: true,
+  allocationOverhead: false,
   notes: "the engineer",
 };
 
@@ -65,6 +66,7 @@ const SWEEP_ROW: DispatchClassRow = {
   cycleRecord: false,
   worktreeGc: false,
   reflectionDeposit: false,
+  allocationOverhead: false,
 };
 
 const FIXTURE_VIEWS: TaxonomyViews = {

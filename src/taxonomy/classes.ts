@@ -119,6 +119,12 @@ export interface DispatchClassRow {
   readonly cycleRecord: boolean;
   readonly worktreeGc: boolean;
   readonly reflectionDeposit: boolean;
+  /**
+   * Allocation overhead (ADR-0048 D5/D6): the class's usage is charged to no
+   * allocation line and the global concurrency cap never holds or counts it.
+   * The one home of the overhead class list (`allocationOverheadClasses`).
+   */
+  readonly allocationOverhead: boolean;
   /** Free-form design rationale (formerly inline comments in decide.py). */
   readonly notes?: string;
 }
@@ -141,6 +147,7 @@ const REQUIRED_COLUMNS = [
   "cycleRecord",
   "worktreeGc",
   "reflectionDeposit",
+  "allocationOverhead",
 ] as const;
 
 /** The three boolean completion-obligation columns (issue #5473). */
@@ -314,6 +321,9 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
         fail(`${name}: ${col} must be a boolean`);
       }
     }
+    if (typeof row.allocationOverhead !== "boolean") {
+      fail(`${name}: allocationOverhead must be a boolean`);
+    }
     const cooldown = row.cooldownSeconds;
     if (row.kind === "signal") {
       if (typeof cooldown !== "number" || !Number.isInteger(cooldown) || cooldown < 0) {
@@ -343,6 +353,7 @@ export function parseClassTaxonomy(jsonText: string): readonly DispatchClassRow[
       cycleRecord: row.cycleRecord as boolean,
       worktreeGc: row.worktreeGc as boolean,
       reflectionDeposit: row.reflectionDeposit as boolean,
+      allocationOverhead: row.allocationOverhead as boolean,
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
     });
   }
@@ -441,6 +452,15 @@ export const CLASSES_WITHOUT_CYCLE_RECORD: readonly string[] = Object.freeze(
   DISPATCH_CLASSES.filter((r) => !r.cycleRecord).map(
     (r) => r.name,
   ),
+);
+
+/**
+ * Allocation overhead classes (ADR-0048 D5/D6) — DERIVED from the
+ * `allocationOverhead` column, never hand-listed. Their usage is charged to no
+ * allocation line and the global concurrency cap never holds or counts them.
+ */
+export const ALLOCATION_OVERHEAD_CLASS_NAMES: readonly string[] = Object.freeze(
+  DISPATCH_CLASSES.filter((r) => r.allocationOverhead).map((r) => r.name),
 );
 
 // ---------------------------------------------------------------------------

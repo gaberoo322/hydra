@@ -1,0 +1,1 @@
+- feat: record per-line slot-wait samples, expose in-flight counts while unmetered and add an allocationOverhead class column (#6068)
