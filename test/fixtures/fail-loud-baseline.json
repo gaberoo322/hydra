@@ -107,7 +107,6 @@
   "fail-loud-catch-src\tsrc/operator-channel/transport.ts\tcatch (err: any) { console.error(`[OperatorChannel] Telegram send failed:`, err.message); return { ok: false, error: String(err?.message ?? err) }; }": 1,
   "fail-loud-catch-src\tsrc/outcome-attribution/phase-close.ts\tcatch (err: any) { console.error( `[attribution] record: snapshot (current) threw during close: ${err?.message || String(err)}`, ); ctx.result.errors += 1; return; }": 1,
   "fail-loud-catch-src\tsrc/outcome-attribution/phase-open.ts\tcatch (err: any) { console.error( `[attribution] record: snapshot (baseline) threw for pr ${entry.prNumber}: ${err?.message || String(err)}`, ); ctx.result.errors += 1; return; }": 1,
-  "fail-loud-catch-src\tsrc/outcomes.ts\tcatch (err: any) { if (err && err.code === \"ENOENT\") { return { ok: true, outcomes: [] }; } const msg = `[outcomes] failed to read ${filePath}: ${err?.message || String(err)}`; console.error(msg); return { ok: false, errors: [msg] }; }": 1,
   "fail-loud-catch-src\tsrc/pattern-memory/pattern-store.ts\tcatch { return []; }": 1,
   "fail-loud-catch-src\tsrc/process-probe.ts\tcatch (err: any) { // ESRCH = no such process (dead); EPERM = exists but unsignalable (live). if (err && err.code === \"EPERM\") return true; return false; }": 1,
   "fail-loud-catch-src\tsrc/process-probe.ts\tcatch (err: any) { console.error(`[process-probe] signalPid(${pid}, ${signal}) failed: ${err?.code ?? err}`); return false; }": 1,

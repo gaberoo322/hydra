@@ -366,12 +366,8 @@ export function buildViews(rows, outlines, areaRows = []) {
   }
   const vision = row.get("config/orchestrator/vision.md");
   if (vision) add({ key: routeKey(vision.route), label: "Vision", group: "System", sources: [{ path: vision.path, sections: null }] });
-  for (const r of rows) {
-    if (!r.path.startsWith("config/direction/")) continue;
-    // Labelled by file (direction/<name>) — two titles are both "Vision".
-    const label = r.path.slice("config/".length, -".md".length);
-    add({ key: routeKey(r.route), label, group: "System", depth: 1, sources: [{ path: r.path, sections: null }] });
-  }
+  const archReview = row.get("config/orchestrator/architecture-review.md");
+  if (archReview) add({ key: routeKey(archReview.route), label: "orchestrator/architecture-review", group: "System", depth: 1, sources: [{ path: archReview.path, sections: null }] });
 
   // Areas (#4596): one view per non-retired CONTEXT-MAP area, UNION the
   // module-map corpus rows — so every corpus row still routes to a built view

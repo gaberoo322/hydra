@@ -347,6 +347,6 @@ Tier 3:
 ## Domain context
 - `~/hydra/CONTEXT.md` — canonical vocabulary
 - `~/hydra/docs/adr/` — don't contradict existing ADRs
-- `~/hydra/config/direction/architecture-review.md` — baselines, known issues
+- `~/hydra/config/orchestrator/architecture-review.md` — baselines, known issues
 
 @include _fragments/slot-lifecycle-hook.md

@@ -53,7 +53,7 @@ export const CORPUS_SOURCES: ReadonlyArray<{ glob: string; tier: CorpusTier }> =
   { glob: "docs/observability/README.md", tier: "living" },
   { glob: "docs/target-swap-runbook.md", tier: "living" },
   { glob: "config/orchestrator/vision.md", tier: "living" },
-  { glob: "config/direction/*.md", tier: "living" },
+  { glob: "config/orchestrator/architecture-review.md", tier: "living" },
   { glob: "docs/adr/*.md", tier: "adr" },
   { glob: "docs/operator-playbooks/*.md", tier: "playbook" },
   { glob: "docs/historical/**/*.md", tier: "historical" },
@@ -128,9 +128,7 @@ export function corpusRoute(path: string): string {
   if (path === "README.md") return "/docs";
   if (path === "CLAUDE.md") return "/docs/system/architecture";
   if (path === "config/orchestrator/vision.md") return "/docs/system/vision";
-  if (path.startsWith("config/direction/")) {
-    return `/docs/system/vision/${routeSegment(path.slice("config/direction/".length, -".md".length))}`;
-  }
+  if (path === "config/orchestrator/architecture-review.md") return "/docs/system/vision/architecture-review";
   if (path === "CONTEXT.md") return "/docs/ref/context";
   if (path === "CONTEXT-MAP.md") return "/docs/ref/context-map";
   if (path.startsWith("docs/operator-playbooks/")) {

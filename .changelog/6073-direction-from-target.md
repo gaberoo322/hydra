@@ -1,0 +1,1 @@
+- refactor: read Target direction docs from the Target repo's `.hydra/direction/` through the registry; retire `config/direction/` and the direction-drift mirror check (#6073)
