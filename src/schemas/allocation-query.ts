@@ -63,6 +63,11 @@ export const AllocationLineStateSchema = z
     /** Slot-wait percentiles (nearest rank) over the 7-day window; null with no samples. */
     slotWaitP50Ms: z.number().int().nonnegative().nullable(),
     slotWaitP95Ms: z.number().int().nonnegative().nullable(),
+    /**
+     * The Target's operator pause (#6067), added by the assembler: null when the
+     * read failed, absent on the orchestrator line, which has no pause of its own.
+     */
+    paused: z.boolean().nullable().optional(),
   })
   .strict();
 
@@ -73,7 +78,17 @@ export const AllocationSnapshotSchema = z
     metered: z.boolean(),
     unmeteredReason: z.enum(UNMETERED_REASONS).nullable(),
     lastUsageMs: z.number().int().nonnegative().nullable(),
+    /**
+     * When the current unmetered episode was first observed by the heartbeat tick,
+     * added by the assembler; null while metered, not yet observed, or unreadable.
+     */
+    unmeteredSinceMs: z.number().int().nonnegative().nullable().optional(),
     concurrencyCap: z.number().int().positive().nullable(),
+    /**
+     * False when a read behind `inFlight` failed, so its zeros are not a count;
+     * added by the assembler. `inFlight` itself stays a number and fails open.
+     */
+    inFlightKnown: z.boolean().optional(),
     lines: z.array(AllocationLineStateSchema),
     overhead: z
       .object({

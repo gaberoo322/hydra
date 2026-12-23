@@ -105,6 +105,10 @@ const NOTIFICATION_EVENT_TYPES = {
   // a sterile drainer silently starves the whole board (observed #3863).
   GLM_DRAINER_STERILE: "glm:drainer_sterile",
 
+  // --- Allocation metering (issue #6069, ADR-0048 Decision 6) ---
+  // Published by src/scheduler/tick-unmetered-alert.ts once per unmetered episode.
+  ALLOCATION_UNMETERED: "allocation:unmetered",
+
   // --- Legacy on-wire spellings with a live in-process producer (issue #5047) ---
   // These seven types reached the NOTIFICATIONS stream before the vocabulary
   // existed and keep their original dotted / hyphenated spellings because the

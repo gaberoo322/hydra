@@ -51,6 +51,7 @@ function makeController(overrides: HeartbeatControllerDeps = {}): HeartbeatContr
     clearSchedulerDeliberateStop: async () => {},
     getAutopilotPaused: async () => ({ paused: false }),
     getReconcilerHealth: async () => null,
+    emitTickUnmeteredAlert: async () => {},
   };
   return new HeartbeatController({ ...inertDeps, ...overrides });
 }
@@ -329,6 +330,23 @@ describe("HeartbeatController — tick stagnation emit wiring (issue #3371)", ()
     assert.equal(result.started, true, "start() completed despite the emit rejecting");
     const status = await controller.getStatus();
     assert.equal(status.running, true, "the liveness state machine keeps ticking");
+    await controller.stop({ reason: "shutdown" });
+  });
+});
+
+describe("HeartbeatController — tick unmetered-alert wiring (issue #6069)", () => {
+  it("fires the injected emit with the event bus and a rejection never escapes the tick", async () => {
+    const calls: unknown[] = [];
+    const controller = makeController({
+      emitTickUnmeteredAlert: async (eventBus: unknown) => {
+        calls.push(eventBus);
+        throw new Error("redis down");
+      },
+    });
+    const result = await controller.start(noopBus, { intervalMs: 60_000 });
+    await Promise.resolve();
+    assert.equal(result.started, true);
+    assert.deepEqual(calls, [noopBus]);
     await controller.stop({ reason: "shutdown" });
   });
 });

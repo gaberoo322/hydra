@@ -210,6 +210,7 @@ export const PENDING_CONTROL_WRITES: Readonly<Record<string, PendingControlWrite
  */
 export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/alerts": "dashboard/src/components/pages/health/AlertsPanel.jsx",
+  "GET /api/allocation": "dashboard/src/components/pages/health/AllocationPanel.jsx",
   "GET /api/architecture": "dashboard/src/components/pages/builder/TangledModules.jsx",
   "GET /api/attention/feed": "dashboard/src/components/pages/today/AttentionFeed.jsx",
   "GET /api/attention/counts": "dashboard/src/components/pages/builder/FeedCalibration.jsx",
@@ -229,7 +230,6 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/autopilot/retros": "dashboard/src/pages/now-console/RetroPanel.jsx",
   "GET /api/autopilot/runs/:runId": "dashboard/src/pages/now-console/RunDetailDrawer.jsx",
   "GET /api/builder-health": "dashboard/src/components/pages/outcomes/BuilderHealth.jsx",
-  "GET /api/capacity": "dashboard/src/pages/Health.jsx",
   "GET /api/autopilot/class-state": "dashboard/src/components/pages/work/ClassStatePanel.jsx",
   "GET /api/autopilot/class-stats": "dashboard/src/components/pages/builder/ClassYield.jsx",
   "GET /api/design-concepts/snapshots": "dashboard/src/components/pages/builder/DesignConceptGreenLight.jsx",
@@ -281,11 +281,11 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
 
 /** GETs with no dashboard consumer but a live non-dashboard caller. Value = the caller. */
 export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
-  "GET /api/allocation": "Turn Snapshot allocation collector (src/autopilot/turn-snapshot/passthrough.ts) — the one allocation object (ADR-0048 Decision 6)",
   "GET /api/autopilot/class-pause/:class": "Turn Snapshot collectTargetExperiment (the experiment_target operator pause) + docs/reference.md operator curl",
   "GET /api/autopilot/target-pause/:targetId": "Turn Snapshot target-pause read (scripts/autopilot/turn-snapshot.ts, the per-Target `paused` flag) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
   "GET /api/autopilot/slot-events": "hydra-autopilot ops reference — slot-event diagnostics",
+  "GET /api/capacity": "no caller since the Allocation panel replaced its chip; #6070 deletes the route with the capacity floor",
   "GET /api/config/:section/:name": "agent skills (hydra-architect, hydra-discover, hydra-research, hydra-target-build)",
   "GET /api/cycle/status": "bin/hydra + scripts/hydra-watchdog.sh",
   "GET /api/cycle/history": "scripts/autopilot/dispatch.sh + reap.py + bin/hydra",

@@ -55,6 +55,8 @@ const EXPECTED_MEMBERS = [
   "INFRA_ORIGIN_IDENTITY_WRONG",
   // GLM drainer health signals (issue #3868)
   "GLM_DRAINER_STERILE",
+  // Allocation metering (issue #6069)
+  "ALLOCATION_UNMETERED",
   // Legacy on-wire spellings with a live in-process producer (issue #5047)
   "HOLDBACK_REVERTED",
   "HOLDBACK_CAP_REACHED",
@@ -86,14 +88,14 @@ const MEMBER_NAMES = Object.keys(NOTIFICATION_EVENT_TYPES);
 const WIRE_VALUES = Object.values(NOTIFICATION_EVENT_TYPES);
 
 describe("event-bus-vocabulary — NOTIFICATION_EVENT_TYPES enum completeness", () => {
-  test("exposes the 18 live event types (issues #5044, #5047)", () => {
+  test("exposes the 19 live event types (issues #5044, #5047)", () => {
     // Issue #5044 deleted the 28 codex-era members with no live producer; the
     // live-producer audit below keeps every remaining member honest. Issue
     // #5047 added the 7 legacy-spelled types that already had a producer.
     assert.equal(
       MEMBER_NAMES.length,
-      18,
-      `expected 18 event types, got ${MEMBER_NAMES.length}`,
+      19,
+      `expected 19 event types, got ${MEMBER_NAMES.length}`,
     );
   });
 

@@ -30,7 +30,7 @@
   "pins\ttest/github-remote-url.test.mts\tcode": 4,
   "pins\ttest/glm-beachhead-report.test.mts\tcode": 1,
   "pins\ttest/glm-drainer-loop.test.mts\tcode": 10,
-  "pins\ttest/health-page.test.mts\tcode": 24,
+  "pins\ttest/health-page.test.mts\tcode": 23,
   "pins\ttest/hydra-branch-prune-dead-branch.test.mts\tcode": 1,
   "pins\ttest/hydra-branch-prune-master-tracking.test.mts\tcode": 3,
   "pins\ttest/hydra-branch-prune-merged-remote.test.mts\tcode": 1,
