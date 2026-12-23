@@ -13,7 +13,7 @@
  * the CALLER axis: it would have flagged the orphaned symbol at review time,
  * before merge.
  *
- * Source of truth: the `type: caller` entries in config/direction/liveness.yaml.
+ * Source of truth: the `type: caller` entries in config/orchestrator/liveness.yaml.
  * Each declared caller entry names a `symbol` that MUST be referenced somewhere
  * outside the file that defines it. The check exits non-zero (and names the
  * symbol) if any declared caller symbol has zero references outside its own
@@ -52,7 +52,7 @@ import { join, resolve } from "node:path";
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 
 /** Default manifest path; the test points the loader at a fixture instead. */
-const DEFAULT_MANIFEST_PATH = join(REPO_ROOT, "config", "direction", "liveness.yaml");
+const DEFAULT_MANIFEST_PATH = join(REPO_ROOT, "config", "orchestrator", "liveness.yaml");
 
 /**
  * Project source roots scanned for references. Mirrors the `project` globs in
@@ -257,7 +257,7 @@ export function checkCallerReachability(
         message:
           `Declared caller symbol '${entry.symbol}'${where} has NO reference ` +
           `outside its own definition — it is wired into nothing. Either add a ` +
-          `live caller or remove the entry from config/direction/liveness.yaml.`,
+          `live caller or remove the entry from config/orchestrator/liveness.yaml.`,
       });
     }
   }

@@ -167,7 +167,7 @@ from the Target's existing calibration dashboard. Keep it read-only to the loop.
 the surviving leading metric is flat inside its noise band with nothing responding.
 *Evidence:* both outcomes `kind: leading`; brier 0.24773 vs baseline 0.25,
 `noise_epsilon: 0.005`; 0 research dispatches in 7d. *Files:*
-`config/direction/outcomes.yaml`, `src/outcomes.ts`. *Risk:* medium — it changes what
+the Target's `.hydra/direction/outcomes.yaml`, `src/outcomes.ts`. *Risk:* medium — it changes what
 the loop optimizes for, which is the intent. *Dependency:* Q2 for the attribution path.
 
 **M2 — Give producer classes a dispatch floor, not just a staleness ceiling.**

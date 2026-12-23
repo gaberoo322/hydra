@@ -198,7 +198,7 @@ function renderWireOrRetireBody(
   lines.push("## Decision protocol (for the sweep agent or operator)");
   lines.push("");
   lines.push("1. **Verify first** (the ledger may be a regeneration behind): check the module still appears in the committed `docs/agents/wiring-status.md` on current `main` AND still has no production importer (`rg` its import path under `" + srcRoot + "`). Do not regenerate the ledger for this. If the module was wired or removed since the scan, close this item as stale.");
-  lines.push("2. **Recover the intent**: `git log --follow` the module (who created it, in which cycle, alongside what); search `~/hydra` config/direction (vision, priorities, roadmap) and the backlog (open AND done lanes) for the feature it belongs to.");
+  lines.push("2. **Recover the intent**: `git log --follow` the module (who created it, in which cycle, alongside what); search the Target's `.hydra/direction/` (vision, priorities, roadmap) and the backlog (open AND done lanes) for the feature it belongs to.");
   lines.push("3. **Decide** — exactly one of:");
   lines.push("   - **(a) WIRE** — the intent is live (matches a current priority or an obvious runtime seam exists): rewrite this item into a concrete wiring task (name the entry point / route / runner to wire into), label `ready-for-agent`, move to `queued`.");
   lines.push(`   - **(b) RETIRE** — the intent is gone (superseded, venue dropped, experiment concluded): rewrite this item into a retirement task — delete the module AND its test file, ${updateStep}, commit citing this scan (module path, scan date ${isoDate}, the Target's cleanup policy) — label \`ready-for-agent\`, move to \`queued\`.`);

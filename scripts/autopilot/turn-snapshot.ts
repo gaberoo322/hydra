@@ -28,7 +28,7 @@
  *     picks                the grill / dev-ready picks, Candidate Exclusions,
  *                          merged-PR refusal and active_dev_orch; needs pr-gate
  *                          in the SAME run (it takes the in-flight sets in-process)
- *     <passthrough>        health, direction-drift, realm-share,
+ *     <passthrough>        health, realm-share,
  *                          usage-eligibility, emergency-brake, class-stats,
  *                          allocation, scheduler, recommendations, slot-events;
  *                          a consecutive run of them reads concurrently
@@ -480,8 +480,8 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     if (members.length === 1) degraded.push(...(outs[0]?.degraded ?? []));
   };
 
-  // 1. health + direction drift
-  const head = await runPassthroughCollectors(["health", "direction-drift"], passthroughDeps);
+  // 1. health
+  const head = await runPassthroughCollectors(["health"], passthroughDeps);
   note(head.notes);
   degraded.push(...head.degraded);
   // 2. orch board — seeds the #4130 accumulator and the healthy board-state body
@@ -555,7 +555,6 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
 
   const values: TurnSnapshotValues = {
     health: pv.health,
-    directionDrift: pv["direction-drift"],
     orchBoard,
     targetBoard,
     untriagedOrphans: orphans.value as Classified<number>,
@@ -618,14 +617,10 @@ export function productionDeps(): CliDeps {
     passthrough: {
       host: createTurnSnapshotHost(),
       env: {
-        HOME: process.env.HOME,
-        HYDRA_CONFIG_PATH: process.env.HYDRA_CONFIG_PATH,
-        HYDRA_TARGET_REPO: process.env.HYDRA_TARGET_REPO,
         HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID: process.env.HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID,
         HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT: process.env.HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT,
       },
       taxonomyPath: join(dirname(fileURLToPath(import.meta.url)), "classes.json"),
-      targetWorkspace: quietTargetWorkspace,
     },
     remaining: {
       redis: createTurnSnapshotRedis(),
@@ -715,21 +710,6 @@ function productionManualTarget(id: string | undefined): { ok: true; target: Fle
     return { ok: false, errors: found.errors };
   }
   return { ok: true, target: { id: quietTargetName(), entry: null } };
-}
-
-/**
- * The Target workspace from src/target-config.ts with its one-time
- * "HYDRA_PROJECT_WORKSPACE is unset" warning dropped — the bash read it via
- * print-target-facts.ts with `2>/dev/null`, so the stderr-note set stays the same.
- */
-function quietTargetWorkspace(): string {
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    return getTargetWorkspace();
-  } finally {
-    console.warn = warn;
-  }
 }
 
 if (isEntrypoint(import.meta.url)) {

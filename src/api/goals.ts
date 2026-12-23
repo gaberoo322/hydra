@@ -20,7 +20,7 @@ export function createGoalsRouter() {
     try {
       const goals = await loadProjectGoals();
       if (!goals) {
-        res.status(404).json({ error: "No goals file found. Create config/direction/goals.md." });
+        res.status(404).json({ error: "No goals file found. Create .hydra/direction/goals.md in the active Target." });
       } else {
         res.json(goals);
       }

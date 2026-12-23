@@ -18,7 +18,7 @@ Generated: see `docs/generated/routes.json`. Routes are split into domain sub-ro
 
 ## Target Outcomes (issue #241, ADR-0003 + ADR-0015)
 
-`config/direction/outcomes.yaml` declares the structured contract between target vision (prose) and orchestrator behavior (code). Loader: `src/outcomes.ts`. API: `GET /api/outcomes`.
+The active Target's `.hydra/direction/outcomes.yaml` (read fresh through the Target Registry, `src/target/direction.ts`) declares the structured contract between target vision (prose) and orchestrator behavior (code). Loader: `src/outcomes.ts`. API: `GET /api/outcomes`.
 
 **Schema (per outcome):**
 
@@ -139,7 +139,7 @@ Every tier auto-merges once it clears its depth: tier names verification depth, 
 
 ## Outcome Holdback — Post-merge Regression Check (issue #786, ADR-0004 step 4)
 
-T2, T3 and T4 merges are enrolled in an **Outcome Holdback** (issue #741): the orchestrator watches the **leading** Target Outcomes (declared in `config/direction/outcomes.yaml`, kind `leading`) for a tier-aware window after the merge. If any leading outcome regresses unfavorably past its `noise_epsilon` vs the pre-merge baseline, the commit is **auto-reverted** via a `git revert` PR.
+T2, T3 and T4 merges are enrolled in an **Outcome Holdback** (issue #741): the orchestrator watches the **leading** Target Outcomes (declared in the Target's `.hydra/direction/outcomes.yaml`, kind `leading`) for a tier-aware window after the merge. If any leading outcome regresses unfavorably past its `noise_epsilon` vs the pre-merge baseline, the commit is **auto-reverted** via a `git revert` PR.
 
 **This is the autopilot-only producer, not an in-process watcher.** The original in-process timer-watcher (with its `src/post-merge.ts` / `src/control-loop.ts` wiring and its tier-2 kill-switch key) was **deleted in the ADR-0006 codex cut-over** and is gone. The replacement is the **hydra-qa Post-merge Regression Check** (`docs/operator-playbooks/hydra-qa.md` → "Post-merge Regression Check"): request-scoped work the autopilot poll loop dispatches *after* a merge — no timer, no sampler, no long-lived loop (reintroducing one is the orphaned-recorder failure mode that retired the stuckness detector, ADR-0010). Holdback is read-only with respect to merge; its only action is to open a revert PR.
 
@@ -147,7 +147,7 @@ Implementation seam:
 - `src/holdback.ts` — request-scoped producer: `enrollHoldback` (snapshot baseline), `checkHoldback` (sample, detect regression, enforce cap, emit events, return a `decision`), `reportRevertFailed`.
 - `src/holdback-policy.ts` — the pure enrollment policy: which tiers enroll, the tier-aware watch window, and `isHoldbackEligibleOutcome`.
 - `src/redis/holdback.ts` — typed Redis accessor for the per-merge baseline + per-day revert counter (ADR-0009 seam).
-- `src/outcomes.ts` — `snapshotLeadingOutcomes` / `detectRegressions` helpers (leading-only, null = no-data).
+- `src/outcome-regression.ts` — `snapshotLeadingOutcomesChecked` / `detectRegressions` helpers (leading-only, null = no-data, `ok: false` = Outcomes unreadable).
 - `src/api/holdback.ts` — `POST /api/holdback/{enroll,check,revert-failed,pending}` and `GET /api/holdback/enrolments`, the HTTP surface the playbook drives.
 - `src/operator-channel/route-event.ts` — the consumer of the holdback.* events: `holdback.revert_failed` is a Page, the others are Morning Brief items (ADR-0045).
 
@@ -165,7 +165,7 @@ Published on `STREAMS.NOTIFICATIONS` (routed by `src/operator-channel/route-even
 
 ### Tunables (named, env-overridable — ADR-0005)
 
-Defaults live in `src/holdback-policy.ts` (windows), `src/redis/holdback.ts` (cap, TTL) and `src/outcome-regression.ts` (cycle length); documented in `config/direction/outcomes.yaml`:
+Defaults live in `src/holdback-policy.ts` (windows), `src/redis/holdback.ts` (cap, TTL) and `src/outcome-regression.ts` (cycle length); documented in the Target's `.hydra/direction/outcomes.yaml`:
 
 - `HYDRA_HOLDBACK_WINDOW_CYCLES` (default 5) — the T2 floor of the tier-aware watch window; `HYDRA_HOLDBACK_WINDOW_CYCLES_T3` (default 7) and `HYDRA_HOLDBACK_WINDOW_CYCLES_T4` (default 10) carry it up the ladder, clamped monotonic.
 - `HYDRA_HOLDBACK_MAX_REVERTS_PER_DAY` (default 3) — global per-UTC-day revert cap.
@@ -262,13 +262,11 @@ Conceptual definitions live in `CONTEXT.md` (**Pattern Memory**, **Reflections**
 
 Generated: see `docs/generated/config.json` (every file under `config/`, with its section and readers; `unread: true` rows have no live reader). Operator edits these (or uses the dashboard):
 
-- `config/direction/vision.md` — **target product** vision (prose)
-- `config/direction/outcomes.yaml` — structured **Target Outcomes** metrics (ADR-0003)
 - `config/orchestrator/vision.md` — **orchestrator-self** vision (trade-offs when ambiguous)
-- `config/direction/priorities.md` — what to work on next (refreshed by `/hydra-target-research`)
+- `config/orchestrator/architecture-review.md`, `config/orchestrator/liveness.yaml` — orchestrator-level review and wiring-liveness manifest
 - `config/research/` — research agent configs (director, domain/technical/market researchers, strategist)
 
-`config/direction/goals.md` was deleted. The legacy `config/*.md` agent personality files (`architect.md`, `builder.md`, …) are still on disk but have no reader; they and the retired `config/feedback/to-*.md` files date from the codex cut-over — see `docs/historical/`. Runtime state is all in Redis (see **Redis Keys** above).
+Target direction docs (vision, outcomes, priorities, roadmap, goals) live in each Target's `.hydra/direction/`, not here. The legacy `config/*.md` agent personality files (`architect.md`, `builder.md`, …) are still on disk but have no reader; they and the retired `config/feedback/to-*.md` files date from the codex cut-over — see `docs/historical/`. Runtime state is all in Redis (see **Redis Keys** above).
 
 ## Backups
 

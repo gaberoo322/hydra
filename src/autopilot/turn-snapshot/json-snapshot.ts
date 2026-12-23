@@ -60,7 +60,6 @@ import {
 /** Every collector's typed value for one turn — what the JSON is built from. */
 export interface TurnSnapshotValues {
   readonly health: HealthValue;
-  readonly directionDrift: boolean;
   readonly orchBoard: OrchBoardSnapshot;
   readonly targetBoard: TargetBoardSnapshot;
   readonly untriagedOrphans: Classified<number>;
@@ -472,7 +471,6 @@ function observability(v: TurnSnapshotValues, experiment: TargetExperimentSnapsh
   const sched = v.scheduler.scheduler;
   return {
     health: v.health,
-    direction_drift: v.directionDrift,
     scheduler: {
       codex_running: v.scheduler.codexRunning,
       scheduler: sched,

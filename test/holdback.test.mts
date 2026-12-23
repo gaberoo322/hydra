@@ -33,7 +33,7 @@ import { resolveGithubRepo as resolveRepoHandle } from "./_helpers/orchestrator-
 import {
   isOutcomeRegressed,
   detectRegressions,
-  snapshotLeadingOutcomes,
+  snapshotLeadingOutcomesChecked,
   decideHoldback,
 } from "../src/outcome-regression.ts";
 import {
@@ -54,6 +54,8 @@ import {
   windowCyclesForTier,
   HOLDBACK_WINDOW_CYCLES,
   HOLDBACK_WINDOW_CYCLES_T3,
+  HOLDBACK_ENROL_MAX_ATTEMPTS,
+  nextEnrolFailureRecord,
 } from "../src/holdback-policy.ts";
 import {
   loadBaseline,
@@ -264,7 +266,14 @@ describe("decideHoldback — pure regression decision (no bus, no Redis)", () =>
   });
 });
 
-describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
+/** The samples of a snapshot the case expects to load. */
+async function loadedSamples(...args: Parameters<typeof snapshotLeadingOutcomesChecked>) {
+  const snap = await snapshotLeadingOutcomesChecked(...args);
+  assert.ok(snap.ok, "the fixture outcomes file must load");
+  return snap.samples;
+}
+
+describe("snapshotLeadingOutcomesChecked — leading only, null on no-data", () => {
   test("excludes terminal outcomes and reads leading file values", async () => {
     await valueFile("lead.txt", 0.42);
     const yaml = `outcomes:
@@ -285,7 +294,7 @@ describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
     target: 1
 `;
     const path = await outcomesFixture(yaml);
-    const snap = await snapshotLeadingOutcomes(path);
+    const snap = await loadedSamples(path);
     assert.equal(snap.length, 1, "terminal outcome must be excluded");
     assert.equal(snap[0].name, "lead-metric");
     assert.equal(snap[0].value, 0.42);
@@ -301,7 +310,7 @@ describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
     target: 1
 `;
     const path = await outcomesFixture(yaml);
-    const snap = await snapshotLeadingOutcomes(path);
+    const snap = await loadedSamples(path);
     assert.equal(snap.length, 1);
     assert.equal(snap[0].value, null);
   });
@@ -336,9 +345,9 @@ describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
     target: 1
 `;
     const path = await outcomesFixture(yaml);
-    const all = await snapshotLeadingOutcomes(path);
+    const all = await loadedSamples(path);
     assert.deepEqual(all.map((x) => x.name).sort(), ["sel-display-only", "sel-watched"]);
-    const narrowed = await snapshotLeadingOutcomes(path, { select: isHoldbackEligibleOutcome });
+    const narrowed = await loadedSamples(path, { select: isHoldbackEligibleOutcome });
     assert.deepEqual(narrowed.map((x) => x.name), ["sel-watched"]);
     assert.equal(narrowed[0].value, 0.42);
   });
@@ -347,6 +356,26 @@ describe("snapshotLeadingOutcomes — leading only, null on no-data", () => {
 // ---------------------------------------------------------------------------
 // Layer 1b — carry-up enrollment predicate + tier-aware window (#741, no Redis)
 // ---------------------------------------------------------------------------
+
+describe("snapshotLeadingOutcomesChecked — an unreadable Outcomes set is not an empty one", () => {
+  const INVALID = "outcomes:\n  - name: broken\n    kind: leading\n";
+  test("invalid outcomes file surfaces ok:false with the load errors", async () => {
+    const path = await outcomesFixture(INVALID);
+    const snap = await snapshotLeadingOutcomesChecked(path);
+    assert.equal(snap.ok, false);
+    assert.ok(snap.ok === false && snap.errors.length > 0);
+  });
+  test("a valid file with no leading outcomes is ok:true with empty samples", async () => {
+    const path = await outcomesFixture("outcomes:\n");
+    const snap = await snapshotLeadingOutcomesChecked(path);
+    assert.deepEqual(snap, { ok: true, samples: [] });
+  });
+  test("enrollHoldback reports ok:false, never 'no leading outcomes declared', for an unreadable file", async () => {
+    const path = await outcomesFixture(INVALID);
+    const r = await enrollHoldback({ commitSha: "unreadsha1", tier: 2, outcomesFile: path });
+    assert.equal(r.ok, false);
+  });
+});
 
 describe("isEnrolledTier — carry-up applies to T2/T3/T4 only (#741)", () => {
   test("T1 (prompt-shaped) is exempt", () => {
@@ -533,6 +562,19 @@ describe("Outcome Holdback producer (enroll → check)", () => {
     const loaded = await loadBaseline("ovrsha01");
     assert.equal((loaded as any).baseline.windowCycles, 42, "explicit override wins");
     await redis.del(holdbackBaselineKey("ovrsha01"));
+  });
+
+  test("checkHoldback reports ok:false, never a hold verdict, when the re-sampled Outcomes file is unreadable", async (t) => {
+    if (!guard(t)) return;
+    const enrollPath = await leadingYaml("unread.txt", 0.5);
+    const sha = "unreadchk01";
+    await enrollHoldback({ commitSha: sha, tier: 2, outcomesFile: enrollPath });
+    await writeFile(enrollPath, "outcomes:\n  - name: broken\n    kind: leading\n");
+    const { bus, events } = captureBus();
+    const res = await checkHoldback(bus, { commitSha: sha, outcomesFile: enrollPath });
+    assert.equal(res.ok, false);
+    assert.equal(events.length, 0, "no holdback event on an unreadable file");
+    await redis.del(holdbackBaselineKey(sha));
   });
 
   test("regression past epsilon emits holdback.reverted with required payload", async (t) => {
@@ -1730,7 +1772,7 @@ describe("Merge-completion watcher chore (#2623) — decision logic (no Redis)",
     assert.equal(h.enrolAttemptFailureCalls.length, 0);
   });
 
-  test("#4632 INV-7: an enroll ok:false for a tier-known entry records an attempt-failure row (the watcher's own retry-forever registry behaviour is unchanged)", async () => {
+  test("#4632 INV-7: an enroll ok:false with attempts left records an attempt-failure row and keeps the entry pending", async () => {
     const h = makeWatchHarness(
       [{ prNumber: 904, tier: 3, cycleId: "cyc-904", registeredAt: 1 }],
       { 904: { state: "MERGED", mergeCommitSha: "sha904", changedFiles: 1, headRefName: null } },
@@ -1739,11 +1781,68 @@ describe("Merge-completion watcher chore (#2623) — decision logic (no Redis)",
 
     const res = await runHoldbackMergeWatch(h.deps);
 
-    assert.equal(res.retried, 1, "the entry stays pending — retried forever, unchanged");
+    assert.equal(res.retried, 1, "the entry stays pending for the next tick");
+    assert.equal(h.registry.has(904), true);
     assert.deepEqual(h.enrolAttemptFailureCalls, [
       { commitSha: "sha904", prNumber: 904, tier: 3, source: "registry", reason: "boom" },
     ]);
     assert.equal(h.enrolOutcomeCalls.length, 0);
+  });
+
+  /** A landed T3 entry whose enroll always fails, on the real attempt ladder. */
+  function makePermanentEnrollFailure(prNumber: number) {
+    const h = makeWatchHarness(
+      [{ prNumber, tier: 3, cycleId: `cyc-${prNumber}`, registeredAt: 1 }],
+      { [prNumber]: { state: "MERGED", mergeCommitSha: `sha${prNumber}`, changedFiles: 2, headRefName: null } },
+    );
+    const ladder = { attempts: 0, enrollCalls: 0 };
+    h.deps.enroll = async () => {
+      ladder.enrollCalls += 1;
+      return { ok: false as const, error: "Target Outcomes unreadable" };
+    };
+    h.deps.recordEnrolState!.attemptFailure = async () => {
+      const next = nextEnrolFailureRecord({ attempts: ladder.attempts, firstSeenAt: "t0" }, "t1");
+      ladder.attempts = next.attempts;
+      return next.state;
+    };
+    return { h, ladder };
+  }
+
+  test("a permanent enroll ok:false stops retrying once the attempt ladder is exhausted", async () => {
+    const { h, ladder } = makePermanentEnrollFailure(906);
+
+    const runs = [];
+    for (let tick = 0; tick < HOLDBACK_ENROL_MAX_ATTEMPTS + 2; tick += 1) {
+      runs.push(await runHoldbackMergeWatch(h.deps));
+    }
+
+    assert.equal(ladder.enrollCalls, HOLDBACK_ENROL_MAX_ATTEMPTS);
+    assert.equal(h.registry.has(906), false, "the entry leaves the registry");
+    assert.equal(runs.filter((r) => r.retried === 1).length, HOLDBACK_ENROL_MAX_ATTEMPTS - 1);
+  });
+
+  test("an exhausted enroll is counted as enrolFailed, never as exempt, and keeps its failed enrol-state row", async () => {
+    const { h, ladder } = makePermanentEnrollFailure(907);
+    ladder.attempts = HOLDBACK_ENROL_MAX_ATTEMPTS - 1;
+
+    const res = await runHoldbackMergeWatch(h.deps);
+
+    assert.equal(res.enrolFailed, 1);
+    assert.equal(res.droppedExempt, 0);
+    assert.equal(res.landed, 0);
+    assert.equal(h.healthWrites[0].enrolFailed, 1, "the health snapshot carries the failure");
+    assert.equal(h.enrolOutcomeCalls.length, 0, "no outcome row overwrites the failed one");
+  });
+
+  test("an exhausted enroll still fires the landed PR's cycle-record, capacity and PR-link follow-ups once", async () => {
+    const { h, ladder } = makePermanentEnrollFailure(908);
+    ladder.attempts = HOLDBACK_ENROL_MAX_ATTEMPTS - 1;
+
+    await runHoldbackMergeWatch(h.deps);
+
+    assert.equal(h.cycleCalls.length, 1);
+    assert.equal(h.capacityCalls.length, 1);
+    assert.equal(h.prLinkCalls.length, 1);
   });
 
   test("#4632 INV-7: an enroll ok:false for a tier-NULL entry writes NO attempt-failure row either", async () => {
@@ -1821,6 +1920,7 @@ describe("Merge-completion watcher (#2623) — marker + health (Redis)", () => {
       droppedExempt: 1,
       stillOpen: 2,
       droppedClosed: 1,
+      enrolFailed: 1,
     });
     const got = await getMergeWatchHealth();
     assert.equal(got?.pendingDepth, 5);

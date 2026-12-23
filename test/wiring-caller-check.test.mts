@@ -4,7 +4,7 @@
  *
  * scripts/ci/wiring-caller-check.ts is the static complement to the runtime
  * wiring-liveness chore: it reads the `type: caller` entries from
- * config/direction/liveness.yaml and fails when a declared symbol has no
+ * config/orchestrator/liveness.yaml and fails when a declared symbol has no
  * reference anywhere outside its own definition (the no-caller failure class
  * that shipped an orphaned `seedVerifiedPairRegistry`). These tests drive the
  * parser and the reachability check directly against fixtures — no filesystem

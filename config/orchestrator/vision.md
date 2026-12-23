@@ -10,7 +10,7 @@ Distinct from CI/CD, code-search, or copilots: Hydra plans, executes, verifies, 
 
 Every cycle, every self-modification, every dispatch decision should advance at least one of these. Work that advances none should be rejected. Decisions that conflict between vectors resolve in this order.
 
-1. **Move target outcomes.** Terminal goal. When a Target Outcome stops moving — leading or terminal — the next action is research into *why* the outcome isn't moving, then a dev cycle or self-modification aimed at the cause. Not another pull from the backlog. (An earlier draft of this vision routed this through an automated Stuckness detector; that detector was retired in ADR-0010 and the routing is now operator-curated via `config/direction/priorities.md`.)
+1. **Move target outcomes.** Terminal goal. When a Target Outcome stops moving — leading or terminal — the next action is research into *why* the outcome isn't moving, then a dev cycle or self-modification aimed at the cause. Not another pull from the backlog. (An earlier draft of this vision routed this through an automated Stuckness detector; that detector was retired in ADR-0010 and the routing is now operator-curated via the active Target's `.hydra/direction/priorities.md`.)
 
 2. **Compound the builder — it *is* the product.** 25% of capacity is reserved for orchestrator self-improvement regardless of target state. This floor is not insurance against neglect; the swappable builder is the durable asset (ADR-0013), and the floor is the standing investment in it. Target work always looks more urgent, so the floor is what stops the asset from being silently starved. Enforced by operator-curated priorities, not an automated trip wire (see ADR-0010). The floor is an input — whether the builder is actually *compounding* must be measured, not assumed (see vector 6).
 
@@ -37,7 +37,7 @@ Every cycle, every self-modification, every dispatch decision should advance at 
 # Constraints
 
 - **Verifier Core (T4) requires the deepest verification.** A deep-QA pass marker gates T4 auto-merge (ADR-0020); the only operator route is an exhausted Deep-QA Remediation Loop (#740). The path list lives in `src/untouchable.ts`.
-- **Outcome Holdback requires functioning outcome instrumentation.** No holdback runs until `config/direction/outcomes.yaml` has at least one leading outcome that the source adapters can read. Holdback carries up the ladder — T2, T3, and T4 merges all enroll (#741).
+- **Outcome Holdback requires functioning outcome instrumentation.** No holdback runs until the active Target's `.hydra/direction/outcomes.yaml` has at least one leading outcome that the source adapters can read. Holdback carries up the ladder — T2, T3, and T4 merges all enroll (#741).
 - **Operator-Required Intervention is a closed list.** Adding categories is itself a vision-level change (operator decision via ADR amendment).
 - **One target per orchestrator instance.** A second target means a second instance, not multi-tenancy.
 - **Session-generality is out of scope.** Hydra builds one Target deeply; it is not a general agent that builds arbitrary software in one run — that is the harness layer's game (see ADR-0013). Reject work that only makes sense if Hydra could build anything. Generality is delivered by the swap (ADR-0002), not by the session.
