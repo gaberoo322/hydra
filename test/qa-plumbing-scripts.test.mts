@@ -33,6 +33,7 @@ import { PreflightResultSchema, type PreflightResult } from "../src/schemas/qa-p
 import { createReviewerCommitPorts, finishReviewerCommit, finishTargetCommit, openReviewerCommit, openTargetCommit, planTargetReviewerCommit, type ReviewerCommitPorts } from "../scripts/qa/reviewer-commit.ts";
 import type { TargetFacts } from "../scripts/target/print-target-facts.ts";
 import { classifyTargetQaVerdict } from "../scripts/target/target-qa-verdict.ts";
+import { TARGET_REGISTRY_PATH_ENV } from "../src/target-registry.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "pr-4754-status-check-rollup.json");
@@ -676,6 +677,44 @@ function readyPre(over: Partial<PreflightResult> = {}): PreflightResult {
   };
 }
 
+const FLEET_SURFACE = { surface: ["ledger/", "settle.ts"], appSubdir: "app" };
+
+/**
+ * A fixture Target registry under `dir`: one Target per lifecycle, each with a valid manifest declaring
+ * {@link FLEET_SURFACE}, plus two active Targets whose manifest is missing or malformed. Returns the registry path.
+ */
+function fleetRegistry(dir: string): string {
+  const manifest = JSON.stringify({
+    version: 1,
+    verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: FLEET_SURFACE.appSubdir },
+    riskCritical: { surface: FLEET_SURFACE.surface, mutationKillFloor: 60 },
+  });
+  const rows: Array<{ id: string; lifecycle: string; manifest: string | null }> = [
+    { id: "live", lifecycle: "active", manifest },
+    { id: "fresh", lifecycle: "onboarding", manifest },
+    { id: "old", lifecycle: "retired", manifest },
+    { id: "bare", lifecycle: "active", manifest: null },
+    { id: "garbled", lifecycle: "active", manifest: "{ not json" },
+  ];
+  const lines = ["targets:"];
+  for (const row of rows) {
+    const workspace = join(dir, row.id);
+    mkdirSync(join(workspace, ".hydra"), { recursive: true });
+    if (row.manifest !== null) writeFileSync(join(workspace, ".hydra", "manifest.json"), row.manifest);
+    lines.push(
+      `  - id: ${row.id}`,
+      `    repo: owner/${row.id}`,
+      `    workspace: ${workspace}`,
+      "    baseBranch: main",
+      `    ciRunner: runner-${row.id}`,
+      `    lifecycle: ${row.lifecycle}`,
+    );
+  }
+  const path = join(dir, "targets.yaml");
+  writeFileSync(path, `${lines.join("\n")}\n`);
+  return path;
+}
+
 describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
   const standardsOk = async () => ({ ok: true as const, found: true as const, path: "/x/CODING_STANDARDS.md", text: "RULES-TEXT", parsed: { rules: [], sections: [] } as never });
 
@@ -882,6 +921,49 @@ describe("packet (steps 7.0 / 7.0a / 7.0b)", () => {
   test("packet: a bare --target and an unknown Target id throw before anything is written", () => {
     assert.throws(() => resolvePacketRiskSurface(["--target"]), (e: unknown) => (e as { code?: string }).code === "invalid-argument");
     assert.throws(() => resolvePacketRiskSurface(["--target", "no-such-target-6060"]), (e: unknown) => (e as { code?: string }).code === "gate-invariant");
+  });
+
+  /** Run `body` in-process against {@link fleetRegistry}, with no ambient manifest root; the env is restored after. */
+  function withFleet(body: () => void): void {
+    const dir = mkdtempSync(join(tmpdir(), "qa-packet-fleet-"));
+    const saved = { [TARGET_REGISTRY_PATH_ENV]: process.env[TARGET_REGISTRY_PATH_ENV], TARGET_MANIFEST_ROOT: process.env.TARGET_MANIFEST_ROOT };
+    try {
+      process.env[TARGET_REGISTRY_PATH_ENV] = fleetRegistry(dir);
+      delete process.env.TARGET_MANIFEST_ROOT;
+      body();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const isGateInvariant = (e: unknown): boolean => (e as { code?: string }).code === "gate-invariant";
+
+  test("packet: a valid --target id resolves to its manifest's surface and app subdir", () => {
+    withFleet(() => assert.deepEqual(resolvePacketRiskSurface(["--target", "live"]), FLEET_SURFACE));
+  });
+
+  test("packet: a retired --target id throws even with --allow-onboarding", () => {
+    withFleet(() => {
+      assert.throws(() => resolvePacketRiskSurface(["--target", "old"]), isGateInvariant);
+      assert.throws(() => resolvePacketRiskSurface(["--target", "old", "--allow-onboarding"]), isGateInvariant);
+    });
+  });
+
+  test("packet: an onboarding --target id throws without --allow-onboarding", () => {
+    withFleet(() => assert.throws(() => resolvePacketRiskSurface(["--target", "fresh"]), isGateInvariant));
+  });
+
+  test("packet: an onboarding --target id resolves with --allow-onboarding", () => {
+    withFleet(() => assert.deepEqual(resolvePacketRiskSurface(["--target", "fresh", "--allow-onboarding"]), FLEET_SURFACE));
+  });
+
+  test("packet: a --target whose manifest is missing or malformed throws", () => {
+    withFleet(() => {
+      for (const id of ["bare", "garbled"]) assert.throws(() => resolvePacketRiskSurface(["--target", id]), isGateInvariant, id);
+    });
   });
 
   test("packet: the Mechanical companions line lists only companions present in the diff, `none` otherwise", async () => {
@@ -1833,6 +1915,44 @@ describe("spawned CLIs (production adapter, fake gh on PATH)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("packet CLI: a --target that does not resolve exits 1 with no packet file written; one that resolves writes the packet", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-cli-"));
+    try {
+      const registry = fleetRegistry(dir);
+      const scratch = join(dir, "tmp"); // the CLI's TMPDIR: the only place it creates packet files
+      mkdirSync(scratch);
+      for (const bin of ["git", "gh"]) fakeBin(dir, bin, "exit 0");
+      const pre = join(dir, "pre.json");
+      writeFileSync(pre, JSON.stringify(readyPre()));
+      const run = (id: string) =>
+        spawnScript("packet.ts", ["--preflight", pre, "--repo", "owner/repo", "--target", id], {
+          dir,
+          env: {
+            TMPDIR: scratch,
+            HYDRA_GIT_BIN: join(dir, "git"),
+            HYDRA_GH_BIN: join(dir, "gh"),
+            HYDRA_API_BASE: "http://127.0.0.1:1",
+            TARGET_MANIFEST_ROOT: "",
+            [TARGET_REGISTRY_PATH_ENV]: registry,
+          },
+        });
+      const packetDirs = () => readdirSync(scratch).filter((f) => f.startsWith("qa-packet-"));
+
+      for (const id of ["no-such-target", "old", "fresh", "bare"]) {
+        const r = run(id);
+        assert.equal(r.status, 1, `${id}: ${r.stderr}`);
+        assert.equal(r.stdout, "", id);
+        assert.deepEqual(packetDirs(), [], `${id}: no packet file`);
+      }
+      // The same invocation with a resolvable id does write there, so the empty listings above mean something.
+      const good = run("live");
+      assert.equal(good.status, 0, good.stderr);
+      assert.equal(packetDirs().length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
