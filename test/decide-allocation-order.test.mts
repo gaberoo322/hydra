@@ -131,6 +131,16 @@ describe("arbitrate — metered order", () => {
     assert.equal(r.held.length, 3);
   });
 
+  test("the line order ranks held lines by deficit, not by emission order", () => {
+    const r = arbitrate(
+      field([ORCH({ normalizedDeficit: 0.9 }), CSB({ normalizedDeficit: -0.5 }), CSB({ line: "other", normalizedDeficit: 0.2 })]),
+      [["dev_target@csb", "csb"], ["dev_target@other", "other"], ["dev_orch", "orchestrator"]],
+      1,
+    );
+    assert.deepEqual(r.held, ["dev_target@csb", "dev_target@other"]);
+    assert.deepEqual(r.lineOrder, ["orchestrator", "other", "csb"]);
+  });
+
   test("a metered arbitration owes no reason marker", () => {
     assert.equal(arbitrate(field([ORCH(), CSB()]), props, 1).marker, null);
   });
@@ -171,6 +181,14 @@ import json, decide_allocation as da
 a = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(field([ORCH(), CSB({ setShare: 0 })])))}))
 print(json.dumps([da.is_mothballed(a, "csb"), da.is_mothballed(a, "unlisted"), da.is_mothballed(a, "orchestrator")]))`);
     assert.deepEqual(r, [true, true, false]);
+  });
+
+  test("an unusable allocation mothballs no Target line", () => {
+    const r = py(`
+import json, decide_allocation as da
+a = da.read_allocation({"ok": False, "reason": "degraded"})
+print(json.dumps([a.usable, da.is_mothballed(a, "csb")]))`);
+    assert.deepEqual(r, [false, false]);
   });
 
   test("an _orch class is charged to the orchestrator line and a _target class to its lane's Target", () => {
@@ -312,5 +330,34 @@ describe("arbitrate — metered ranking of lines receiving nothing", () => {
   test("a funded line with a zero deficit still outranks nothing-lines and keeps emission order among funded ties", () => {
     const r = arbitrate(field([ORCH(), CSB()]), [["dev_target@csb", "csb"], ["dev_orch", "orchestrator"]], 2);
     assert.deepEqual(r.admitted, ["dev_target@csb", "dev_orch"]);
+  });
+});
+
+describe("arbitrate — an allocation with no orchestrator entry", () => {
+  const lines = [CSB({ normalizedDeficit: -0.3 }), CSB({ line: "zero", setShare: 0, normalizedDeficit: 0.9 })];
+  const props: Array<[string, string]> = [
+    ["dev_target@zero", "zero"],
+    ["dev_target@csb", "csb"],
+    ["dev_orch", "orchestrator"],
+  ];
+
+  test("metered: the orchestrator ranks at a zero deficit, ahead of an over-share line and a mothballed one", () => {
+    const r = arbitrate(field(lines), props, 3);
+    assert.deepEqual(r.admitted, ["dev_orch", "dev_target@csb", "dev_target@zero"]);
+  });
+
+  test("unmetered: the orchestrator is served before a busy funded line and a mothballed one", () => {
+    const busy = [CSB({ inFlight: 2 }), CSB({ line: "zero", setShare: 0 })];
+    const r = arbitrate(field(busy, { metered: false, unmeteredReason: "ledger-empty" }), props, 3);
+    assert.deepEqual(r.admitted, ["dev_orch", "dev_target@csb", "dev_target@zero"]);
+  });
+
+  test("unmetered: an orchestrator entry at a 0% share is still served before a mothballed line", () => {
+    const r = arbitrate(
+      field([ORCH({ setShare: 0 }), CSB({ line: "zero", setShare: 0 })], { metered: false, unmeteredReason: "ledger-empty" }),
+      [["dev_target@zero", "zero"], ["dev_orch", "orchestrator"]],
+      1,
+    );
+    assert.deepEqual(r.admitted, ["dev_orch"]);
   });
 });

@@ -109,13 +109,19 @@ def line_of(cls: str, target_id: str | None, rows: Iterable[dict]) -> str:
     return ORCHESTRATOR_LINE
 
 
+def _line_state(alloc: Allocation, line: str) -> LineState:
+    """The line's entry, or a neutral one (no share, no deficit, nothing in flight) when it is absent."""
+    return alloc.lines.get(line, LineState(line, 0, 0.0, 0))
+
+
 def is_mothballed(alloc: Allocation, line: str) -> bool:
-    """A Target line at 0% or absent from the allocation file receives nothing. The
-    orchestrator line is never mothballed (its schema minimum is above 0)."""
-    if line == ORCHESTRATOR_LINE:
+    """A Target line at 0% or absent from the allocation file receives nothing: it is
+    refused, and ranks after every other line. The orchestrator line is never
+    mothballed (its schema minimum is above 0), and an UNUSABLE allocation
+    mothballs nothing."""
+    if not alloc.usable or line == ORCHESTRATOR_LINE:
         return False
-    state = alloc.lines.get(line)
-    return state is None or state.set_share <= 0
+    return _line_state(alloc, line).set_share <= 0
 
 
 def free_slots(
@@ -152,7 +158,7 @@ class Proposal(NamedTuple):
 class Arbitration(NamedTuple):
     admitted: tuple[str, ...]  # slot keys, in admission order
     held: tuple[str, ...]  # slot keys, in emission order
-    line_order: tuple[str, ...]  # distinct lines, in the order their first proposal was admitted or ranked
+    line_order: tuple[str, ...]  # distinct lines: admission order, then held lines (by rank when metered, else emission order)
     marker: str | None  # the one plan.reasons marker this arbitration owes, if any
 
 
@@ -184,6 +190,7 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
             key=lambda i: _metered_rank(alloc, proposals[i].line),
         )
         chosen = ranked[:free]
+        unchosen = ranked[free:]
         marker = None
     else:
         taken: dict[str, int] = {}
@@ -198,10 +205,11 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
             chosen.append(best)
             line = proposals[best].line
             taken[line] = taken.get(line, 0) + 1
+        unchosen = remaining
         marker = f"allocation-unmetered:{alloc.unmetered_reason or 'unknown'}"
     admitted_set = set(chosen)
     line_order: list[str] = []
-    for i in chosen + [i for i in range(len(proposals)) if i not in admitted_set]:
+    for i in chosen + unchosen:
         if proposals[i].line not in line_order:
             line_order.append(proposals[i].line)
     return Arbitration(
@@ -212,23 +220,19 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
     )
 
 
-def _receives_nothing(alloc: Allocation, line: str) -> bool:
-    """A line absent from the allocation or with a 0% share (mothballed): it ranks after every funded line."""
-    state = alloc.lines.get(line)
-    return state is None or state.set_share <= 0
-
-
 def _metered_rank(alloc: Allocation, line: str) -> tuple[bool, float]:
-    if _receives_nothing(alloc, line):
+    if is_mothballed(alloc, line):
         return (True, 0.0)
-    return (False, -alloc.lines[line].normalized_deficit)
+    return (False, -_line_state(alloc, line).normalized_deficit)
 
 
 def _round_robin_cost(alloc: Allocation, line: str, taken: Mapping[str, int]) -> float:
-    if _receives_nothing(alloc, line):
+    if is_mothballed(alloc, line):
         return math.inf
-    state = alloc.lines[line]
-    return (state.in_flight + taken.get(line, 0)) / state.set_share
+    state = _line_state(alloc, line)
+    # Only an orchestrator line missing from the file, or at 0%, gets here without a
+    # share; the smallest one keeps it served without letting it crowd out funded lines.
+    return (state.in_flight + taken.get(line, 0)) / max(1, state.set_share)
 
 
 def slot_wait_step(
