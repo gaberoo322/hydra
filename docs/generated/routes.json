@@ -78,8 +78,11 @@
       "path": "/api/allocation",
       "stability": "stable",
       "stabilityNote": null,
-      "consumers": [],
-      "home": "/api/allocation",
+      "consumers": [
+        "dashboard/src/components/pages/health/AllocationPanel.jsx",
+        "dashboard/src/components/pages/outcomes/BuilderHealth.jsx"
+      ],
+      "home": "/health",
       "areas": [
         "src/allocation/",
         "src/redis/",
@@ -890,10 +893,8 @@
       "path": "/api/capacity",
       "stability": "stable",
       "stabilityNote": null,
-      "consumers": [
-        "dashboard/src/pages/Health.jsx"
-      ],
-      "home": "/health",
+      "consumers": [],
+      "home": "/api/capacity",
       "areas": [
         "src/capacity-floor.ts",
         "src/metrics/",

@@ -1161,8 +1161,8 @@
       "homes": [
         "/builder",
         "/now",
-        "/health",
         "/runs",
+        "/health",
         "/work",
         "/"
       ],
