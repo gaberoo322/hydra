@@ -593,6 +593,11 @@ describe("decide under the global concurrency cap", () => {
     assert.deepEqual(dispatched(plan), ["health"]);
   });
 
+  test("an overhead class with nothing to do keeps its own reason at a full cap", () => {
+    const [health] = decisionsFor(planAt(capState(withFree(0), EVERY_LINE)), "health");
+    assert.doesNotMatch(health.reason, /concurrency cap/);
+  });
+
   test("a held class records a budget decision naming the cap, and the debug block names what was held", () => {
     const plan = planAt(capState(withFree(1, { normalizedDeficit: 0.4 }), EVERY_LINE));
     const [orch] = decisionsFor(plan, "dev_orch");

@@ -93,7 +93,8 @@ When the plan carries a `terminate`, the decide CLI itself POSTs
 `/api/autopilot/run-end` with the plan's cause before printing the plan; the reap
 backstop would otherwise stamp `interrupted`. The POST is idempotent (the first
 terminal cause wins) and is skipped when state carries no `run_id` or
-`HYDRA_AUTOPILOT_RUN_END_POST=off`.
+`HYDRA_AUTOPILOT_RUN_END_POST=off`. The same two conditions skip the CLI's other
+POST, the per-turn `/api/allocation/turns` record a non-terminating turn makes.
 
 **Handoff baton-pass.** A print-mode session can reach a natural final message
 while subagent slots are occupied, because print mode has no event loop that

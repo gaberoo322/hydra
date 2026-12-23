@@ -1,0 +1,1 @@
+- feat: hold autopilot dispatches at the global concurrency cap, serve the Allocation line furthest behind first, and record active lines and slot-waits per turn (#6068)
