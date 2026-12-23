@@ -7,9 +7,13 @@
  * assembler never throws.
  */
 import { CLASS_STATS_WINDOW_MS } from "../autopilot/class-stats-math.ts";
+import { deriveLifecycleState } from "../autopilot/run-lifecycle-state.ts";
+import { WATCHDOG_SUBAGENT_SHIELD_CEILING_S } from "../autopilot/stale-thresholds.ts";
 import { loadAllocation, type LoadAllocationResult } from "../allocation.ts";
 import { logger } from "../logger.ts";
+import { isLivePid, type LivePidCheck } from "../process-probe.ts";
 import { listActiveLineTurns, listSlotWaits, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn, type SlotWaitRecord } from "../redis/allocation.ts";
+import { getAutopilotRun } from "../redis/autopilot-runs.ts";
 import { listDispatchAgents, type DispatchAgentRecord } from "../redis/dispatch-agents.ts";
 import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
 import { listOtelUsage } from "../redis/otel-usage.ts";
@@ -24,7 +28,9 @@ export interface AllocationDeps {
   loadRegistry: () => LoadTargetRegistryResult;
   listOtelUsage: (sinceMs: number, untilMs: number) => Promise<ApiRequestRow[]>;
   listDispatchAgents: (sinceMs: number, untilMs: number) => Promise<DispatchAgentRecord[]>;
-  listActiveSubagentDispatches: () => Promise<Array<{ sessionId: string }>>;
+  listActiveSubagentDispatches: () => Promise<Array<{ sessionId: string; runId?: string }>>;
+  getAutopilotRun: (runId: string) => Promise<Record<string, string>>;
+  isPidAlive: LivePidCheck;
   listActiveLineTurns: (sinceMs: number, untilMs: number) => Promise<ActiveLineTurn[]>;
   listSlotWaits: (sinceMs: number, untilMs: number) => Promise<SlotWaitRecord[]>;
 }
@@ -37,6 +43,8 @@ export function defaultAllocationDeps(): AllocationDeps {
     listOtelUsage,
     listDispatchAgents,
     listActiveSubagentDispatches,
+    getAutopilotRun,
+    isPidAlive: isLivePid,
     listActiveLineTurns,
     listSlotWaits,
   };
@@ -67,6 +75,47 @@ function readRegistry(deps: AllocationDeps): RegistryRead {
   }
 }
 
+/**
+ * Is the run behind this row still live? The run lifecycle must read `running`
+ * (no end record, launching pid alive), and the run's per-turn heartbeat must be
+ * younger than the watchdog's shield ceiling: a pid alone can be reused, or
+ * belong to a session that moved on to another run. The ceiling, not the shorter
+ * wedge threshold, because that heartbeat stands still through one long turn.
+ */
+function isRunLive(row: Record<string, string>, nowMs: number, isPidAlive: LivePidCheck): boolean {
+  if (deriveLifecycleState(row, isPidAlive).state !== "running") return false;
+  const heartbeatS = Number(row.last_heartbeat_epoch || row.started_epoch || "0");
+  return nowMs / 1000 - heartbeatS < WATCHDOG_SUBAGENT_SHIELD_CEILING_S;
+}
+
+/**
+ * Agent ids of the dispatches in flight: a dispatch row exists AND the autopilot
+ * run that launched it is live. The row alone is no proof, because only a reap
+ * ends it and a run may end without reaping. A row with no run id cannot be tied
+ * to a live run, so it is not in flight. Any failed read empties the set.
+ */
+async function readOpenAgentIds(deps: AllocationDeps, nowMs: number): Promise<Set<string>> {
+  try {
+    const dispatches = await deps.listActiveSubagentDispatches();
+    const runIds = new Set(dispatches.flatMap((d) => (d.runId ? [d.runId] : [])));
+    const liveRunIds = new Set<string>();
+    await Promise.all(
+      [...runIds].map(async (runId) => {
+        if (isRunLive(await deps.getAutopilotRun(runId), nowMs, deps.isPidAlive)) liveRunIds.add(runId);
+      }),
+    );
+    const openAgentIds = new Set<string>();
+    for (const d of dispatches) {
+      const norm = normalizeAgentId(d.sessionId);
+      if (norm !== null && d.runId && liveRunIds.has(d.runId)) openAgentIds.add(norm.agentId);
+    }
+    return openAgentIds;
+  } catch (err) {
+    logger.error({ err }, "[allocation] open-dispatch or run-state read failed; no dispatch is treated as in flight");
+    return new Set();
+  }
+}
+
 /** Read every input and compute the allocation object. Never throws. */
 export async function readAllocation(deps: AllocationDeps = defaultAllocationDeps()): Promise<AllocationSnapshot> {
   const nowMs = deps.now();
@@ -81,16 +130,7 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
       deps.listOtelUsage(lo, nowMs),
       deps.listDispatchAgents(nowMs - OTEL_RETENTION_DAYS * DAY_MS, nowMs),
     ]);
-    const openAgentIds = new Set<string>();
-    try {
-      for (const d of await deps.listActiveSubagentDispatches()) {
-        const norm = normalizeAgentId(d.sessionId);
-        if (norm !== null) openAgentIds.add(norm.agentId);
-      }
-    } catch (err) {
-      logger.error({ err }, "[allocation] open-dispatch read failed; no dispatch is treated as in flight");
-    }
-    usage = { ok: true, events, records, openAgentIds };
+    usage = { ok: true, events, records, openAgentIds: await readOpenAgentIds(deps, nowMs) };
   } catch (err) {
     logger.error({ err }, "[allocation] usage read failed");
     usage = { ok: false };

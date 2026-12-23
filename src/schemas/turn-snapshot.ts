@@ -38,7 +38,7 @@
  *   - `degraded` lists every field a collector could not read, with why —
  *     explicit, never a silent default (ADR-0043 Decision 4).
  *   - `observability` carries the collector values no decide.py rule reads
- *     (service health detail, direction drift, the scheduler and its
+ *     (service health detail, the scheduler and its
  *     stall band, recommendations, the Redis queue depths) — the operator's
  *     per-turn record. Unvalidated inner shape; decide.py never reads it.
  */

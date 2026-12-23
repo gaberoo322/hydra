@@ -331,6 +331,7 @@
       "description": "Research improvement opportunities for the Hydra orchestrator itself. Analyzes codebase architecture, dispatch efficiency, learning system, agent quality, and infrastructure to produce actionable GitHub issues.",
       "dispatchedBy": [],
       "composedFrom": [
+        "docs/operator-playbooks/_fragments/target-seam-preamble.md",
         "docs/operator-playbooks/_fragments/issue-first-state.md",
         "docs/operator-playbooks/_fragments/slot-lifecycle-hook.md"
       ],

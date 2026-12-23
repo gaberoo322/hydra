@@ -27,7 +27,7 @@ import { join } from "node:path";
 // Config-section file I/O (issue #3104)
 //
 // The section registry + path-construction + read/write policy for the
-// git-tracked markdown config files (`config/{agents,feedback,direction,
+// git-tracked markdown config files (`config/{agents,feedback,
 // research}`). Migrated out of `createConfigRouter()` so route handlers become
 // thin adapters and the filesystem policy is unit-testable with injected stubs.
 // ---------------------------------------------------------------------------
@@ -46,7 +46,6 @@ export interface ConfigSection {
 export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
   agents: { dir: "agents", ext: ".md" },
   feedback: { dir: "feedback", ext: ".md" },
-  direction: { dir: "direction", ext: ".md" },
   research: { dir: "research", ext: ".md" },
 };
 

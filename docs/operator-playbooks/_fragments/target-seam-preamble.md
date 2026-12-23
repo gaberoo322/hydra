@@ -67,7 +67,7 @@ an explicit, logged skip, never a silent `2>/dev/null || true`:
 
 For domain knowledge this playbook needs (research angles, incident families,
 series/venue vocabulary, design-language rules) — read the target's own docs,
-never restate them here: `$TARGET_WS/CONTEXT.md`, `$TARGET_WS/direction/vision.md`,
+never restate them here: `$TARGET_WS/CONTEXT.md`, `$TARGET_WS/.hydra/direction/vision.md`,
 `$TARGET_WS/docs/agents/domain.md`. **Each of these is optional** — not every
 Target carries every doc (issue #4525). Check with `[ -f <path> ]` first and
 skip a missing one explicitly; a missing optional doc is never an error and

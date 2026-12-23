@@ -6,7 +6,7 @@
  *
  * # Data path
  *
- * 1. `loadOutcomes()` reads `config/direction/outcomes.yaml` — the canonical
+ * 1. `loadOutcomes()` reads `.hydra/direction/outcomes.yaml` — the canonical
  *    list of declared outcomes (baseline, target, direction).
  * 2. For each outcome, `getOutcomeValue()` produces a single current
  *    reading from its source adapter (`file` — the only implemented source

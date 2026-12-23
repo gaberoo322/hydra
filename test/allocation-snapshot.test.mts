@@ -1,0 +1,139 @@
+/**
+ * Allocation assembler — which dispatch rows count as in flight (issue #6176,
+ * ADR-0048 Decision 6). Runs `readAllocation` over injected deps only.
+ */
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+
+const { readAllocation } = await import("../src/allocation/snapshot.ts");
+const { ORCHESTRATOR_LINE } = await import("../src/allocation/ledger.ts");
+const { CLASS_STATS_MIN_SAMPLE } = await import("../src/autopilot/class-stats-math.ts");
+const { WATCHDOG_SUBAGENT_SHIELD_CEILING_S, WATCHDOG_WEDGE_KILL_THRESHOLD_S } = await import("../src/autopilot/stale-thresholds.ts");
+const { DEFAULT_GITHUB_REPO } = await import("../src/github/repo-handle.ts");
+const { logger } = await import("../src/logger.ts");
+
+const NOW = 1_800_000_000_000;
+const NOW_S = NOW / 1000;
+const HOUR = 60 * 60 * 1000;
+const LIVE_PID = 111;
+const DEAD_PID = 222;
+/** What a completed dispatch cost here, so an in-flight one is charged this median instead of its actual. */
+const MEDIAN = 1000;
+const ACTUAL = 10;
+
+const aid = (n: number) => `a${n.toString(16).padStart(16, "0")}`;
+const SUBJECT = aid(500);
+const OTHER = aid(501);
+
+const event = (agentId: string, micros: number) => ({
+  requestId: `req_${agentId}`,
+  tsMs: NOW - HOUR,
+  model: null,
+  input: 1,
+  output: 1,
+  cacheRead: 0,
+  cacheCreation: 0,
+  costUsdMicros: micros,
+  agentId,
+  parentAgentId: null,
+});
+const record = (agentId: string) => ({
+  agentId,
+  class: "dev_orch",
+  dispatchId: `branch-${agentId}`,
+  anchor: null,
+  runId: "run-1",
+  anchorRepo: DEFAULT_GITHUB_REPO,
+  targetId: null,
+  stampedMs: NOW - HOUR,
+});
+
+const completed = Array.from({ length: CLASS_STATS_MIN_SAMPLE }, (_, i) => aid(i + 1));
+
+/** A run hash with no end record, a live pid and a heartbeat one minute old. */
+const runRow = (over: Record<string, string> = {}): Record<string, string> => ({
+  run_id: "run-1",
+  status: "running",
+  pid: String(LIVE_PID),
+  started_epoch: String(NOW_S - 12 * 3600),
+  last_heartbeat_epoch: String(NOW_S - 60),
+  ...over,
+});
+
+async function readLine(
+  runs: Record<string, Record<string, string>>,
+  dispatches: Array<{ sessionId: string; runId?: string }> = [{ sessionId: SUBJECT, runId: "run-1" }],
+  over: Record<string, unknown> = {},
+) {
+  const snap = await readAllocation({
+    now: () => NOW,
+    loadAllocation: () => ({ ok: true, allocation: { concurrencyCap: 8, lines: [{ line: ORCHESTRATOR_LINE, share: 100 }] } }),
+    loadRegistry: () => ({ ok: true, targets: [] }),
+    listOtelUsage: async () => [...completed.map((id) => event(id, MEDIAN)), event(SUBJECT, ACTUAL)],
+    listDispatchAgents: async () => [...completed, SUBJECT, OTHER].map(record),
+    listActiveSubagentDispatches: async () => dispatches,
+    getAutopilotRun: async (runId: string) => runs[runId] ?? {},
+    isPidAlive: (pid: number) => pid === LIVE_PID,
+    listActiveLineTurns: async () => [],
+    listSlotWaits: async () => [],
+    ...over,
+  } as never);
+  const line = snap.lines.find((l) => l.line === ORCHESTRATOR_LINE);
+  assert.ok(line);
+  return { inFlight: line.inFlight, actualMicros: line.actualMicros };
+}
+
+const SETTLED = { inFlight: 0, actualMicros: completed.length * MEDIAN + ACTUAL };
+const IN_FLIGHT = { inFlight: 1, actualMicros: completed.length * MEDIAN + MEDIAN };
+
+describe("readAllocation — a dispatch is in flight only while its run is live", () => {
+  test("a row whose run is live is in flight and charged the class median", async () => {
+    assert.deepEqual(await readLine({ "run-1": runRow() }), IN_FLIGHT);
+  });
+
+  test("a row whose run has ended is settled at its actual usage", async () => {
+    assert.deepEqual(await readLine({ "run-1": runRow({ status: "ended", term_reason: "idle" }) }), SETTLED);
+  });
+
+  test("a row whose run died without an end record is settled", async () => {
+    assert.deepEqual(await readLine({ "run-1": runRow({ pid: String(DEAD_PID) }) }), SETTLED);
+  });
+
+  test("a row whose run has a live pid but no recent heartbeat and no end record is settled", async () => {
+    const stale = runRow({ last_heartbeat_epoch: String(NOW_S - WATCHDOG_SUBAGENT_SHIELD_CEILING_S) });
+    assert.deepEqual(await readLine({ "run-1": stale }), SETTLED);
+  });
+
+  test("a live run quiet for longer than the wedge-kill threshold stays in flight", async () => {
+    const quiet = runRow({ last_heartbeat_epoch: String(NOW_S - WATCHDOG_WEDGE_KILL_THRESHOLD_S - 1) });
+    assert.deepEqual(await readLine({ "run-1": quiet }), IN_FLIGHT);
+  });
+
+  test("a row naming a run with no record is settled", async () => {
+    assert.deepEqual(await readLine({}), SETTLED);
+  });
+
+  test("a row with no run id is settled even while a run is live", async () => {
+    assert.deepEqual(await readLine({ "run-1": runRow() }, [{ sessionId: SUBJECT }]), SETTLED);
+  });
+
+  test("only the rows of the live run count when live and ended runs both left rows", async () => {
+    const rows = [{ sessionId: OTHER, runId: "run-0" }, { sessionId: SUBJECT, runId: "run-1" }];
+    const runs = { "run-0": runRow({ run_id: "run-0", status: "ended", term_reason: "idle" }), "run-1": runRow() };
+    assert.deepEqual(await readLine(runs, rows), IN_FLIGHT);
+  });
+
+  test("an unreadable run state is logged and leaves no dispatch in flight, a readable live run's included", async (t) => {
+    const logged = t.mock.method(logger, "error", () => {});
+    const failure = new Error("redis down");
+    const rows = [{ sessionId: SUBJECT, runId: "run-1" }, { sessionId: OTHER, runId: "run-2" }];
+    const line = await readLine({}, rows, {
+      getAutopilotRun: async (runId: string) => {
+        if (runId === "run-2") throw failure;
+        return runRow();
+      },
+    });
+    assert.deepEqual(line, SETTLED);
+    assert.deepEqual(logged.mock.calls.map((c) => (c.arguments[0] as { err?: unknown }).err), [failure]);
+  });
+});

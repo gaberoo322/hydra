@@ -472,10 +472,11 @@ describe("Reference docs links resolve and cover every living /docs/ref/ doc (as
       "CONTEXT.md",
       "CONTEXT-MAP.md",
       "config/orchestrator/vision.md",
+      "config/orchestrator/architecture-review.md",
     ]);
     const orphans = extractCorpus(REPO_ROOT).rows
       .filter((r) => r.tier === "living")
-      .filter((r) => !NOT_AREA_SCOPED.has(r.path) && !r.path.startsWith("config/direction/"))
+      .filter((r) => !NOT_AREA_SCOPED.has(r.path))
       .filter((r) => !linked.has(r.path))
       .map((r) => r.path);
 

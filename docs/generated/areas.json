@@ -1215,6 +1215,7 @@
       ],
       "slices": {
         "env-vars": [
+          "HYDRA_CONFIG_PATH",
           "HYDRA_CORS_ALLOWED_ORIGINS",
           "HYDRA_OTEL_INGEST_KEY",
           "HYDRA_PACE_GATE_INTERVAL_SECONDS"
@@ -1894,7 +1895,6 @@
           "HYDRA_AUTOPILOT_TOKEN_BUDGET",
           "HYDRA_AUTOPILOT_TRIGGER",
           "HYDRA_AUTOPILOT_UNATTENDED",
-          "HYDRA_CONFIG_PATH",
           "HYDRA_DISPATCH_REGISTER_MARKER_DIR",
           "HYDRA_GH_ISSUE_LIST_LIMIT",
           "HYDRA_GITHUB_REPO",
@@ -2017,11 +2017,11 @@
       }
     },
     {
-      "slug": "config-direction",
-      "name": "config/direction/, config/orchestrator/",
+      "slug": "src-target-direction-ts",
+      "name": "src/target/direction.ts, config/orchestrator/",
       "table": "infra",
       "paths": [
-        "config/direction/",
+        "src/target/direction.ts",
         "config/orchestrator/"
       ],
       "retired": false,
@@ -2062,30 +2062,21 @@
       ],
       "slices": {
         "config": [
-          "file config/direction/architecture-review.md",
-          "file config/direction/liveness.yaml",
-          "file config/direction/outcomes.yaml",
-          "file config/direction/priorities.md",
-          "file config/direction/proposal-policy.md",
-          "file config/direction/tech-preferences.md",
-          "file config/direction/vision.md",
+          "file config/orchestrator/architecture-review.md",
           "file config/orchestrator/builder-health-baselines.json",
           "file config/orchestrator/digest-artifact/artifact.json",
           "file config/orchestrator/digest-artifact/index.html",
+          "file config/orchestrator/liveness.yaml",
           "file config/orchestrator/qa-rollout.json",
           "file config/orchestrator/vision.md"
         ],
         "corpus": [
-          "config/direction/architecture-review.md [living]",
-          "config/direction/priorities.md [living]",
-          "config/direction/proposal-policy.md [living]",
-          "config/direction/tech-preferences.md [living]",
-          "config/direction/vision.md [living]",
+          "config/orchestrator/architecture-review.md [living]",
           "config/orchestrator/vision.md [living]"
         ]
       },
       "homes": [],
-      "route": "/docs/area/config-direction",
+      "route": "/docs/area/src-target-direction-ts",
       "source": {
         "path": "CONTEXT-MAP.md"
       }

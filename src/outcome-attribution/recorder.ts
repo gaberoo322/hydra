@@ -8,7 +8,7 @@
  * re-samples) — it derives ONE raw observation per LIVE metric and appends it to
  * the append-only ledger (`src/redis/attribution-ledger.ts`).
  *
- * The two snapshots come from `snapshotLeadingOutcomes`
+ * The two snapshots come from `snapshotLeadingOutcomesChecked`
  * (`src/outcome-regression.ts`), reused **read-only** — its signature and
  * behavior are NOT modified here. This slice deliberately does NOT subscribe to
  * the live event stream or schedule windows (that is the final slice #2632); the

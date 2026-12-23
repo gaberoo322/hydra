@@ -56,8 +56,13 @@
  * to retry next tick; a failure never aborts the remaining entries. It returns
  * a summary object rather than throwing.
  *
+ * An `enroll` `ok:false` is retried only until `HOLDBACK_ENROL_MAX_ATTEMPTS`
+ * (`src/holdback-policy.ts`): the entry then leaves the registry with a `failed`
+ * enrol-state record, its other follow-ups still fire, and it counts as
+ * `enrolFailed`.
+ *
  * **Observable (AC6).** After every run it persists a `{ ranAt, pendingDepth,
- * landed, droppedExempt, stillOpen, droppedClosed }` health snapshot to Redis
+ * landed, droppedExempt, stillOpen, droppedClosed, enrolFailed }` health snapshot to Redis
  * via {@link setMergeWatchHealth} so a stalled watcher is diagnosable.
  */
 
@@ -253,9 +258,8 @@ export interface HoldbackMergeWatchDeps {
    * record at all, so the merge-event-enrol chore is the one that eventually
    * classifies + enrols it), this chore now ALSO records the outcome:
    * `enrolled` → `'enrolled'`, T1 → `'exempt'`, no outcome data → `'no-signal'`,
-   * an `enroll` `ok:false` → the shared attempt-failure ladder (this chore's
-   * OWN retry-forever-via-the-pending-registry behaviour is unchanged; this
-   * write is an additional observability row, not a new retry mechanism).
+   * an `enroll` `ok:false` → the shared attempt-failure ladder, whose
+   * `'failed'` verdict ends this chore's retries of that entry.
    * Defaults to the real `src/holdback.ts` writers. Best-effort — a write
    * failure logs and never blocks the mark/remove below.
    */
@@ -281,6 +285,8 @@ export interface HoldbackMergeWatchResult {
    * "PRs we are genuinely waiting on" and from `droppedExempt` (a landed PR).
    */
   droppedClosed: number;
+  /** Landed entries dropped with NO holdback watch: enroll attempts exhausted. */
+  enrolFailed: number;
   /** Entries left in place because a step failed (retried next tick). */
   retried: number;
 }
@@ -324,6 +330,7 @@ export async function runHoldbackMergeWatch(
     droppedExempt: 0,
     stillOpen: 0,
     droppedClosed: 0,
+    enrolFailed: 0,
     retried: 0,
   };
 
@@ -358,7 +365,7 @@ export async function runHoldbackMergeWatch(
 
   await persistHealth(setHealth, result);
 
-  if (result.landed > 0 || result.droppedExempt > 0 || result.droppedClosed > 0) {
+  if (result.landed > 0 || result.droppedExempt > 0 || result.droppedClosed > 0 || result.enrolFailed > 0) {
     logger.info(
       {
         pending: result.pendingDepth,
@@ -366,6 +373,7 @@ export async function runHoldbackMergeWatch(
         droppedExempt: result.droppedExempt,
         stillOpen: result.stillOpen,
         droppedClosed: result.droppedClosed,
+        enrolFailed: result.enrolFailed,
         retried: result.retried,
       },
       "merge-watch: pass complete",
@@ -452,23 +460,22 @@ async function processOne(
     // Fire the enroll. The server-side carry-up exemption drops T1/unknown-tier
     // WITHOUT enrolling (enrolled:false), so a landed exempt PR is dropped from
     // the registry without a baseline (AC4). A hard error (ok:false) leaves the
-    // entry to retry.
+    // entry to retry until its attempts are exhausted.
     const enrollRes: EnrollResult = await ctx.enroll({
       commitSha,
       prNumber,
       tier: entry.tier,
     });
+    let enrolFailed = false;
     if (enrollRes.ok === false) {
-      logger.error({ prNumber, err: { message: enrollRes.error } }, "merge-watch: enroll failed; retrying next tick");
-      // Issue #4632 INV-7: an additional observability row on the shared
-      // attempt-failure ladder — this chore's OWN retry-forever-via-the-
-      // pending-registry behaviour (ctx.result.retried below) is unchanged;
-      // this write never blocks it. Skipped for a tier-null entry (the #3078
-      // self-arm path never resolves a tier — the merge-event-enrol chore is
-      // the one that eventually classifies + enrols it).
+      // The shared attempt-failure ladder decides when to stop (issue #4632
+      // INV-7). Skipped for a tier-null entry: the merge-event-enrol chore
+      // classifies + enrols it, and `enrollHoldback` answers a null tier before
+      // any I/O, so that entry cannot fail permanently here.
+      let attemptState: "retrying" | "failed" = "retrying";
       if (entry.tier != null) {
         try {
-          await ctx.recordEnrolAttemptFailure({
+          attemptState = await ctx.recordEnrolAttemptFailure({
             commitSha,
             prNumber,
             tier: entry.tier,
@@ -479,8 +486,19 @@ async function processOne(
           logger.error({ prNumber, err }, "merge-watch: enrol-state attempt-failure write failed (non-fatal)");
         }
       }
-      ctx.result.retried += 1;
-      return;
+      if (attemptState === "retrying") {
+        logger.error({ prNumber, err: { message: enrollRes.error } }, "merge-watch: enroll failed; retrying next tick");
+        ctx.result.retried += 1;
+        return;
+      }
+      // Attempts exhausted: give up on the watch, not on the landing. The
+      // `failed` enrol-state row carries the operator's enrol action; the
+      // follow-ups below still fire so the merge stays accounted for.
+      logger.error(
+        { prNumber, commitSha, tier: entry.tier, err: { message: enrollRes.error } },
+        "merge-watch: enroll attempts exhausted; PR has NO holdback watch",
+      );
+      enrolFailed = true;
     }
 
     // Cycle-record merged-status enrichment: an idempotent duplicate post that
@@ -609,7 +627,9 @@ async function processOne(
     }
     await ctx.removePending(prNumber);
 
-    if (isEnrolledTier(entry.tier) && enrollRes.ok && "enrolled" in enrollRes && enrollRes.enrolled) {
+    if (enrolFailed) {
+      ctx.result.enrolFailed += 1;
+    } else if (isEnrolledTier(entry.tier) && enrollRes.ok && "enrolled" in enrollRes && enrollRes.enrolled) {
       ctx.result.landed += 1;
     } else {
       // Landed but not enrolled — T1/unknown, or an enrolled-tier PR whose
@@ -622,7 +642,8 @@ async function processOne(
     // writes NO record — the merge-event-enrol chore is the one that
     // eventually classifies + enrols it. Best-effort, never blocks the
     // mark/remove above (already committed by this point).
-    if (entry.tier != null) {
+    // An exhausted enroll already has its `failed` row.
+    if (entry.tier != null && enrollRes.ok) {
       const outcomeState = enrollRes.enrolled === true ? "enrolled" : classifyEnrolNoEnrollState(enrollRes.reason);
       try {
         await ctx.recordEnrolOutcome({
@@ -658,6 +679,7 @@ async function persistHealth(
       droppedExempt: result.droppedExempt,
       stillOpen: result.stillOpen,
       droppedClosed: result.droppedClosed,
+      enrolFailed: result.enrolFailed,
     });
   } catch (err: any) {
     logger.error({ err }, "merge-watch: health persist failed");
