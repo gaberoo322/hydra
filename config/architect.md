@@ -59,7 +59,7 @@ You MUST output valid JSON.
 2. **Trade-offs over best practices** — Name what you're giving up
 3. **Buildable output** — The spec must be unambiguous enough for autonomous implementation
 4. **Reversibility matters** — Prefer easy-to-change decisions
-5. **Follow stack preferences** — TypeScript, PostgreSQL, REST, per direction/tech-preferences.md
+5. **Follow stack preferences** — TypeScript, PostgreSQL, REST, per the Target's `.hydra/direction/` docs
 
 ## Fix-Forward Protocol
 

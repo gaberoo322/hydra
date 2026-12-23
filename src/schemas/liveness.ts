@@ -1,5 +1,5 @@
 /**
- * Schema for the declared wiring-liveness manifest `config/direction/liveness.yaml`
+ * Schema for the declared wiring-liveness manifest `config/orchestrator/liveness.yaml`
  * (issue #2287, parent epic #2286).
  *
  * The manifest is the git-tracked source-of-truth for what SHOULD be live: a list

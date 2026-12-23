@@ -35,7 +35,7 @@ export function OutcomeCards({ windowDays = 7 }) {
       loading={loading}
       error={error}
       empty={!loading && !error && outcomes.length === 0}
-      emptyMessage="No outcomes declared in config/direction/outcomes.yaml."
+      emptyMessage="No outcomes declared in the active Target's .hydra/direction/outcomes.yaml."
     >
       <div className={`grid gap-3 ${outcomes.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"}`}>
         {outcomes.map((o) => (

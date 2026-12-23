@@ -302,7 +302,7 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
         entries: [{ prNumber: 7, tier: 3, cycleId: "x-dev_orch", registeredAt: 0 }],
       }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "sha7" }),
-      snapshot: async () => LEADING,
+      snapshot: async () => ({ ok: true, samples: LEADING }),
       loadOutcomesFn: outcomesLoader({ "fast-metric": 1_000, "slow-metric": 100_000 }),
       openWindowFn: store.openWindowFn,
       listWindowsFn: store.listWindowsFn,
@@ -329,7 +329,7 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
         entries: [{ prNumber: 9, tier: 2, cycleId: "x-dev_orch", registeredAt: 0 }],
       }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "OPEN", mergeCommitSha: null }),
-      snapshot: async () => LEADING,
+      snapshot: async () => ({ ok: true, samples: LEADING }),
       loadOutcomesFn: outcomesLoader({}),
       openWindowFn: store.openWindowFn,
       listWindowsFn: store.listWindowsFn,
@@ -375,10 +375,13 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
       listPending: async () => ({ ok: true, entries: [] }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "sha7" }),
       // current: fast moved +5 (105), slow moved -0.05 (0.20).
-      snapshot: async () => [
-        { name: "fast-metric", direction: "up", noiseEpsilon: 0, value: 105 },
-        { name: "slow-metric", direction: "down", noiseEpsilon: 0, value: 0.2 },
-      ],
+      snapshot: async () => ({
+        ok: true,
+        samples: [
+          { name: "fast-metric", direction: "up", noiseEpsilon: 0, value: 105 },
+          { name: "slow-metric", direction: "down", noiseEpsilon: 0, value: 0.2 },
+        ],
+      }),
       loadOutcomesFn: outcomesLoader({}),
       openWindowFn: store.openWindowFn,
       listWindowsFn: store.listWindowsFn,
@@ -421,7 +424,10 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
       listPending: async () => ({ ok: true, entries: [] }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "sha7" }),
       // current value null → dark on the current side.
-      snapshot: async () => [{ name: "fast-metric", direction: "up", noiseEpsilon: 0, value: null }],
+      snapshot: async () => ({
+        ok: true,
+        samples: [{ name: "fast-metric", direction: "up", noiseEpsilon: 0, value: null }],
+      }),
       loadOutcomesFn: outcomesLoader({}),
       openWindowFn: store.openWindowFn,
       listWindowsFn: store.listWindowsFn,
@@ -437,6 +443,64 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
     assert.ok(!store.map.has("fast-metric@sha7"));
   });
 
+  test("an unreadable Target Outcomes set leaves every due window open and counts one error", async () => {
+    const store = makeWindowStore();
+    const ledger = makeFakeLedger();
+    for (const metric of ["fast-metric", "slow-metric"]) {
+      store.map.set(`${metric}@sha7`, {
+        id: `${metric}@sha7`,
+        metric,
+        baselineValue: 100,
+        openedAt: 0,
+        closesAt: 10,
+        classCounts: { dev_orch: 1 },
+        scopeTouched: "orch",
+        tier: 3,
+        sourcePrNumbers: [7],
+        sourceCommitSha: "sha7",
+      });
+    }
+    // `snapshot` is left at its default so the real loader reports the failure.
+    const result = await runAttributionRecord({
+      ledger,
+      listPending: async () => ({ ok: true, entries: [] }),
+      fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "sha7" }),
+      openWindowFn: store.openWindowFn,
+      listWindowsFn: store.listWindowsFn,
+      closeWindowFn: store.closeWindowFn,
+      listRevertedFn: async () => ({ ok: true, reverts: [] }),
+      removeRevertedFn: async () => {},
+      outcomesFile: import.meta.dirname, // a directory: the read fails with EISDIR
+      nowMs: 100,
+    });
+    assert.deepEqual([...store.map.keys()].sort(), ["fast-metric@sha7", "slow-metric@sha7"]);
+    assert.equal(result.windowsClosed, 0);
+    assert.equal(ledger.observations.length, 0);
+    assert.equal(result.errors, 1);
+  });
+
+  test("an unreadable baseline snapshot opens no window and counts an error", async () => {
+    const store = makeWindowStore();
+    const result = await runAttributionRecord({
+      ledger: makeFakeLedger(),
+      listPending: async () => ({
+        ok: true,
+        entries: [{ prNumber: 7, tier: 3, cycleId: "x-dev_orch", registeredAt: 0 }],
+      }),
+      fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "sha7" }),
+      snapshot: async () => ({ ok: false, errors: ["no active Target"] }),
+      loadOutcomesFn: outcomesLoader({}),
+      openWindowFn: store.openWindowFn,
+      listWindowsFn: store.listWindowsFn,
+      closeWindowFn: store.closeWindowFn,
+      listRevertedFn: async () => ({ ok: true, reverts: [] }),
+      removeRevertedFn: async () => {},
+      nowMs: 1000,
+    });
+    assert.equal(store.map.size, 0);
+    assert.equal(result.errors, 1);
+  });
+
   test("reverted merge appends a VOID tombstone (append, not delete) and drains the registry", async () => {
     const ledger = makeFakeLedger();
     let removed: { commitSha: string | null; prNumber: number | null } | null = null;
@@ -444,7 +508,7 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
       ledger,
       listPending: async () => ({ ok: true, entries: [] }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "x" }),
-      snapshot: async () => LEADING,
+      snapshot: async () => ({ ok: true, samples: LEADING }),
       loadOutcomesFn: outcomesLoader({}),
       listWindowsFn: async () => ({ ok: true, windows: [] }),
       openWindowFn: async () => ({ ok: true }),
@@ -475,7 +539,7 @@ describe("runAttributionRecord — open/close/void against fakes (#2632)", () =>
       ledger: makeFakeLedger(),
       listPending: async () => ({ ok: false, error: "redis down" }),
       fetchMergeStatus: async (): Promise<MergeStatus> => ({ state: "MERGED", mergeCommitSha: "x" }),
-      snapshot: async () => LEADING,
+      snapshot: async () => ({ ok: true, samples: LEADING }),
       loadOutcomesFn: outcomesLoader({}),
       openWindowFn: store.openWindowFn,
       listWindowsFn: store.listWindowsFn,
