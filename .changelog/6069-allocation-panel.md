@@ -1,0 +1,1 @@
+- feat: show the Allocation panel on Health, with set vs actual usage share per line, pause flags and an alert after 1 hour unmetered (#6069)

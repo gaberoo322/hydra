@@ -79,7 +79,7 @@ function deficitLabel(l: AllocationLineState): string {
   if (l.expectedMicros === 0) return UNKNOWN_VALUE;
   const v = Math.round(l.normalizedDeficit * 100);
   if (v === 0) return "0%";
-  return v > 0 ? `+${v}% under` : `−${-v}% over`;
+  return v > 0 ? `${v}% under` : `${-v}% over`;
 }
 
 /** The panel's model, or null for a payload that is not an allocation object. */

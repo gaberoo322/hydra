@@ -56,6 +56,7 @@ function PauseFlag({ paused }) {
 }
 
 const TH = "px-2 py-1.5 text-right font-normal";
+const TH_LEFT = "py-1.5 text-left font-normal";
 const TD = "whitespace-nowrap px-2 py-1.5 text-right tabular-nums";
 
 function LinesTable({ view }) {
@@ -66,14 +67,14 @@ function LinesTable({ view }) {
       <table data-testid="allocation-table" className="w-full text-sm">
         <thead>
           <tr className="border-b border-zinc-700 text-xs text-zinc-500">
-            <th className={`${TH} pl-0 text-left`}>Line</th>
+            <th className={`${TH_LEFT} pr-2`}>Line</th>
             <th className={TH}>Set</th>
-            <th className={TH}>Actual 7d</th>
+            <th className={TH} title="Share of the usage charged to lines, overhead excluded">Actual 7d</th>
             <th className={TH} title="Usage at list price; nothing is billed per request">Cost 7d</th>
             <th className={TH} title="Deficit over expected usage while the line was active">Deficit</th>
             <th className={TH}>In flight</th>
             <th className={TH} title="Time held back only by the concurrency cap, median / 95th percentile">Slot wait p50 / p95</th>
-            <th className={`${TH} pr-0 text-left`}>State</th>
+            <th className={`${TH_LEFT} pl-2`}>State</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-800">
@@ -158,9 +159,11 @@ export default function AllocationPanel() {
 
       {view && (
         <>
-          <div className="text-sm text-zinc-300" data-testid="allocation-cap">
-            {view.inFlightTotal ?? UNKNOWN_VALUE} of {view.concurrencyCap ?? UNKNOWN_VALUE} slots in use
-          </div>
+          {view.concurrencyCap !== null && (
+            <div className="text-sm text-zinc-300" data-testid="allocation-cap">
+              {view.inFlightTotal ?? UNKNOWN_VALUE} of {view.concurrencyCap} slots in use
+            </div>
+          )}
           {view.rows.length > 0 && (
             <>
               <div className="space-y-1.5">

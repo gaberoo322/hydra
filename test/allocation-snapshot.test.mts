@@ -1,11 +1,12 @@
 /**
- * Allocation assembler — which dispatch rows count as in flight (issue #6176,
- * ADR-0048 Decision 6). Runs `readAllocation` over injected deps only.
+ * Allocation assembler — which dispatch rows count as in flight (issue #6176),
+ * the per-line pause flag and the unmetered start (issue #6069, ADR-0048 Decision 6). Runs `readAllocation` over injected deps only.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
 const { readAllocation } = await import("../src/allocation/snapshot.ts");
+const { AllocationSnapshotSchema } = await import("../src/schemas/allocation-query.ts");
 const { ORCHESTRATOR_LINE } = await import("../src/allocation/ledger.ts");
 const { CLASS_STATS_MIN_SAMPLE } = await import("../src/autopilot/class-stats-math.ts");
 const { WATCHDOG_SUBAGENT_SHIELD_CEILING_S, WATCHDOG_WEDGE_KILL_THRESHOLD_S } = await import("../src/autopilot/stale-thresholds.ts");
@@ -135,5 +136,72 @@ describe("readAllocation — a dispatch is in flight only while its run is live"
     });
     assert.deepEqual(line, SETTLED);
     assert.deepEqual(logged.mock.calls.map((c) => (c.arguments[0] as { err?: unknown }).err), [failure]);
+  });
+});
+
+describe("readAllocation — pause flag and unmetered start", () => {
+  const T1 = NOW - 2 * HOUR;
+  const read = (over: Record<string, unknown> = {}) =>
+    readAllocation({
+      now: () => NOW,
+      loadAllocation: () => ({
+        ok: true,
+        allocation: { concurrencyCap: 8, lines: [{ line: ORCHESTRATOR_LINE, share: 40 }, { line: "acme", share: 60 }] },
+      }),
+      loadRegistry: () => ({ ok: true, targets: [{ id: "acme", lifecycle: "active" }, { id: "globex", lifecycle: "active" }] }),
+      listOtelUsage: async () => [],
+      listDispatchAgents: async () => [],
+      listActiveSubagentDispatches: async () => [],
+      getAutopilotRun: async () => ({}),
+      isPidAlive: () => false,
+      listActiveLineTurns: async () => [],
+      listSlotWaits: async () => [],
+      getTargetPause: async (id: string) => ({ paused: id === "acme" }),
+      getUnmeteredEpisode: async () => ({ sinceMs: T1 }),
+      ...over,
+    } as never);
+  const pauses = (snap: Awaited<ReturnType<typeof read>>) => snap.lines.map((l) => [l.line, l.paused]);
+
+  test("each Target line carries its own pause and the orchestrator line carries none", async () => {
+    const snap = await read();
+    assert.deepEqual(pauses(snap), [[ORCHESTRATOR_LINE, undefined], ["acme", true], ["globex", false]]);
+    AllocationSnapshotSchema.parse(snap);
+  });
+
+  test("an unreadable pause is logged and reads null for that line only", async (t) => {
+    const logged = t.mock.method(logger, "error", () => {});
+    const snap = await read({
+      getTargetPause: async (id: string) => {
+        if (id === "acme") throw new Error("redis down");
+        return { paused: false };
+      },
+    });
+    assert.deepEqual(pauses(snap), [[ORCHESTRATOR_LINE, undefined], ["acme", null], ["globex", false]]);
+    assert.equal(logged.mock.callCount(), 1);
+  });
+
+  test("an unmetered object carries the recorded start of the episode", async () => {
+    assert.equal((await read()).unmeteredSinceMs, T1);
+  });
+
+  test("an unmetered object with no recorded episode carries a null start", async () => {
+    assert.equal((await read({ getUnmeteredEpisode: async () => null })).unmeteredSinceMs, null);
+  });
+
+  test("an unreadable episode is logged and gives a null start", async (t) => {
+    const logged = t.mock.method(logger, "error", () => {});
+    const snap = await read({
+      getUnmeteredEpisode: async () => {
+        throw new Error("redis down");
+      },
+    });
+    assert.equal(snap.unmeteredSinceMs, null);
+    assert.equal(logged.mock.callCount(), 1);
+  });
+
+  test("a metered object carries no start even while an episode is still recorded", async () => {
+    const snap = await read({ listOtelUsage: async () => [event(SUBJECT, ACTUAL)], listDispatchAgents: async () => [record(SUBJECT)] });
+    assert.equal(snap.metered, true);
+    assert.equal(snap.unmeteredSinceMs, null);
   });
 });

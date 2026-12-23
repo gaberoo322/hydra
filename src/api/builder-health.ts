@@ -31,7 +31,8 @@
  * boolean projection — `null`, never a vacuous `true`, when the non-idle
  * window is empty. An empty window means "no data to assess". The dashboard
  * tile no longer reads this field: it shows the orchestrator line's actual
- * vs set share from `GET /api/allocation` (ADR-0048 Decision 6). The endpoint is a pass-through:
+ * vs set share from `GET /api/allocation` (ADR-0048 Decision 6). The endpoint
+ * is a pass-through:
  * the verdict is computed once in `computeShare`
  * (`src/capacity-floor-classifier.ts`) and flows through
  * `getCapacitySnapshot` → the aggregator untouched.
