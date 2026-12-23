@@ -65,7 +65,7 @@ retirer of the pairing and stops it from re-selecting its own prior output.
 ### 1. Verify first (the ledger / triage snapshot may be a regeneration behind)
 
 - The module path is in the item title (`cleanup(target): wire-or-retire <path under $TARGET_APP_DIR>`).
-- Confirm the module still exists on current `main` in `$TARGET_WS` AND still has **no
+- Confirm the module still exists on the current base branch in `$TARGET_WS` AND still has **no
   runtime importer** — `rg` its import path under `$TARGET_APP_DIR`, excluding test files.
 - If the module was wired or removed since the scan, **close this issue as stale**
   (`gh issue close $ANCHOR_NUM --repo $TARGET_GH_REPO --reason completed --comment "Stale — module wired/removed since scan."`)
@@ -144,7 +144,7 @@ The template also encodes the two hard preconditions from this playbook: a RETIR
 ever written for a module that **passed the carve-out** (step 2 — nothing matching
 `prompt_args.risk_carveout` ever receives a RETIRE task; those route
 `ready-for-human`), and only after the module was
-**verified still dead** (step 1 — exists on `main`, no runtime importer). Do not emit this
+**verified still dead** (step 1 — exists on the base branch, no runtime importer). Do not emit this
 template for a module that failed either check.
 
 ```markdown
@@ -158,7 +158,7 @@ Verdict from `/hydra-wire-or-retire` ([ISO date]): the intent behind this module
   `prompt_args.risk_carveout` (the Target Manifest's `riskCritical.surface`).
   If your deletion would touch such a path, STOP and route ready-for-human — carve-out paths
   NEVER receive a RETIRE task.
-- Verified still dead on current `main`: the module exists and has no runtime importer
+- Verified still dead on the current base branch: the module exists and has no runtime importer
   (test-only importers do not count).
 
 ### Steps
@@ -188,7 +188,7 @@ Verdict from `/hydra-wire-or-retire` ([ISO date]): the intent behind this module
 
 ### Acceptance criteria
 - [ ] `[<path>]` and its test file(s) are deleted — verified by:
-      `git diff --name-only origin/main...HEAD` lists them under deletions.
+      `git diff --name-only "origin/$TARGET_BASE_BRANCH"...HEAD` lists them under deletions.
 - [ ] No orphaned imports remain — verified by: `rg "<deleted-import-path>" "$TARGET_APP_DIR"` returns no
       hits, and the manifest's `verify.typecheck` command exits 0.
 - [ ] The deadcode baseline is strictly smaller and the wiring ledger is regenerated —

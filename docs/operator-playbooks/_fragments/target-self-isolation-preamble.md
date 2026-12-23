@@ -35,7 +35,7 @@ This dispatch is NOT harness-worktree-isolated (#3889); it isolates itself.
   Target main checkout (fetch/ff-merge, checkout -b/commit/push, stash,
   checkout of a PR head) runs with cwd = $TARGET_WT instead — never against
   $TARGET_WS itself. Branch the worktree off the base your playbook needs
-  (TARGET_WT_BASE, default origin/main; qa_target uses the PR head).
+  (TARGET_WT_BASE, default origin/$TARGET_BASE_BRANCH; qa_target uses the PR head).
 - ABORT only if the Target worktree creation or its rev-parse verification
   fails. No fallback to either main checkout.
 - NEVER run `git remote set-url|add|remove|rm|rename` or `git config ...
@@ -54,7 +54,7 @@ Canonical create+verify block — the ONE source for creating a Target worktree
 ```bash
 # Inputs: $TARGET_WS / $TARGET_APP_DIR (target-seam preamble), CYCLE_ID (this
 # cycle's / dispatch's unique id), TARGET_WT_BASE (optional base ref; defaults
-# to origin/main — qa_target sets it to the PR head, e.g. origin/<headRefName>).
+# to origin/$TARGET_BASE_BRANCH — qa_target sets it to the PR head, e.g. origin/<headRefName>).
 #
 # Nested under $TARGET_APP_DIR (= $TARGET_WS + $TARGET_APP_SUBDIR) — issue
 # #4177 — NOT /dev/shm. Node's upward module-resolution walk from a file inside
@@ -70,7 +70,7 @@ Canonical create+verify block — the ONE source for creating a Target worktree
 # ADR-0013 amendment — $TARGET_APP_DIR equals $TARGET_WS and this collapses to
 # nesting directly under the workspace root, which is still correct: the
 # ancestor walk needs the worktree under whatever directory owns node_modules.)
-TARGET_WT_BASE="${TARGET_WT_BASE:-origin/main}"
+TARGET_WT_BASE="${TARGET_WT_BASE:-origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}}"
 TARGET_WT="${TARGET_APP_DIR:?unset - re-run the seam preamble in this Bash call}/.worktrees/${CYCLE_ID}"
 mkdir -p "$(dirname "$TARGET_WT")"
 
