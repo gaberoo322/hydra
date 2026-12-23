@@ -31,6 +31,8 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { resolveAutopilotGhRepo } from "../src/github/repo-handle.ts";
 import { REPO_ENV_CASES, repoChildEnv } from "./_helpers/repo-env-cases.mts";
@@ -128,11 +130,44 @@ describe("scripts/autopilot/reap_ghrefs.py — repo precedence (#5898)", () => {
     const program =
       "import sys; sys.path.insert(0, sys.argv[1]); import reap_ghrefs; print(reap_ghrefs.REPO)";
     for (const repoEnv of REPO_ENV_CASES) {
-      // The Target repo override keeps the import from spawning the Target facts seam.
-      const env = { ...repoChildEnv(repoEnv), HYDRA_TARGET_GITHUB_REPO: "acme/target" };
-      const r = spawnSync("python3", ["-B", "-c", program, SCRIPTS], { env, encoding: "utf-8" });
+      const r = spawnSync("python3", ["-B", "-c", program, SCRIPTS], { env: repoChildEnv(repoEnv), encoding: "utf-8" });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout.trim(), resolveAutopilotGhRepo(repoEnv), JSON.stringify(repoEnv));
     }
+  });
+});
+
+describe("scripts/autopilot/reap_ghrefs.py — Target repo resolved lazily", () => {
+  // A stub `npx` first on PATH stands in for the Target facts seam and appends
+  // a line per invocation to SEAM_LOG; each probe prints that count last.
+  const COUNT_SEAM_CALLS =
+    "import os; p = os.environ['SEAM_LOG']; print(len(open(p).read().splitlines()) if os.path.exists(p) else 0)";
+
+  function probeWithSeamStub(body: string): string[] {
+    const dir = mkdtempSync(join(tmpdir(), "reap-ghrefs-seam-"));
+    try {
+      const stub = join(dir, "npx");
+      writeFileSync(stub, `#!/bin/sh\necho "$*" >> "$SEAM_LOG"\necho '{"githubRepo":"acme/target"}'\n`);
+      chmodSync(stub, 0o755);
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, SEAM_LOG: join(dir, "calls.log") };
+      delete env.HYDRA_TARGET_GITHUB_REPO;
+      const program = `import sys; sys.path.insert(0, sys.argv[1]); import reap_ghrefs\n${body}\n${COUNT_SEAM_CALLS}`;
+      const r = spawnSync("python3", ["-B", "-c", program, SCRIPTS], { env, encoding: "utf-8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim().split("\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("importing the module does not run the Target facts seam", () => {
+    assert.deepEqual(probeWithSeamStub("pass"), ["0"]);
+  });
+
+  test("target_repo() runs the seam once and reuses the answer", () => {
+    assert.deepEqual(
+      probeWithSeamStub("print(reap_ghrefs.target_repo()); print(reap_ghrefs.target_repo())"),
+      ["acme/target", "acme/target", "1"],
+    );
   });
 });

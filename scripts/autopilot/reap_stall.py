@@ -52,7 +52,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from reap_ghrefs import (
     REPO,
-    TARGET_REPO,
+    target_repo,
     _anchor_issue_is_closed,
     _dev_orch_pr_closes_anchor,
     _dev_orch_pr_exists_for_anchor,
@@ -359,10 +359,10 @@ def _handle_dev_target_stall(
     #864/#840/#836, none with a PR, branch, or live session). It is a
     deadlock, not a leak: nothing on the Target side ever clears them.
 
-    Every gh call here targets TARGET_REPO, never the orch REPO — the
+    Every gh call here targets target_repo(), never the orch REPO — the
     anchor's issue number is a hydra-betting number. `pr_list_json` is the
-    ALREADY-FETCHED TARGET_REPO payload (`run_completion` fetches it once via
-    `_fetch_pr_list_json(TARGET_REPO, anchor_ref)`), so the predicate reuse
+    ALREADY-FETCHED target_repo() payload (`run_completion` fetches it once via
+    `_fetch_pr_list_json(target_repo(), anchor_ref)`), so the predicate reuse
     below answers for the Target repo even though it shares dev_orch's
     helper name.
 
@@ -392,7 +392,7 @@ def _handle_dev_target_stall(
     is NOT sufficient stall evidence — a dev_target dispatch may legitimately
     CLOSE the anchor itself (triage/research issues whose done-when is a
     bucketed list + follow-on filings; observed hydra-betting #1247), so
-    `_anchor_issue_is_closed` (repo=TARGET_REPO) runs before any mutation and
+    `_anchor_issue_is_closed` (repo=target_repo()) runs before any mutation and
     a CLOSED anchor short-circuits with a log line only.
 
     Only applies to `dev_target` completions carrying an `issue-<N>` anchor —
@@ -414,7 +414,7 @@ def _handle_dev_target_stall(
     closes = _dev_orch_pr_closes_anchor(anchor_ref, pr_list_json)
     if closes is not False:
         # True (a closing PR exists — the build is legitimately in flight) or
-        # None (unknown / TARGET_REPO fetch failed) — no action. Unknown
+        # None (unknown / target_repo() fetch failed) — no action. Unknown
         # fails open rather than risking a false stall release.
         return
 
@@ -423,6 +423,9 @@ def _handle_dev_target_stall(
     # design — observed hydra-betting #1247). Releasing it back to
     # ready-for-agent would re-queue finished work. Unreadable state → no
     # mutation, per the fail-open convention.
+    # Named TARGET_REPO on purpose: scripts/ci/lifecycle-seam-check.ts exempts
+    # Target-board label writes by this `--repo` operand identifier.
+    TARGET_REPO = target_repo()
     issue_closed = _anchor_issue_is_closed(issue_num, repo=TARGET_REPO)
     if issue_closed is None:
         return

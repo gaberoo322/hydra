@@ -862,6 +862,16 @@ describe("scripts/test/redis-db-launch.mjs — hermeticChildEnv (GLM off-switch 
     const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
     assert.equal(hermeticChildEnv({ HYDRA_GLM_DISABLED_FILE: "/x" }).HYDRA_GLM_DISABLED_FILE, "/x");
   });
+
+  test("turns reap.py's worktree GC off when unset", async () => {
+    const { hermeticChildEnv, TEST_REAP_WORKTREE_GC } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(hermeticChildEnv({ FOO: "bar" }).HYDRA_REAP_WORKTREE_GC, TEST_REAP_WORKTREE_GC);
+  });
+
+  test("a caller-set HYDRA_REAP_WORKTREE_GC is kept verbatim", async () => {
+    const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(hermeticChildEnv({ HYDRA_REAP_WORKTREE_GC: "1" }).HYDRA_REAP_WORKTREE_GC, "1");
+  });
 });
 
 // Issue #5062: no test may hand a live Redis selector one of the launcher's

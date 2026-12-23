@@ -6,7 +6,7 @@ Owns:
   - the `_gh_run` subprocess seam (issue #4377/#4378) and its `gh` argv
     builder `_gh_argv`, honouring the `HYDRA_AUTOPILOT_GH_CLI` test/operator
     override
-  - `REPO` / `TARGET_REPO` — the orch and Target GitHub repo names
+  - `REPO` / `target_repo()` — the orch and Target GitHub repo names
   - the pr-refs.py loader + the referenced/closing predicate wrappers
     (issue #3852, #4045)
   - the shared `gh pr list` fetch (issue #4045 INV-5) and the dev_orch /
@@ -27,6 +27,7 @@ matching the reap_state.py precedent for a shared leaf.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -62,7 +63,12 @@ REPO = (
 # (ADR-0002 / ADR-0013). Its JSON mode exits 1 on a manifest failure but still
 # prints identity, so the exit code is deliberately ignored; an unresolvable
 # seam logs loudly and yields "" (every gh call then fails visibly).
-def _resolve_target_repo() -> str:
+#
+# Resolved lazily and cached: the seam is an `npx tsx` subprocess (~1s), and
+# only the dev_target stall path needs the Target repo, so importing this
+# module (every reap) must not pay for it.
+@functools.cache
+def target_repo() -> str:
     env = os.environ.get("HYDRA_TARGET_GITHUB_REPO", "").strip()
     if env:
         return env
@@ -74,11 +80,8 @@ def _resolve_target_repo() -> str:
         )
         return str(json.loads(out.stdout).get("githubRepo", ""))
     except (OSError, subprocess.SubprocessError, ValueError) as err:
-        print(f"[reap_ghrefs] target seam unresolved, TARGET_REPO empty: {err}", file=sys.stderr)
+        print(f"[reap_ghrefs] target seam unresolved, target repo empty: {err}", file=sys.stderr)
         return ""
-
-
-TARGET_REPO = _resolve_target_repo()
 
 
 def _gh_argv(*args: str) -> list[str]:
@@ -189,7 +192,7 @@ def _fetch_pr_list_json(repo: str, anchor_ref: str) -> str | None:
     and the #4045 closing-PR check (`_dev_orch_pr_closes_anchor`) — one fetch
     shared by both instead of each shelling out its own `gh pr list` (the
     INV-5 design-concept gap closed by PR #4090). `run_completion`'s #4195
-    block calls this directly with TARGET_REPO for the dev_target stall check
+    block calls this directly with target_repo() for the dev_target stall check
     (`_handle_dev_target_stall`) — the repo is a parameter precisely because a
     dev_target anchor's PRs live on the Target repo, never the orch REPO.
 
@@ -235,7 +238,7 @@ def _fetch_dev_orch_pr_list_json(anchor_ref: str) -> str | None:
     """Fetch REPO's open PR list for the dev_orch stall/closing checks —
     thin wrapper over `_fetch_pr_list_json` (issue #4195's INV-6 extraction:
     the repo is now a parameter so the dev_target stall check can target
-    TARGET_REPO through the exact same shared body). Zero behavior change
+    target_repo() through the exact same shared body). Zero behavior change
     for the existing dev_orch callers/tests.
     """
     return _fetch_pr_list_json(REPO, anchor_ref)
