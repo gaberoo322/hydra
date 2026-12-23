@@ -289,6 +289,8 @@ pattern terminate the autopilot with a `failure_digest_path`.
 
 from __future__ import annotations
 
+import copy
+import http.client
 import json
 import math
 import os
@@ -296,7 +298,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field, asdict
-from typing import Any, Callable, Collection, Iterable, Sequence
+from typing import Any, Callable, Collection, Iterable, NamedTuple, Sequence
 
 # The Turn Snapshot accessor (ADR-0043 Decision 5, #4934): decide.py reads
 # every collector-produced fact through it — `state.turn_snapshot` as the TS
@@ -310,6 +312,7 @@ import run_ledger  # noqa: E402  (leaf module; main() is its only caller)
 import taxonomy  # noqa: E402  (the ONE classes.json loader, #5472)
 import admission  # noqa: E402  (pure dispatch-admission verdict, #5478)
 import decide_lanes  # noqa: E402  (per-Target decision lanes, ADR-0048 D1, #6067)
+import decide_allocation  # noqa: E402  (pure cap + cross-line order, ADR-0048 D5, #6068)
 
 # ---------------------------------------------------------------------------
 # Sibling brain modules (issue #4511) — imports point DOWN only
@@ -559,6 +562,9 @@ def class_isolation(slot: str) -> str:
 # /tmp/hydra-last-*.txt files but lives inside state.json now. Per-class
 # cadence rationale lives in the row's `notes` field in classes.json.
 SIGNAL_COOLDOWNS = taxonomy.signal_cooldowns(CLASS_TAXONOMY)
+
+# Charged to no Allocation line, never held by the global concurrency cap (ADR-0048).
+ALLOCATION_OVERHEAD_CLASSES = taxonomy.allocation_overhead_classes(CLASS_TAXONOMY)
 
 # Dispatch ORDER is POLICY and stays in the brain (issue #5472, INV-6): the two
 # tuples below are not taxonomy columns, but each MUST be exactly the set of rows
@@ -3204,12 +3210,75 @@ def _record_admission_refusal(
             "share": cap["share"],
         })
         outcome, reason = "budget", "orch realm weekly share exceeded"
+    elif gate == admission.GATE_LINE_MOTHBALLED:
+        outcome, reason = "budget", "Target line has a 0% usage share (mothballed, ADR-0048)"
+    elif gate == admission.GATE_CONCURRENCY_CAP:
+        outcome, reason = "budget", "global concurrency cap reached; not admitted this turn (ADR-0048 D5)"
     else:
         raise ValueError(f"unknown admission gate: {gate!r}")
     out.events.append(
         make_dispatch_decision_event(state, now, cls=cls, outcome=outcome, reason=reason)
     )
     out.skipped += 1
+
+
+class _AllocationGate(NamedTuple):
+    """The Allocation verdicts one dispatch pass applies at admission (ADR-0048 D5, #6068).
+
+    `admitted` is the slot keys the cap lets through, or None while the cap does not
+    bind: then only the mothball gate applies."""
+
+    alloc: decide_allocation.Allocation
+    admitted: frozenset[str] | None = None
+
+    def refusals(self, cls: str, target_id: str | None) -> dict[str, bool]:
+        """The `admission.admit` allocation arguments for one (class, Target)."""
+        line = decide_allocation.line_of(cls, target_id, CLASS_TAXONOMY)
+        return {
+            "line_mothballed": decide_allocation.is_mothballed(self.alloc, line),
+            "concurrency_capped": (
+                self.admitted is not None
+                and cls not in ALLOCATION_OVERHEAD_CLASSES
+                and taxonomy.slot_key(cls, target_id) not in self.admitted
+            ),
+        }
+
+
+def _allocation_proposals(actions: list[dict]) -> list[decide_allocation.Proposal]:
+    """The `dispatch` actions among `actions` as arbiter proposals, in emission order."""
+    return [
+        decide_allocation.Proposal(
+            taxonomy.slot_key(a["slot"], a.get("targetId")),
+            decide_allocation.line_of(a["slot"], a.get("targetId"), CLASS_TAXONOMY),
+            a["slot"] in ALLOCATION_OVERHEAD_CLASSES,
+        )
+        for a in actions
+        if a.get("type") == "dispatch"
+    ]
+
+
+def _allocation_free_slots(
+    alloc: decide_allocation.Allocation, state: dict, actions: list[dict], reaped_slots: Collection[str]
+) -> tuple[int, int | None]:
+    """`(in_flight_now, free)` before the dispatch rules run. `actions` is the Plan so far
+    (reaps, then escalation / instant-death re-dispatches); `reaped_slots` its reaped slot keys."""
+    # One task holds one slot, so a hook stop and a harness completion for it count once.
+    reaped_tasks = {
+        a.get("task_id") for a in actions
+        if a.get("type") == "reap" and taxonomy.split_slot_key(a["slot"])[0] not in ALLOCATION_OVERHEAD_CLASSES
+    }
+    occupied = [
+        key for key, occupant in (state.get("slots") or {}).items()
+        if occupant is not None and key not in reaped_slots
+        and taxonomy.split_slot_key(key)[0] in PIPELINE_SLOTS
+        and taxonomy.split_slot_key(key)[0] not in ALLOCATION_OVERHEAD_CLASSES
+    ]
+    return decide_allocation.free_slots(
+        alloc,
+        plan_reaped_in_flight=len(reaped_tasks),
+        occupied_pipeline_slots=len(occupied),
+        plan_redispatched=sum(1 for p in _allocation_proposals(actions) if not p.overhead),
+    )
 
 
 def _rule_pipeline_dispatch(
@@ -3222,6 +3291,7 @@ def _rule_pipeline_dispatch(
     dispatch_blocked: bool,
     shed_classes: set[str],
     skip_slots: set[str] = frozenset(),
+    allocation_gate: _AllocationGate | None = None,
 ) -> _RuleOutput:
     """Step 4 — pipeline dispatch over the fixed slots, in priority order.
 
@@ -3229,6 +3299,7 @@ def _rule_pipeline_dispatch(
     is free, the class isn't burned (soft-cap, #395) or scope-excluded, and the
     selector finds eligible work. One `dispatch_decision` event is emitted per
     candidate class (dispatched OR skipped) for observability (issue #668).
+    `allocation_gate` adds the global cap and the mothball gate (ADR-0048 D5).
     """
     out = _RuleOutput()
     best = best_candidate(candidates)
@@ -3254,6 +3325,7 @@ def _rule_pipeline_dispatch(
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
+            **(allocation_gate.refusals(cls, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
@@ -3456,6 +3528,7 @@ def _rule_signal_classes(
     dispatch_blocked: bool,
     shed_classes: set[str],
     escalated_slots: set[str],
+    allocation_gate: _AllocationGate | None = None,
 ) -> _RuleOutput:
     """Step 5 — signal classes (health / sweep_* / discover_* / scout / arch / retro).
 
@@ -3485,6 +3558,8 @@ def _rule_signal_classes(
     keeping the saturation cap the FIRST gate) and only to a class that would
     otherwise dispatch. Round-robin across turns emerges from the per-class 1h
     cooldowns, with no persistent rotation state.
+
+    `allocation_gate` adds the global cap and the mothball gate (ADR-0048 D5).
     """
     out = _RuleOutput()
     backfill_dispatched = False
@@ -3504,6 +3579,7 @@ def _rule_signal_classes(
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
+            **(allocation_gate.refusals(sig, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
@@ -3698,7 +3774,8 @@ def _rule_silent_wedge(state: dict, events: list[dict], now: int) -> _RuleOutput
 
 
 def _rule_idle_fallback(
-    state: dict, *, dispatched_any: bool, plan_has_actions: bool, events: list[dict] | None = None
+    state: dict, *, dispatched_any: bool, plan_has_actions: bool, events: list[dict] | None = None,
+    cap_held: bool = False,
 ) -> _RuleOutput:
     """Step 6 — idle fallback.
 
@@ -3732,6 +3809,11 @@ def _rule_idle_fallback(
     is starvation, not a drained board. Terminating as `idle` would record the
     wrong cause AND make `endRun` stamp the workless-board backoff
     (`reasons.worklessUntil`) on top of the meter's own recovery window.
+
+    ADR-0048 D5 EXCEPTION (#6068): `cap_held` (the global concurrency cap held at
+    least one eligible dispatch) takes the same heartbeat-wait shape. Signal
+    dispatches occupy no `state.slots` entry, so a cap full of them would
+    otherwise read as a drained board while work is waiting.
 
     Also records the `occupied_slots` debug hint.
     """
@@ -3773,6 +3855,15 @@ def _rule_idle_fallback(
         )
         out.debug["idle_fallback"] = "usage-blocked-wait"
         out.debug["idle_withheld_usage_meter_unavailable"] = blind
+    elif wait_only_empty and cap_held:
+        out.emit(
+            make_wait(
+                WALL_CLOCK_HEARTBEAT_SEC,
+                "global concurrency cap reached; eligible work is held, idle conclusion withheld (ADR-0048 D5)",
+            ),
+            reason="cap-held-heartbeat",
+        )
+        out.debug["idle_fallback"] = "cap-held-wait"
     elif wait_only_empty:
         out.emit(
             make_terminate(
@@ -3882,6 +3973,11 @@ def decide(
          `reap` actions always precede `dispatch` actions (INV-006).
 
       3. Scope filter: drop any class excluded by limits.scope (INV-008).
+
+      3.95. Global concurrency cap (ADR-0048 D5): when the snapshot carries a
+         usable `allocation` and a named fleet, steps 4 and 5 first run as a
+         probe on a copy of state, and the real pass refuses what
+         `decide_allocation.arbitrate` held.
 
       4. Pipeline dispatch (the 6 fixed slots, in priority order):
          qa_orch → qa_target → dev_orch → dev_target → research_orch → research_target.
@@ -4108,21 +4204,68 @@ def decide(
     else:
         _reset_zero_yield_streaks(state, events)
 
-    # 4. Pipeline dispatch (the fixed slots, in priority order).
-    pipeline_out = _rule_pipeline_dispatch(
-        state, candidates, events, scope, now,
-        dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        skip_slots=replayed_slots,
-    )
-    fold(pipeline_out)
+    def dispatch_pass(pass_state: dict, gate: _AllocationGate | None) -> tuple[_RuleOutput, _RuleOutput]:
+        """Steps 4 and 5 over `pass_state`: the pipeline rule, then the signal rule."""
+        return (
+            _rule_pipeline_dispatch(
+                pass_state, candidates, events, scope, now,
+                dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
+                skip_slots=replayed_slots, allocation_gate=gate,
+            ),
+            _rule_signal_classes(
+                pass_state, events, scope, now,
+                dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
+                escalated_slots=escalated_slots, allocation_gate=gate,
+            ),
+        )
 
+    # 3.95. Global concurrency cap and cross-line order (ADR-0048 D5, #6068). Inert
+    #      without an `allocation` field or a named fleet. Selectors stamp state before
+    #      they return, so the rules first PROBE on a copy to learn what would dispatch;
+    #      the arbiter admits the first free slots' worth, and the real pass below
+    #      refuses the rest at admission, before any selector runs.
+    alloc = decide_allocation.read_allocation(ts.allocation(state)) if decide_lanes.named_fleet(state) else None
+    allocation_gate: _AllocationGate | None = None
+    proposals: list[decide_allocation.Proposal] = []
+    in_flight_now, free = 0, None
+    if alloc is not None:
+        if alloc.usable:
+            in_flight_now, free = _allocation_free_slots(alloc, state, plan.actions, reaped_slots)
+            allocation_gate = _AllocationGate(alloc)
+            probe = dispatch_pass(copy.deepcopy(state), allocation_gate)
+            proposals = _allocation_proposals([a for out in probe for a in out.actions])
+        arbitration = decide_allocation.arbitrate(alloc, proposals, free)
+        if arbitration.marker:
+            plan.reasons.append(arbitration.marker)
+        if arbitration.held:
+            # An escalated class is never held; the signal rule's own guard names why it is skipped.
+            allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | escalated_slots)
+
+    # 4. Pipeline dispatch (the fixed slots, in priority order), then
     # 5. Signal classes (health / sweep_* / discover_* / scout / arch / retro).
-    signal_out = _rule_signal_classes(
-        state, events, scope, now,
-        dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        escalated_slots=escalated_slots,
-    )
+    pipeline_out, signal_out = dispatch_pass(state, allocation_gate)
+    fold(pipeline_out)
     fold(signal_out)
+
+    if alloc is not None and alloc.usable:
+        open_waits = state.get("allocation_slot_wait") or {}
+        new_waits, slot_waits = decide_allocation.slot_wait_step(open_waits, now, proposals, arbitration.admitted)
+        if new_waits != open_waits:
+            state["allocation_slot_wait"] = new_waits
+        plan.debug["allocation"] = {
+            "metered": alloc.metered,
+            "unmeteredReason": alloc.unmetered_reason,
+            "cap": alloc.cap,
+            "inFlightNow": in_flight_now,
+            "free": free,
+            "lineOrder": list(arbitration.line_order),
+            "admitted": list(arbitration.admitted),
+            "held": list(arbitration.held),
+            "activeLines": decide_allocation.active_lines(
+                alloc, proposals, [p.line for p in _allocation_proposals(plan.actions) if not p.overhead]
+            ),
+            "slotWaits": slot_waits,
+        }
 
     dispatched_any = (
         pipeline_out.dispatched + signal_out.dispatched + escalation_out.dispatched
@@ -4144,6 +4287,7 @@ def decide(
             dispatched_any=dispatched_any,
             plan_has_actions=bool(plan.actions),
             events=events,
+            cap_held=allocation_gate is not None and allocation_gate.admitted is not None,
         )
     )
 
@@ -4881,6 +5025,40 @@ def _xadd_observability_events(events: list[dict]) -> None:
             )
 
 
+def _cli_posts_off() -> bool:
+    """The one off switch for the POSTs main() makes (tests and replay harnesses set it)."""
+    return os.environ.get("HYDRA_AUTOPILOT_RUN_END_POST", "").strip().lower() in ("0", "off", "no", "false")
+
+
+def _post_allocation_turn(plan: Plan, state: dict) -> None:
+    """POST /api/allocation/turns: the lines active this turn plus the slot-waits it closed.
+
+    A CLI-side effect, so decide() stays pure. Skipped when the cap was not engaged
+    (no `plan.debug.allocation`), on a terminating Plan, without a `run_id`, or when
+    `_cli_posts_off`. One attempt: the record is per turn, so a lost one costs one
+    turn's sample. A failure is logged and never fatal."""
+    record = plan.debug.get("allocation")
+    run_id = str(state.get("run_id") or "").strip()
+    if not isinstance(record, dict) or not run_id or _cli_posts_off():
+        return
+    if any(a.get("type") == "terminate" for a in plan.actions):
+        return
+    import urllib.request
+
+    url = f"{os.environ.get('HYDRA_API_BASE', 'http://localhost:4000')}/api/allocation/turns"
+    body = json.dumps({"activeLines": record["activeLines"], "slotWaits": record["slotWaits"]}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read()
+    except (OSError, http.client.HTTPException) as exc:
+        print(
+            f"decide.py: allocation turn POST to {url} failed (run_id={run_id} turn={plan.turn}): {exc}; "
+            "this turn's active lines and slot-waits are not recorded",
+            file=sys.stderr,
+        )
+
+
 def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     """POST /api/autopilot/run-end when the plan carries a `terminate` action.
 
@@ -4911,8 +5089,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     here — this note records the division of labour so the early POST is not
     "fixed" into a later, cause-losing write.
     """
-    flag = os.environ.get("HYDRA_AUTOPILOT_RUN_END_POST", "").strip().lower()
-    if flag in ("0", "off", "no", "false"):
+    if _cli_posts_off():
         return
     term = next(
         (a for a in actions if isinstance(a, dict) and a.get("type") == "terminate"),
@@ -5186,6 +5363,7 @@ def main(argv: list[str]) -> int:
             _persist_ledger(
                 argv[2], state, what="decide-owned keys: " + ", ".join(changed),
             )
+        _post_allocation_turn(plan, state)
         # Issue #5073 (INV-10): decide.py no longer mirrors to Redis; the stamped
         # counter reaches Redis via the Run Ledger's single mirror writer on reap.
         print(plan.to_json())

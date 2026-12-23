@@ -310,6 +310,11 @@ def signal_cooldowns(rows: Iterable[dict]) -> dict[str, int]:
 _SCOPE_EXCLUDES = {"orch-only": "target", "target-only": "orch"}
 
 
+def allocation_overhead_classes(rows: Iterable[dict]) -> frozenset[str]:
+    """The Allocation-overhead classes (ADR-0048): charged to no line, never held by the global cap."""
+    return frozenset(r["name"] for r in rows if r["allocationOverhead"])
+
+
 def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> bool:
     """Is class `cls` excluded under the autopilot `scope`?
 

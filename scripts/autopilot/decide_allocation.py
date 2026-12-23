@@ -12,8 +12,9 @@ What lives here, and nothing else:
   * `free_slots`        -- the dispatch slots the global cap leaves free this turn.
   * `arbitrate`         -- which proposals get the free slots, and in what order.
   * `slot_wait_step`    -- the open/close bookkeeping of one line's slot-wait.
+  * `active_lines`      -- the lines the per-turn active-line record names.
 
-decide.py owns the probe-and-replay that feeds these (a later slice); this module
+decide.py owns the probe-and-replay that feeds these; this module
 owns the arithmetic, so it is table-testable on its own.
 """
 
@@ -292,3 +293,15 @@ def slot_wait_step(
         elif now is not None:
             new_open[line] = int(now)
     return new_open, samples
+
+
+def active_lines(alloc: Allocation, proposals: list[Proposal], dispatched: Iterable[str]) -> list[str]:
+    """The lines active this turn (ADR-0048 D5): in-flight work, a non-overhead proposal
+    (served or held), or one of the `dispatched` lines this Plan dispatches for. Allocation
+    order, then first appearance. The server drops the ineligible ones (paused, 0%,
+    onboarding) when it computes shares; this list does not."""
+    lines = [s.line for s in alloc.lines.values() if s.in_flight > 0]
+    lines += [p.line for p in proposals if not p.overhead]
+    lines += list(dispatched)
+    named = dict.fromkeys(lines)
+    return [line for line in alloc.lines if line in named] + [line for line in named if line not in alloc.lines]
