@@ -64,6 +64,7 @@ const {
   buildIncidentContext,
   fetchTargetHealth,
   runWatch,
+  runCli,
   parseArgs,
 } = await import("../scripts/target/post-merge-health.ts");
 
@@ -1337,5 +1338,119 @@ describe("post-merge-health: unreachable is a loud, explicit failure (issue #452
       assert.ok(result.reason.includes("/api/health"));
     }
     assert.equal(spawned, false);
+  });
+});
+
+describe("post-merge-health: --target carries one Target id end to end (ADR-0048 D7)", () => {
+  const REGISTRY_ENV = "HYDRA_TARGET_REGISTRY_PATH";
+  let savedRegistry: string | undefined;
+  let registryFile: string;
+
+  beforeEach(() => {
+    savedRegistry = process.env[REGISTRY_ENV];
+    const dir = makeTmpDir("pmh-registry-");
+    registryFile = join(dir, "targets.yaml");
+    writeFileSync(
+      registryFile,
+      [
+        "targets:",
+        "  - id: alpha-target",
+        "    repo: owner/alpha",
+        "    workspace: /tmp/pmh-alpha",
+        "    baseBranch: trunk",
+        "    webUrl: http://localhost:39001",
+        "    ciRunner: runner-alpha",
+        "    lifecycle: active",
+        "  - id: beta-target",
+        "    repo: owner/beta",
+        "    workspace: /tmp/pmh-beta",
+        "    baseBranch: trunk",
+        "    ciRunner: runner-beta",
+        "    lifecycle: active",
+        "",
+      ].join("\n"),
+    );
+    process.env[REGISTRY_ENV] = registryFile;
+  });
+
+  afterEach(() => {
+    if (savedRegistry === undefined) delete process.env[REGISTRY_ENV];
+    else process.env[REGISTRY_ENV] = savedRegistry;
+  });
+
+  const failingBody = { status: "error", services: { database: { status: "error" } } };
+
+  test("the dispatched prompt ends with exactly the --target id the watch ran for", async () => {
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    const spawnSpy = ((cmd: string, args: string[]) => {
+      calls.push({ cmd, args });
+      return { unref() {}, on() {} };
+    }) as unknown as typeof import("node:child_process").spawn;
+    const dir = makeTmpDir("pmh-target-");
+    const baselinePath = join(dir, "baseline.json");
+    writeBaseline(baselinePath, parseHealthSnapshot({ status: "ok", services: { database: { status: "ok" } } }));
+
+    const code = await runCli(["--dispatch", "--baseline", baselinePath, "--target", "alpha-target"], {
+      fetchImpl: fakeFetchOk(failingBody),
+      spawnImpl: spawnSpy,
+    });
+
+    assert.equal(code, 75, "an alarm exits with the informational 75");
+    assert.equal(calls.length, 1);
+    const prompt = calls[0].args[calls[0].args.length - 1];
+    assert.ok(prompt.startsWith("/hydra-target-incident "), prompt);
+    assert.ok(prompt.endsWith(" --target alpha-target"), `trailing token pair must be the watched id: ${prompt}`);
+    assert.equal(prompt.split("--target").length, 2, "exactly one --target token in the prompt");
+  });
+
+  test("an unknown id exits 2 with zero fetches and zero spawns", async () => {
+    let fetched = 0;
+    let spawned = 0;
+    const countingFetch = (async () => {
+      fetched++;
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const spawnSpy = (() => {
+      spawned++;
+      return { unref() {}, on() {} };
+    }) as unknown as typeof import("node:child_process").spawn;
+
+    const code = await runCli(["--dispatch", "--target", "no-such-target"], {
+      fetchImpl: countingFetch,
+      spawnImpl: spawnSpy,
+    });
+
+    assert.equal(code, 2);
+    assert.equal(fetched, 0);
+    assert.equal(spawned, 0);
+  });
+
+  test("an empty --target value is a usage error", () => {
+    const parsed = parseArgs(["--target="]);
+    assert.equal(parsed.ok, false);
+  });
+
+  test("a registry entry with no webUrl is unreachable: zero fetches, naming the id", async () => {
+    let fetched = 0;
+    const countingFetch = (async () => {
+      fetched++;
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const lines: string[] = [];
+    const origError = console.error;
+    console.error = (...a: unknown[]) => void lines.push(a.join(" "));
+    let result;
+    try {
+      result = await runWatch(
+        loadConfig({} as NodeJS.ProcessEnv, { id: "beta-target" }),
+        {},
+        { fetchImpl: countingFetch },
+      );
+    } finally {
+      console.error = origError;
+    }
+    assert.equal(result.kind, "unreachable");
+    assert.equal(fetched, 0, "never probes another Target's URL");
+    assert.ok(lines.some((l) => l.includes("beta-target")), `the log names the id: ${lines.join(" || ")}`);
   });
 });

@@ -348,6 +348,11 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
       const sb = createPlaybookSandbox(makeTmpDir);
       const wt = join(sb.dir, "wt");
       mkdirSync(wt);
+      const registry = join(sb.dir, "targets.yaml");
+      writeFileSync(
+        registry,
+        `targets:\n  - id: target-under-test\n    repo: example/target\n    workspace: ${wt}\n    baseBranch: main\n    webUrl: http://localhost:3400\n    ciRunner: runner-fixture\n    lifecycle: active\n`,
+      );
       const gate = opts.gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
       if (opts.gate === "empty") mkdirSync(gate);
       writeFileSync(join(sb.dir, "pages.json"), `${JSON.stringify(page1)}\n${JSON.stringify(page2)}\n`);
@@ -356,6 +361,8 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
         ANCHOR_NUM: "119",
         ANCHOR_REF: "issue-119",
         TARGET_GH_REPO: "example/target",
+        TARGET_NAME: "target-under-test",
+        HYDRA_TARGET_REGISTRY_PATH: registry,
         HYDRA_GATE_DIR: gate,
         DC_CLI: null,
         OPERATOR_DECISION_JSON: null,
@@ -692,9 +699,17 @@ describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
         const gateDir = gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
         if (gate === "empty") mkdirSync(gateDir);
         sb.fake("docker");
+        // The fence passes --target to the CLI, which resolves the id through the registry.
+        const registry = join(sb.dir, "targets.yaml");
+        writeFileSync(
+          registry,
+          `targets:\n  - id: fixture\n    repo: owner/fixture\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:3400\n    ciRunner: runner-fixture\n    lifecycle: active\n`,
+        );
         const result = sb.run(fence, {
           HYDRA_GATE_DIR: gateDir,
           TARGET_WS: ws,
+          TARGET_NAME: "fixture",
+          HYDRA_TARGET_REGISTRY_PATH: registry,
           TARGET_MANIFEST_ROOT: ws,
           ANCHOR_REF: "issue-9001",
           EXPECTED_PATHS: expectedPaths,

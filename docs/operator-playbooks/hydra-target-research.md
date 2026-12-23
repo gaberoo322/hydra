@@ -193,7 +193,7 @@ Update existing `$TARGET_WS/.hydra/direction/roadmap.md` — check off completed
 
 The target's web service **builds and deploys from the `$TARGET_WS` main
 checkout** (per the manifest's `verify.build`), and the deploy path
-fast-forward-merges `main → origin/main` against that same checkout. If a
+fast-forward-merges the base branch onto its `origin` counterpart against that same checkout. If a
 research cycle writes `.hydra/direction/{priorities,roadmap}.md` and **stops without
 committing**, the main checkout is left dirty and the ff-merge **aborts on the
 dirty tree** — forcing a manual `stash → ff-merge → pop → restart` dance every
@@ -202,7 +202,7 @@ cycle (a documented recurrence on a prior Target).
 So this step is **mandatory and not optional**: the research cycle owns
 committing its own output. Land the edits on a dedicated feature branch and open
 a `research(direction):` PR — the SAME branch → PR → CI → emulated-merge-gate
-path every other Target change uses. **Never push direct to `main`**, and
+path every other Target change uses. **Never push direct to the base branch**, and
 **never gitignore the docs** (they are tracked operator-facing artifacts the
 orchestrator reads as live state, with a deliberate commit history).
 
@@ -230,7 +230,7 @@ Committing on a branch + PR (not leaving the docs uncommitted in the main
 deploy checkout) so the deploy fast-forward merge never aborts on a dirty
 tree — fixes the recurring stash-pop hazard (orchestrator issue #1913).
 PRBODY
-  git checkout main   # return the deploy checkout to a clean main
+  git checkout "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"   # return the deploy checkout to a clean base branch
 else
   echo "No direction-doc changes this cycle — nothing to commit."
 fi
