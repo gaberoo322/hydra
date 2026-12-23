@@ -50,6 +50,7 @@ _TAXONOMY_REQUIRED_COLUMNS = (
     "cycleRecord",
     "worktreeGc",
     "reflectionDeposit",
+    "allocationOverhead",
 )
 
 # The three completion-obligation columns (#5473): required booleans that
@@ -179,6 +180,10 @@ def load_taxonomy(path: str | None = None) -> tuple[dict, ...]:
         for col in _TAXONOMY_OBLIGATION_COLUMNS:
             if not isinstance(row[col], bool):
                 raise _fail(f"{name}: {col} must be a boolean, got {row[col]!r}")
+        if not isinstance(row["allocationOverhead"], bool):
+            raise _fail(
+                f"{name}: allocationOverhead must be a boolean, got {row['allocationOverhead']!r}"
+            )
         if not isinstance(row["costClass"], str) or not row["costClass"]:
             raise _fail(f"{name}: costClass must be a non-empty string")
         if row["learningAgent"] is not None and (
@@ -351,8 +356,8 @@ def split_slot_key(key: str) -> tuple[str, str | None]:
 def slot_for_task(slots: dict | None, cls: str, task_id: str) -> str | None:
     """The one `<cls>@<targetId>` slot key whose stamped `task_id` is `task_id`, else None.
 
-    The ONE home of the task-id-to-Target slot scan: reap.py's completion and
-    wait-or-reap resolution and decide.py's slot_history `target` both call it."""
+    The ONE home of the task-id-to-Target slot scan: `resolve_slot_key` and
+    decide.py's slot_history `target` both call it."""
     if not task_id:
         return None
     for key, record in (slots or {}).items():
@@ -360,6 +365,24 @@ def slot_for_task(slots: dict | None, cls: str, task_id: str) -> str | None:
         if key_target and key_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
             return key
     return None
+
+
+def resolve_slot_key(state: dict, slot: str, task_id: object = None) -> str:
+    """`slot` as a slot key (ADR-0048 D1): a key passes through; a bare class resolves
+    to the `<class>@<targetId>` record stamped with `task_id`, else stays bare.
+
+    The ONE home of that rule (decide.py, assert_invariants.py, reap.py). It reads
+    the task id, never key presence: a ledger seeds every pipeline class as a null
+    bare key. A pipeline class is stamped on its `slots` record; a signal class has
+    none, so stamp-slot.py stamps its `last_dispatch_by_class` record instead."""
+    cls, target_id = split_slot_key(slot)
+    if target_id is not None or not isinstance(task_id, str) or not task_id:
+        return slot
+    return (
+        slot_for_task(state.get("slots"), cls, task_id)
+        or slot_for_task(state.get("last_dispatch_by_class"), cls, task_id)
+        or slot
+    )
 
 
 def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: str | None = None) -> str:

@@ -1,0 +1,1 @@
+- feat: decide runs every Target-scoped class once per Target named in the Turn Snapshot, with per-Target slots, cooldowns, pauses and ledger keys (#6067)

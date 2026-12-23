@@ -303,3 +303,34 @@ describe("reap.py completion — resumed-dispatch latest-segment soft cap (issue
     }
   });
 });
+
+// Per-Target burn key (design-concept #6067 INV-5): a named Target burns its slot key only.
+function slot(taskId: string) {
+  return { skill: "hydra-target-build", started_epoch: Math.floor(Date.now() / 1000), task_id: taskId, branch: `worktree-agent-${taskId}` };
+}
+
+describe("reap soft-cap burn key", () => {
+  test("a soft-cap runaway on a named Target's pipeline slot burns that Target's slot key, not the bare class", () => {
+    const tmp = makeTmp();
+    try {
+      writeState(tmp.state, { slots: { "dev_target@alpha": slot("tAlpha"), "dev_target@beta": slot("tBeta") } });
+      const r = runCompletion(["dev_target@alpha", "tAlpha", String(SOFT_CAP + 1), "hydra-target-build"], tmp);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(readState(tmp).burned_classes, ["dev_target@alpha"]);
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a soft-cap runaway on a legacy bare dev_target slot still burns the bare class", () => {
+    const tmp = makeTmp();
+    try {
+      writeState(tmp.state, { slots: { dev_target: slot("tLegacy") } });
+      const r = runCompletion(["dev_target", "tLegacy", String(SOFT_CAP + 1), "hydra-target-build"], tmp);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(readState(tmp).burned_classes, ["dev_target"]);
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -71,6 +71,7 @@ export function extractClasses(repoRoot: string): ClassesInventory {
     cycleRecord: row.cycleRecord,
     worktreeGc: row.worktreeGc,
     reflectionDeposit: row.reflectionDeposit,
+    allocationOverhead: row.allocationOverhead,
     notes: row.notes ?? null,
     home: CLASS_HOME,
     secondaryHome: CLASS_SECONDARY_HOME,

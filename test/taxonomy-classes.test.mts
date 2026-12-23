@@ -38,6 +38,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { DURATION_PATTERNS } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
+import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 import {
   BRAIN_BASE,
@@ -49,6 +51,7 @@ import {
 
 import {
   CLASSES_WITHOUT_CYCLE_RECORD,
+  ALLOCATION_OVERHEAD_CLASS_NAMES,
   CLASSES_WITH_CYCLE_RECORD,
   DISPATCH_CLASSES,
   PIPELINE_SLOT_NAMES,
@@ -74,6 +77,7 @@ const TURN_SNAPSHOT_PY = join(REPO_ROOT, "scripts", "autopilot", "turn_snapshot.
 const RUN_LEDGER_PY = join(REPO_ROOT, "scripts", "autopilot", "run_ledger.py");
 const TAXONOMY_PY = join(REPO_ROOT, "scripts", "autopilot", "taxonomy.py");
 const ADMISSION_PY = join(REPO_ROOT, "scripts", "autopilot", "admission.py");
+const DECIDE_LANES_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_lanes.py");
 const REAP_PY = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
 
 // The exact alphabet decide.py embedded before slice #1670 — order matters
@@ -368,10 +372,8 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]);
     assert.notDeepEqual(order, [...PIPELINE_SLOT_NAMES],
       "pipeline_priority must not collapse onto the taxonomy's row order");
-    assert.match(src, /\n    for cls in pipeline_priority:\n/);
     assert.match(src, /\n    pipeline_priority = PIPELINE_PRIORITY\n/);
     assert.match(src, /\nSIGNAL_LOOP_ORDER = \(\n    "health",\n/);
-    assert.match(src, /\n    for sig in SIGNAL_LOOP_ORDER:\n/);
     for (const forbidden of [
       /for \w+ in _SLOT_SELECTORS/,
       /for \w+ in _SIGNAL_SELECTORS/,
@@ -380,6 +382,22 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]) {
       assert.doesNotMatch(brain.joined, forbidden, `a selector registry must never become an ordering source (${forbidden})`);
     }
+  });
+
+  test("both rule loops decide classes in ordering-tuple order, every Target of a class before the next class", () => {
+    const [pipeline, signal] = runBrainProbe([
+      "import decide",
+      "print(json.dumps([list(decide.PIPELINE_PRIORITY), list(decide.SIGNAL_LOOP_ORDER)]))",
+    ]) as string[][];
+    const state = withTurnSnapshot(ledgerState());
+    state.turn_snapshot.targets = { alpha: { signals: {}, paused: false }, beta: { signals: {}, paused: false } };
+    const decided: string[] = runDecide(state, null)
+      .events.filter((e: any) => e.event === "dispatch_decision")
+      .map((e: any) => e.class);
+    assert.ok(decided.filter((c) => c === "dev_target").length === 2, "fixture must decide dev_target once per Target");
+    // Collapsing adjacent repeats leaves each class once only if the walk is class-major.
+    const walked = decided.filter((c, i) => c !== decided[i - 1]);
+    assert.deepEqual(walked, [...pipeline, ...signal]);
   });
 });
 
@@ -525,6 +543,8 @@ function copyBrainInto(dir: string) {
   copyFileSync(TAXONOMY_PY, join(dir, "taxonomy.py"));
   // The pure dispatch-admission verdict (#5478) — decide.py imports it.
   copyFileSync(ADMISSION_PY, join(dir, "admission.py"));
+  // The per-Target decision lanes (#6067) — decide.py imports them.
+  copyFileSync(DECIDE_LANES_PY, join(dir, "decide_lanes.py"));
 }
 
 /** Import decide.py from `dir` (a tempdir copy) and return the spawn result. */
@@ -1134,6 +1154,24 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
       wrongType.classes[0][col] = "yes";
       assert.throws(() => parseClassTaxonomy(JSON.stringify(wrongType)), new RegExp(`${col} must be a boolean`));
     }
+  });
+
+  test("parseClassTaxonomy rejects a row missing allocationOverhead or carrying a non-boolean", () => {
+    const rows = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"));
+    const missing = structuredClone(rows);
+    delete missing.classes[0].allocationOverhead;
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(missing)), /lacks required column.*allocationOverhead/);
+    const wrongType = structuredClone(rows);
+    wrongType.classes[0].allocationOverhead = "yes";
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(wrongType)), /allocationOverhead must be a boolean/);
+  });
+
+  test("ALLOCATION_OVERHEAD_CLASS_NAMES is exactly the rows flagged allocationOverhead, in file order", () => {
+    const flagged = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"))
+      .classes.filter((r: { allocationOverhead: boolean }) => r.allocationOverhead)
+      .map((r: { name: string }) => r.name);
+    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASS_NAMES], flagged);
+    assert.ok(ALLOCATION_OVERHEAD_CLASS_NAMES.length > 0, "at least one overhead class must exist");
   });
 
   test("CLASSES_WITHOUT_CYCLE_RECORD is the exact complement, in file order", () => {
