@@ -4238,8 +4238,11 @@ def decide(
         if arbitration.marker:
             plan.reasons.append(arbitration.marker)
         if arbitration.held:
-            # An escalated class is never held; the signal rule's own guard names why it is skipped.
-            allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | escalated_slots)
+            # A re-dispatched SIGNAL class passes admission so the signal rule's own guard skips it
+            # and names why. The pipeline rule has no such guard, so a re-dispatched pipeline
+            # class stays under the cap: exempting it would let a second dispatch through.
+            redispatched_signals = {k for k in escalated_slots if taxonomy.split_slot_key(k)[0] in SIGNAL_CLASSES}
+            allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | redispatched_signals)
 
     # 4. Pipeline dispatch (the fixed slots, in priority order), then
     # 5. Signal classes (health / sweep_* / discover_* / scout / arch / retro).
@@ -5030,6 +5033,11 @@ def _cli_posts_off() -> bool:
     return os.environ.get("HYDRA_AUTOPILOT_RUN_END_POST", "").strip().lower() in ("0", "off", "no", "false")
 
 
+def _api_base() -> str:
+    """The orchestrator API base for main()'s POSTs; an empty HYDRA_API_BASE reads as unset."""
+    return os.environ.get("HYDRA_API_BASE", "").strip() or "http://localhost:4000"
+
+
 def _post_allocation_turn(plan: Plan, state: dict) -> None:
     """POST /api/allocation/turns: the lines active this turn plus the slot-waits it closed.
 
@@ -5045,13 +5053,14 @@ def _post_allocation_turn(plan: Plan, state: dict) -> None:
         return
     import urllib.request
 
-    url = f"{os.environ.get('HYDRA_API_BASE', 'http://localhost:4000')}/api/allocation/turns"
+    url = f"{_api_base()}/api/allocation/turns"
     body = json.dumps({"activeLines": record["activeLines"], "slotWaits": record["slotWaits"]}).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
     try:
+        # Built inside the try: a base with no scheme raises ValueError here.
+        req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=5) as resp:
             resp.read()
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         print(
             f"decide.py: allocation turn POST to {url} failed (run_id={run_id} turn={plan.turn}): {exc}; "
             "this turn's active lines and slot-waits are not recorded",
@@ -5103,7 +5112,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     import urllib.request
     import urllib.error
 
-    api_base = os.environ.get("HYDRA_API_BASE", "http://localhost:4000")
+    api_base = _api_base()
     payload = json.dumps({
         "run_id": run_id,
         "cause": str(term.get("cause") or "idle"),
@@ -5111,13 +5120,13 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     }).encode("utf-8")
     last_exc: Exception | None = None
     for attempt in (1, 2, 3):
-        req = urllib.request.Request(
-            f"{api_base}/api/autopilot/run-end",
-            data=payload,
-            headers={"content-type": "application/json"},
-            method="POST",
-        )
         try:
+            req = urllib.request.Request(
+                f"{api_base}/api/autopilot/run-end",
+                data=payload,
+                headers={"content-type": "application/json"},
+                method="POST",
+            )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 resp.read()
             return
@@ -5127,7 +5136,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
                 # deterministic answer, not a transient fault.
                 return
             last_exc = exc
-        except (urllib.error.URLError, OSError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             last_exc = exc
         if attempt < 3:
             time.sleep(float(attempt))

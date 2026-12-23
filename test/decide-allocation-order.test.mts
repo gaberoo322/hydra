@@ -6,7 +6,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -673,6 +673,22 @@ describe("decide counts what is in flight now", () => {
     assert.deepEqual(dispatched(plan), ["cleanup_orch"]);
     assert.equal(plan.debug.allocation.inFlightNow, CAP);
     assert.match(decisionsFor(plan, "cleanup_orch")[0].reason, /already re-dispatched by escalation/);
+    assert.deepEqual(plan.debug.allocation.activeLines, [ORCHESTRATOR_LINE, "alpha"]);
+  });
+
+  test("a line whose only activity is an escalation re-dispatch is recorded as active", () => {
+    const stop = { fields: { event: "subagent_stop", slot: "cleanup_orch", status: "no_op", task_id: "t1", ts_epoch: NOW - 5 } };
+    const plan = planAt(capState(field([ORCH(), A(), B()]), {}, { slot_events: [stop] }));
+    assert.deepEqual(dispatched(plan), ["cleanup_orch"]);
+    assert.deepEqual(plan.debug.allocation.activeLines, [ORCHESTRATOR_LINE]);
+  });
+
+  test("an escalated pipeline class gets no second dispatch at a full cap", () => {
+    const stop = { fields: { event: "subagent_stop", slot: "dev_orch", status: "failure", task_id: "t1", ts_epoch: NOW - 5 } };
+    const plan = planAt(capState(withFree(0), { orch: ORCH_WORK }, { slots: { dev_orch: null }, slot_events: [stop] }));
+    const sent = plan.actions.filter((a: any) => a.type === "dispatch");
+    assert.deepEqual(sent.map((a: any) => [a.slot, a.prompt_args?.prior_attempt_status]), [["dev_orch", "failure"]]);
+    assert.deepEqual(plan.debug.allocation.held, ["dev_orch"]);
   });
 });
 
@@ -830,6 +846,45 @@ describe("the per-turn allocation record main() posts", () => {
     const { requests, plan } = await posts(capState(withFree(0)));
     assert.ok(plan.debug.allocation, "the turn was engaged");
     assert.deepEqual(requests.map((r) => r.url), ["/api/autopilot/run-end"]);
+  });
+
+  /** Run the CLI with every urlopen replaced by one that reports its URL and fails, so nothing leaves the process. */
+  const runWithBase = (state: any, base: string) => {
+    const t = makeTmp();
+    try {
+      writeFileSync(
+        join(t.dir, "sitecustomize.py"),
+        "import sys, urllib.request\n" +
+          "def _blocked(req, timeout=None):\n" +
+          "    print('urlopen', req.full_url, file=sys.stderr)\n" +
+          "    raise OSError('blocked by the test')\n" +
+          "urllib.request.urlopen = _blocked\n",
+      );
+      writeDecideInputs(t, state);
+      const spec = decideSpawn(t, { now: NOW, env: { PYTHONPATH: t.dir, HYDRA_API_BASE: base, HYDRA_AUTOPILOT_RUN_END_POST: "" } });
+      const r = spawnSync("python3", spec.args, { env: spec.env, encoding: "utf-8" });
+      assert.equal(r.status, 0, r.stderr);
+      return { plan: JSON.parse(r.stdout), stderr: r.stderr };
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  };
+  const drained = () => capState(withFree(0));
+
+  test("an empty API base reads as unset for both posts, and the Plan is still printed", () => {
+    const turn = runWithBase(served(), "");
+    assert.deepEqual(dispatched(turn.plan), ["dev_target@alpha"]);
+    assert.match(turn.stderr, /^urlopen http:\/\/localhost:4000\/api\/allocation\/turns$/m);
+    assert.match(runWithBase(drained(), "").stderr, /^urlopen http:\/\/localhost:4000\/api\/autopilot\/run-end$/m);
+  });
+
+  test("an API base with no scheme is logged for both posts, and the Plan is still printed", () => {
+    const turn = runWithBase(served(), "no-scheme");
+    assert.deepEqual(dispatched(turn.plan), ["dev_target@alpha"]);
+    assert.match(turn.stderr, /allocation turn POST to no-scheme\/api\/allocation\/turns failed .*unknown url type/);
+    const end = runWithBase(drained(), "no-scheme");
+    assert.deepEqual(end.plan.actions.map((a: any) => a.type), ["terminate"]);
+    assert.match(end.stderr, /run-end POST failed .*unknown url type/);
   });
 
   test("a refused post is logged with the turn's identity and the Plan is still printed", async () => {
