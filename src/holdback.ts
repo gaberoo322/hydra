@@ -76,7 +76,7 @@ export interface HoldbackEventBus {
   publish(stream: string, event: { type: string; source: string; payload: unknown }): Promise<unknown>;
 }
 
-// The pure Outcome Regression Policy (snapshotLeadingOutcomes,
+// The pure Outcome Regression Policy (snapshotLeadingOutcomesChecked,
 // isOutcomeRegressed, detectRegressions, decideHoldback, cycleDurationMs, and
 // the LeadingOutcomeSample / OutcomeRegression / DecideHoldbackInput types)
 // lives in the sibling `src/outcome-regression.ts` (issue #2507). This module
@@ -147,7 +147,7 @@ export async function enrollHoldback(input: EnrollInput): Promise<EnrollResult> 
   // dropped BEFORE the baseline is built, so an excluded name is never
   // persisted into a watch. The filter is applied here — at the holdback call
   // site, via the leaf's `select` option — and NOT baked into the shared
-  // `snapshotLeadingOutcomes` leaf, which the outcome-attribution ledger also
+  // `snapshotLeadingOutcomesChecked` leaf, which the outcome-attribution ledger also
   // reads (excluded outcomes must stay visible to it as display numbers).
   let leading: LeadingOutcomeSample[];
   try {
@@ -161,8 +161,8 @@ export async function enrollHoldback(input: EnrollInput): Promise<EnrollResult> 
     }
     leading = snap.samples;
   } catch (err: any) {
-    const msg = `[holdback] enroll: snapshotLeadingOutcomes threw: ${err?.message || String(err)}`;
-    logger.error({ commitSha: input.commitSha, tier: input.tier, err }, "[holdback] enroll: snapshotLeadingOutcomes threw");
+    const msg = `[holdback] enroll: snapshotLeadingOutcomesChecked threw: ${err?.message || String(err)}`;
+    logger.error({ commitSha: input.commitSha, tier: input.tier, err }, "[holdback] enroll: snapshotLeadingOutcomesChecked threw");
     return { ok: false, error: msg };
   }
 
@@ -276,8 +276,8 @@ export async function checkHoldback(
     }
     current = snap.samples;
   } catch (err: any) {
-    const msg = `[holdback] check: snapshotLeadingOutcomes threw: ${err?.message || String(err)}`;
-    logger.error({ commitSha: input.commitSha, err }, "[holdback] check: snapshotLeadingOutcomes threw");
+    const msg = `[holdback] check: snapshotLeadingOutcomesChecked threw: ${err?.message || String(err)}`;
+    logger.error({ commitSha: input.commitSha, err }, "[holdback] check: snapshotLeadingOutcomesChecked threw");
     return { ok: false, error: msg };
   }
 

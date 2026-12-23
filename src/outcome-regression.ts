@@ -25,8 +25,7 @@
  * accidentally watch one.
  *
  * Per CLAUDE.md conventions:
- *   - Never throws: a failed load yields an empty snapshot (logged by
- *     `loadOutcomes`); the pure helpers return `false`/`[]` on no-data.
+ *   - Never throws: a failed load yields an `ok: false` snapshot; the pure helpers return `false`/`[]` on no-data.
  *   - Adapter outages surface as `value: null` — never a synthetic 0 — so a
  *     missing reading is treated as no-data, never a false regression.
  */
@@ -57,7 +56,7 @@ export interface LeadingOutcomeSample {
 }
 
 /**
- * Options for {@link snapshotLeadingOutcomes}.
+ * Options for {@link snapshotLeadingOutcomesChecked}.
  */
 export interface SnapshotLeadingOutcomesOptions {
   /**
@@ -72,37 +71,24 @@ export interface SnapshotLeadingOutcomesOptions {
   select?: (o: Outcome) => boolean;
 }
 
-/**
- * Snapshot the current value of every `kind: leading` outcome.
- *
- * Returns one sample per leading outcome (terminal outcomes are excluded).
- * Adapter outages surface as `value: null` — never as a synthetic 0 — so the
- * regression detector can treat them as no-data rather than a false regression.
- * Never throws: a failed load yields an empty array (logged by `loadOutcomes`);
- * use {@link snapshotLeadingOutcomesChecked} when the caller must tell that apart.
- *
- * An optional `opts.select` narrows the leading set further BEFORE sampling
- * (see {@link SnapshotLeadingOutcomesOptions}); the leaf itself stays free of
- * holdback policy.
- */
-export async function snapshotLeadingOutcomes(
-  filePath?: string,
-  opts: SnapshotLeadingOutcomesOptions = {},
-): Promise<LeadingOutcomeSample[]> {
-  const snap = await snapshotLeadingOutcomesChecked(filePath, opts);
-  return snap.ok ? snap.samples : [];
-}
-
 /** Result of {@link snapshotLeadingOutcomesChecked}: samples, or why the Target Outcomes could not be loaded. */
 export type LeadingOutcomeSnapshot =
   | { ok: true; samples: LeadingOutcomeSample[] }
   | { ok: false; errors: string[] };
 
 /**
- * Same snapshot as {@link snapshotLeadingOutcomes}, but a failed `loadOutcomes`
- * (unresolvable Target, missing or invalid outcomes.yaml) is surfaced as
- * `{ ok: false, errors }` instead of an empty sample list. Holdback callers use
- * this so "could not read the Outcomes" is never confused with "declares none".
+ * Snapshot the current value of every `kind: leading` outcome.
+ *
+ * Returns one sample per leading outcome (terminal outcomes are excluded).
+ * Adapter outages surface as `value: null` — never as a synthetic 0 — so the
+ * regression detector can treat them as no-data rather than a false regression.
+ * Never throws: a failed `loadOutcomes` (unresolvable Target, missing or invalid
+ * outcomes.yaml) is `{ ok: false, errors }`, so "could not read the Outcomes" is
+ * never confused with "declares none".
+ *
+ * An optional `opts.select` narrows the leading set further BEFORE sampling
+ * (see {@link SnapshotLeadingOutcomesOptions}); the leaf itself stays free of
+ * holdback policy.
  */
 export async function snapshotLeadingOutcomesChecked(
   filePath?: string,
@@ -234,7 +220,7 @@ export interface DecideHoldbackInput {
    * Freshly sampled leading-outcome values to compare against the baseline.
    * Only `{ name, value }` is consulted (by {@link detectRegressions}); the
    * direction/epsilon come from the enrolled baseline, so the full
-   * {@link LeadingOutcomeSample} (which `snapshotLeadingOutcomes` returns) is
+   * {@link LeadingOutcomeSample} (which `snapshotLeadingOutcomesChecked` returns) is
    * accepted but only its `name`/`value` matter.
    */
   current: Array<{ name: string; value: number | null }>;

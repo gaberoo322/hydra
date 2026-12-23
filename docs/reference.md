@@ -147,7 +147,7 @@ Implementation seam:
 - `src/holdback.ts` — request-scoped producer: `enrollHoldback` (snapshot baseline), `checkHoldback` (sample, detect regression, enforce cap, emit events, return a `decision`), `reportRevertFailed`.
 - `src/holdback-policy.ts` — the pure enrollment policy: which tiers enroll, the tier-aware watch window, and `isHoldbackEligibleOutcome`.
 - `src/redis/holdback.ts` — typed Redis accessor for the per-merge baseline + per-day revert counter (ADR-0009 seam).
-- `src/outcomes.ts` — `snapshotLeadingOutcomes` / `detectRegressions` helpers (leading-only, null = no-data).
+- `src/outcome-regression.ts` — `snapshotLeadingOutcomesChecked` / `detectRegressions` helpers (leading-only, null = no-data, `ok: false` = Outcomes unreadable).
 - `src/api/holdback.ts` — `POST /api/holdback/{enroll,check,revert-failed,pending}` and `GET /api/holdback/enrolments`, the HTTP surface the playbook drives.
 - `src/operator-channel/route-event.ts` — the consumer of the holdback.* events: `holdback.revert_failed` is a Page, the others are Morning Brief items (ADR-0045).
 

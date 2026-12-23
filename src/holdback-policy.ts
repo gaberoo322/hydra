@@ -78,7 +78,7 @@ const HOLDBACK_ENROLLED_TIERS: ReadonlyArray<number> = [2, 3, 4];
  *     orchestrator never reverts a merge on it — no `src/` edit required.
  *
  * Applied at the holdback call site only (`src/holdback.ts` passes it as the
- * `select` option of `snapshotLeadingOutcomes`), so the outcome-attribution
+ * `select` option of `snapshotLeadingOutcomesChecked`), so the outcome-attribution
  * ledger keeps seeing excluded outcomes as display numbers.
  */
 export function isHoldbackEligibleOutcome(o: Pick<Outcome, "kind" | "holdback">): boolean {

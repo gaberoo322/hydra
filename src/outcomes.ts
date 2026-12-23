@@ -358,7 +358,7 @@ export async function getOutcomeValue(outcome: Outcome): Promise<OutcomeReading 
 // ---------------------------------------------------------------------------
 // Outcome Holdback regression policy (issue #786, ADR-0004 step 4) was extracted
 // from this loader into the sibling `src/outcome-regression.ts` Module.
-// `snapshotLeadingOutcomes`, `detectRegressions`, `isOutcomeRegressed`,
+// `snapshotLeadingOutcomesChecked`, `detectRegressions`, `isOutcomeRegressed`,
 // `decideHoldback`, and the `LeadingOutcomeSample` / `OutcomeRegression` types
 // now live there, imported by the sole production caller `src/holdback.ts`. They
 // read leading outcomes back through THIS loader (`loadOutcomes` +
