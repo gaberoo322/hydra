@@ -255,7 +255,6 @@ describe("event-bus-vocabulary — NotificationEventPayload contract", () => {
       task: { finalState: "merged", title: "Add X" },
       grounding: { before: { passed: 10 }, after: { passed: 12 } },
       commitSha: "deadbeef",
-      filesChanged: ["a.ts"],
       durationMs: 4200,
       // arbitrary extra field permitted by the open record
       somethingProducerAdded: 123,

@@ -84,7 +84,6 @@ function scorecardWith(signals: Partial<Record<string, { orch?: StagnationResult
   }
   return {
     generatedAt: new Date().toISOString(),
-    selfImprovementShare: null,
     autonomyRate: null,
     reworkRate: null,
     timeToMerge: null,

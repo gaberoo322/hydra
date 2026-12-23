@@ -6,7 +6,7 @@
  * (`hydra:holdback:pending-enroll`, seeded by `POST /api/holdback/pending`,
  * issue #2622) — the durable list of PRs the autopilot ARMED for auto-merge but
  * that have not yet landed — and, for each entry whose merge has landed, fires
- * the four merge-coupled follow-ups IN-PROCESS that the autopilot previously
+ * the three merge-coupled follow-ups IN-PROCESS that the autopilot previously
  * did out-of-band:
  *
  *   1. `enrollHoldback({ commitSha, prNumber, tier })` — the server-side
@@ -19,13 +19,7 @@
  *      `completed`, this duplicate post ENRICHES the existing metrics hash with
  *      `filesChanged` + `prNumber` (issue #2063) WITHOUT re-firing any lifetime
  *      counter.
- *   3. The capacity-floor **orchestrator-side stamp** (issue #4299) —
- *      `recordOrchestratorSideMerge("pr-<n>", { commitSha })` plus a share-
- *      metric republish, so the capacity ledger and
- *      `metrics/orchestrator-share.txt` track landed orchestrator merges (the
- *      `dispatch.sh capacity-writeback` out-of-band writer lost its playbook
- *      caller and nothing recorded these for weeks).
- *   4. The **dispatch→PR link** stamp (issue #4405) — `recordDispatchPr`
+ *   3. The **dispatch→PR link** stamp (issue #4405) — `recordDispatchPr`
  *      (`src/autopilot/dispatch-pr-link.ts`), carrying the PR's GitHub
  *      `createdAt` as `openedAt`. The Builder-Health Scorecard derives Autonomy
  *      Rate + time-to-merge from these links; the writer previously had NO
@@ -90,8 +84,6 @@ import { isEnrolledTier } from "../../holdback-policy.ts";
 import { viewPr } from "../../github/issues.ts";
 import { decodePrStateAndHeadRef } from "../../github/view-pr.ts";
 import { logger } from "../../logger.ts";
-import { recordOrchestratorSideMerge } from "../../capacity-floor.ts";
-import { publishOrchestratorShareMetric } from "../../metrics/publish.ts";
 import { recordDispatchPr } from "../../autopilot/dispatch-pr-link.ts";
 import { resolveGithubRepo } from "../../github/repo-handle.ts";
 
@@ -223,24 +215,6 @@ export interface HoldbackMergeWatchDeps {
   /** Persist the last-run health snapshot. Defaults to `setMergeWatchHealth`. */
   setHealth?: (record: MergeWatchHealthRecord) => Promise<void>;
   /**
-   * Stamp a landed merge into the capacity-floor history (issue #4299).
-   * Defaults to `recordOrchestratorSideMerge` — every PR this watcher
-   * observes lives on the orchestrator repo (the pending-enroll registry is
-   * fed exclusively by the orchestrator autopilot arming its own PRs), so a
-   * landing is orchestrator-side by definition. Tier-independent: the T1/
-   * unknown carry-up exemption governs outcome enrollment, not capacity
-   * accounting — a merged T1 PR is still a merged cycle the 25% floor counts.
-   */
-  recordCapacitySide?: typeof recordOrchestratorSideMerge;
-  /**
-   * Republish the orchestrator-share metric file after a capacity stamp
-   * (issue #4299) so `metrics/orchestrator-share.txt` — the declared
-   * `orchestrator-self-improvement-share` outcome — tracks the window instead
-   * of going stale between `cycle:completed` events (which no orchestrator
-   * flow publishes). Defaults to `publishOrchestratorShareMetric`.
-   */
-  publishShareMetric?: typeof publishOrchestratorShareMetric;
-  /**
    * Stamp the dispatch→PR link for a landed PR (issue #4405). The Builder
    * Health Scorecard derives Autonomy Rate + time-to-merge from these links,
    * and this chore is that link's only in-process writer (pre-#4405 the
@@ -301,8 +275,7 @@ export interface HoldbackMergeWatchResult {
  *     without merging, which is terminal and drops the entry (#4119);
  *   - if already processed (per-PR marker set), just drop the stale entry;
  *   - otherwise fire `enrollHoldback` (which drops T1/unknown WITHOUT enrolling,
- *     AC4) + the cycle-record enrichment, the #4299 capacity stamp, and the
- *     #4405 dispatch→PR link, then mark + remove (AC1/AC3).
+ *     AC4) + the cycle-record enrichment and the #4405 dispatch→PR link, then mark + remove (AC1/AC3).
  *
  * Returns a summary; never throws (AC5). Persists a health snapshot (AC6).
  */
@@ -318,8 +291,6 @@ export async function runHoldbackMergeWatch(
   const recordCycleRecord =
     deps.recordCycleRecord ?? ((body) => recordCycle(body));
   const setHealth = deps.setHealth ?? setMergeWatchHealth;
-  const recordCapacitySide = deps.recordCapacitySide ?? recordOrchestratorSideMerge;
-  const publishShareMetric = deps.publishShareMetric ?? publishOrchestratorShareMetric;
   const recordPrLink = deps.recordPrLink ?? recordDispatchPr;
   const recordEnrolOutcomeFn = deps.recordEnrolState?.outcome ?? recordEnrolOutcome;
   const recordEnrolAttemptFailureFn = deps.recordEnrolState?.attemptFailure ?? recordEnrolAttemptFailure;
@@ -354,8 +325,6 @@ export async function runHoldbackMergeWatch(
       fetchMergeStatus,
       enroll,
       recordCycleRecord,
-      recordCapacitySide,
-      publishShareMetric,
       recordPrLink,
       recordEnrolOutcome: recordEnrolOutcomeFn,
       recordEnrolAttemptFailure: recordEnrolAttemptFailureFn,
@@ -401,8 +370,6 @@ async function processOne(
       tasksMerged?: number;
       tasksAttempted?: number;
     }) => Promise<CycleRecordResult>;
-    recordCapacitySide: typeof recordOrchestratorSideMerge;
-    publishShareMetric: typeof publishOrchestratorShareMetric;
     recordPrLink: typeof recordDispatchPr;
     recordEnrolOutcome: typeof recordEnrolOutcome;
     recordEnrolAttemptFailure: typeof recordEnrolAttemptFailure;
@@ -557,31 +524,6 @@ async function processOne(
       );
     }
 
-    // Issue #4299: capacity-ledger stamp. A landed orchestrator-repo PR is
-    // orchestrator-side by definition, so record it directly (no
-    // classification needed) and republish the share metric so the declared
-    // `orchestrator-self-improvement-share` outcome tracks the window. Fired
-    // BEFORE the enrolled marker for the same reason the enrichment is: a
-    // mark-write failure then retries (possibly double-stamping one entry in
-    // the 200-capped observability list) rather than silently losing the
-    // stamp — a visible duplicate beats an invisible gap in a soft signal.
-    // Best-effort: a failure logs and does not block the mark/remove below
-    // (the enrollment remains the correctness-bearing write). The cycleId
-    // matches the `dispatch.sh capacity-writeback` shape (`pr-<n>`) so manual
-    // and in-process writes join on one key.
-    try {
-      await ctx.recordCapacitySide(`pr-${prNumber}`, {
-        commitSha,
-        source: "merge-watch",
-      });
-      await ctx.publishShareMetric();
-    } catch (err: any) {
-      logger.error(
-        { prNumber, err },
-        "merge-watch: capacity stamp failed (non-fatal)",
-      );
-    }
-
     // Issue #4405: dispatch→PR link stamp. The Builder-Health Scorecard derives
     // Autonomy Rate + time-to-merge from these links, and this landed path is
     // the one place that observes every landed orchestrator PR with the PR
@@ -592,9 +534,8 @@ async function processOne(
     // independent: a droppedExempt (T1/unknown) landing is still a dispatched PR
     // that landed autonomously, and gating on enrolled tier would leave the
     // metric near-empty (live snapshot: landed:0, droppedExempt:6). Fired BEFORE
-    // the enrolled marker for the same reason the enrichment + capacity stamp
-    // are: a mark-write failure then retries the whole landed block rather than
-    // losing the link. Best-effort — `recordDispatchPr` returns a result object
+    // the enrolled marker for the same reason the enrichment is: a mark-write
+    // failure then retries the whole landed block rather than losing the link. Best-effort — `recordDispatchPr` returns a result object
     // and never throws; a non-ok result logs and does NOT block the mark/remove
     // below (the enrollment remains the only correctness-bearing write). The
     // underlying `putAutopilotPrLink` is idempotent on `prNumber` and keeps the

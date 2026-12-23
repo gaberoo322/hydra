@@ -10,9 +10,8 @@
  * the output path so "what does the output check do, and what is its production
  * data path?" is answerable from one focused file rather than a 500-line chore
  * that interleaves both checks — the same structural separation
- * `src/notification/alert-grammar.ts` / `cycle-completed-reactor.ts` gave the
- * notification path when they were extracted from `notification-consumer.ts`
- * (#1979/#1983).
+ * `src/notification/alert-grammar.ts` gave the notification path when it was
+ * extracted from `notification-consumer.ts` (#1979).
  *
  * It owns: the `OutputSourceReader` injection surface, the pure
  * {@link evaluateOutputs} evaluator, the `OutputSeriesResult` shape, and the

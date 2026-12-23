@@ -127,7 +127,7 @@ const DEFAULT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes (issue #725: slowed from
 const MIN_INTERVAL_MS = 30 * 1000; // 30 seconds minimum
 
 // Note: the in-process scheduler research-decision plane (queue-depth /
-// ratio-cap / capacity-floor throttling that fed the `runResearchLoop`
+// ratio-cap / research-floor throttling that fed the `runResearchLoop`
 // no-op shim) was deleted in #706 (scheduler fold PR-1/4). The research-force
 // policy now lives in the autopilot brain (`scripts/autopilot/decide.py`
 // `_research_force_allowed`). The `HYDRA_RESEARCH_QUEUE_THRESHOLD`,

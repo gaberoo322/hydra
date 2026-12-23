@@ -118,8 +118,6 @@
   "unguarded-await\tsrc/metrics/publish.ts\tpublishTargetOutcomeMetrics\tawait writeMetricFile(value, resolve(root, posix.normalize(outcome.query)))": 1,
   "unguarded-await\tsrc/metrics/quality-gates.ts\tgetQualityGateTrend\tawait getMetricsTrend(count)": 1,
   "unguarded-await\tsrc/notification-consumer.ts\tstartConsumerWithRecovery\tawait sleep(delay)": 1,
-  "unguarded-await\tsrc/notification/cycle-completed-reactor.ts\treactToCycleCompleted\tawait deps.publishOrchestratorShareMetric()": 1,
-  "unguarded-await\tsrc/notification/cycle-completed-reactor.ts\treactToCycleCompleted\tawait deps.recordCycleSide(p.cycleId || event.correlationId || `evt-${Date.now()}`, side, { commitSha: p.commitSha || undefined, filesChanged: files.length > 0 ? files.slice(0, 50) : undefined, source: \"cycle-completed-listener\", })": 1,
   "unguarded-await\tsrc/operator-channel/brief.ts\tsendMorningBrief\tawait readBriefSources({ sinceMs, includeWeekly: weeklyDue(at, opts.lastSentAt), deps: d.sources, })": 1,
   "unguarded-await\tsrc/operator-channel/brief.ts\tsendMorningBrief\tawait transport(text)": 1,
   "unguarded-await\tsrc/outcome-attribution/phase-open.ts\tfetchMergeStatusViaGh\tawait viewPr<RawPrView>(prNumber, \"state,mergeCommit\", { transport: \"graphql\", })": 1,

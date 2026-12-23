@@ -5,8 +5,7 @@ import LocalTimestamp from "../../LocalTimestamp.jsx";
 
 /**
  * OutcomeCards — one card per declared Target Outcome. Renders gracefully
- * with the single-outcome case (today only `orchestrator-self-improvement-share`
- * is declared) and with N>1.
+ * with the single-outcome case and with N>1.
  *
  * Polls every 5min (slow review cadence per PRD #615).
  *

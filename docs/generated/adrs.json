@@ -109,8 +109,6 @@
       "readWhen": "Historical only — read 0048 for self-work share or goal hierarchy.",
       "citedBy": [
         "CONTEXT-MAP.md",
-        "CONTEXT.md",
-        "README.md",
         "config/orchestrator/vision.md",
         "docs/adr/0010-stuckness-detector-retired.md",
         "docs/adr/0013-swappable-single-target-builder.md",
@@ -1351,6 +1349,8 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "CONTEXT.md",
+        "README.md",
+        "config/orchestrator/vision.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",
         "docs/adr/0013-swappable-single-target-builder.md",

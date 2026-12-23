@@ -176,7 +176,7 @@ REFL_SOURCES_DIR = Path(os.environ.get("HYDRA_AUTOPILOT_REFL_DIR", "/tmp"))
 # (issue #430). Research and discover dispatches are subagent work but
 # don't fit the "cycle" semantic — a cycle here is one autopilot turn that
 # dispatched a code-writing class (ADR-0006). Sweeping/research dispatches
-# stay observable via the run log and the existing capacity writeback.
+# stay observable via the run log.
 #
 # Issue #466 (Phase B of #437) adds `hydra-grill` to this set. Grilling is
 # not code-writing, but it IS the artifact-producing predecessor to a
@@ -755,8 +755,8 @@ def _fire_cycle_record(
                 effective_cycle_id,
                 status,
                 skill,
-                "",  # pr_number — not known at reap time; capacity-writeback
-                     # carries the PR number on the merged path.
+                "",  # pr_number — not known at reap time; the merge-watch
+                     # chore carries the PR number on the merged path.
                 task_title or "",  # issue #2012: resolvable anchor as task title
                 anchor_ref or "",  # issue #2012: per-cycle anchor reference
                 str(duration_ms or 0),  # issue #1591: wall-clock cycle span (ms)

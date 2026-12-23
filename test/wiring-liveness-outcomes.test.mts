@@ -129,7 +129,7 @@ describe("wiring-liveness dark-outcome: evaluateDarkOutcomes", () => {
     const retiredName = producerHintFor(outcome("forecast-calibration-brier", "leading"));
     assert.match(retiredName, /producer must write a finite numeric value to 'metrics\/forecast-calibration-brier\.txt'/);
 
-    const hint = producerHintFor(outcome("orchestrator-share", "leading", "metrics/x.txt"));
+    const hint = producerHintFor(outcome("sample-outcome", "leading", "metrics/x.txt"));
     assert.match(hint, /metrics\/x\.txt/);
   });
 });
