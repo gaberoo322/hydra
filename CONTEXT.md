@@ -65,10 +65,6 @@ _Avoid_: alert (a **Page** is the push message; a Health Diagnostic is the findi
 The folded result of running every **Health Diagnostic** rule over a **Health Snapshot** — `{diagnostics, status, summary}`, where `status` is the worst-severity fold (`critical > unhealthy > degraded > healthy`) and `summary` is the human banner. Produced by `assessHealth()` in `src/health/diagnostics.ts` and projected verbatim onto the `/api/health/deep` response. Distinct from **Builder Health** (capability trend, not a point-in-time fault scan).
 _Avoid_: health report (the HTTP wire envelope is the report; this is the pure core that feeds it), health score (it is a status enum + diagnostics list, not a number)
 
-**Self-Improvement Share** — **RETIRED** (ADR-0048 Decision 6, #6070):
-The share of recent merged cycles that were orchestrator-side, read against a fixed 25% floor. Retired with its recorder, routes and outcome row: self-work is funded by the `orchestrator` **Allocation line**, and its actual share is metered from usage, not counted in cycles.
-_Avoid_: using this term for anything live, capacity floor / 25% floor (the retired threshold)
-
 **Autonomy Rate**:
 The headline **Builder Health** metric: the share of dispatches reaching a merged PR with zero **Operator-Required Intervention**, over a rolling window. A dispatch is *autonomous* iff its PR was merged by the auto-merge bot AND its issue/PR timeline never carried an `operator-approved` or `ready-for-human` label AND no human authored a review or commit on the branch — i.e. nothing on the closed escalation list (ADR-0005) was touched. An automated rebase is *not* intervention (it is autonomous self-healing). Derived from GitHub on read via the dispatch→PR link; no per-dispatch intervention flag is stored.
 _Avoid_: merge rate (whole-system, not zero-intervention — distinct metric in the scorecard), success rate (overloaded), hands-off rate (informal)

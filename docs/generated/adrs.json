@@ -1350,6 +1350,7 @@
         "CONTEXT-MAP.md",
         "CONTEXT.md",
         "README.md",
+        "config/orchestrator/architecture-review.md",
         "config/orchestrator/vision.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",
