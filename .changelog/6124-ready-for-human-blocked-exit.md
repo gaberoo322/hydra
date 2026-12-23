@@ -1,0 +1,1 @@
+- feat: allow the Target board-move to hold a ready-for-human issue as blocked (#6124)

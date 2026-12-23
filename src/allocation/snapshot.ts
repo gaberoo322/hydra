@@ -9,7 +9,7 @@
 import { CLASS_STATS_WINDOW_MS } from "../autopilot/class-stats-math.ts";
 import { loadAllocation, type LoadAllocationResult } from "../allocation.ts";
 import { logger } from "../logger.ts";
-import { listActiveLineTurns, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn } from "../redis/allocation.ts";
+import { listActiveLineTurns, listSlotWaits, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn, type SlotWaitRecord } from "../redis/allocation.ts";
 import { listDispatchAgents, type DispatchAgentRecord } from "../redis/dispatch-agents.ts";
 import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
 import { listOtelUsage } from "../redis/otel-usage.ts";
@@ -26,6 +26,7 @@ export interface AllocationDeps {
   listDispatchAgents: (sinceMs: number, untilMs: number) => Promise<DispatchAgentRecord[]>;
   listActiveSubagentDispatches: () => Promise<Array<{ sessionId: string }>>;
   listActiveLineTurns: (sinceMs: number, untilMs: number) => Promise<ActiveLineTurn[]>;
+  listSlotWaits: (sinceMs: number, untilMs: number) => Promise<SlotWaitRecord[]>;
 }
 
 export function defaultAllocationDeps(): AllocationDeps {
@@ -37,6 +38,7 @@ export function defaultAllocationDeps(): AllocationDeps {
     listDispatchAgents,
     listActiveSubagentDispatches,
     listActiveLineTurns,
+    listSlotWaits,
   };
 }
 
@@ -101,5 +103,12 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
     logger.error({ err }, "[allocation] active-line record read failed; every deficit reads 0");
   }
 
-  return computeAllocation({ nowMs, allocation, registry, usage, turns });
+  let slotWaits: SlotWaitRecord[] = [];
+  try {
+    slotWaits = await deps.listSlotWaits(lo, nowMs);
+  } catch (err) {
+    logger.error({ err }, "[allocation] slot-wait read failed; every slot-wait percentile reads null");
+  }
+
+  return computeAllocation({ nowMs, allocation, registry, usage, turns, slotWaits });
 }

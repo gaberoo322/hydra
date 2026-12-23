@@ -16,11 +16,11 @@ import { DEFAULT_GITHUB_REPO } from "../github/repo-handle.ts";
 import { isFirstPartyModelName } from "../glm/providers.ts";
 import type { DispatchAgentRecord } from "../redis/dispatch-agents.ts";
 import type { ApiRequestRow } from "../schemas/otel.ts";
-import { classByName } from "../taxonomy/classes.ts";
+import { ALLOCATION_OVERHEAD_CLASS_NAMES, classByName } from "../taxonomy/classes.ts";
 import type { CurrentTargetResult, LookupTargetResult } from "../target-registry.ts";
 
-/** Dispatch classes whose usage is Allocation overhead. Other overhead entries emit no agent_id. */
-export const ALLOCATION_OVERHEAD_CLASSES: readonly string[] = Object.freeze(["health"]);
+/** Dispatch classes whose usage is Allocation overhead: the classes.json `allocationOverhead` column. Other overhead entries emit no agent_id. */
+export const ALLOCATION_OVERHEAD_CLASSES: readonly string[] = ALLOCATION_OVERHEAD_CLASS_NAMES;
 
 export const OVERHEAD_REASONS = ["overhead-class", "no-agent-id", "unresolved"] as const;
 export type OverheadReason = (typeof OVERHEAD_REASONS)[number];

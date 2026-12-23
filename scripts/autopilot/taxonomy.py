@@ -50,6 +50,7 @@ _TAXONOMY_REQUIRED_COLUMNS = (
     "cycleRecord",
     "worktreeGc",
     "reflectionDeposit",
+    "allocationOverhead",
 )
 
 # The three completion-obligation columns (#5473): required booleans that
@@ -179,6 +180,10 @@ def load_taxonomy(path: str | None = None) -> tuple[dict, ...]:
         for col in _TAXONOMY_OBLIGATION_COLUMNS:
             if not isinstance(row[col], bool):
                 raise _fail(f"{name}: {col} must be a boolean, got {row[col]!r}")
+        if not isinstance(row["allocationOverhead"], bool):
+            raise _fail(
+                f"{name}: allocationOverhead must be a boolean, got {row['allocationOverhead']!r}"
+            )
         if not isinstance(row["costClass"], str) or not row["costClass"]:
             raise _fail(f"{name}: costClass must be a non-empty string")
         if row["learningAgent"] is not None and (
@@ -320,6 +325,108 @@ def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> 
         if row["name"] == cls:
             return row["scope"] == excluded_row_scope
     return False
+
+
+# ---------------------------------------------------------------------------
+# Slot keys -- the ONE home of the `<class>@<targetId>` separator (ADR-0048 D1)
+# ---------------------------------------------------------------------------
+
+SLOT_KEY_SEPARATOR = "@"
+
+
+def slot_key(cls: str, target_id: str | None = None) -> str:
+    """The key a per-(class, Target) record is addressed by.
+
+    A named Target gives `<class>@<targetId>`; no Target (a non-target class, or
+    the unnamed legacy lane) gives the bare class name. `@` cannot occur in a
+    class name or a Target id (SLUG_PATTERN, src/schemas/target-registry.ts)."""
+    if isinstance(target_id, str) and target_id:
+        return f"{cls}{SLOT_KEY_SEPARATOR}{target_id}"
+    return cls
+
+
+def split_slot_key(key: str) -> tuple[str, str | None]:
+    """Inverse of `slot_key`: `(class, targetId | None)`."""
+    cls, sep, target_id = key.partition(SLOT_KEY_SEPARATOR)
+    if sep and target_id:
+        return cls, target_id
+    return cls, None
+
+
+def slot_for_task(slots: dict | None, cls: str, task_id: str) -> str | None:
+    """The one `<cls>@<targetId>` slot key whose stamped `task_id` is `task_id`, else None.
+
+    The ONE home of the task-id-to-Target slot scan: `resolve_slot_key` and
+    decide.py's slot_history `target` both call it."""
+    if not task_id:
+        return None
+    for key, record in (slots or {}).items():
+        key_cls, key_target = split_slot_key(key)
+        if key_target and key_cls == cls and isinstance(record, dict) and record.get("task_id") == task_id:
+            return key
+    return None
+
+
+def resolve_slot_key(state: dict, slot: str, task_id: object = None) -> str:
+    """`slot` as a slot key (ADR-0048 D1): a key passes through; a bare class resolves
+    to the `<class>@<targetId>` record stamped with `task_id`, else stays bare.
+
+    The ONE home of that rule (decide.py, assert_invariants.py, reap.py). It reads
+    the task id, never key presence: a ledger seeds every pipeline class as a null
+    bare key. A pipeline class is stamped on its `slots` record; a signal class has
+    none, so stamp-slot.py stamps its `last_dispatch_by_class` record instead."""
+    cls, target_id = split_slot_key(slot)
+    if target_id is not None or not isinstance(task_id, str) or not task_id:
+        return slot
+    return (
+        slot_for_task(state.get("slots"), cls, task_id)
+        or slot_for_task(state.get("last_dispatch_by_class"), cls, task_id)
+        or slot
+    )
+
+
+def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: str | None = None) -> str:
+    """The deterministic `worktree-agent-<run8>-t<turn>-<class>[-<targetId>]`
+    dispatch id / branch (issue #527, ADR-0048 D1). One definition shared by
+    decide.py's `_synthesize_worktree_branch` and stamp-slot's `slot_branch`, so
+    two same-class dispatches in one turn never share an id."""
+    if isinstance(run_id, str) and len(run_id) >= 8:
+        run_token = run_id.replace("-", "")[:8]
+    else:
+        run_token = "local"
+    if isinstance(turn, str) and turn.strip().lstrip("-").isdigit():
+        turn = int(turn)
+    turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
+    suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
+    return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
+
+
+class AmbiguousSlotError(LookupError):
+    """A bare class name matched two or more dispatch actions (one per Target)."""
+
+
+def find_dispatch_action(plan, key):
+    """The plan's `dispatch` action addressed by slot key `key` (ADR-0048 D1, #6067).
+
+    `key` is `<class>@<targetId>` (the taxonomy slot-key helper owns the format) or a
+    bare class. A bare class resolves when exactly one action carries it; two actions
+    sharing the class raise AmbiguousSlotError so a caller never stamps or renders the
+    wrong Target. None when no action matches."""
+    cls, target_id = split_slot_key(key)
+    matches = [
+        a for a in (plan.get("actions") or [])
+        if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot") == cls
+        and (target_id is None or a.get("targetId") == target_id)
+    ]
+    if len(matches) > 1:
+        raise AmbiguousSlotError(f"{len(matches)} dispatch actions carry class {cls!r}; name one as {cls}@<targetId>")
+    return matches[0] if matches else None
+
+
+def is_pipeline_class(cls: str, rows: Iterable[dict] | None = None) -> bool:
+    """Does `cls` own a state.slots entry? Read off the taxonomy `kind`, never off
+    whether the key happens to be present in state.slots (ADR-0048 D1)."""
+    return cls in pipeline_slots(rows if rows is not None else load_taxonomy())
 
 
 # ---------------------------------------------------------------------------

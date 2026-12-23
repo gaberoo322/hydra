@@ -27,7 +27,7 @@ Modes:
 
   (default)   — a bare call prints the usage line and exits 0.
 
-  wait-or-reap <slot> <task_id> — silent-wedge handler (issue #5282). Finds
+  wait-or-reap <slot-key> <task_id> — silent-wedge handler (issue #5282). Finds
                 the child transcript `<projectsRoot>/*/*/subagents/agent-
                 <task_id>.jsonl` (projectsRoot = $HYDRA_CLAUDE_PROJECTS_ROOT,
                 else ~/.claude/projects). LIVE (mtime < 1800s): mutates
@@ -1582,7 +1582,23 @@ def _claim_release_outcome(cls: str, pr_exists: bool | None, anchor_ref: str | N
     return "released"
 
 
-def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnapshot:
+def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str | None, str]:
+    """Resolve the `<class>` argument of `completion` to `(class, targetId, slotKey)`.
+
+    ADR-0048 D1 (#6067, INV-10/INV-11): the argument is a slot key
+    (`taxonomy.slot_key`) or a bare class. A key names its slot directly. A bare
+    class on a named fleet falls back to the `<class>@<targetId>` record whose
+    stamped `task_id` is the completing task (`taxonomy.resolve_slot_key`), so a hook-synthesised completion
+    (which knows the class, not the Target) still frees the right Target's slot.
+    No match keeps the bare key, exactly as before."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    if target_id is not None:
+        return cls, target_id, key
+    found = taxonomy.resolve_slot_key(s, key, task_id)
+    return cls, taxonomy.split_slot_key(found)[1], found
+
+
+def _snapshot_completion_slot(s: dict, slot_key: str, task_id: str) -> CompletionSnapshot:
     """Phase 1 of run_completion (issue #4304): read every slot-derived field
     into an immutable record, BEFORE any slot mutation.
 
@@ -1622,7 +1638,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     task_id) — pinned by test/autopilot-cycle-record-branch-cycleid.test.mts.
     """
     slots = s.get("slots") or {}
-    slot = slots.get(cls)
+    slot = slots.get(slot_key)
     duration_ms = _compute_duration_ms(slot)
     anchor_ref = slot.get("anchor") if isinstance(slot, dict) else None
     if not anchor_ref:
@@ -1642,7 +1658,7 @@ def _snapshot_completion_slot(s: dict, cls: str, task_id: str) -> CompletionSnap
     )
 
 
-def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
+def _release_pipeline_slot(s: dict, slot_key: str, total_tokens: int) -> None:
     """Phase boundary of run_completion (issue #4304): release the pipeline slot.
 
     THE ONLY MUTATION of `s["slots"][cls]` on the completion path — stamps the
@@ -1657,9 +1673,9 @@ def _release_pipeline_slot(s: dict, cls: str, total_tokens: int) -> None:
     why this null is safe to perform here. `s["slots"]` only ever contains
     pipeline keys.
     """
-    slot = (s.get("slots") or {}).get(cls)
+    slot = (s.get("slots") or {}).get(slot_key)
     if slot is not None:
-        s["slots"][cls] = None
+        s["slots"][slot_key] = None
 
 
 def post_instant_death_notice(notice: str, model: str | None = None) -> bool:
@@ -1770,6 +1786,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         print(f"[autopilot] reap completion: state missing, skipping task_id={task_id}", file=sys.stderr)
         return 0
 
+    cls, target_id, slot_key = _resolve_completion_slot(s, cls, task_id)
     reaped = ensure_reaped_list(s)
     if task_id in reaped:
         msg = f"dup_skip task_id={task_id} class={cls} skill={skill or '?'} tokens={total_tokens}"
@@ -1803,7 +1820,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # partial state) fails OPEN — a missing field can't prove a mismatch, so
     # we never block a legitimate completion on absent metadata.
     slots_probe = s.get("slots") or {}
-    slot_probe = slots_probe.get(cls)
+    slot_probe = slots_probe.get(slot_key)
     if isinstance(slot_probe, dict):
         occupant_task_id = slot_probe.get("task_id")
         if occupant_task_id and occupant_task_id != task_id:
@@ -1894,8 +1911,12 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # soft-cap `failed` wins, and every other class keeps `completed`.
     if status == "completed" and cls == "dev_orch" and _dispatch_made_no_work(task_id, total_tokens) is True:
         status = "empty"
-    if soft_cap_hit and cls not in s.get("burned_classes", []):
-        s.setdefault("burned_classes", []).append(cls)
+    # A named Target's burn is keyed by its slot key (design-concept INV-5) so one
+    # Target's runaway never stops the class on another; bare `cls` stays for
+    # legacy and signal reaps (`decide_lanes.burned_view` reads both shapes).
+    burn_key = slot_key if target_id else cls
+    if soft_cap_hit and burn_key not in s.get("burned_classes", []):
+        s.setdefault("burned_classes", []).append(burn_key)
 
     # ------------------------------------------------------------------
     # Phase 1 — SNAPSHOT (issue #4304). Every slot-derived field the fire
@@ -1906,7 +1927,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # call site enforces is the ORDER, as a data dependency rather than the
     # prose comments this block replaces.
     # ------------------------------------------------------------------
-    snap = _snapshot_completion_slot(s, cls, task_id)
+    snap = _snapshot_completion_slot(s, slot_key, task_id)
     # Issue #4985: an anchored zero-commit dev_orch dispatch is recorded
     # `empty` too (merged=0). _handle_dev_orch_stall never reads `status`, so
     # the needs-dev-resume handoff is unaffected.
@@ -1919,7 +1940,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # `_release_pipeline_slot` tolerates both.
     # ------------------------------------------------------------------
     if snap.slot_occupied:
-        _release_pipeline_slot(s, cls, total_tokens)
+        _release_pipeline_slot(s, slot_key, total_tokens)
 
     reap_state.persist_state(s)
 
@@ -2014,6 +2035,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
         f"duration_ms={snap.duration_ms} task_title={snap.anchor_ref or ''} "
         f"refl_sources={reflection_sources or ''} "
         f"refl_presence={reflection_presence} status={status}{last_seg_field}"
+        f"{f' target={target_id}' if target_id else ''}"
     )
     print(f"[autopilot] {line}")
     _append_log(line)
@@ -2345,7 +2367,13 @@ def _slot_occupied_seconds(state: dict | None, slot: str) -> int | None:
 
 def run_wait_or_reap(slot: str, task_id: str) -> int:
     """`wait-or-reap` mode (issue #5282): liveness by transcript mtime, then a
-    forced reap through run_completion when the child is dead."""
+    forced reap through run_completion when the child is dead.
+
+    `slot` is a slot key or a bare class; a bare class on a named fleet resolves
+    to the `<class>@<targetId>` slot stamped with `task_id` BEFORE any skill or
+    occupancy lookup (ADR-0048 D1, INV-10)."""
+    _, slot_target, slot = _resolve_completion_slot(load_state() or {}, slot, task_id)
+    target_note = f" target={slot_target}" if slot_target else ""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
         print(f"[autopilot] wait-or-reap: invalid task_id={task_id!r}", file=sys.stderr)
         return 0
@@ -2366,7 +2394,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
             occupied_s = _slot_occupied_seconds(load_state(), slot)
             max_wall = _wait_or_reap_max_wall_seconds(load_state())
             if occupied_s is None or occupied_s < max_wall:
-                msg = f"wait_or_reap verdict=unknown slot={slot} task_id={task_id} reason=stat-failed"
+                msg = f"wait_or_reap verdict=unknown slot={slot}{target_note} task_id={task_id} reason=stat-failed"
                 print(f"[autopilot] {msg}")
                 _append_log(msg)
                 return 0
@@ -2377,7 +2405,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
                 file=sys.stderr,
             )
     if transcript is not None and age is not None and age < WAIT_OR_REAP_LIVE_WINDOW_S:
-        msg = f"wait_or_reap verdict=live slot={slot} task_id={task_id} transcript_age_s={age}"
+        msg = f"wait_or_reap verdict=live slot={slot}{target_note} task_id={task_id} transcript_age_s={age}"
         print(f"[autopilot] {msg}")
         _append_log(msg)
         return 0
@@ -2394,7 +2422,7 @@ def run_wait_or_reap(slot: str, task_id: str) -> int:
     skill = slot_obj.get("skill") if isinstance(slot_obj, dict) else None
     age_s = "stat-failed" if stat_failed else (str(age) if age is not None else "missing")
     msg = (
-        f"wait_or_reap verdict=reaped slot={slot} task_id={task_id} "
+        f"wait_or_reap verdict=reaped slot={slot}{target_note} task_id={task_id} "
         f"transcript_age_s={age_s} tokens={tokens} token_source={source}"
     )
     print(f"[autopilot] {msg}")
@@ -2406,14 +2434,14 @@ def main(argv: list[str]) -> int:
     # Issue #5075: the bare-invocation hard-cap sweep is deleted (no writer
     # ever populated `partial_tokens`); a bare call prints usage, exits 0.
     if len(argv) <= 1:
-        print("usage: reap.py completion <class> <task_id> <total_tokens> [skill] "
-              "[last_segment_tokens] | wait-or-reap <slot> <task_id> | "
+        print("usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill] "
+              "[last_segment_tokens] | wait-or-reap <slot-key> <task_id> | "
               "grill-crash <task_id>", file=sys.stderr)
         return 0
 
     sub = argv[1]
     if sub == "completion":
-        # Usage: reap.py completion <class> <task_id> <total_tokens> [skill]
+        # Usage: reap.py completion <slot-key> <task_id> <total_tokens> [skill]
         #                            [last_segment_tokens]
         # Issue #3839: last_segment_tokens is an OPTIONAL trailing positional
         # carrying the LATEST segment's token count for a RESUMED dispatch
@@ -2445,7 +2473,7 @@ def main(argv: list[str]) -> int:
         args = positional
         if len(args) < 3:
             print(
-                "[autopilot] reap completion usage: completion <class> <task_id> "
+                "[autopilot] reap completion usage: completion <slot-key> <task_id> "
                 "<total_tokens> [skill] [last_segment_tokens] [--notice TEXT] [--dispatch-model ALIAS]",
                 file=sys.stderr,
             )
@@ -2478,9 +2506,9 @@ def main(argv: list[str]) -> int:
         return rc
 
     if sub == "wait-or-reap":
-        # Usage: reap.py wait-or-reap <slot> <task_id>   (issue #5282)
+        # Usage: reap.py wait-or-reap <slot-key> <task_id>   (issue #5282)
         if len(argv) != 4:
-            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot> <task_id>", file=sys.stderr)
+            print("[autopilot] reap wait-or-reap usage: wait-or-reap <slot-key> <task_id>", file=sys.stderr)
             return 0
         return run_wait_or_reap(argv[2], argv[3])
 

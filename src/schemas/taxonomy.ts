@@ -75,6 +75,8 @@ const TaxonomyClassRowSchema = z
     cycleRecord: z.boolean(),
     worktreeGc: z.boolean(),
     reflectionDeposit: z.boolean(),
+    /** Allocation overhead: charged to no line, never held by the concurrency cap (ADR-0048). */
+    allocationOverhead: z.boolean(),
     /** Free-form design rationale. Optional. */
     notes: z.string().optional(),
   })

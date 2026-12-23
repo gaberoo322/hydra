@@ -87,7 +87,7 @@ const ALLOCATION_FIXTURE: AllocationSnapshot = {
   unmeteredReason: null,
   lastUsageMs: 1797566000000,
   concurrencyCap: 4,
-  lines: [{ line: "orchestrator", setShare: 100, lifecycle: null, active: true, expectedMicros: 600, actualMicros: 500, actualShare: 1, deficitMicros: 100, normalizedDeficit: 100 / 600, inFlight: 1 }],
+  lines: [{ line: "orchestrator", setShare: 100, lifecycle: null, active: true, expectedMicros: 600, actualMicros: 500, actualShare: 1, deficitMicros: 100, normalizedDeficit: 100 / 600, inFlight: 1, slotWaitP50Ms: null, slotWaitP95Ms: null }],
   overhead: { totalMicros: 0, byReason: { "overhead-class": 0, "no-agent-id": 0, unresolved: 0 }, byTarget: {} },
   nonAnthropic: { micros: 0, requests: 0 },
 };

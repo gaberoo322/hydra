@@ -117,6 +117,14 @@ state.json {
     #     state the floor exists to break).
   }
 
+  # NEW IN #6067 — per-Target keys. On a snapshot that carries a `targets` map a
+  # `_target` class runs once per Target (scripts/autopilot/decide_lanes.py), and
+  # its ledger state is keyed by SLOT KEY (`<class>@<targetId>`, taxonomy.slot_key)
+  # in `slots`, `signal_last_fired`, `zero_yield_backoff`, `last_dispatch_by_class`
+  # and `burned_classes`; `dev_target_resume_inflight` holds one record per Target
+  # id; the three Target item-stamp maps below key `<targetId>#<issue>`. A snapshot
+  # with no `targets` key is the unnamed legacy lane: bare keys, unchanged.
+
   # NEW IN #3729 — per-item verdict-stability stamps for sweep_target. Keyed by
   # the STRING Target issue number, valued by the unix epoch of the last
   # sweep_target dispatch that examined it. decide.py stamps every item in the
@@ -301,6 +309,7 @@ import turn_snapshot as ts  # noqa: E402
 import run_ledger  # noqa: E402  (leaf module; main() is its only caller)
 import taxonomy  # noqa: E402  (the ONE classes.json loader, #5472)
 import admission  # noqa: E402  (pure dispatch-admission verdict, #5478)
+import decide_lanes  # noqa: E402  (per-Target decision lanes, ADR-0048 D1, #6067)
 
 # ---------------------------------------------------------------------------
 # Sibling brain modules (issue #4511) — imports point DOWN only
@@ -1519,7 +1528,7 @@ def make_wait_or_reap(slot: str, task_id: str, age_seconds: int, reason: str = "
     }
 
 
-def _synthesize_worktree_branch(state: dict, slot: str) -> str:
+def _synthesize_worktree_branch(state: dict, slot: str, target_id: str | None = None) -> str:
     """Deterministic branch name for a dispatch action (issue #527).
 
     The Claude harness's `Agent(isolation="worktree", ...)` creates a fresh
@@ -1535,17 +1544,7 @@ def _synthesize_worktree_branch(state: dict, slot: str) -> str:
     dispatch, not the full UUID. If state lacks a run_id (legacy / test
     callers), we fall back to a `local` token so the prefix stays valid.
     """
-    run_id = state.get("run_id") or ""
-    if isinstance(run_id, str) and len(run_id) >= 8:
-        run_token = run_id.replace("-", "")[:8]
-    else:
-        run_token = "local"
-    turn = state.get("turn", 0)
-    try:
-        turn_token = str(int(turn))
-    except (TypeError, ValueError):
-        turn_token = "0"
-    return f"worktree-agent-{run_token}-t{turn_token}-{slot}"
+    return taxonomy.synthesize_dispatch_name(state.get("run_id") or "", state.get("turn", 0), slot, target_id)
 
 
 # Anchor refs the sentinel may carry (issue #5350 INV-3): the sentinel field
@@ -2276,6 +2275,18 @@ def _filter_stale_slot_events(state: dict, now: int) -> int:
     return dropped
 
 
+def _slot_target_for_task(state: dict, key: str, task_id: str) -> str | None:
+    """Target id of the `<cls>@<targetId>` slot stamped with `task_id`, else None.
+
+    `key` is a slot key or a bare class: a key that already names its Target
+    answers directly (INV-11, #6067)."""
+    cls, target_id = taxonomy.split_slot_key(key)
+    if target_id:
+        return target_id
+    found = taxonomy.slot_for_task(state.get("slots"), cls, task_id)
+    return taxonomy.split_slot_key(found)[1] if found else None
+
+
 def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
     """Step 1.5 — hook-delivered slot events (issue #509).
 
@@ -2318,13 +2329,20 @@ def _rule_slot_events(state: dict, now: int) -> tuple[_RuleOutput, list[dict]]:
             history = state.get("slot_history")
             if not isinstance(history, list):
                 history = []
-            history.append({
+            history_entry = {
                 "slot": slot,
                 "status": status,
                 "task_id": task_id,
                 "summary": summary,
                 "ts_epoch": ts_epoch,
-            })
+            }
+            # ADR-0048 D1: name the Target on a named-Target completion, read off
+            # the occupied `<class>@<targetId>` slot the task id stamped. A legacy
+            # bare-keyed entry stays byte-identical (no `target` field).
+            completing_target = _slot_target_for_task(state, slot, task_id)
+            if completing_target:
+                history_entry["target"] = completing_target
+            history.append(history_entry)
             if len(history) > SLOT_HISTORY_MAX_ENTRIES:
                 history = history[-SLOT_HISTORY_MAX_ENTRIES:]
             state["slot_history"] = history
@@ -2426,10 +2444,12 @@ def _event_int(ev: dict, key: str) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def _dispatch_model_alias(state: dict, slot: str) -> str | None:
+def _dispatch_model_alias(state: dict, slot: str, task_id: object = None) -> str | None:
     """The model alias the dead dispatch resolved to: the recorded
     `prompt_args.escalate_model` hint wins, else the classes.json `model` column."""
-    rec = (state.get("last_dispatch_by_class") or {}).get(slot)
+    key = taxonomy.resolve_slot_key(state, slot, task_id)
+    slot = taxonomy.split_slot_key(key)[0]
+    rec = (state.get("last_dispatch_by_class") or {}).get(key)
     pa = rec.get("prompt_args") if isinstance(rec, dict) else None
     hint = pa.get("escalate_model") if isinstance(pa, dict) else None
     if isinstance(hint, str) and hint:
@@ -2460,7 +2480,7 @@ def is_fable_instant_death(ev: dict, state: dict) -> bool:
     slot = ev.get("slot") or ev.get("class")
     if not slot:
         return False
-    return _dispatch_model_alias(state, slot) in ("fable", "inherit")
+    return _dispatch_model_alias(state, slot, ev.get("task_id")) in ("fable", "inherit")
 
 
 def _rule_completion_reaps(events: list[dict], state: dict | None = None) -> _RuleOutput:
@@ -2492,7 +2512,7 @@ def _rule_completion_reaps(events: list[dict], state: dict | None = None) -> _Ru
                 action["instant_death"] = True
                 notice = ev.get("notice")
                 action["notice"] = notice.strip().splitlines()[0] if isinstance(notice, str) and notice.strip() else ""
-                alias = _dispatch_model_alias(state, slot)
+                alias = _dispatch_model_alias(state, slot, task_id)
                 if alias and alias != "inherit":
                     action["dispatch_model"] = alias
             out.emit(action, reason=f"reap:{slot}")
@@ -2525,14 +2545,17 @@ def _rule_instant_death_replay(
     replayed: set[str] = set()
     slots = state.get("slots") or {}
     recorded = state.get("last_dispatch_by_class") or {}
-    burned = set(state.get("burned_classes") or [])
+    lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
     for ev in events:
         if not is_fable_instant_death(ev, state):
             continue
-        cls = ev.get("slot") or ev.get("class")
-        if cls in replayed:
+        # The replay is addressed by slot key (#6067 INV-10): `cls` is the class and
+        # `target_id` the Target the dead dispatch served (None for `_orch` / legacy).
+        key = taxonomy.resolve_slot_key(state, ev.get("slot") or ev.get("class"), ev.get("task_id"))
+        if key in replayed:
             continue
-        rec = recorded.get(cls) if isinstance(recorded, dict) else None
+        cls, target_id = taxonomy.split_slot_key(key)
+        rec = recorded.get(key) if isinstance(recorded, dict) else None
         if not isinstance(rec, dict) or not rec.get("skill") or not rec.get("worktreeBranch"):
             out.reasons.append(f"instant-death-unjoinable:{cls}")
             continue
@@ -2540,8 +2563,8 @@ def _rule_instant_death_replay(
         # with a `state.slots` entry). A signal class has no slot record
         # (stamp-slot.py writes only `signal_last_fired`), so the recorded
         # `last_dispatch_by_class` alone joins it.
-        if cls in slots:
-            slot_obj = slots.get(cls)
+        if key in slots:
+            slot_obj = slots.get(key)
             slot_dispatch = slot_obj.get("dispatch_id") if isinstance(slot_obj, dict) else None
             if not slot_dispatch or slot_dispatch != rec.get("worktreeBranch"):
                 out.reasons.append(f"instant-death-unjoinable:{cls}")
@@ -2550,19 +2573,24 @@ def _rule_instant_death_replay(
         if prior_args.get("prior_attempt_status") == "instant-death":
             out.reasons.append(f"instant-death-replay-exhausted:{cls}")
             continue
+        # The slot, the burned list and the pause are the Target lane's own.
+        lane = lanes.for_target(target_id)
+        # Reaping the replay's own slot key never frees an unattributed bare occupant.
+        own_slot_freed = key in freed_slots and slots.get(key) is not None
         verdict = admission.admit(
             cls,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
-            slots=slots,
-            freed_slots=freed_slots,
+            slots=lane.state.get("slots") or {},
+            freed_slots={cls} if own_slot_freed else frozenset(),
             scope=scope,
-            burned_classes=burned,
+            burned_classes=set(lane.state.get("burned_classes") or []),
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
+            target_paused=lane.paused,
         )
         if not verdict.admitted:
-            out.reasons.append(f"instant-death-replay-suppressed:{cls}:{verdict.gate}")
+            out.reasons.append(f"instant-death-replay-suppressed:{key}:{verdict.gate}")
             continue
         try:
             prior_attempt = int(prior_args.get("attempt") or 1)
@@ -2588,15 +2616,15 @@ def _rule_instant_death_replay(
             except ValueError:  # intentional: an unparseable recorded intent is unjoinable, never replayed blind
                 out.reasons.append(f"instant-death-unjoinable:{cls}")
                 continue
-        out.emit(
-            make_dispatch(
-                cls, rec["skill"], prompt_args=args, intent=rec_intent,
-                reason=f"instant-death-replay:{cls}",
-            ),
+        action = make_dispatch(
+            cls, rec["skill"], prompt_args=args, intent=rec_intent,
             reason=f"instant-death-replay:{cls}",
         )
+        if target_id is not None:
+            action["targetId"] = target_id
+        out.emit(action, reason=f"instant-death-replay:{cls}")
         out.dispatched += 1
-        replayed.add(cls)
+        replayed.add(key)
     return out, replayed
 
 
@@ -2608,14 +2636,15 @@ def _record_last_dispatches(actions: list[dict], state: dict) -> None:
     changed = False
     for a in actions:
         if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot"):
-            last[a["slot"]] = {
+            key = taxonomy.slot_key(a["slot"], a.get("targetId"))
+            last[key] = {
                 "turn": int(state.get("turn", 0) or 0),
                 "skill": a.get("skill"),
                 "prompt_args": a.get("prompt_args") or {},
                 "worktreeBranch": a.get("worktreeBranch"),
             }
             if a.get("intent") is not None:
-                last[a["slot"]]["intent"] = a["intent"]
+                last[key]["intent"] = a["intent"]
             changed = True
     if changed:
         state["last_dispatch_by_class"] = last
@@ -3149,13 +3178,19 @@ def _record_admission_refusal(
     scope: str,
     *,
     burned_reason: str,
+    target_id: str | None = None,
 ) -> None:
     """Map an `admission.admit` refusal onto the skip event + debug key the
-    pipeline / signal emitters have always written for that gate (#5478)."""
+    pipeline / signal emitters have always written for that gate (#5478).
+    `target_id` names the Target lane a refusal belongs to (#6067); the
+    `target_paused` debug list then carries its slot key."""
     if gate == admission.GATE_USAGE_DISPATCH_BLOCKED:
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
         outcome, reason = "budget", "usage tracker shed"
+    elif gate == admission.GATE_TARGET_PAUSED:
+        out.debug.setdefault("target_paused", []).append(taxonomy.slot_key(cls, target_id))
+        outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
     elif gate == admission.GATE_SCOPE_EXCLUDED:
@@ -3196,30 +3231,34 @@ def _rule_pipeline_dispatch(
     candidate class (dispatched OR skipped) for observability (issue #668).
     """
     out = _RuleOutput()
-    slots = state.get("slots") or {}
-    burned = set(state.get("burned_classes") or [])
     best = best_candidate(candidates)
     best_score = float(best.get("score", 0.0)) if best else 0.0
 
+    # Class-major, Targets inner (#6067 INV-20). A `_target` class on a named fleet
+    # runs once per Target with `state` rebound to that Target's lane (its own
+    # facts and ledger keys); every other class, and the unnamed legacy lane, runs
+    # on the real state exactly as before.
     pipeline_priority = PIPELINE_PRIORITY
-
-    for cls in pipeline_priority:
-        if cls in skip_slots:  # #5323: already replayed this turn (instant-death)
+    for cls, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(pipeline_priority):
+        state = lane.state
+        if taxonomy.slot_key(cls, lane.target_id) in skip_slots:  # #5323: already replayed this turn (instant-death)
             continue
         verdict = admission.admit(
             cls,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
-            slots=slots,
+            slots=state.get("slots") or {},
             freed_slots=frozenset(),
             scope=scope,
-            burned_classes=burned,
+            burned_classes=set(state.get("burned_classes") or []),
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
+            target_paused=lane.paused,
         )
         if not verdict.admitted:
             _record_admission_refusal(
-                out, state, now, cls, verdict.gate, scope, burned_reason="class burned (soft-cap)"
+                out, state, now, cls, verdict.gate, scope, burned_reason="class burned (soft-cap)",
+                target_id=lane.target_id,
             )
             continue  # do NOT break — keep emitting one event per class
         # Pipeline re-fire interval (issue #4611) — checked BEFORE the selector
@@ -3336,6 +3375,8 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
+        if lane.target_id is not None:
+            action["targetId"] = lane.target_id  # #6067 INV-2: named-Target dispatches only
         out.emit(action, reason=f"dispatch:{cls}")
         # Issue #4611 — plan-time stamp for a class carrying a re-fire
         # interval. Every gate that could drop the action has passed here, so
@@ -3446,9 +3487,12 @@ def _rule_signal_classes(
     cooldowns, with no persistent rotation state.
     """
     out = _RuleOutput()
-    burned = set(state.get("burned_classes") or [])
     backfill_dispatched = False
-    for sig in SIGNAL_LOOP_ORDER:
+    # Class-major, Targets inner (#6067 INV-20): a `_target` signal class runs once
+    # per Target with `state` rebound to that Target's lane; the rest run on the
+    # real state, as does the unnamed legacy lane.
+    for sig, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(SIGNAL_LOOP_ORDER):
+        state = lane.state
         verdict = admission.admit(
             sig,
             dispatch_blocked=dispatch_blocked,
@@ -3456,17 +3500,19 @@ def _rule_signal_classes(
             slots={},  # signal classes have no slot-busy gate; escalation is handled below
             freed_slots=frozenset(),
             scope=scope,
-            burned_classes=burned,
+            burned_classes=set(state.get("burned_classes") or []),
             orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
             rows=CLASS_TAXONOMY,
+            target_paused=lane.paused,
         )
         if not verdict.admitted:
             _record_admission_refusal(
                 out, state, now, sig, verdict.gate, scope,
                 burned_reason="signal class burned (soft-cap)",
+                target_id=lane.target_id,
             )
             continue
-        if sig in escalated_slots:
+        if taxonomy.slot_key(sig, lane.target_id) in escalated_slots:
             # The escalation rule (step 2.5) already re-dispatched this class
             # into the reaped slot THIS turn; suppress the ordinary signal-class
             # dispatch so the plan carries exactly one dispatch for the slot
@@ -3578,6 +3624,8 @@ def _rule_signal_classes(
                     f"backfill starvation floor (>24h since last {sig}): "
                     + str(action.get("reason") or "dispatched")
                 )
+        if lane.target_id is not None:
+            action["targetId"] = lane.target_id  # #6067 INV-2: named-Target dispatches only
         out.emit(action, reason=f"signal:{sig}")
         out.events.append(
             make_dispatch_decision_event(
@@ -3770,7 +3818,7 @@ def _stamp_dispatch_metadata(actions: list[dict], state: dict) -> None:
         if not isinstance(slot, str) or not slot:
             continue
         if not action.get("worktreeBranch"):
-            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot)
+            action["worktreeBranch"] = _synthesize_worktree_branch(state, slot, action.get("targetId"))
         # Issue #4476 INV-3: the playbook passes isolation="worktree" iff this
         # is "worktree", omits it iff "self". Data only — no model/prompt text.
         action["isolation"] = class_isolation(slot)
@@ -3921,7 +3969,12 @@ def decide(
         plan.actions.extend(out.actions)
         plan.reasons.extend(out.reasons)
         plan.events.extend(out.events)
+        # The pipeline and signal rules each name the Target slot keys they refused
+        # for a pause (#6067): the second rule's list extends the first's.
+        paused_keys = plan.debug.get("target_paused", []) + out.debug.get("target_paused", [])
         plan.debug.update(out.debug)
+        if paused_keys:
+            plan.debug["target_paused"] = paused_keys
 
     # Slice A of autopilot observability epic (#667 → issue #668):
     # emit `turn_start` at the very top of the decision turn so dashboard
@@ -4011,7 +4064,10 @@ def decide(
     #      later rule double-dispatches it.
     # Slots this plan already reaps are free for a same-class re-dispatch (INV-006);
     # `state.slots` is not mutated by `fold`, so the occupant would otherwise read busy.
-    reaped_slots = {a["slot"] for a in plan.actions if a.get("type") == "reap" and a.get("slot")}
+    reaped_slots = {
+        taxonomy.resolve_slot_key(state, a["slot"], a.get("task_id"))
+        for a in plan.actions if a.get("type") == "reap" and a.get("slot")
+    }
     replay_out, replayed_slots = _rule_instant_death_replay(
         state, events, dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
         scope=scope,
@@ -4042,7 +4098,15 @@ def decide(
     #      went non-idle, a changed Target R/P set) restarts the ladder on that
     #      turn whichever loop gates the class. Mutates state in place; main()
     #      persists a changed zero_yield_backoff via the snapshot/compare writeback.
-    _reset_zero_yield_streaks(state, events)
+    zy_lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
+    if zy_lanes.named:
+        # #6067 INV-5: every enrolled class is a `_target` class, so a named fleet
+        # resets each Target's own streaks against that Target's own evidence.
+        for lane in zy_lanes.each_target():
+            _reset_zero_yield_streaks(lane.state, events)
+            lane.commit()
+    else:
+        _reset_zero_yield_streaks(state, events)
 
     # 4. Pipeline dispatch (the fixed slots, in priority order).
     pipeline_out = _rule_pipeline_dispatch(
@@ -4189,7 +4253,7 @@ def _select_for_slot(
 # Bare `<run8>-t<N>-dev_target` dispatch token, with an optional
 # `worktree-agent-` prefix stripped (issue #4653). `run8` is the 8-hex-char
 # run id `bootstrap.sh` mints; `N` is the pipeline slot's 1-based turn index.
-_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target)$")
+_QA_TARGET_BUILDER_TOKEN_RE = re.compile(r"^(?:worktree-agent-)?([0-9a-f]{8}-t[0-9]+-dev_target(?:-[a-z0-9-]+)?)$")
 
 
 def _qa_target_builder_token(slot: dict) -> str | None:
@@ -4248,7 +4312,7 @@ def _dev_target_resume_record(action: dict, state: dict) -> dict | None:
         return None
     worktree_branch = action.get("worktreeBranch")
     if not (isinstance(worktree_branch, str) and worktree_branch):
-        worktree_branch = _synthesize_worktree_branch(state, "dev_target")
+        worktree_branch = _synthesize_worktree_branch(state, "dev_target", action.get("targetId"))
     m = _QA_TARGET_BUILDER_TOKEN_RE.match(worktree_branch)
     if not m:
         return None
