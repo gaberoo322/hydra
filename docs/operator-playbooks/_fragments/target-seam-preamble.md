@@ -8,16 +8,13 @@ env carries NO `HYDRA_TARGET_*` vars (`pace-gate.service` sets only
 literal below is composed through this preamble instead.
 
 ```bash
-# {{SKILL_NAME}}: resolve the Target seam. Aborts loudly on failure — a
-# playbook must never proceed with an empty or guessed Target identity/risk
-# surface (fail closed, mirroring decide.py's wire_or_retire_target
-# withhold-on-unresolved invariant).
-#
-# NOTE: on failure, `--sh` mode writes NOTHING to stdout (only stderr) and
-# exits 1 — so `eval "$(... --sh)" || abort` never fires: `$(...)` captures
-# an empty string, and `eval ""` is a no-op that returns 0. Capture the
-# output and its exit status SEPARATELY so the failure path actually aborts.
-_target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh)"
+# {{SKILL_NAME}}: resolve the Target seam; abort (fail closed) rather than proceed on a guessed identity.
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
+if [ -n "$TARGET_ID" ]; then
+  _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --target "$TARGET_ID")"
+else
+  _target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh)"
+fi
 _target_seam_rc=$?
 if [ "$_target_seam_rc" -ne 0 ]; then
   echo "ABORT: target seam unresolved (print-target-facts.ts failed) — see stderr above" >&2
@@ -27,9 +24,23 @@ eval "$_target_seam_sh"
 unset _target_seam_sh _target_seam_rc
 ```
 
+Bind the id as a literal before running: the value after the trailing
+`--target` in this skill's arguments, or empty when they carry none (a manual
+run, where the seam applies its own single-active-Target rule or aborts listing
+the active ids). Never read `$ARGUMENTS` into the shell. On failure `--sh` mode
+writes nothing to stdout and exits 1, so `eval "$(... --sh)" || abort` would
+never fire (`eval ""` returns 0): the output and its exit status are captured
+separately so the failure path aborts.
+
+A Target skill receives its Target id as a trailing `--target <id>` pair after
+every positional argument; the id is never a frontmatter argument. The seam
+refuses an unknown, retired or onboarding id. Every later call to a CLI that
+accepts `--target` passes `--target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"`.
+
 This exports:
 
-- `$TARGET_NAME` — the target slug
+- `$TARGET_NAME` — the target slug: the registry id the seam resolved, and the id every later `--target` passes
+- `$TARGET_BASE_BRANCH` — the Target repo's base branch (empty when the seam could not read it); read it as `${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}` and never write a branch name
 - `$TARGET_GH_REPO` — `owner/repo` — use for every `gh … --repo "$TARGET_GH_REPO"` call, never a literal repo
 - `$TARGET_WS` — the target workspace absolute path — the root a per-cycle worktree branches from
 - `$TARGET_SERVICE` — the systemd unit name — use for `journalctl --user -u "$TARGET_SERVICE"` / `systemctl --user status "$TARGET_SERVICE"`
@@ -56,7 +67,7 @@ an explicit, logged skip, never a silent `2>/dev/null || true`:
 
 For domain knowledge this playbook needs (research angles, incident families,
 series/venue vocabulary, design-language rules) — read the target's own docs,
-never restate them here: `$TARGET_WS/CONTEXT.md`, `$TARGET_WS/direction/vision.md`,
+never restate them here: `$TARGET_WS/CONTEXT.md`, `$TARGET_WS/.hydra/direction/vision.md`,
 `$TARGET_WS/docs/agents/domain.md`. **Each of these is optional** — not every
 Target carries every doc (issue #4525). Check with `[ -f <path> ]` first and
 skip a missing one explicitly; a missing optional doc is never an error and

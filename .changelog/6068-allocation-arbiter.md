@@ -1,0 +1,1 @@
+- feat: add the pure allocation arbiter (cap, cross-line order, overhead bypass, slot-wait bookkeeping) for the autopilot decide step (#6068)

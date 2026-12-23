@@ -54,8 +54,8 @@ Plain average of eight judgement scores; 10 is world-class.
 4. **Five metrics disagree about merges.** `class-stats` 70 of 76 dispatches; `ops-collect` 88%;
    `scheduler/status` 6%; `cost-per-merged-pr` 16 PRs in 30 days (GitHub: at least 200);
    `builder-health` 0% autonomy, because agents merge under the operator's GitHub login.
-5. **Red checks are normal.** 0 of the last 60 `advisory-checks` runs succeeded; the run inspected
-   fails on one unguarded `await` in `assembleRetroBundle`. 8 of the last 40 master CI runs failed,
+5. **Red checks are normal.** 0 of the last 60 `advisory-checks` runs succeeded; the never-throw
+   scan does not recognise an `await` that a guard helper already catches (#6184). 8 of the last 40 master CI runs failed,
    4 since 2026-12-16 from the timing test in #6175.
 6. **Hydra still mostly builds itself.** Of 156 merges since 2026-12-01, roughly 40 were multi-Target
    work and 55 ratchets, standards text or cleanup (classified by title). The Target is winding down;
@@ -63,22 +63,30 @@ Plain average of eight judgement scores; 10 is world-class.
 
 ## Recommendations
 
+Tracking as of 2026-12-23: the usage ledger was enabled (22:30 UTC) and #6175 merged in #6178. Filed:
+#6184 (never-throw scan), #6185 (back-off), #6186 (merge metrics). Awaiting an operator decision:
+#6187 (pre-PR review), #6188 (retro queue), #6189 (builder outcomes), #6190 (dashboard removal), and a
+comment on #6078 (second Target).
+
 ### Quick wins (under a day)
 
 - **Enable the usage ledger.** Operator step: `HYDRA_OTEL_INGEST_KEY` in `/etc/hydra/otel.env`, the
   exporter block from `docs/reference.md` in `~/.claude/settings.json`, service restart. Risk: low.
-- **Guard the `await` in `src/autopilot/retro-bundle.ts`.** Risk: low.
+- **Teach `scripts/ci/never-throw-scan.ts` about guard helpers.** Risk: a helper that does not catch must
+  still be reported.
 - **Fix the write-fence timing test (#6175)** with a baseline measured in the same run. Risk: too
   loose a margin hides a real slowdown.
-- **Do not launch on an empty board.** Extend the workless back-off in `src/cost/admission.ts`. Risk:
-  signal classes starve, so keep a regular minimum launch.
+- **Lengthen the back-off when runs keep finding nothing.** It is a fixed 45 minutes today
+  (`src/redis/workless-hint.ts`). Risk: signal classes starve, so cap the window.
 
 ### Medium efforts (1-5 days)
 
 - **Review before the PR opens.** `hydra-dev` hands its diff to a fresh reviewer with the `hydra-qa`
   Standards and Spec packet. Trial on 20 PRs; keep only if first-pass yield clears 60%. Risk: tokens.
-- **One merge record** per (repository, PR), all five metrics derived from it, merger identity from
-  `scripts/ci/qa-merge.ts`. Risk: historical series jump.
+  Dependency: an ADR-0046 amendment, because standards review is reviewer-only today.
+- **Count merges with the existing read predicates.** `class-stats` and `ops-collect` count every
+  completed dispatch as merged; `cost-per-merged-pr` divides 30 days of tokens by at most 7 days of
+  merges. Risk: a lower `dev_orch` rate could trip its throttling threshold.
 - **Limit the retro queue.** Stop filing at ten open findings; batch them in `/hydra-review`. Risk:
   dropped findings. Dependency: operator agrees the limit.
 
@@ -88,7 +96,6 @@ Plain average of eight judgement scores; 10 is world-class.
   #6074. Risk: brief unweighted ordering. Dependency: the #5880 pick, due 2026-12-31.
 - **Measure the builder by results.** Replace `orchestrator-self-improvement-share` with review
   rounds and operator actions per merge. Risk: gamed by smaller PRs, so read with merge volume.
-  Dependency: one merge record.
 - **Retire the dashboard in slices.** The operator no longer uses it. Risk: the CI job removal is T4.
 
 ## Comparison to the state of the art

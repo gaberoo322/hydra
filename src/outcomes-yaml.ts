@@ -5,7 +5,7 @@
  *
  * This Module is now a thin typed **wrapper** over the domain-agnostic grammar in
  * `src/config-yaml.ts`. It owns ONE thing: turning the raw text of
- * `config/direction/outcomes.yaml` into parsed records under the outcomes-specific
+ * the Target's `.hydra/direction/outcomes.yaml` into parsed records under the outcomes-specific
  * `{ outcomes?: [...] }` shape. Its Interface is "raw text → `{ ok, value, errors }`"
  * — deliberately separate from the outcome-specific schema validation
  * (`validateOutcome` in `src/outcomes.ts`).

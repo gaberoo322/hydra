@@ -1,6 +1,6 @@
 ---
 name: hydra-target-incident
-description: Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. Single-realm to the target's app directory; investigates root cause, attempts fix or revert, files a post-mortem.
+description: Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. One Target per run, scoped to its app directory; investigates root cause, attempts fix or revert, files a post-mortem.
 when_to_use: "When hydra-target-build's Step 8.6 post-merge health watcher alarms on a Target regression, the target's web service crashes, a Target deploy fails, or the user says 'target incident', 'what broke on the target', 'investigate the target failure'."
 allowed_tools_claude: Read(*) Glob(*) Grep(*) Bash(*) Edit(*) Write(*)
 arguments: [context]
@@ -17,10 +17,13 @@ post-mortem.
 
 @include _fragments/target-seam-preamble.md
 
-## Realm scope — single-realm to the Target (ADR-0025, issue #2553)
+## Realm scope — one Target per run (ADR-0025 as amended by ADR-0048 Decision 7)
 
-This skill operates **only** on the Target. It is the sole Operate-layer
-incident skill and is single-realm: it never touches `~/hydra` source (the
+This skill operates **only** on one Target per run: the one `--target` id it
+was dispatched with (the post-merge watcher passes the id of the merge it
+watched), never another Target's tree. A second `--target` token is not a
+supported input. It is the sole Operate-layer
+incident skill: it never touches `~/hydra` source (the
 Orchestrator realm has no incident skill; the watchdog, deploy-drift check,
 emergency brake and pause controls cover it). Target work, post-mortems included, files on the
 **Target board** (`$TARGET_GH_REPO`, ADR-0031 Decision 4) — never on the
@@ -53,7 +56,8 @@ worktree.
    to investigate / fix / revert.
 2. Manual ("investigate the target regression", "what broke on the target").
 3. With `$context` argument describing what's known (the watcher passes the
-   merge SHA + the health delta).
+   merge SHA + the health delta, then the trailing `--target <id>` of the
+   merge it watched).
 
 ## Process
 
@@ -62,9 +66,9 @@ worktree.
 ```bash
 hydra health
 systemctl --user status "$TARGET_SERVICE" 2>&1 | head -5
-# Read-only CI state of main (REST, never GraphQL). The manifest verify commands
+# Read-only CI state of the base branch (REST, never GraphQL). The manifest verify commands
 # run ONLY inside a remediation worktree (Phase 3), never in $TARGET_WS / $TARGET_APP_DIR.
-gh api -X GET "repos/$TARGET_GH_REPO/actions/runs" -f branch=main -f per_page=5 \
+gh api -X GET "repos/$TARGET_GH_REPO/actions/runs" -f branch="${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" -f per_page=5 \
   --jq '.workflow_runs[] | "\(.id) \(.conclusion // .status) \(.head_sha[0:8]) \(.name)"'
 
 git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" log --oneline -10
@@ -124,7 +128,7 @@ remediation worktree (Phase 3).
 #### Web-service crashes
 ```bash
 journalctl --user -u "$TARGET_SERVICE" --no-pager -n 30 2>&1 | grep -v "systemd\|Consumed" | tail -15
-gh api -X GET "repos/$TARGET_GH_REPO/actions/runs" -f branch=main -f per_page=3 \
+gh api -X GET "repos/$TARGET_GH_REPO/actions/runs" -f branch="${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" -f per_page=3 \
   --jq '.workflow_runs[] | "\(.id) \(.conclusion // .status) \(.name)"'   # build state comes from CI, not a local build
 journalctl --user -u "$TARGET_SERVICE" --no-pager -n 50 2>&1 | grep "MODULE_NOT_FOUND\|Cannot find\|ERR_MODULE"
 ```
@@ -166,8 +170,8 @@ journalctl --user -u "$TARGET_SERVICE" --no-pager -n 80 2>&1 | grep -iE "error|s
 
 ### Phase 3: Remediation
 
-Every remediation, auto-fix or revert, is a **branch off `origin/main` in a
-fresh worktree that ends in a PR** — the Target's `main` requires a PR and a
+Every remediation, auto-fix or revert, is a **branch off `origin/$TARGET_BASE_BRANCH` in a
+fresh worktree that ends in a PR** — the Target's base branch requires a PR and a
 passing check with admins enforced, so a direct push is rejected for every
 actor. Create the worktree exactly as `hydra-target-build` Step 0.6 does
 (nested under `$TARGET_APP_DIR/.worktrees/`), then `cd` into it as `$TARGET_WT`.
@@ -183,8 +187,8 @@ Auto-fix only if: ≤10 lines, mechanical (not design), the manifest's `verify.t
 
 ```bash
 cd "${TARGET_WT:?unset - create the worktree per hydra-target-build Step 0.6}"
-git fetch --quiet origin main
-git checkout -b "fix/incident-$(date -u +%Y-%m-%d-%H%M)" origin/main
+git fetch --quiet origin "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"
+git checkout -b "fix/incident-$(date -u +%Y-%m-%d-%H%M)" "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}"
 # fix
 # Verify commands are app-dir relative: cd to the app-dir equivalent INSIDE the worktree.
 APP_REL="${TARGET_APP_DIR#"$TARGET_WS"}"
@@ -193,14 +197,14 @@ TYPECHECK_CMD=$(jq -r '.verify.typecheck' "$TARGET_WS/.hydra/manifest.json")
 ( cd "${TARGET_WT:?unset - create the worktree per hydra-target-build Step 0.6}$APP_REL" && eval "$TYPECHECK_CMD" && eval "$TEST_CMD" )     # worktree only
 git add <files> && git commit -m "fix: <description>"
 git push -u origin HEAD
-gh pr create --repo "$TARGET_GH_REPO" --base main --title "fix: <description>" --body "Incident auto-fix. Refs #<post-mortem issue>"
+gh pr create --repo "$TARGET_GH_REPO" --base "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" --title "fix: <description>" --body "Incident auto-fix. Refs #<post-mortem issue>"
 ```
 
 #### Revert
 Reuse the revert-PR recipe in the merge-flow reference, Step 8
 (`_fragments/hydra-target-build-merge-flow.md`) verbatim: a `revert/<id>` branch
-off `origin/main` in `$TARGET_WT`, `git revert --no-edit <breaking_sha>`, pushed
-and opened with `gh pr create --repo "$TARGET_GH_REPO" --base main`. The revert
+off `origin/$TARGET_BASE_BRANCH` in `$TARGET_WT`, `git revert --no-edit <breaking_sha>`, pushed
+and opened with `gh pr create --repo "$TARGET_GH_REPO" --base "$TARGET_BASE_BRANCH"`. The revert
 PR goes through the same required CI + automerge + CI-owned deploy as any other
 change. Verify the revert before pushing: after the revert, run the same
 app-dir verify block as Auto-fix (`cd "$TARGET_WT$APP_REL"`, then the manifest's
@@ -264,7 +268,7 @@ EOF
 
 ## Safety rules
 
-1. **NEVER push to `main` or force-push anything** — every change is a PR from a worktree branch.
+1. **NEVER push to the base branch or force-push anything** — every change is a PR from a worktree branch.
 2. **NEVER delete data** — read-only investigation; a money-critical or
    settlement-adjacent target's data stores are especially sensitive (check
    `$TARGET_WS/.hydra/manifest.json`'s `riskCritical.surface`).

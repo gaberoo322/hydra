@@ -33,7 +33,7 @@ hand-off (relabel), or a stale close — there is no destructive lane.
 | Cadence | 1h (`target_backfill_idle`) | 24h (`wire_or_retire_target_available`) |
 
 This skill **never edits the Target working tree** and **never deletes a module**. It only
-reads (`git log`, `rg`, config/direction, the board) and **rewrites the anchor issue** into the
+reads (`git log`, `rg`, direction docs, the board) and **rewrites the anchor issue** into the
 next actionable task via `gh issue edit` (body + labels) on `$TARGET_GH_REPO`. The deletion,
 if any, happens later inside the `ready-for-agent` retirement task a human/agent picks up.
 
@@ -65,7 +65,7 @@ retirer of the pairing and stops it from re-selecting its own prior output.
 ### 1. Verify first (the ledger / triage snapshot may be a regeneration behind)
 
 - The module path is in the item title (`cleanup(target): wire-or-retire <path under $TARGET_APP_DIR>`).
-- Confirm the module still exists on current `main` in `$TARGET_WS` AND still has **no
+- Confirm the module still exists on the current base branch in `$TARGET_WS` AND still has **no
   runtime importer** — `rg` its import path under `$TARGET_APP_DIR`, excluding test files.
 - If the module was wired or removed since the scan, **close this issue as stale**
   (`gh issue close $ANCHOR_NUM --repo $TARGET_GH_REPO --reason completed --comment "Stale — module wired/removed since scan."`)
@@ -96,8 +96,8 @@ human: ambiguity never resolves to deletion.
 
 - **`git log --follow`** the module in `$TARGET_WS`: who created it, in which cycle,
   alongside what feature. Read the commit messages of the introducing PR.
-- Cross-reference **`~/hydra/config/direction/`** (vision, priorities, outcomes) AND
-  the target's own **`$TARGET_WS/CONTEXT.md`** / **`$TARGET_WS/direction/vision.md`** (the
+- Cross-reference the target's **`$TARGET_WS/.hydra/direction/`** (vision, priorities, outcomes) AND
+  its own **`$TARGET_WS/CONTEXT.md`** (the
   domain angles and feature history live there, not in this playbook): is
   the feature this module belongs to a **current** priority, a **superseded** one, or absent?
 - Search the **Target board** (`gh issue list --repo $TARGET_GH_REPO --search "<feature>" --state all`)
@@ -113,7 +113,7 @@ human: ambiguity never resolves to deletion.
 All three exits are a Target board move plus, for WIRE/RETIRE, a body edit on `$TARGET_GH_REPO`. State moves go through the Target board move command and a non-zero exit is final (print the JSON line, STOP for this item, never fall back to a raw label write). Drop **both** `needs-triage` and `wire-or-retire` on a WIRE/RETIRE resolution
 (the decision is made — the issue is now an actionable task, not a pending decision): body edit first, then the move to `ready-for-agent`, then the plain `--remove-label wire-or-retire` flag removal (a failure at any step leaves the item in the decision queue or at `ready-for-agent` with the new body, never at `ready-for-agent` with the stale ledger body).
 
-- **(a) WIRE** — the intent is live (matches a current `config/direction` priority, or an
+- **(a) WIRE** — the intent is live (matches a current direction priority, or an
   obvious runtime seam exists to wire it into). **Rewrite the issue body** into a concrete wiring
   task: name the entry point / route / runner to wire the module into, state the acceptance
   criteria ("module is imported from a runtime entry point; the target's test + typecheck
@@ -144,7 +144,7 @@ The template also encodes the two hard preconditions from this playbook: a RETIR
 ever written for a module that **passed the carve-out** (step 2 — nothing matching
 `prompt_args.risk_carveout` ever receives a RETIRE task; those route
 `ready-for-human`), and only after the module was
-**verified still dead** (step 1 — exists on `main`, no runtime importer). Do not emit this
+**verified still dead** (step 1 — exists on the base branch, no runtime importer). Do not emit this
 template for a module that failed either check.
 
 ```markdown
@@ -158,7 +158,7 @@ Verdict from `/hydra-wire-or-retire` ([ISO date]): the intent behind this module
   `prompt_args.risk_carveout` (the Target Manifest's `riskCritical.surface`).
   If your deletion would touch such a path, STOP and route ready-for-human — carve-out paths
   NEVER receive a RETIRE task.
-- Verified still dead on current `main`: the module exists and has no runtime importer
+- Verified still dead on the current base branch: the module exists and has no runtime importer
   (test-only importers do not count).
 
 ### Steps
@@ -188,7 +188,7 @@ Verdict from `/hydra-wire-or-retire` ([ISO date]): the intent behind this module
 
 ### Acceptance criteria
 - [ ] `[<path>]` and its test file(s) are deleted — verified by:
-      `git diff --name-only origin/main...HEAD` lists them under deletions.
+      `git diff --name-only "origin/$TARGET_BASE_BRANCH"...HEAD` lists them under deletions.
 - [ ] No orphaned imports remain — verified by: `rg "<deleted-import-path>" "$TARGET_APP_DIR"` returns no
       hits, and the manifest's `verify.typecheck` command exits 0.
 - [ ] The deadcode baseline is strictly smaller and the wiring ledger is regenerated —

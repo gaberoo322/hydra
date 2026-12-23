@@ -28,19 +28,19 @@ function fakeFs(opts: {
 
 // --- Config-section registry + file I/O (issue #3104) ---
 
-test("CONFIG_SECTIONS — the four registered sections map to {dir, ext}", () => {
-  assert.deepEqual(Object.keys(CONFIG_SECTIONS).sort(), ["agents", "direction", "feedback", "research"]);
+test("CONFIG_SECTIONS — the registered sections map to {dir, ext}", () => {
+  assert.deepEqual(Object.keys(CONFIG_SECTIONS).sort(), ["agents", "feedback", "research"]);
   assert.deepEqual(CONFIG_SECTIONS.agents, { dir: "agents", ext: ".md" });
 });
 
 test("readConfigFile — returns file contents on hit", async () => {
-  const fs = fakeFs({ files: { "/cfg/direction/vision.md": "# Vision" } });
-  assert.equal(await readConfigFile("/cfg", CONFIG_SECTIONS.direction, "vision", fs), "# Vision");
+  const fs = fakeFs({ files: { "/cfg/research/note.md": "# Note" } });
+  assert.equal(await readConfigFile("/cfg", CONFIG_SECTIONS.research, "note", fs), "# Note");
 });
 
 test("readConfigFile — a missing file (ENOENT) returns null", async () => {
   const fs = fakeFs({ files: {} });
-  assert.equal(await readConfigFile("/cfg", CONFIG_SECTIONS.direction, "absent", fs), null);
+  assert.equal(await readConfigFile("/cfg", CONFIG_SECTIONS.research, "absent", fs), null);
 });
 
 test("writeConfigFile — writes to the joined path and returns it", async () => {

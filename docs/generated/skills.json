@@ -331,6 +331,7 @@
       "description": "Research improvement opportunities for the Hydra orchestrator itself. Analyzes codebase architecture, dispatch efficiency, learning system, agent quality, and infrastructure to produce actionable GitHub issues.",
       "dispatchedBy": [],
       "composedFrom": [
+        "docs/operator-playbooks/_fragments/target-seam-preamble.md",
         "docs/operator-playbooks/_fragments/issue-first-state.md",
         "docs/operator-playbooks/_fragments/slot-lifecycle-hook.md"
       ],
@@ -498,7 +499,7 @@
       "name": "hydra-target-incident",
       "path": "docs/operator-playbooks/hydra-target-incident.md",
       "stage": "operator-interactive",
-      "description": "Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. Single-realm to the target's app directory; investigates root cause, attempts fix or revert, files a post-mortem.",
+      "description": "Automated incident response for the Target project — post-merge regressions, web-service crashes, and deploy failures. One Target per run, scoped to its app directory; investigates root cause, attempts fix or revert, files a post-mortem.",
       "dispatchedBy": [],
       "composedFrom": [
         "docs/operator-playbooks/_fragments/target-seam-preamble.md"

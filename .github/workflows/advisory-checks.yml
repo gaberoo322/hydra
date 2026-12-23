@@ -290,9 +290,9 @@ jobs:
 
       # ── wiring-check (issue #2289) ─────────────────────────────────────────
       # Caller-reachability advisory: flags declared `type: caller` symbols in
-      # config/direction/liveness.yaml with zero references. A finding (exit 1) is a
+      # config/orchestrator/liveness.yaml with zero references. A finding (exit 1) is a
       # ::warning; any other exit is an infrastructure failure and reddens the step.
-      - name: caller-reachability scan (advisory; reads config/direction/liveness.yaml)
+      - name: caller-reachability scan (advisory; reads config/orchestrator/liveness.yaml)
         if: always()
         run: |
           rc=0

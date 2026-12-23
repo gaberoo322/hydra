@@ -55,7 +55,7 @@ def _select_signal_wire_or_retire_target(
     # drafted in their bodies is what failed (items were laundered into the
     # backlog lane where no sweep looks — hence the #2721 lane guard). This
     # class dispatches the headless /hydra-wire-or-retire skill to actually
-    # RESOLVE those items: git-log archaeology + cross-ref of config/direction
+    # RESOLVE those items: git-log archaeology + cross-ref of the Target .hydra/direction
     # vision/priorities/roadmap + the Target backlog open AND done lanes →
     # a WIRE (rewrite into a concrete ready-for-agent wiring task) / RETIRE
     # (rewrite into a ready-for-agent retirement task citing the deadcode

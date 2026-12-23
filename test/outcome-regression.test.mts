@@ -10,7 +10,7 @@
  *   - `decideHoldback`     — the branching policy (passed / watching /
  *                            cap-reached / revert), with an injected `nowMs`
  *
- * `snapshotLeadingOutcomes` is NOT covered here: it reaches into `loadOutcomes`
+ * `snapshotLeadingOutcomesChecked` is NOT covered here: it reaches into `loadOutcomes`
  * / `getOutcomeValue` (the outcome adapter), which is the loader Module's
  * concern and is exercised via `test/outcomes*.test.mts`. This file stays
  * Redis-free and adapter-free by design, mirroring the module's own boundary.
