@@ -12,15 +12,17 @@ import { WATCHDOG_SUBAGENT_SHIELD_CEILING_S } from "../autopilot/stale-threshold
 import { loadAllocation, type LoadAllocationResult } from "../allocation.ts";
 import { logger } from "../logger.ts";
 import { isLivePid, type LivePidCheck } from "../process-probe.ts";
-import { listActiveLineTurns, listSlotWaits, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn, type SlotWaitRecord } from "../redis/allocation.ts";
+import { getUnmeteredEpisode, listActiveLineTurns, listSlotWaits, ACTIVE_LINE_MAX_AGE_DAYS, DAY_MS, type ActiveLineTurn, type SlotWaitRecord } from "../redis/allocation.ts";
 import { getAutopilotRun } from "../redis/autopilot-runs.ts";
 import { listDispatchAgents, type DispatchAgentRecord } from "../redis/dispatch-agents.ts";
 import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
 import { listOtelUsage } from "../redis/otel-usage.ts";
+import { getTargetPause } from "../redis/target-pause.ts";
 import { OTEL_RETENTION_DAYS, normalizeAgentId, type ApiRequestRow } from "../schemas/otel.ts";
 import type { AllocationSnapshot } from "../schemas/allocation-query.ts";
 import { loadTargetRegistry, type LoadTargetRegistryResult } from "../target-registry.ts";
 import { computeAllocation, type RegistryRead, type UsageRead } from "./deficit.ts";
+import { ORCHESTRATOR_LINE } from "./ledger.ts";
 
 export interface AllocationDeps {
   now: () => number;
@@ -33,6 +35,8 @@ export interface AllocationDeps {
   isPidAlive: LivePidCheck;
   listActiveLineTurns: (sinceMs: number, untilMs: number) => Promise<ActiveLineTurn[]>;
   listSlotWaits: (sinceMs: number, untilMs: number) => Promise<SlotWaitRecord[]>;
+  getTargetPause: (targetId: string) => Promise<{ paused: boolean }>;
+  getUnmeteredEpisode: () => Promise<{ sinceMs: number } | null>;
 }
 
 export function defaultAllocationDeps(): AllocationDeps {
@@ -47,6 +51,8 @@ export function defaultAllocationDeps(): AllocationDeps {
     isPidAlive: isLivePid,
     listActiveLineTurns,
     listSlotWaits,
+    getTargetPause,
+    getUnmeteredEpisode,
   };
 }
 
@@ -116,6 +122,25 @@ async function readOpenAgentIds(deps: AllocationDeps, nowMs: number): Promise<Se
   }
 }
 
+/** One Target's operator pause, or null when it cannot be read: the reader must not see an unread pause as "not paused". */
+async function readPaused(deps: AllocationDeps, targetId: string): Promise<boolean | null> {
+  try {
+    return (await deps.getTargetPause(targetId)).paused;
+  } catch (err) {
+    logger.error({ err, targetId }, "[allocation] target pause read failed; the pause flag reads null");
+    return null;
+  }
+}
+
+async function readUnmeteredSince(deps: AllocationDeps): Promise<number | null> {
+  try {
+    return (await deps.getUnmeteredEpisode())?.sinceMs ?? null;
+  } catch (err) {
+    logger.error({ err }, "[allocation] unmetered-episode read failed; the start time reads null");
+    return null;
+  }
+}
+
 /** Read every input and compute the allocation object. Never throws. */
 export async function readAllocation(deps: AllocationDeps = defaultAllocationDeps()): Promise<AllocationSnapshot> {
   const nowMs = deps.now();
@@ -150,5 +175,9 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
     logger.error({ err }, "[allocation] slot-wait read failed; every slot-wait percentile reads null");
   }
 
-  return computeAllocation({ nowMs, allocation, registry, usage, turns, slotWaits });
+  const computed = computeAllocation({ nowMs, allocation, registry, usage, turns, slotWaits });
+  const lines = await Promise.all(
+    computed.lines.map(async (l) => (l.line === ORCHESTRATOR_LINE ? l : { ...l, paused: await readPaused(deps, l.line) })),
+  );
+  return { ...computed, lines, unmeteredSinceMs: computed.metered ? null : await readUnmeteredSince(deps) };
 }
