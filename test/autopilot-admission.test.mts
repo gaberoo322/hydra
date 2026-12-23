@@ -19,6 +19,8 @@ interface Case {
   scope?: string;
   burned?: string[];
   share?: boolean;
+  mothballed?: boolean;
+  capped?: boolean;
   lazy?: boolean;
 }
 
@@ -52,6 +54,8 @@ v = admission.admit(
         (lambda: (calls.append(1), c["share"])[1]) if c.get("lazy") else c.get("share", False)
     ),
     rows=c["rows"],
+    line_mothballed=c.get("mothballed", False),
+    concurrency_capped=c.get("capped", False),
 )
 print(json.dumps([v.gate, len(calls)]))
 `;
@@ -63,10 +67,12 @@ print(json.dumps([v.gate, len(calls)]))
 const FAIL: Record<string, Case> = {
   usage_dispatch_blocked: { dispatch_blocked: true },
   usage_shed: { shed: ["dev_orch"] },
+  line_mothballed: { mothballed: true },
   slot_busy: { slots: { dev_orch: "agent-1" } },
   scope_excluded: { scope: "target-only" },
   burned: { burned: ["dev_orch"] },
   orch_realm_share_exceeded: { share: true },
+  concurrency_cap: { capped: true },
 };
 const ORDER = Object.keys(FAIL);
 
