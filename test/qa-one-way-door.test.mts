@@ -83,16 +83,50 @@ describe("detectOneWayDoor", () => {
     assert.deepEqual(r.signals.map((s) => s.ruleId), ["OWD-EXTERNAL-GH-BULK-EDIT"]);
   });
 
-  test("external-side-effect: riskCriticalPaths prefix fires on path alone", () => {
+  const RISK_RULE = ONE_WAY_DOOR_RULES.find((r) => r.class === "external-side-effect" && r.kind === "path");
+  const TARGET_A = { surface: ["src/money/", "src/ledger.ts"], appSubdir: "" };
+  const TARGET_B = { surface: ["src/other/"], appSubdir: "" };
+
+  test("external-side-effect: the dispatch Target's risk surface fires on path alone", () => {
+    assert.ok(RISK_RULE, "the risk-surface rule exists in the rule table");
     const path = "src/money/ledger.ts";
-    const r = detectOneWayDoor({
-      paths: [path],
-      diff: diffFor(path, ["export const x = 1;"]),
-      riskCriticalPaths: ["src/money/"],
-    });
-    assert.deepEqual(r.signals.map((s) => s.ruleId), ["OWD-EXTERNAL-RISK-SURFACE"]);
-    const without = detectOneWayDoor({ paths: [path], diff: diffFor(path, ["export const x = 1;"]) });
-    assert.equal(without.door, "two-way");
+    const diff = diffFor(path, ["export const x = 1;"]);
+    const r = detectOneWayDoor({ paths: [path], diff, riskSurface: TARGET_A });
+    assert.deepEqual(r.signals.map((s) => s.ruleId), [RISK_RULE.id]);
+    assert.equal(r.door, "one-way");
+  });
+
+  test("external-side-effect: the same path is silent against a Target whose surface omits it", () => {
+    const path = "src/money/ledger.ts";
+    const diff = diffFor(path, ["export const x = 1;"]);
+    assert.equal(detectOneWayDoor({ paths: [path], diff, riskSurface: TARGET_B }).door, "two-way");
+    assert.equal(detectOneWayDoor({ paths: [path], diff }).door, "two-way", "absent surface cannot fire");
+  });
+
+  test("external-side-effect: a path under the app subdirectory matches after the appSubdir strip", () => {
+    const path = "web/src/money/ledger.ts";
+    const diff = diffFor(path, ["export const x = 1;"]);
+    const r = detectOneWayDoor({ paths: [path], diff, riskSurface: { surface: TARGET_A.surface, appSubdir: "web" } });
+    assert.deepEqual(r.signals.map((s) => s.ruleId), [RISK_RULE.id]);
+    assert.equal(detectOneWayDoor({ paths: [path], diff, riskSurface: TARGET_A }).door, "two-way", "no strip without the subdir");
+  });
+
+  test("external-side-effect: an entry without a trailing slash matches that exact file only", () => {
+    const diff = (p: string) => diffFor(p, ["export const x = 1;"]);
+    const hit = detectOneWayDoor({ paths: ["src/ledger.ts"], diff: diff("src/ledger.ts"), riskSurface: TARGET_A });
+    assert.equal(hit.door, "one-way");
+    const miss = detectOneWayDoor({ paths: ["src/ledger.tsx"], diff: diff("src/ledger.tsx"), riskSurface: TARGET_A });
+    assert.equal(miss.door, "two-way");
+  });
+
+  test("external-side-effect: a malformed riskSurface fails closed to unknown, never two-way", () => {
+    const path = "src/a.ts";
+    const diff = diffFor(path, ["export const x = 1;"]);
+    for (const bad of [{ surface: "src/money/", appSubdir: "" }, { surface: [1], appSubdir: "" }, { surface: [], appSubdir: 3 }, null]) {
+      const r = detectOneWayDoor({ paths: [path], diff, riskSurface: bad as never });
+      assert.equal(r.door, "unknown", JSON.stringify(bad));
+      assert.equal(requiresOneWayDepth(r), true);
+    }
   });
 
   test("breaking-way-back: deploy path", () => {

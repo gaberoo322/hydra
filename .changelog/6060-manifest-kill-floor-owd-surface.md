@@ -1,0 +1,1 @@
+- fix: Target mutation gate reads its kill floor from the manifest, and QA one-way-door detection uses the dispatch Target risk surface (#6060)
