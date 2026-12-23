@@ -8,6 +8,7 @@ What lives here, and nothing else:
 
   * `read_allocation`   -- the Turn Snapshot's `allocation` field as a typed view.
   * `line_of`           -- which Allocation line a dispatch class is charged to.
+  * `is_mothballed`     -- whether an Allocation line receives nothing.
   * `free_slots`        -- the dispatch slots the global cap leaves free this turn.
   * `arbitrate`         -- which proposals get the free slots, and in what order.
   * `slot_wait_step`    -- the open/close bookkeeping of one line's slot-wait.
@@ -52,14 +53,29 @@ def _finite(value) -> float | None:
         return None
     try:
         out = float(value)
-    except OverflowError:  # intentional: an int beyond float range is malformed input, read as unusable
+    except OverflowError:  # intentional: an int beyond float range is malformed input, reported as None
         return None
     return out if math.isfinite(out) else None
 
 
-def _num(value, default=0.0) -> float:
-    out = _finite(value)
-    return default if out is None else out
+def _count(value) -> int | None:
+    """`value` as a non-negative int, or None for anything else (a float or an int too big for one included)."""
+    return value if isinstance(value, int) and _finite(value) is not None and value >= 0 else None
+
+
+def _read_line(entry) -> LineState | None:
+    """One `lines[]` entry, or None when it or any field the arbiter reads is missing or malformed.
+
+    Strict on purpose: a defaulted share would mothball a funded Target, and a
+    defaulted in-flight count would hide a full cap."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("line"), str):
+        return None
+    share = _count(entry.get("setShare"))
+    deficit = _finite(entry.get("normalizedDeficit"))
+    in_flight = _count(entry.get("inFlight"))
+    if share is None or share > 100 or deficit is None or in_flight is None:
+        return None
+    return LineState(entry["line"], share, deficit, in_flight)
 
 
 def read_allocation(field) -> Allocation | None:
@@ -72,32 +88,28 @@ def read_allocation(field) -> Allocation | None:
         return None
     if not isinstance(field, dict):
         return _unusable("malformed")
-    if field.get("ok") is not True:
-        return _unusable(str(field.get("reason") or "degraded"))
+    reason = field.get("reason")
+    if field.get("ok") is False:
+        return _unusable(reason if isinstance(reason, str) and reason else "degraded")
     value = field.get("value")
-    if not isinstance(value, dict):
+    if field.get("ok") is not True or not isinstance(value, dict):
         return _unusable("malformed")
-    cap = value.get("concurrencyCap")
-    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
-        return _unusable(str(value.get("unmeteredReason") or "allocation-invalid"))
+    metered, unmetered_reason = value.get("metered"), value.get("unmeteredReason")
+    if not isinstance(metered, bool) or not (unmetered_reason is None or isinstance(unmetered_reason, str)):
+        return _unusable("malformed")
+    if value.get("concurrencyCap", "") is None:
+        return _unusable(unmetered_reason or "allocation-invalid")
+    cap = _count(value.get("concurrencyCap"))
     raw_lines = value.get("lines")
-    if not isinstance(raw_lines, list):
+    if not cap or not isinstance(raw_lines, list):
         return _unusable("malformed")
     lines: dict[str, LineState] = {}
     for entry in raw_lines:
-        if not isinstance(entry, dict) or not isinstance(entry.get("line"), str):
+        state = _read_line(entry)
+        if state is None or state.line in lines:
             return _unusable("malformed")
-        in_flight = entry.get("inFlight")
-        lines[entry["line"]] = LineState(
-            entry["line"],
-            int(_num(entry.get("setShare"))),
-            _num(entry.get("normalizedDeficit")),
-            in_flight if isinstance(in_flight, int) and not isinstance(in_flight, bool) and in_flight >= 0 else 0,
-        )
-    reason = value.get("unmeteredReason")
-    return Allocation(
-        True, "", value.get("metered") is True, reason if isinstance(reason, str) else None, cap, lines
-    )
+        lines[state.line] = state
+    return Allocation(True, "", metered, unmetered_reason, cap, lines)
 
 
 def line_of(cls: str, target_id: str | None, rows: Iterable[dict]) -> str:
@@ -159,7 +171,15 @@ class Arbitration(NamedTuple):
     admitted: tuple[str, ...]  # slot keys, in admission order
     held: tuple[str, ...]  # slot keys, in emission order
     line_order: tuple[str, ...]  # distinct lines: admission order, then held lines (by rank when metered, else emission order)
-    marker: str | None  # the one plan.reasons marker this arbitration owes, if any
+    marker: str | None  # the one plan.reasons marker this turn owes; None only when metered
+
+
+def _marker(alloc: Allocation) -> str | None:
+    if not alloc.usable:
+        return f"allocation-unusable:{alloc.reason}"
+    if not alloc.metered:
+        return f"allocation-unmetered:{alloc.unmetered_reason or 'unknown'}"
+    return None
 
 
 def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) -> Arbitration:
@@ -174,15 +194,15 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
 
     Overhead proposals are admitted first, in emission order, outside the free slots
     and the line order. An UNUSABLE allocation (or a `None` free) applies no cap and
-    no order: every proposal is admitted in emission order, with no marker."""
-    if not proposals:
-        return Arbitration((), (), (), None)
+    no order: every proposal is admitted in emission order. The marker depends on the
+    allocation alone, so a turn with nothing to order still says why it is degraded."""
+    marker = _marker(alloc)
     if not alloc.usable or free is None:
-        return Arbitration(tuple(p.key for p in proposals), (), (), None)
+        return Arbitration(tuple(p.key for p in proposals), (), (), marker)
     overhead_keys = tuple(p.key for p in proposals if p.overhead)
     proposals = [p for p in proposals if not p.overhead]
     if not proposals:
-        return Arbitration(overhead_keys, (), (), None)
+        return Arbitration(overhead_keys, (), (), marker)
     free = max(0, free)
     if alloc.metered:
         ranked = sorted(
@@ -191,7 +211,6 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
         )
         chosen = ranked[:free]
         unchosen = ranked[free:]
-        marker = None
     else:
         taken: dict[str, int] = {}
         remaining = list(range(len(proposals)))
@@ -206,7 +225,6 @@ def arbitrate(alloc: Allocation, proposals: list[Proposal], free: int | None) ->
             line = proposals[best].line
             taken[line] = taken.get(line, 0) + 1
         unchosen = remaining
-        marker = f"allocation-unmetered:{alloc.unmetered_reason or 'unknown'}"
     admitted_set = set(chosen)
     line_order: list[str] = []
     for i in chosen + unchosen:
@@ -246,23 +264,31 @@ def slot_wait_step(
     Per line: a wait OPENS at `now_s` (epoch seconds) when the line has proposals, all held by the cap
     and none admitted, and no wait is open; it CLOSES with one sample
     `{line, waitMs}` when the line has an admitted proposal; it is DROPPED, with no
-    sample, when the line has no proposal. Returns `(new_open_waits, samples)`."""
+    sample, when the line has no proposal. Returns `(new_open_waits, samples)`.
+
+    Overhead proposals are ignored: the cap never holds them, so admitting one does
+    not serve the line's waiting work. A non-finite `now_s` cannot time anything:
+    no wait opens and no sample is taken, and a line still held keeps its wait."""
+    now = _finite(now_s)
     admitted_keys = set(admitted)
     by_line: dict[str, list[bool]] = {}
     for p in proposals:
-        by_line.setdefault(p.line, []).append(p.key in admitted_keys)
+        if not p.overhead:
+            by_line.setdefault(p.line, []).append(p.key in admitted_keys)
     carried: dict[str, int] = {}
     if isinstance(open_waits, Mapping):
         for line, first in open_waits.items():
             first_s = _finite(first)
-            if isinstance(line, str) and first_s is not None:
+            if isinstance(line, str) and first_s is not None and first_s >= 0:
                 carried[line] = int(first_s)
     new_open: dict[str, int] = {}
     samples: list[dict] = []
     for line, flags in by_line.items():
         if any(flags):
-            if line in carried:
-                samples.append({"line": line, "waitMs": max(0, int(round((now_s - carried[line]) * 1000)))})
-        else:
-            new_open[line] = carried.get(line, int(now_s))
+            if line in carried and now is not None:
+                samples.append({"line": line, "waitMs": max(0, int(now) - carried[line]) * 1000})
+        elif line in carried:
+            new_open[line] = carried[line]
+        elif now is not None:
+            new_open[line] = int(now)
     return new_open, samples
