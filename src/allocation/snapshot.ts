@@ -19,7 +19,7 @@ import { listActiveSubagentDispatches } from "../redis/dispatches.ts";
 import { listOtelUsage } from "../redis/otel-usage.ts";
 import { getTargetPause } from "../redis/target-pause.ts";
 import { OTEL_RETENTION_DAYS, normalizeAgentId, type ApiRequestRow } from "../schemas/otel.ts";
-import type { AllocationSnapshot } from "../schemas/allocation-query.ts";
+import type { AllocationLineState, AllocationSnapshot } from "../schemas/allocation-query.ts";
 import { loadTargetRegistry, type LoadTargetRegistryResult } from "../target-registry.ts";
 import { computeAllocation, type RegistryRead, type UsageRead } from "./deficit.ts";
 import { ORCHESTRATOR_LINE } from "./ledger.ts";
@@ -98,9 +98,9 @@ function isRunLive(row: Record<string, string>, nowMs: number, isPidAlive: LiveP
  * Agent ids of the dispatches in flight: a dispatch row exists AND the autopilot
  * run that launched it is live. The row alone is no proof, because only a reap
  * ends it and a run may end without reaping. A row with no run id cannot be tied
- * to a live run, so it is not in flight. Any failed read empties the set.
+ * to a live run, so it is not in flight. Null when a read failed.
  */
-async function readOpenAgentIds(deps: AllocationDeps, nowMs: number): Promise<Set<string>> {
+async function readOpenAgentIds(deps: AllocationDeps, nowMs: number): Promise<Set<string> | null> {
   try {
     const dispatches = await deps.listActiveSubagentDispatches();
     const runIds = new Set(dispatches.flatMap((d) => (d.runId ? [d.runId] : [])));
@@ -118,25 +118,6 @@ async function readOpenAgentIds(deps: AllocationDeps, nowMs: number): Promise<Se
     return openAgentIds;
   } catch (err) {
     logger.error({ err }, "[allocation] open-dispatch or run-state read failed; no dispatch is treated as in flight");
-    return new Set();
-  }
-}
-
-/** One Target's operator pause, or null when it cannot be read: the reader must not see an unread pause as "not paused". */
-async function readPaused(deps: AllocationDeps, targetId: string): Promise<boolean | null> {
-  try {
-    return (await deps.getTargetPause(targetId)).paused;
-  } catch (err) {
-    logger.error({ err, targetId }, "[allocation] target pause read failed; the pause flag reads null");
-    return null;
-  }
-}
-
-async function readUnmeteredSince(deps: AllocationDeps): Promise<number | null> {
-  try {
-    return (await deps.getUnmeteredEpisode())?.sinceMs ?? null;
-  } catch (err) {
-    logger.error({ err }, "[allocation] unmetered-episode read failed; the start time reads null");
     return null;
   }
 }
@@ -150,12 +131,15 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
   const registry = readRegistry(deps);
 
   let usage: UsageRead;
+  let inFlightKnown = false;
   try {
     const [events, records] = await Promise.all([
       deps.listOtelUsage(lo, nowMs),
       deps.listDispatchAgents(nowMs - OTEL_RETENTION_DAYS * DAY_MS, nowMs),
     ]);
-    usage = { ok: true, events, records, openAgentIds: await readOpenAgentIds(deps, nowMs) };
+    const openAgentIds = await readOpenAgentIds(deps, nowMs);
+    inFlightKnown = openAgentIds !== null;
+    usage = { ok: true, events, records, openAgentIds: openAgentIds ?? new Set() };
   } catch (err) {
     logger.error({ err }, "[allocation] usage read failed");
     usage = { ok: false };
@@ -176,8 +160,30 @@ export async function readAllocation(deps: AllocationDeps = defaultAllocationDep
   }
 
   const computed = computeAllocation({ nowMs, allocation, registry, usage, turns, slotWaits });
-  const lines = await Promise.all(
-    computed.lines.map(async (l) => (l.line === ORCHESTRATOR_LINE ? l : { ...l, paused: await readPaused(deps, l.line) })),
-  );
-  return { ...computed, lines, unmeteredSinceMs: computed.metered ? null : await readUnmeteredSince(deps) };
+
+  const lines: AllocationLineState[] = [];
+  for (const l of computed.lines) {
+    if (l.line === ORCHESTRATOR_LINE) {
+      lines.push(l);
+      continue;
+    }
+    let paused: boolean | null = null;
+    try {
+      paused = (await deps.getTargetPause(l.line)).paused;
+    } catch (err) {
+      logger.error({ err, targetId: l.line }, "[allocation] target pause read failed; the pause flag reads null");
+    }
+    lines.push({ ...l, paused });
+  }
+
+  let unmeteredSinceMs: number | null = null;
+  if (!computed.metered) {
+    try {
+      unmeteredSinceMs = (await deps.getUnmeteredEpisode())?.sinceMs ?? null;
+    } catch (err) {
+      logger.error({ err }, "[allocation] unmetered-episode read failed; the start time reads null");
+    }
+  }
+
+  return { ...computed, lines, unmeteredSinceMs, inFlightKnown };
 }

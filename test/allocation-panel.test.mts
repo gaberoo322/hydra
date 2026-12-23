@@ -137,9 +137,24 @@ describe("allocationView — metered", () => {
     assert.deepEqual([rowNamed(METERED, "globex").lifecycle, rowNamed(METERED, "initech").lifecycle], ["Mothballed", "onboarding"]);
   });
 
-  test("a Target whose lifecycle could not be read is unknown", () => {
-    const lines = [line({ line: "acme", setShare: 75, lifecycle: null })];
-    assert.equal(rowNamed({ ...METERED, lines }, "acme").lifecycle, "unknown");
+  for (const setShare of [75, 0]) {
+    test(`a Target at ${setShare}% whose lifecycle could not be read is unknown`, () => {
+      const lines = [line({ line: "acme", setShare, lifecycle: null })];
+      assert.equal(rowNamed({ ...METERED, lines }, "acme").lifecycle, "unknown");
+    });
+  }
+
+  test("the orchestrator line, which has no lifecycle, is always on", () => {
+    assert.equal(rowNamed(METERED, ORCHESTRATOR_LINE).lifecycle, "always on");
+  });
+
+  test("a share above zero that would round to 0% reads <1%", () => {
+    const lines = [{ ...orchestrator, actualShare: 0.004 }];
+    assert.equal(rowNamed({ ...METERED, lines }, ORCHESTRATOR_LINE).actual, "<1%");
+  });
+
+  test("a charged payload has no reason to withhold the actual shares", () => {
+    assert.equal(viewOf(METERED).noActual, null);
   });
 
   test("the pause flag keeps paused, not paused, unread and not-applicable apart", () => {
@@ -157,6 +172,30 @@ describe("allocationView — metered", () => {
       share: "20%",
       byTarget: [{ target: "acme", cost: "$2.50" }, { target: "globex", cost: "$1.00" }],
     });
+  });
+});
+
+/** Metered, but every charge so far is overhead: each line's share is 0 of nothing. */
+const OVERHEAD_ONLY: AllocationSnapshot = { ...UNMETERED, metered: true, unmeteredReason: null, overhead: METERED.overhead };
+
+describe("allocationView — metered with no line charged", () => {
+  test("no line has an actual share and the bar says why", () => {
+    const view = viewOf(OVERHEAD_ONLY);
+    assert.deepEqual(view.rows.map((r) => [r.actual, r.actualShare]), view.rows.map(() => [UNKNOWN_VALUE, null]));
+    assert.equal(view.noActual, "no charged usage yet");
+  });
+
+  test("overhead is still measured", () => {
+    assert.deepEqual([viewOf(OVERHEAD_ONLY).overhead.cost, viewOf(OVERHEAD_ONLY).overhead.share], ["$250.00", "100%"]);
+  });
+});
+
+describe("allocationView — in-flight counts whose read failed", () => {
+  const unread: AllocationSnapshot = { ...METERED, inFlightKnown: false, lines: METERED.lines.map((l) => ({ ...l, inFlight: 0 })) };
+
+  test("the counts and the slots in use are unknown, not zero", () => {
+    assert.equal(rowNamed(unread, ORCHESTRATOR_LINE).inFlight, UNKNOWN_VALUE);
+    assert.equal(viewOf(unread).inFlightTotal, null);
   });
 });
 
@@ -179,16 +218,6 @@ describe("allocationView — unmetered", () => {
 
   test("with no recorded start none is invented, even when a last usage time is known", () => {
     assert.equal(viewOf({ ...UNMETERED, unmeteredReason: "registry-unreadable", lastUsageMs: NOW, unmeteredSinceMs: null }).unmeteredSince, null);
-  });
-
-  test("a failed usage read makes in-flight counts unknown, not zero", () => {
-    const data: AllocationSnapshot = {
-      ...UNMETERED,
-      unmeteredReason: "ledger-unreadable",
-      lines: UNMETERED.lines.map((l) => ({ ...l, inFlight: 0 })),
-    };
-    assert.equal(rowNamed(data, ORCHESTRATOR_LINE).inFlight, UNKNOWN_VALUE);
-    assert.equal(viewOf(data).inFlightTotal, null);
   });
 
   for (const unmeteredReason of UNMETERED_REASONS) {
@@ -228,6 +257,10 @@ describe("orchestratorLineTile — Builder Health's actual vs set", () => {
 
   test("unmetered shows no actual and says why", () => {
     assert.deepEqual(orchestratorLineTile(UNMETERED), { value: UNKNOWN_VALUE, sub: "unmetered · set 25%" });
+  });
+
+  test("metered with no line charged shows no actual and says why", () => {
+    assert.deepEqual(orchestratorLineTile(OVERHEAD_ONLY), { value: UNKNOWN_VALUE, sub: "no charged usage yet · set 25%" });
   });
 
   test("no payload is unavailable, never 0%", () => {

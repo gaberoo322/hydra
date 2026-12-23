@@ -84,6 +84,11 @@ export const AllocationSnapshotSchema = z
      */
     unmeteredSinceMs: z.number().int().nonnegative().nullable().optional(),
     concurrencyCap: z.number().int().positive().nullable(),
+    /**
+     * False when a read behind `inFlight` failed, so its zeros are not a count;
+     * added by the assembler. `inFlight` itself stays a number and fails open.
+     */
+    inFlightKnown: z.boolean().optional(),
     lines: z.array(AllocationLineStateSchema),
     overhead: z
       .object({

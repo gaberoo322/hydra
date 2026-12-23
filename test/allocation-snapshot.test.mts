@@ -199,6 +199,29 @@ describe("readAllocation — pause flag and unmetered start", () => {
     assert.equal(logged.mock.callCount(), 1);
   });
 
+  const rows = [{ sessionId: SUBJECT, runId: "run-1" }];
+  const failing = async () => {
+    throw new Error("redis down");
+  };
+
+  test("in-flight counts are known when every read behind them succeeded", async () => {
+    assert.equal((await read()).inFlightKnown, true);
+  });
+
+  for (const [name, over] of [
+    ["dispatch-row", { listActiveSubagentDispatches: failing }],
+    ["run-state", { listActiveSubagentDispatches: async () => rows, getAutopilotRun: failing }],
+    ["usage", { listOtelUsage: failing }],
+  ] as const) {
+    test(`a failed ${name} read marks the in-flight counts unknown and keeps them numeric`, async (t) => {
+      t.mock.method(logger, "error", () => {});
+      const snap = await read(over);
+      assert.equal(snap.inFlightKnown, false);
+      assert.deepEqual(snap.lines.map((l) => l.inFlight), [0, 0, 0]);
+      AllocationSnapshotSchema.parse(snap);
+    });
+  }
+
   test("a metered object carries no start even while an episode is still recorded", async () => {
     const snap = await read({ listOtelUsage: async () => [event(SUBJECT, ACTUAL)], listDispatchAgents: async () => [record(SUBJECT)] });
     assert.equal(snap.metered, true);

@@ -3,10 +3,12 @@
  * page's Allocation panel and Builder Health's orchestrator tile (issue #6069,
  * ADR-0048 Decision 6).
  *
- * Formatting only. Shares and deficits come from the server (`src/allocation/`)
- * and are never derived here. A figure the payload does not prove is
- * {@link UNKNOWN_VALUE}, never a zero: while unmetered the server sends zeros for
- * every measured field, and a failed usage read sends zero dispatches in flight.
+ * Line shares and deficits come from the server (`src/allocation/`) and are
+ * never derived here; the only arithmetic is overhead's percentage of the total
+ * and the slots in use. A figure the payload does not prove is
+ * {@link UNKNOWN_VALUE}, never a zero: the server sends zeros for every measured
+ * field while unmetered, for every share while no line has a charge, and for
+ * in-flight counts whose read failed.
  *
  * Pure and DOM-free, so node:test drives it (test/allocation-panel.test.mts);
  * the dashboard ships no JSX test runner.
@@ -31,7 +33,7 @@ export interface AllocationRow {
   /** Set share, 0-100; the allocation file's own value, known even while unmetered. */
   setShare: number;
   set: string;
-  /** Actual share, 0-100, or null while unmetered. */
+  /** Actual share, 0-100, or null while unmetered or while no line has a charge to share. */
   actualShare: number | null;
   actual: string;
   cost: string;
@@ -49,8 +51,8 @@ export interface AllocationView {
   reason: string | null;
   /** ISO start of the unmetered episode, or null when no start is recorded. */
   unmeteredSince: string | null;
-  /** ISO time of the newest usage event, or null when there is none. */
-  lastUsage: string | null;
+  /** Why no line has an actual share; null when they have one. */
+  noActual: string | null;
   rows: AllocationRow[];
   inFlightTotal: number | null;
   concurrencyCap: number | null;
@@ -68,9 +70,8 @@ const wait = (ms: number | null): string =>
   ms === null ? UNKNOWN_VALUE : formatDuration(ms / 1000, { precision: ms < 60_000 ? "seconds" : "minutes" });
 
 function lifecycleLabel(l: AllocationLineState): string {
-  if (l.lifecycle !== null && l.lifecycle !== "active") return l.lifecycle;
-  if (l.setShare === 0) return "Mothballed";
   if (l.line === ORCHESTRATOR_LINE_ID) return "always on";
+  if (l.lifecycle === "active" && l.setShare === 0) return "Mothballed";
   return l.lifecycle ?? "unknown";
 }
 
@@ -86,14 +87,15 @@ function deficitLabel(l: AllocationLineState): string {
 export function allocationView(data: AllocationSnapshot | null | undefined): AllocationView | null {
   if (!data || !Array.isArray(data.lines) || typeof data.metered !== "boolean" || !data.overhead) return null;
   const { metered } = data;
-  // A failed usage read counts no dispatch as in flight; the other causes still count them.
-  const countsInFlight = data.unmeteredReason !== "ledger-unreadable" && data.unmeteredReason !== "allocation-invalid";
+  const countsInFlight = data.inFlightKnown !== false;
+  const charged = data.lines.reduce((sum, l) => sum + l.actualMicros, 0);
+  const noActual = !metered ? "unmetered" : charged === 0 ? "no charged usage yet" : null;
   const rows = data.lines.map((l): AllocationRow => ({
     line: l.line,
     setShare: l.setShare,
     set: pct(l.setShare),
-    actualShare: metered ? l.actualShare * 100 : null,
-    actual: metered ? pct(l.actualShare * 100) : UNKNOWN_VALUE,
+    actualShare: noActual === null ? l.actualShare * 100 : null,
+    actual: noActual === null ? pct(l.actualShare * 100) : UNKNOWN_VALUE,
     cost: metered ? usd(l.actualMicros) : UNKNOWN_VALUE,
     deficit: metered ? deficitLabel(l) : UNKNOWN_VALUE,
     inFlight: countsInFlight ? String(l.inFlight) : UNKNOWN_VALUE,
@@ -101,12 +103,12 @@ export function allocationView(data: AllocationSnapshot | null | undefined): All
     paused: l.paused,
     slotWait: l.slotWaitP50Ms === null && l.slotWaitP95Ms === null ? UNKNOWN_VALUE : `${wait(l.slotWaitP50Ms)} / ${wait(l.slotWaitP95Ms)}`,
   }));
-  const total = data.lines.reduce((sum, l) => sum + l.actualMicros, 0) + data.overhead.totalMicros;
+  const total = charged + data.overhead.totalMicros;
   return {
     metered,
     reason: metered ? null : data.unmeteredReason ? REASON_TEXT[data.unmeteredReason] : "no cause was reported",
     unmeteredSince: metered ? null : iso(data.unmeteredSinceMs),
-    lastUsage: iso(data.lastUsageMs),
+    noActual,
     rows,
     inFlightTotal: countsInFlight ? data.lines.reduce((sum, l) => sum + l.inFlight, 0) : null,
     concurrencyCap: data.concurrencyCap,
@@ -125,9 +127,10 @@ export function allocationView(data: AllocationSnapshot | null | undefined): All
 
 /** Builder Health's tile: the orchestrator line's actual share against its set share. */
 export function orchestratorLineTile(data: AllocationSnapshot | null | undefined): { value: string; sub: string } {
-  const row = allocationView(data)?.rows.find((r) => r.line === ORCHESTRATOR_LINE_ID);
-  if (!row) return { value: UNKNOWN_VALUE, sub: "unavailable" };
-  return { value: row.actual, sub: row.actualShare === null ? `unmetered · set ${row.set}` : `set ${row.set} · 7d` };
+  const view = allocationView(data);
+  const row = view?.rows.find((r) => r.line === ORCHESTRATOR_LINE_ID);
+  if (!view || !row) return { value: UNKNOWN_VALUE, sub: "unavailable" };
+  return { value: row.actual, sub: view.noActual === null ? `set ${row.set} · 7d` : `${view.noActual} · set ${row.set}` };
 }
 
 /**

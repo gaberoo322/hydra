@@ -7,8 +7,8 @@ import { allocationView, trustPayload, UNKNOWN_VALUE } from "../../../lib/alloca
  * AllocationPanel: how usage is split between Hydra's own work and each Target,
  * against the operator's set shares (issue #6069, ADR-0048 Decision 6).
  *
- * Reads `/allocation` only. Every share and deficit is the server's, and
- * lib/allocation-view.ts only formats them.
+ * Reads `/allocation` only. Every line's share and deficit is the server's;
+ * lib/allocation-view.ts formats them.
  *
  * Trust seam: a failed first load, a malformed payload and an unmetered payload
  * all derive `unknown` through derivePageStatus. The unmetered one still has set
@@ -21,13 +21,13 @@ import { allocationView, trustPayload, UNKNOWN_VALUE } from "../../../lib/alloca
 const LINE_COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
 const colorAt = (i) => LINE_COLORS[i] ?? "#71717a";
 
-function ShareBar({ testId, label, rows, share, text }) {
-  const known = rows.some((r) => r[share] !== null);
+/** `missing` captions a bar that has nothing to draw. */
+function ShareBar({ testId, label, rows, share, text, missing = null }) {
   return (
     <div className="flex items-center gap-3">
       <div className="w-12 shrink-0 text-xs text-zinc-400">{label}</div>
       <div data-testid={testId} className="flex h-4 min-w-0 flex-1 gap-0.5 overflow-hidden rounded bg-zinc-800">
-        {known &&
+        {missing === null &&
           rows.map((r, i) =>
             r[share] > 0 ? (
               <div
@@ -38,7 +38,7 @@ function ShareBar({ testId, label, rows, share, text }) {
             ) : null,
           )}
       </div>
-      {!known && <div className="shrink-0 text-xs text-zinc-500">unknown</div>}
+      {missing !== null && <div className="shrink-0 text-xs text-zinc-500">{missing}</div>}
     </div>
   );
 }
@@ -85,7 +85,7 @@ function LinesTable({ view }) {
                 {r.line}
               </th>
               <td className={`${TD} text-zinc-200`}>{r.set}</td>
-              <td className={`${TD} ${measured}`}>{r.actual}</td>
+              <td className={`${TD} ${r.actual === UNKNOWN_VALUE ? "text-zinc-600" : "text-zinc-200"}`}>{r.actual}</td>
               <td className={`${TD} ${measured}`}>{r.cost}</td>
               <td className={`${TD} ${measured}`}>{r.deficit}</td>
               <td className={`${TD} ${r.inFlight === UNKNOWN_VALUE ? "text-zinc-600" : "text-zinc-200"}`}>{r.inFlight}</td>
@@ -168,7 +168,7 @@ export default function AllocationPanel() {
             <>
               <div className="space-y-1.5">
                 <ShareBar testId="allocation-bar-set" label="Set" rows={view.rows} share="setShare" text="set" />
-                <ShareBar testId="allocation-bar-actual" label="Actual" rows={view.rows} share="actualShare" text="actual" />
+                <ShareBar testId="allocation-bar-actual" label="Actual" rows={view.rows} share="actualShare" text="actual" missing={view.noActual} />
               </div>
               <LinesTable view={view} />
             </>
