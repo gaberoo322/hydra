@@ -12,6 +12,7 @@ process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
 const { recordActiveLines, listActiveLineTurns, activeLinesDayKey, activeLinesExpireAtSec, ACTIVE_LINE_RETENTION_DAYS, DAY_MS } =
   await import("../src/redis/allocation.ts");
+const { getUnmeteredEpisode, openUnmeteredEpisode, markUnmeteredAlerted, closeUnmeteredEpisode } = await import("../src/redis/allocation.ts");
 const { recordSlotWaits, listSlotWaits, slotWaitsDayKey } = await import("../src/redis/allocation.ts");
 const { createAllocationRouter } = await import("../src/api/allocation.ts");
 
@@ -27,11 +28,37 @@ beforeEach(async () => {
   const keys = [
     ...(await redis().keys("hydra:allocation:active-lines:day:*")),
     ...(await redis().keys("hydra:allocation:slot-waits:day:*")),
+    ...(await redis().keys("hydra:allocation:unmetered")),
   ];
   if (keys.length > 0) await redis().del(...keys);
 });
 after(async () => {
   await redis().quit();
+});
+
+describe("unmetered episode accessor", () => {
+  test("an opened episode reads its start un-alerted, then alerted once marked", async () => {
+    await openUnmeteredEpisode(T0);
+    assert.deepEqual(await getUnmeteredEpisode(), { sinceMs: T0, alerted: false });
+    await markUnmeteredAlerted(T0 + 1);
+    assert.deepEqual(await getUnmeteredEpisode(), { sinceMs: T0, alerted: true });
+  });
+
+  test("a closed episode reads null and the next one opens un-alerted", async () => {
+    await openUnmeteredEpisode(T0);
+    await markUnmeteredAlerted(T0 + 1);
+    await closeUnmeteredEpisode();
+    assert.equal(await getUnmeteredEpisode(), null);
+    await openUnmeteredEpisode(T0 + 2);
+    assert.deepEqual(await getUnmeteredEpisode(), { sinceMs: T0 + 2, alerted: false });
+  });
+
+  test("an undecodable start reads as no episode, and opening replaces it whole", async () => {
+    await redis().hset("hydra:allocation:unmetered", "sinceMs", "not-a-time", "alertedMs", "1");
+    assert.equal(await getUnmeteredEpisode(), null);
+    await openUnmeteredEpisode(T0);
+    assert.deepEqual(await getUnmeteredEpisode(), { sinceMs: T0, alerted: false });
+  });
 });
 
 describe("active-line record accessor", () => {

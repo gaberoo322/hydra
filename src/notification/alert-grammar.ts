@@ -57,6 +57,7 @@ export function formatAlertMessage(event: AlertGrammarEvent): string {
       if (p.repair === "failed") return `~/hydra origin identity: ${p.reason || "wrong"} — observed origin ${p.url || "unknown"}; ${p.note || "auto-repair FAILED"}; restore the orchestrator remote from an operator shell and fetch origin`;
       return `~/hydra origin identity: ${p.reason || "wrong"} — observed origin ${p.url || "unknown"}; restore the orchestrator remote from an operator shell and fetch origin`;
     case E.GLM_DRAINER_STERILE: return `GLM drainer sterile: heartbeat live and eligible work queued, but zero drainer PRs — sustained ${fmtStreakMs(p.durationMs)} past the ${fmtStreakMs(p.thresholdMs)} threshold; the #3754 partition is hiding glm-eligible work from the Opus lane`;
+    case E.ALLOCATION_UNMETERED: return `Usage allocation unmetered (${p.reason || "unknown reason"}) for ${fmtStreakMs(p.durationMs)}: dispatch continues, but actual shares and deficits are unknown`;
     default: return `${event.type}: ${JSON.stringify(p).slice(0, 200)}`;
   }
 }
@@ -115,8 +116,7 @@ export interface AlertGrammarEvent {
 /**
  * Severity tiers a dashboard alert can carry. The third leg of the
  * alert-build grammar alongside the per-kind table (which events become alerts)
- * and `formatAlertMessage` (what the alert says). `"warning"` stays in the
- * union even though no live type maps to it since issue #5044 — the dashboard
+ * and `formatAlertMessage` (what the alert says). The dashboard
  * reads this field, so the union is a wire contract, not a formatter arm.
  */
 export type AlertSeverity = "error" | "warning" | "info";

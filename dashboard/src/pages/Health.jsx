@@ -13,6 +13,7 @@ import { healthVerdicts } from "../lib/control-verdicts.ts";
 import { housekeepingSummary } from "../lib/health-verdicts.ts";
 import LocalTimestamp from "../components/LocalTimestamp.jsx";
 import DeployAxes from "../components/pages/health/DeployAxes.jsx";
+import AllocationPanel from "../components/pages/health/AllocationPanel.jsx";
 import CostPanel from "../components/pages/health/CostPanel.jsx";
 import ServiceStrip from "../components/pages/health/ServiceStrip.jsx";
 import AlertsPanel from "../components/pages/health/AlertsPanel.jsx";
@@ -26,6 +27,7 @@ import AlertsPanel from "../components/pages/health/AlertsPanel.jsx";
  *   Deep     — GET /health/deep surfaced as a status chip + subsystem lights
  *   Autopilot— RUNNING/PAUSED chip + the relocated pause/resume control
  *   Brake    — emergency brake with a mandatory second confirm step
+ *   Allocation — set vs actual usage share per line (AllocationPanel)
  *   Cost     — three independently-timestamped figures (CostPanel)
  *
  * Trust seam (slice alpha #4006, ADR-0034 §5): every value renders through
@@ -38,8 +40,7 @@ import AlertsPanel from "../components/pages/health/AlertsPanel.jsx";
  * `/scheduler/status`; `AlertsPanel` owns `/alerts`; `CostPanel` gains a
  * fourth headline tile (`/now/cost-burn`) plus a collapsed "Breakdown"
  * disclosure over `/metrics/cost`, `/metrics/cost-efficiency` and
- * `/metrics/cost-by-outcome`. This file itself owns the one remaining
- * literal, `/capacity`, rendered below as a single chip (INV-1/INV-7).
+ * `/metrics/cost-by-outcome`.
  *
  * Actions are SERVER-CONFIRMED, never optimistic (design-concept 2880e735
  * INV-6): the control shows a pending state and only re-renders once the
@@ -139,25 +140,6 @@ export default function Health() {
     freshnessMs: 5 * 60 * 1000,
   });
 
-  // ---- Capacity: one chip (issue #4630, design-concept 883fd8c2 INV-1/7) ---
-  // Activity-tier budget (poll 5m / budget 30m) — this file owns the
-  // "/capacity" literal verbatim, per INV-1.
-  const capacity = useApi("/capacity", { poll: 5 * 60_000 });
-  const capacityStatus = payloadStatus({
-    data: capacity.data,
-    error: capacity.error,
-    loading: capacity.loading,
-    freshnessMs: 30 * 60 * 1000,
-  });
-  const capacityUnknown = capacityStatus === "loading" || capacityStatus === "unknown";
-  const capacityStale = capacityStatus === "stale";
-  const floorStatus = capacity.data?.floorStatus;
-  const CAPACITY_CHIP = {
-    met: "bg-emerald-500/10 text-emerald-300 border border-emerald-500/40",
-    breached: "bg-rose-500/20 text-rose-200 border border-rose-500/60",
-    unmeasured: "bg-zinc-700/40 text-zinc-400 border border-zinc-600",
-  };
-
   // ---- Write controls: registry entries + the undo-window host -------------
   // (issue #4629) One registry read, no poll; pause's immediate-with-undo
   // window is hosted at page level. Every affordance awaits refreshHealth
@@ -235,35 +217,6 @@ export default function Health() {
       <DeployAxes data={health.data} status={healthStatus} />
 
       <ServiceStrip entries={registry} />
-
-      {/* ---- Capacity: one chip (INV-7); floorStatus rendered verbatim ------ */}
-      <section data-testid="capacity-section" className="space-y-1">
-        <div className="flex items-baseline justify-between gap-2 flex-wrap">
-          <h2 className="text-sm uppercase tracking-wide text-zinc-400">Capacity</h2>
-          <AsOf generatedAt={capacity.data?.generatedAt} stale={capacityStale} />
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {capacityUnknown ? (
-            <Chip
-              testId="capacity-chip"
-              className="bg-zinc-700/40 text-zinc-400 border border-zinc-600"
-              label="UNKNOWN"
-            />
-          ) : (
-            // floorStatus rendered VERBATIM — "unmeasured" never renders as "met" (INV-9).
-            <Chip
-              testId="capacity-chip"
-              className={CAPACITY_CHIP[floorStatus] ?? CAPACITY_CHIP.unmeasured}
-              label={String(floorStatus ?? "unmeasured").toUpperCase()}
-            />
-          )}
-          {!capacityUnknown && (
-            <span className="text-xs text-zinc-500">
-              orchestrator share {Math.round((capacity.data?.orchestrator?.share ?? 0) * 100)}%
-            </span>
-          )}
-        </div>
-      </section>
 
       {/* ---- Deep health: the richest payload, surfaced as lights ---------- */}
       <section data-testid="deep-section" className="space-y-2">
@@ -513,6 +466,8 @@ export default function Health() {
           </p>
         )}
       </section>
+
+      <AllocationPanel />
 
       <CostPanel />
     </div>

@@ -662,7 +662,7 @@ describe("KIND_TABLE — the one per-kind table", () => {
     ]);
     const missing = [...expected].filter((k) => !Object.hasOwn(KIND_TABLE, k));
     assert.deepEqual(missing, [], `kinds with no KIND_TABLE row: ${missing.join(", ")}`);
-    assert.equal(Object.keys(KIND_TABLE).length, 31);
+    assert.equal(Object.keys(KIND_TABLE).length, 32);
   });
 
   test("PAGE_KINDS, BRIEF_KINDS and ALERT_TYPES are derived from the table", () => {
@@ -671,7 +671,7 @@ describe("KIND_TABLE — the one per-kind table", () => {
       [...ALERT_TYPES].sort(),
       Object.entries(KIND_TABLE).filter(([, r]) => r.alert !== false).map(([k]) => k).sort(),
     );
-    assert.equal(ALERT_TYPES.size, 7);
+    assert.equal(ALERT_TYPES.size, 8);
     assert.equal(ALERT_TYPES.has("launch:pause_forgotten"), false);
     assert.equal(isPageKind("constructor"), false, "prototype keys are not kinds");
   });

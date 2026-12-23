@@ -96,6 +96,7 @@ import { getReconcilerHealth } from "../redis/reconciler.ts";
 // same payload, same edge-trigger timing. Mirrors the status-projection.ts /
 // rolling-rates.ts extractions (#2974).
 import { emitTickStagnationAlerts } from "./tick-stagnation-alert.ts";
+import { emitTickUnmeteredAlert } from "./tick-unmetered-alert.ts";
 // Status projection (issue #2935) + its types were lifted into a sibling
 // module in #2974 so the heartbeat file carries only the state machine. The
 // `SchedulerStatus` return type, `StatusProjectionDeps`, `SchedulerStateSnapshot`,
@@ -277,6 +278,10 @@ export interface HeartbeatControllerDeps {
    */
   emitTickStagnationAlerts?: (eventBus: unknown) => Promise<void>;
 
+  // --- Unmetered-allocation alert (issue #6069, ADR-0048 Decision 6) ---
+  /** Per-tick unmetered-allocation alert; same fire-and-forget contract as the emit above. */
+  emitTickUnmeteredAlert?: (eventBus: unknown) => Promise<void>;
+
   // --- Morning Brief tick (ADR-0045 Decision 7, issue #5047) ---
   /**
    * Per-tick Morning Brief poll. The brief has NO timer of its own: its timing
@@ -316,6 +321,7 @@ export class HeartbeatController {
   private readonly getAutopilotPaused: () => Promise<{ paused: boolean; since?: number }>;
   private readonly getReconcilerHealth: () => Promise<import("../redis/reconciler.ts").ReconcilerHealthRecord | null>;
   private readonly emitTickStagnationAlerts: (eventBus: unknown) => Promise<void>;
+  private readonly emitTickUnmeteredAlert: (eventBus: unknown) => Promise<void>;
   private tickMorningBrief: () => Promise<unknown>;
 
   constructor(deps: HeartbeatControllerDeps = {}) {
@@ -338,6 +344,7 @@ export class HeartbeatController {
     this.getAutopilotPaused = deps.getAutopilotPaused ?? getAutopilotPaused;
     this.getReconcilerHealth = deps.getReconcilerHealth ?? getReconcilerHealth;
     this.emitTickStagnationAlerts = deps.emitTickStagnationAlerts ?? emitTickStagnationAlerts;
+    this.emitTickUnmeteredAlert = deps.emitTickUnmeteredAlert ?? emitTickUnmeteredAlert;
     this.tickMorningBrief = deps.tickMorningBrief ?? (async () => undefined);
   }
 
@@ -491,6 +498,11 @@ export class HeartbeatController {
     // `./tick-stagnation-alert.ts`; the heartbeat only fires the injected emit.
     this.emitTickStagnationAlerts(eventBus).catch((err: any) =>
       logger.error({ err }, "stagnation-alert emit failed"),
+    );
+
+    // Issue #6069: advance the unmetered-allocation episode. Same contract.
+    this.emitTickUnmeteredAlert(eventBus).catch((err: any) =>
+      logger.error({ err }, "unmetered-alert emit failed"),
     );
 
     // Issue #5047 (ADR-0045 Decision 7): poll the Morning Brief. The scheduler

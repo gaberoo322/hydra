@@ -167,6 +167,7 @@
         ],
         "redis-keys": [
           "alerts",
+          "allocationUnmetered",
           "architectureLastRun",
           "attentionCalibrationDay",
           "attentionDismissals",
@@ -1161,8 +1162,8 @@
       "homes": [
         "/builder",
         "/now",
-        "/health",
         "/runs",
+        "/health",
         "/work",
         "/"
       ],

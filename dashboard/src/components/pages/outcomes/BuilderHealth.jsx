@@ -4,13 +4,14 @@ import { useApi } from "../../../hooks/useApi.js";
 import { Section } from "./Section.jsx";
 import { Sparkline } from "./Sparkline.jsx";
 import LocalTimestamp from "../../LocalTimestamp.jsx";
+import { orchestratorLineTile } from "../../../lib/allocation-view.ts";
 
 /**
  * BuilderHealth — the Builder-Health Scorecard widget (issue #732) plus the
  * per-realm stagnation deep-dive panel (issue #3291, epic #3285, ADR-0028).
  *
- * The builder-side counterpart to the OutcomeCards: "is the 25%
- * self-improvement investment producing a measurably better builder?".
+ * The builder-side counterpart to the OutcomeCards: "is Hydra's
+ * work on itself producing a measurably better builder?".
  * Surfaces all six candidate metrics + learning throughput, each with its
  * own native window. Degrades gracefully to "no data yet" when every
  * sub-source is empty — it never errors the page.
@@ -33,12 +34,15 @@ export function BuilderHealth({ windowDays = 7, prWindow = 50 }) {
     { poll: 5 * 60_000 },
   );
 
+  const allocation = useApi("/allocation", { poll: 5 * 60_000 });
+  // A failed refresh keeps the last payload; an unproven share reads unavailable, never current.
+  const orchestratorLine = orchestratorLineTile(allocation.error ? null : allocation.data);
+
   const [realm, setRealm] = useState("orch");
 
   const auto = data?.autonomyRate;
   const ttm = data?.timeToMerge;
   const rework = data?.reworkRate;
-  const share = data?.selfImprovementShare;
   const mutation = data?.mutationKillRateTrend;
   const scope = data?.scopeViolations;
   const learning = data?.learningThroughput;
@@ -56,7 +60,6 @@ export function BuilderHealth({ windowDays = 7, prWindow = 50 }) {
       (auto?.total ?? 0) === 0 &&
       (ttm?.samples ?? 0) === 0 &&
       (rework?.window ?? 0) === 0 &&
-      (share?.window ?? 0) === 0 &&
       (mutation?.series?.length ?? 0) === 0 &&
       (scope?.total ?? 0) === 0 &&
       (learning?.metaFrictionOpened ?? 0) === 0 &&
@@ -65,7 +68,7 @@ export function BuilderHealth({ windowDays = 7, prWindow = 50 }) {
   return (
     <Section
       title="Builder health"
-      subtitle="Is the 25% self-improvement investment producing a measurably better builder?"
+      subtitle="Is Hydra's work on itself producing a measurably better builder?"
       right={
         data?.generatedAt && (
           <>
@@ -93,20 +96,9 @@ export function BuilderHealth({ windowDays = 7, prWindow = 50 }) {
             sub={ttm && ttm.p90Minutes != null ? `p90 ${formatMinutes(ttm.p90Minutes)}` : `${ttm?.samples ?? 0} merges`}
           />
           <Stat
-            label="Self-improvement share"
-            value={share && share.window > 0 ? `${Math.round((share.share || 0) * 100)}%` : "—"}
-            sub={
-              share && share.window > 0
-                ? `floor ${Math.round((share.floor || 0.25) * 100)}% ${share.floorStatus === "met" ? "✅" : "⚠️"}`
-                : "unmeasured"
-            }
-            accent={
-              share?.floorStatus === "breached"
-                ? "text-amber-300"
-                : share?.floorStatus === "unmeasured"
-                  ? "text-zinc-500"
-                  : "text-zinc-100"
-            }
+            label="Orchestrator line: actual vs set"
+            value={orchestratorLine.value}
+            sub={orchestratorLine.sub}
           />
           <Stat
             label="Scope violations"

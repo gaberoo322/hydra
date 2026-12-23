@@ -541,9 +541,11 @@ describe("design-concept 883fd8c2 INV-1 — /health route-to-file literal owners
     assert.ok(src.includes('"/scheduler/status"'), "must fetch the literal /scheduler/status path");
   });
 
-  test("Health.jsx owns /capacity", () => {
-    const src = read("dashboard/src/pages/Health.jsx");
-    assert.ok(src.includes('"/capacity"'), "must fetch the literal /capacity path");
+  test("AllocationPanel.jsx owns /allocation and Health.jsx renders it without fetching /capacity", () => {
+    const page = read("dashboard/src/pages/Health.jsx");
+    assert.ok(page.includes("<AllocationPanel />"), "the page mounts the panel");
+    assert.ok(!page.includes('"/capacity"'), "the panel replaced the capacity chip");
+    assert.ok(read("dashboard/src/components/pages/health/AllocationPanel.jsx").includes('"/allocation"'));
   });
 
   test("AlertsPanel.jsx owns /alerts", () => {
