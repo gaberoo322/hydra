@@ -167,6 +167,7 @@
         ],
         "redis-keys": [
           "alerts",
+          "allocationUnmetered",
           "architectureLastRun",
           "attentionCalibrationDay",
           "attentionDismissals",
