@@ -32,7 +32,7 @@ Run `cd "$HOME/hydra" && npx tsx scripts/target/experiment-escalations.ts reconc
 
 ## Commit, guard, push
 
-**Operator-only surface guard, before EVERY push.** Commit first, then run `cd "$HOME/hydra" && npx tsx scripts/target/experiment-surface-guard.ts --repo "${TARGET_WT:?}" && git -C "${TARGET_WT:?}" push origin "HEAD:<head branch>"`. On `dirty-tree`, commit or remove leftovers and rerun. Otherwise abort without pushing and report: gate, risk-template and invariant edits stay operator-only.
+**Operator-only surface guard, before EVERY push.** Commit first, then run `cd "$HOME/hydra" && npx tsx scripts/target/experiment-surface-guard.ts --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --repo "${TARGET_WT:?}" && git -C "${TARGET_WT:?}" push origin "HEAD:<head branch>"`. On `dirty-tree`, commit or remove leftovers and rerun. Otherwise abort without pushing and report: gate, risk-template and invariant edits stay operator-only.
 
 ## Never
 
