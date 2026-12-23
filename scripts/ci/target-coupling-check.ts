@@ -122,7 +122,7 @@ export function deriveHardLiterals(path?: string): string[] {
 }
 
 /**
- * Domain-vocab denylist — betting-domain terms that couple the orchestrator to
+ * Domain-vocab denylist — Target-domain vocabulary that couples the orchestrator to
  * the current target's problem domain. Matched as whole words (case-insensitive)
  * so substrings of unrelated identifiers don't false-positive. Shared verbatim
  * by every lane.
@@ -131,6 +131,7 @@ const VOCAB_DENYLIST = [
   "kalshi",
   "polymarket",
   "bankroll",
+  "PortfolioShellNav",
 ];
 
 export type Severity =

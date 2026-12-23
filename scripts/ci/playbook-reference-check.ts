@@ -254,7 +254,7 @@ function hasWholeWord(text: string, ident: string): boolean {
   return new RegExp(`(?<![\\w$])${escapeRegExp(ident)}(?![\\w$])`).test(text);
 }
 
-function isTargetPlaybook(file: string): boolean {
+export function isTargetPlaybook(file: string): boolean {
   const base = file.slice(file.lastIndexOf("/") + 1);
   return base.startsWith("hydra-target-") || base.startsWith("target-");
 }
