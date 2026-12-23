@@ -1,0 +1,1 @@
+- fix: count a dispatch as in flight only while the autopilot run that launched it is live (#6176)
