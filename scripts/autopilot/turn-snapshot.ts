@@ -541,7 +541,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   route(tss);
   // The legacy flat projection reads the first member (the only one when the fleet has one Target). An empty
   // fleet projects each collector's fail-closed fallback.
-  const targetBoard = members.length > 0 ? boardOf(0) : targetBoardFallbackSnapshot();
+  const targetBoard = members.length > 0 ? boardOf(0) : targetBoardFallbackSnapshot(DEGRADE.READ_FAILED);
   const flat = tss[0]?.values;
   const fleetValues: FleetTargetValues[] = members.map((m, i) => ({
     id: m.id,
@@ -573,7 +573,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     scout: rv.scout,
     archBoards: rv["arch-cleanup-boards"],
     hitlGrill: rv["hitl-grill"],
-    targetScan: flat?.targetScan ?? targetScanFallbackSnapshot(),
+    targetScan: flat?.targetScan ?? targetScanFallbackSnapshot(DEGRADE.READ_FAILED),
     targetRiskSurface: flat?.targetRiskSurface ?? { manifest: { ok: false, reason: DEGRADE.READ_FAILED } },
     targetExperiment: flat?.targetExperiment,
     retro: rv.retro,
