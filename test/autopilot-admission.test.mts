@@ -18,6 +18,7 @@ interface Case {
   freed?: string[];
   scope?: string;
   burned?: string[];
+  paused?: boolean;
   mothballed?: boolean;
   capped?: boolean;
 }
@@ -48,6 +49,7 @@ v = admission.admit(
     scope=c.get("scope", "all"),
     burned_classes=set(c.get("burned", [])),
     rows=c["rows"],
+    target_paused=c.get("paused", False),
     line_mothballed=c.get("mothballed", False),
     concurrency_capped=c.get("capped", False),
 )
@@ -61,6 +63,7 @@ print(json.dumps({'gate': v.gate, 'order': admission.GATE_ORDER}))
 const FAIL: Record<string, Case> = {
   usage_dispatch_blocked: { dispatch_blocked: true },
   usage_shed: { shed: ["dev_orch"] },
+  target_paused: { paused: true },
   line_mothballed: { mothballed: true },
   slot_busy: { slots: { dev_orch: "agent-1" } },
   scope_excluded: { scope: "target-only" },
@@ -98,5 +101,4 @@ describe("admission.admit", () => {
       }
     }
   });
-
 });
