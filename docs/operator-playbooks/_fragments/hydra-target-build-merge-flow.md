@@ -524,14 +524,9 @@ This endpoint writes the full cycle record. `reap.py` also fires `POST /autopilo
 
 Publish event:
 ```bash
-# Carry the merged file paths so the `cycle:completed` reactor can tier-classify
-# the cycle's side. $FILES_CHANGED above is the INTEGER COUNT the metrics trend
-# consumes; THIS is the string[] path list the side classifier consumes.
-FILES_JSON=$(gh pr view "$PR_NUM" --repo "$TARGET_GH_REPO" \
-  --json files --jq 'map(.path)' 2>/dev/null || echo '[]')
 hydra raw POST /events/publish "{
   \"type\":\"cycle:completed\",\"correlationId\":\"$CYCLE_ID\",
-  \"payload\":{\"source\":\"claude\",\"taskTitle\":\"$TASK_TITLE\",\"commitSha\":\"$COMMIT_SHA\",\"merged\":true,\"filesChanged\":$FILES_JSON,\"testDelta\":$((TESTS_AFTER - TESTS_BEFORE))}
+  \"payload\":{\"source\":\"claude\",\"taskTitle\":\"$TASK_TITLE\",\"commitSha\":\"$COMMIT_SHA\",\"merged\":true,\"testDelta\":$((TESTS_AFTER - TESTS_BEFORE))}
 }"
 ```
 

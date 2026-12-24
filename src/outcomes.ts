@@ -14,9 +14,8 @@
  * SECOND source is implemented — see the FUTURE SOURCES note above
  * `getOutcomeValue`.
  *
- * Foundational dependency for #243/#244 (Tier-2 outcome holdback) and
- * the capacity-floor dispatcher (#245). (#242 stuckness detector retired
- * in ADR-0010.) Per CLAUDE.md conventions:
+ * Foundational dependency for #243/#244 (Tier-2 outcome holdback). (#242
+ * stuckness detector retired in ADR-0010.) Per CLAUDE.md conventions:
  *   - Never throws. All error paths return structured `{ ok: false, errors }`.
  *   - All errors logged with `[outcomes]` prefix.
  *   - Zero new dependencies — uses node:fs + a hand-rolled YAML subset parser

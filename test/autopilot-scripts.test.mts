@@ -19,9 +19,8 @@
  *   dispatch.sh log    — appends one line to the run log
  *   drain.sh           — prints the final summary line
  *
- * Network-dependent scripts (the Turn Snapshot, recover-stale, dispatch's
- * capacity-writeback subcommand) are NOT smoke-tested at the bash
- * level — they're shell-pure plumbing around `gh` / `hydra raw` and
+ * Network-dependent scripts (the Turn Snapshot, recover-stale) are NOT
+ * smoke-tested at the bash level — they're shell-pure plumbing around `gh` / `hydra raw` and
  * would only test those CLIs.
  */
 

@@ -70,7 +70,8 @@ self-observation instruments returning false green.
 ## Key findings
 
 ### F1 — The capacity-floor recorder is dead, and it takes two systems down with it
-`/api/capacity` shows `last20` as **100% `side: "idle"`**, newest entry 2026-08-11,
+*Closed: the recorder, its routes and its outcome were deleted (ADR-0048 Decision 6, #6070).*
+Its read route shows `last20` as **100% `side: "idle"`**, newest entry 2026-08-11,
 while 94 PRs merged. `orchestrator-share.txt` therefore reads `0` — not because the
 share is zero but because nothing is recording. Consequences:
 - `orchestrator-self-improvement-share`, one of only **two** declared outcomes, is
@@ -140,15 +141,16 @@ strong model; Hydra sends effectively 100% to Sonnet-or-above.
 never green. *Why:* the only dial for vector 6 currently reports success on no data.
 *Evidence:* `{share: 0, floor: 0.25, window: 0, floorMet: true}` with 99 commits in 7d.
 *Files:* `src/api/builder-health.ts`, `src/capacity-floor.ts`. *Risk:* low, observability
-only. *Dependency:* none.
+only. *Dependency:* none. *Closed: `floorMet` and its source module were deleted (#6070).*
 
 **Q2 — Repair the capacity-floor recorder.**
 *What:* Find why `recordCycleSide` classifies every cycle `idle`; restore
 orchestrator/target classification. *Why:* it silently kills one of two outcomes, the
-attribution regression, and Q1's data source. *Evidence:* `/api/capacity` `last20` all
+attribution regression, and Q1's data source. *Evidence:* the recorder's `last20` all
 `idle`, newest 2026-08-11, vs 94 merged PRs; `/api/attribution` beta=0 across 181 obs.
 *Files:* `src/notification/cycle-completed-reactor.ts`, `src/notification-consumer.ts`,
 `scripts/autopilot/dispatch.sh`. *Risk:* low. *Dependency:* none — **unblocks Q1, M1, S2.**
+*Closed: the recorder was deleted, not repaired (ADR-0048 Decision 6, #6070).*
 
 **Q3 — Consume `ineffective-rules` instead of merely computing it.**
 *What:* Auto-demote promoted rules with `rateRatio >= 0.95` and `daysSincePromotion > 30`;
@@ -215,6 +217,7 @@ orch-only pin drove Target merges 176→1 — the diagnosis is shared, the autom
 what is missing. *Evidence:* 99 orch vs 1 Target commit (7d); 222 vs 121 (30d).
 *Risk:* high. *Dependency:* **strictly downstream of Q2** — enforcing a ceiling on a dead
 metric would be worse than no ceiling.
+*Closed: the floor was replaced by the operator-set `orchestrator` allocation line (ADR-0048).*
 
 ## Comparison to state of the art
 
@@ -236,7 +239,6 @@ metric would be worse than no ceiling.
 
 ## Next-review triggers
 
-- `orchestrator-share.txt` still reading 0 seven days after Q2 ships.
 - `forecast-calibration-brier` remaining inside its noise band (±0.005) for another 14 days.
 - Any producer class dark for > 14 consecutive days.
 - Self-referential share of merged PRs exceeding 70% over a rolling 30 days.

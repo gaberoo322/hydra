@@ -25,7 +25,7 @@
  *
  * Extended for issue #4630 (design-concept 883fd8c2 — homes the remaining
  * dark /health reads):
- *   - INV-2  /capacity, /scheduler/status, /metrics/cost,
+ *   - INV-2  /scheduler/status, /metrics/cost,
  *            /metrics/cost-efficiency and /metrics/cost-by-outcome each gain
  *            a top-level generatedAt (additive; no existing field renamed —
  *            hydra-watchdog.sh parses /scheduler/status).
@@ -50,7 +50,6 @@ import { dirname, join } from "node:path";
 
 import { createHealthRouter } from "../src/api/health.ts";
 import { createMetricsCostRouter } from "../src/api/metrics-cost.ts";
-import { createCapacityRouter } from "../src/api/capacity.ts";
 import { createSchedulerRouter } from "../src/api/scheduler.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -403,34 +402,6 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
 });
 
 // ---------------------------------------------------------------------------
-// GET /capacity — additive generatedAt (issue #4630, design-concept 883fd8c2
-// INV-2). New top-level describe with its own before/after (CLAUDE.md
-// shared-Redis-teardown authoring rule) — capacity-floor.ts's history reader
-// touches real Redis via the shared per-run test DB, same seam
-// test/capacity-floor.test.mts already exercises directly.
-// ---------------------------------------------------------------------------
-
-describe("GET /capacity — generatedAt (issue #4630 INV-2)", () => {
-  test("carries a machine-readable generatedAt ISO timestamp, additive to the existing shape", async () => {
-    const router = createCapacityRouter({ now });
-    const handler = findHandler(router, "GET", "/capacity");
-    assert.ok(handler);
-    const res = mockRes();
-    await handler(mockReq({ url: "/capacity" }), res);
-
-    assert.equal(res._status, 200);
-    assert.equal(res._body.generatedAt, NOW.toISOString());
-    assert.ok(Number.isFinite(Date.parse(res._body.generatedAt)));
-    // Additive: every pre-existing #245 field survives.
-    assert.ok(res._body.orchestrator);
-    assert.ok(res._body.target);
-    assert.ok("floorStatus" in res._body);
-    assert.ok("floorMet" in res._body);
-    assert.ok(Array.isArray(res._body.last20));
-  });
-});
-
-// ---------------------------------------------------------------------------
 // GET /scheduler/status — additive generatedAt (issue #4630, design-concept
 // 883fd8c2 INV-2). No existing field removed or renamed — hydra-watchdog.sh
 // parses this response.
@@ -541,10 +512,9 @@ describe("design-concept 883fd8c2 INV-1 — /health route-to-file literal owners
     assert.ok(src.includes('"/scheduler/status"'), "must fetch the literal /scheduler/status path");
   });
 
-  test("AllocationPanel.jsx owns /allocation and Health.jsx renders it without fetching /capacity", () => {
+  test("AllocationPanel.jsx owns /allocation and Health.jsx renders it", () => {
     const page = read("dashboard/src/pages/Health.jsx");
     assert.ok(page.includes("<AllocationPanel />"), "the page mounts the panel");
-    assert.ok(!page.includes('"/capacity"'), "the panel replaced the capacity chip");
     assert.ok(read("dashboard/src/components/pages/health/AllocationPanel.jsx").includes('"/allocation"'));
   });
 

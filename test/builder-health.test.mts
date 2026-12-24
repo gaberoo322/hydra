@@ -211,15 +211,6 @@ function happyDeps(overrides: Partial<BuilderHealthDeps> = {}): BuilderHealthDep
     now: NOW,
     prWindow: 50,
     windowDays: 7,
-    getCapacitySnapshot: async () =>
-      ({
-        orchestrator: { share: 0.4, count: 4, window: 10, floor: 0.25 },
-        target: { share: 0.6, count: 6 },
-        idle: { count: 2 },
-        floorStatus: "met",
-        floorMet: true,
-        recent: [],
-      }) as any,
     getAggregateStats: async () =>
       ({ cycles: 20, regressionRate: 5, noOpMergeRate: 10 }) as any,
     getMetricsTrend: async () =>
@@ -267,9 +258,19 @@ describe("getBuilderHealthScorecard — composition", () => {
   test("composes every metric from stubbed sources", async () => {
     const card = await getBuilderHealthScorecard(happyDeps());
 
-    assert.equal(card.selfImprovementShare?.share, 0.4);
-    assert.equal(card.selfImprovementShare?.floorStatus, "met");
-    assert.equal(card.selfImprovementShare?.floorMet, true);
+    assert.deepEqual(Object.keys(card).sort(), [
+      "autonomyRate",
+      "firstPassQaYield",
+      "generatedAt",
+      "learningThroughput",
+      "mutationKillRateTrend",
+      "parentExceptionRate",
+      "parkRatePerArm",
+      "reworkRate",
+      "scopeViolations",
+      "stagnation",
+      "timeToMerge",
+    ]);
 
     assert.equal(card.reworkRate?.regressionRate, 5);
     assert.equal(card.reworkRate?.noOpMergeRate, 10);
@@ -300,39 +301,14 @@ describe("getBuilderHealthScorecard — composition", () => {
   test("a throwing sub-source degrades to null, never throws", async () => {
     const card = await getBuilderHealthScorecard(
       happyDeps({
-        getCapacitySnapshot: async () => {
+        getAggregateStats: async () => {
           throw new Error("redis down");
         },
       }),
     );
-    assert.equal(card.selfImprovementShare, null);
+    assert.equal(card.reworkRate, null);
     // Other metrics still computed.
     assert.equal(card.autonomyRate?.total, 2);
-  });
-
-  test("unmeasured floor passes through: floorStatus unmeasured, floorMet null, every field kept (#4298)", async () => {
-    // The issue's evidence payload: 99 merges, window 0 — the vacuous green.
-    const card = await getBuilderHealthScorecard(
-      happyDeps({
-        getCapacitySnapshot: async () =>
-          ({
-            orchestrator: { share: 0, count: 0, window: 0, floor: 0.25 },
-            target: { share: 0, count: 0 },
-            idle: { count: 7 },
-            floorStatus: "unmeasured",
-            floorMet: null,
-            recent: [],
-          }) as any,
-      }),
-    );
-    // The tri-state is passed through, not re-derived here.
-    assert.equal(card.selfImprovementShare?.floorStatus, "unmeasured");
-    assert.equal(card.selfImprovementShare?.floorMet, null);
-    // INV-6 additive contract: every pre-existing field survives.
-    assert.equal(card.selfImprovementShare?.share, 0);
-    assert.equal(card.selfImprovementShare?.floor, 0.25);
-    assert.equal(card.selfImprovementShare?.orchestratorCount, 0);
-    assert.equal(card.selfImprovementShare?.window, 0);
   });
 
   test("unmerged PRs are excluded from the autonomy denominator", async () => {
