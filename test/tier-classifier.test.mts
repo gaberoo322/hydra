@@ -32,6 +32,7 @@ import {
   VERIFIER_CORE_PATHS,
 } from "../src/tier-classifier.ts";
 import { isVerifierCore, matchVerifierCore } from "../src/untouchable.ts";
+import { TS_RUNNER_ARGS, TS_RUNNER_BIN } from "./_helpers/ts-runner.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const WRAPPER = resolve(REPO_ROOT, "scripts/tier-classify.ts");
@@ -215,7 +216,7 @@ describe("tier classifier — multi-file PRs (monotonic MAX)", () => {
 
 describe("tier-classify.ts CLI wrapper", () => {
   function runCli(args: string[]): { code: number; stdout: string; stderr: string } {
-    const r = spawnSync("npx", ["tsx", WRAPPER, ...args], {
+    const r = spawnSync(TS_RUNNER_BIN, [...TS_RUNNER_ARGS, WRAPPER, ...args], {
       cwd: REPO_ROOT,
       encoding: "utf-8",
       env: { ...process.env, NODE_NO_WARNINGS: "1" },
