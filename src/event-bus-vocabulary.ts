@@ -13,7 +13,7 @@
 // Why a separate file: this module has ZERO import-time side effects — it does
 // NOT import `./redis/connection.ts` (or anything that transitively calls
 // `getRedisConnection()`), so the pure formatter modules (alert-grammar,
-// the Operator Channel's brief-lines, cycle-completed-reactor) and their tests can
+// the Operator Channel's brief-lines) and their tests can
 // derive their event interfaces from this vocabulary WITHOUT pulling the Redis
 // connection into scope at parse/load time. `event-bus.ts` imports the symbols
 // BACK from here (a value + a type), keeping a single source of truth.
@@ -177,7 +177,6 @@ type NotificationEventPayload = Record<string, unknown> & {
     after?: { passed?: number | string };
   };
   commitSha?: string;
-  filesChanged?: unknown[];
   rolledBack?: boolean;
   rollbackRisk?: string;
   durationMs?: number;

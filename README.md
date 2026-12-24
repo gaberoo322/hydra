@@ -56,7 +56,7 @@ Terms in **bold** are defined precisely in [`CONTEXT.md`](./CONTEXT.md); [`CONTE
 - **Outcome Holdback** — Tier-2 changes auto-merge but enter a multi-cycle watch against the pre-merge outcome baseline; regressions auto-revert. Reversibility over speed.
 - **Evidence-Backed State** — verification output, test results, diffs, and verdicts are stored in Redis per task transition. Agents don't self-report success; the system records proof.
 - **Compound Learning** — per-dispatch lesson capture, failure-pattern consolidation in Redis (recurring patterns are promoted in Redis and escalated to GitHub issues), and retro skills that turn completed runs into capped, deduplicated improvement proposals.
-- **Capacity floor** — 25% of capacity is reserved for orchestrator self-improvement regardless of target state; under-investing in the builder is the most expensive mistake to discover late ([ADR-0003](./docs/adr/0003-terminal-goal-hierarchy.md)).
+- **Orchestrator allocation line** — self-improvement is a required line in the operator-set usage allocation (`config/fleet/allocation.yaml`), so Target work cannot crowd out investment in the builder ([ADR-0048](./docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)).
 
 ## Safety Model
 

@@ -4,18 +4,15 @@
  * The builder-side counterpart to Target Outcomes (CONTEXT.md: **Builder
  * Health**). ADR-0013 elevates the builder itself to the durable asset and
  * the Orchestrator Vision (vector 6) mandates surfacing builder-health
- * honestly; ADR-0003's 25% self-improvement floor is an input budget with no
- * output signal today. This scorecard is that output signal: a small, trended
- * set of metrics answering "is the 25% investment producing a measurably
- * better builder?".
+ * honestly; the `orchestrator` allocation line (ADR-0048) is an input budget,
+ * and this scorecard is its output signal: a small, trended set of metrics
+ * answering "is that investment producing a measurably better builder?".
  *
  * # Composition, not green-field
  *
  * Almost every metric is composed read-only from existing, mostly-trended
  * substrate:
  *
- *   - Self-Improvement Share  — `capacity-floor.ts::getCapacitySnapshot`
- *                               (native window 20, ORCHESTRATOR_FLOOR=0.25).
  *   - Rework rate             — `metrics/aggregate.ts` regressionRate +
  *                               noOpMergeRate (heartbeat window 50).
  *   - Mutation-kill-rate trend — `metrics/trend.ts` getMetricsTrend
@@ -65,7 +62,6 @@ import {
   type AutonomyRateMetric,
   type TimeToMergeMetric,
 } from "./autonomy-rate.ts";
-import { getCapacitySnapshot, ORCHESTRATOR_FLOOR, DEFAULT_WINDOW_CYCLES, type CapacityFloorStatus } from "../capacity-floor.ts";
 import { getAggregateStats } from "../metrics/aggregate.ts";
 import { getMetricsTrend } from "../metrics/trend.ts";
 import { getLessonsTrend, type LessonsTrendDeps } from "./lessons-trend.ts";
@@ -103,17 +99,6 @@ const STAGNATION_TREND_WINDOW = 100;
 // Public types
 // ---------------------------------------------------------------------------
 
-interface SelfImprovementShareMetric {
-  share: number;
-  floor: number;
-  /** Canonical tri-state floor verdict — "unmeasured" when the window is empty (#4298). */
-  floorStatus: CapacityFloorStatus;
-  /** Boolean projection of floorStatus — null when unmeasured (#4298). */
-  floorMet: boolean | null;
-  orchestratorCount: number;
-  window: number;
-}
-
 interface ReworkRateMetric {
   regressionRate: number;
   noOpMergeRate: number;
@@ -140,7 +125,6 @@ interface LearningThroughputMetric {
 
 export interface BuilderHealthScorecard {
   generatedAt: string;
-  selfImprovementShare: SelfImprovementShareMetric | null;
   autonomyRate: AutonomyRateMetric | null;
   reworkRate: ReworkRateMetric | null;
   timeToMerge: TimeToMergeMetric | null;
@@ -173,8 +157,6 @@ export interface BuilderHealthDeps {
   listPrLinksSince?: (sinceMs: number) => Promise<Array<Record<string, string>>>;
   /** Override the GitHub PR-view reader (one call per PR). Tests pass a stub. */
   fetchPrView?: (prNumber: number) => Promise<GhPrView | null>;
-  /** Override the capacity snapshot reader. */
-  getCapacitySnapshot?: typeof getCapacitySnapshot;
   /** Override the aggregate-stats reader. */
   getAggregateStats?: typeof getAggregateStats;
   /** Override the metrics-trend reader. */
@@ -214,7 +196,6 @@ export async function getBuilderHealthScorecard(
   };
 
   const [
-    capacityResult,
     aggregateResult,
     autonomyResult,
     mutationResult,
@@ -225,7 +206,6 @@ export async function getBuilderHealthScorecard(
     firstPassResult,
     parkRateResult,
   ] = await Promise.allSettled([
-    computeSelfImprovementShare(deps),
     computeReworkRate(deps),
     computeAutonomyRate(prWindow, deps),
     computeMutationTrend(deps),
@@ -239,7 +219,6 @@ export async function getBuilderHealthScorecard(
 
   return {
     generatedAt: now.toISOString(),
-    selfImprovementShare: settledOrNull(capacityResult, "self-improvement-share"),
     reworkRate: settledOrNull(aggregateResult, "rework-rate"),
     autonomyRate: settledOrNull(autonomyResult, "autonomy-rate")?.autonomy ?? null,
     timeToMerge: settledOrNull(autonomyResult, "time-to-merge")?.timeToMerge ?? null,
@@ -257,27 +236,6 @@ function clampWindow(v: unknown, fallback: number, min: number, max: number): nu
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.floor(n)));
-}
-
-// ---------------------------------------------------------------------------
-// Metric: Self-Improvement Share (reuse capacity-floor)
-// ---------------------------------------------------------------------------
-
-async function computeSelfImprovementShare(
-  deps: BuilderHealthDeps,
-): Promise<SelfImprovementShareMetric> {
-  const reader = deps.getCapacitySnapshot ?? getCapacitySnapshot;
-  const snap = await reader(DEFAULT_WINDOW_CYCLES);
-  return {
-    share: snap.orchestrator.share,
-    floor: snap.orchestrator.floor ?? ORCHESTRATOR_FLOOR,
-    // Tri-state flows through from computeShare (#4298): an empty window is
-    // unmeasured (floorMet null), never a vacuous met.
-    floorStatus: snap.floorStatus,
-    floorMet: snap.floorMet,
-    orchestratorCount: snap.orchestrator.count,
-    window: snap.orchestrator.window,
-  };
 }
 
 // ---------------------------------------------------------------------------

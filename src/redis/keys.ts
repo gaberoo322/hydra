@@ -319,7 +319,7 @@ export const redisKeys = {
   // with the dead budget-threshold bridge that wrote it. The bridge polled
   // `hydra:scheduler:daily-spend` (no live writer) and never emitted.
 
-  // Research capacity-floor keys (issue #327) were removed in #706 (scheduler
+  // Research-floor keys (issue #327) were removed in #706 (scheduler
   // fold PR-1/4) together with the research-decision plane that read/wrote
   // them. Residual `hydra:scheduler:research-floor:*` keys are no longer read
   // or written.
