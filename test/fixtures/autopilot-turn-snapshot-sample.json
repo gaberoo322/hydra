@@ -71,8 +71,7 @@
   "wayfinder_orch_ticket_type": "",
   "wayfinder_orch_inflight_global": 0,
   "tickets_available": false,
-  "tickets_orch_pending_spec": null,
-  "orch_realm_weekly_share": 0.7904
+  "tickets_orch_pending_spec": null
  },
  "blobs": {
   "usage_eligibility": {

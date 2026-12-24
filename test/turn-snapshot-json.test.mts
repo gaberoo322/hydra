@@ -173,7 +173,6 @@ function healthyValues(): TurnSnapshotValues {
     retro: { runs: ok({ available: true, candidate: "9ede5aef" }), drillable: true, drillableReason: "flagged-dispatch", reviewDue: false },
     wayfinder: { frontier: "4880", ticketType: "task", inflightGlobal: 1 },
     tickets: ok("4890"),
-    realmShare: ok(0.123456),
     usageEligibility: ok('{"allow": true, "shed": ["scout_orch"], "usage": {"percentLast5h": 85.0, "percentSinceReset": 41.5}, "reasons": {"calibrated": true}}'),
     emergencyBrake: ok('{"engaged":false}'),
     classStats: ok('{"scoreboard":{"classes":[{"cls":"dev_orch","merged":3}]},"shadow":{"verdicts":[]}}'),
@@ -201,7 +200,6 @@ function fallbackValues(): TurnSnapshotValues {
     retro: { runs: FAILED, drillable: null, drillableReason: "no-candidate", reviewDue: false },
     wayfinder: { frontier: null, ticketType: "", inflightGlobal: 0 },
     tickets: FAILED,
-    realmShare: FAILED,
     usageEligibility: FAILED,
     emergencyBrake: FAILED,
     classStats: FAILED,
@@ -245,7 +243,6 @@ function edgeValues(): TurnSnapshotValues {
     retro: { runs: ok({ available: true, candidate: "abc" }), drillable: null, drillableReason: "no-candidate", reviewDue: false },
     wayfinder: { frontier: null, ticketType: "", inflightGlobal: 2 },
     tickets: ok(null),
-    realmShare: ok(0.99995),
     // unparseable body → absent (the previous state value is kept)
     usageEligibility: ok("<html>502 Bad Gateway</html>"),
     // a body with trailing data after the JSON value → unparseable → absent
@@ -511,20 +508,6 @@ describe("turn snapshot JSON: builder details (#4934)", () => {
   test("blobs are spliced as the service's exact JSON text (85.0 stays a float lexeme)", () => {
     const text = emit("healthy");
     assert.ok(text.includes('"percentLast5h": 85.0'), "the usage body must be the service's own text");
-  });
-
-  test("realm share rounds to 4 dp (the precision decide.py's cap has always compared at)", () => {
-    assert.equal(JSON.parse(emit("healthy")).signals.orch_realm_weekly_share, 0.1235);
-  });
-
-  test("realm share rounds an exact binary tie to EVEN, like format(x, '.4f') (#5084)", () => {
-    const share = (x: number) => buildTurnSnapshot({ ...healthyValues(), realmShare: ok(x) }, { nowMs: NOW_MS }).doc.signals.orch_realm_weekly_share;
-    assert.equal(share(1 / 32), 0.0312, "0.03125 is a tie: 2 is even (toFixed alone gives 0.0313)");
-    assert.equal(share(3 / 32), 0.0938, "0.09375 is a tie: 8 is even");
-    assert.equal(share(5 / 32), 0.1562, "0.15625 is a tie: 2 is even");
-    assert.equal(share(0.12345), 0.1235, "0.12345 is 0.123450000000000004174… — not a tie, rounds up");
-    assert.equal(share(1), 1);
-    assert.equal(share(0), 0);
   });
 
   test("the target_risk_surface blob keeps json.dumps' separators and ensure_ascii escapes (#5084)", () => {
