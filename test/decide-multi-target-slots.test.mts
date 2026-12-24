@@ -938,15 +938,23 @@ print(json.dumps({"cachedLoads": cached_loads, "explicit": explicit, "loadsAfter
 });
 
 describe("synthesize_dispatch_name turn token", () => {
-  for (const [label, literal] of [["a float", "7.0"], ["a bool", "True"], ["a +7 string", '"+7"']] as const) {
-    test(`${label} turn gives turn token t0`, () => {
-      const out = py(`
+  const nameFor = (literal: string) =>
+    py(`
 import json, taxonomy as t
 print(json.dumps(t.synthesize_dispatch_name("${RUN_ID}", ${literal}, "dev_orch")))
 `) as string;
-      assert.equal(out, "worktree-agent-4dfd1dc9-t0-dev_orch");
-    });
-  }
+
+  test("a float turn gives turn token t0", () => {
+    assert.equal(nameFor("7.0"), "worktree-agent-4dfd1dc9-t0-dev_orch");
+  });
+
+  test("a bool turn gives turn token t0", () => {
+    assert.equal(nameFor("True"), "worktree-agent-4dfd1dc9-t0-dev_orch");
+  });
+
+  test("a +7 string turn gives turn token t0", () => {
+    assert.equal(nameFor('"+7"'), "worktree-agent-4dfd1dc9-t0-dev_orch");
+  });
 });
 
 describe("taxonomy slot-key helpers", () => {
