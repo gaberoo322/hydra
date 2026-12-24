@@ -16,8 +16,6 @@
     "stdout": "hydra-orchestrator.service loaded failed failed Hydra orchestrator\nhydra-pace-gate.service loaded failed failed pace gate\nother.service loaded failed failed other\n",
     "exitCode": 0
   },
-  "files": {},
-  "taxonomy": null,
   "expected": {
     "stderrNotes": [],
     "httpCalls": [

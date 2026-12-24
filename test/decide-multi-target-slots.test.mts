@@ -405,7 +405,7 @@ describe("Target pause is an admission gate (INV-15)", () => {
   const ADMIT =
     `import admission\n` +
     `def verdict(**over):\n` +
-    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), burned_classes=set(), orch_share_exceeded=False, rows=[{"name": "dev_target", "scope": "target"}])\n` +
+    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), burned_classes=set())\n` +
     `    kw.update(over)\n` +
     `    return admission.admit("dev_target", **kw).gate\n`;
 

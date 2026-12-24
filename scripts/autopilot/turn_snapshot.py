@@ -231,8 +231,8 @@ def text(state: dict, events: list[dict], signal_name: str) -> str | None:
 
 
 def scalar(state: dict, signal_name: str) -> Any:
-    """A scalar signal's value as-is (counts, the realm share, the wayfinder
-    in-flight count / ticket type) — the caller applies its own coercion and
+    """A scalar signal's value as-is (counts, the wayfinder in-flight
+    count / ticket type) — the caller applies its own coercion and
     fail-open default, exactly as before. None = absent."""
     return _state_signal(state, signal_name)
 

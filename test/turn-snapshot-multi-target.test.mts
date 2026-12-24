@@ -127,7 +127,7 @@ async function runFleetSnapshot(fakes: Record<string, FakeTarget>) {
       now: () => NOW_MS,
       sleep: async () => {},
       env: {},
-      passthrough: { host: down(), env: {}, taxonomyPath: "/nonexistent/classes.json" },
+      passthrough: { host: down(), env: {} },
       remaining: { redis: down() },
       fleet: () => resolveFleet(),
       target: (t?: FleetTarget) => {

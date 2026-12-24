@@ -28,8 +28,7 @@
  *     picks                the grill / dev-ready picks, Candidate Exclusions,
  *                          merged-PR refusal and active_dev_orch; needs pr-gate
  *                          in the SAME run (it takes the in-flight sets in-process)
- *     <passthrough>        health, realm-share,
- *                          usage-eligibility, emergency-brake, class-stats,
+ *     <passthrough>        health, usage-eligibility, emergency-brake, class-stats,
  *                          allocation, scheduler, recommendations, slot-events;
  *                          a consecutive run of them reads concurrently
  *     <5B>                 scout, arch-cleanup-boards, hitl-grill,
@@ -62,8 +61,6 @@
  */
 
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   collectPrGate,
   prGateFallbackSnapshot,
@@ -555,7 +552,7 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   }));
   // 8. the data-plane passthroughs
   const tail = await runPassthroughCollectors(
-    ["realm-share", "usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"],
+    ["usage-eligibility", "emergency-brake", "class-stats", "allocation", "scheduler", "recommendations", "slot-events"],
     passthroughDeps,
   );
   note(tail.notes);
@@ -579,7 +576,6 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     retro: rv.retro,
     wayfinder: rv["wayfinder-frontier"],
     tickets: rv.tickets,
-    realmShare: pv["realm-share"],
     usageEligibility: pv["usage-eligibility"],
     emergencyBrake: pv["emergency-brake"],
     classStats: pv["class-stats"],
@@ -629,7 +625,6 @@ export function productionDeps(): CliDeps {
         HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID: process.env.HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID,
         HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT: process.env.HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT,
       },
-      taxonomyPath: join(dirname(fileURLToPath(import.meta.url)), "classes.json"),
     },
     remaining: {
       redis: createTurnSnapshotRedis(),

@@ -8,7 +8,7 @@ table-testable function and each emitter keeps owning the reason text and the
 
 Gate order (the first failing gate is the verdict):
   usage hard stop, usage shed, Target paused, line mothballed, slot busy,
-  burned, orch-realm share, global concurrency cap.
+  burned, global concurrency cap.
 
 Emitter-specific gates (cooldown, Target WIP, qa_target hold, wire_or_retire
 risk, zero-yield, selectors, stagger, skip-sets) are NOT here; they stay in
@@ -20,7 +20,7 @@ Stdlib only. Imports neither `decide` nor `decide_base`.
 
 from __future__ import annotations
 
-from typing import Callable, Collection, Iterable, Mapping, NamedTuple
+from typing import Collection, Mapping, NamedTuple
 
 GATE_USAGE_DISPATCH_BLOCKED = "usage_dispatch_blocked"
 GATE_USAGE_SHED = "usage_shed"
@@ -28,7 +28,6 @@ GATE_TARGET_PAUSED = "target_paused"
 GATE_LINE_MOTHBALLED = "line_mothballed"
 GATE_SLOT_BUSY = "slot_busy"
 GATE_BURNED = "burned"
-GATE_ORCH_REALM_SHARE_EXCEEDED = "orch_realm_share_exceeded"
 GATE_CONCURRENCY_CAP = "concurrency_cap"
 
 # The closed set, in evaluation order.
@@ -39,7 +38,6 @@ GATE_ORDER = (
     GATE_LINE_MOTHBALLED,
     GATE_SLOT_BUSY,
     GATE_BURNED,
-    GATE_ORCH_REALM_SHARE_EXCEEDED,
     GATE_CONCURRENCY_CAP,
 )
 
@@ -62,8 +60,6 @@ def admit(
     slots: Mapping[str, object],
     freed_slots: Collection[str],
     burned_classes: Collection[str],
-    orch_share_exceeded: bool | Callable[[], bool],
-    rows: Iterable[dict],
     target_paused: bool = False,
     line_mothballed: bool = False,
     concurrency_capped: bool = False,
@@ -72,11 +68,7 @@ def admit(
 
     `slots` maps class -> occupant (None / absent == free). A class whose slot
     is occupied is refused unless it is in `freed_slots` (slots the plan is
-    already freeing). `rows` is the loaded taxonomy (scope source for the
-    orch-only share gate). `orch_share_exceeded` is the
-    orch-realm weekly-share verdict (a bool, or a zero-arg callable evaluated
-    lazily -- only for an orch-scope class that passed every earlier gate); it
-    applies only to classes whose taxonomy scope is `orch`. `target_paused` is
+    already freeing). `target_paused` is
     the Target pause of the named Target this dispatch would serve (ADR-0048 D1,
     #6067 INV-15): a drain, so it refuses a new dispatch and leaves in-flight
     slots alone. The caller supplies it: decide's per-Target lanes feed it for every `_target`
@@ -86,7 +78,6 @@ def admit(
     not admitted) are decide's allocation verdicts (ADR-0048 D5, #6068). The cap
     is the LAST gate, so a class refused for its own reason keeps that reason.
     """
-    rows = list(rows)
     if dispatch_blocked:
         return Verdict(False, GATE_USAGE_DISPATCH_BLOCKED)
     if cls in shed_classes:
@@ -99,10 +90,6 @@ def admit(
         return Verdict(False, GATE_SLOT_BUSY)
     if cls in burned_classes:
         return Verdict(False, GATE_BURNED)
-    if any(r["name"] == cls and r["scope"] == "orch" for r in rows) and (
-        orch_share_exceeded() if callable(orch_share_exceeded) else orch_share_exceeded
-    ):
-        return Verdict(False, GATE_ORCH_REALM_SHARE_EXCEEDED)
     if concurrency_capped:
         return Verdict(False, GATE_CONCURRENCY_CAP)
     return ADMITTED

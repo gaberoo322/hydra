@@ -172,24 +172,6 @@ state.json {
     "rebased_epoch": unix-epoch|null
   }
 
-  # NEW IN #4161 — orch-realm weekly-share guard (the one LIVE budget split).
-  # Two keys, both optional and absent on
-  # a default run, so default state stays byte-identical:
-  #   limits.orch_realm_weekly_share_cap   (operator ceiling, fraction 0..1;
-  #                                  absent/0/unparseable/>1 = guard DISABLED
-  #                                  — ADR-0021 D5: never a second governor
-  #                                  switched on behind the operator's back)
-  #   signals.orch_realm_weekly_share (pre-qualified fact folded by
-  #                                  the Turn Snapshot from /api/usage
-  #                                  bySkillByModel over the taxonomy scope
-  #                                  column; a number OR numeric string in
-  #                                  [0,1], or "unavailable"/absent = no
-  #                                  usable reading = guard disabled — an
-  #                                  unreadable meter never suppresses
-  #                                  dispatch)
-  # Suppression is ORCH-scope classes only (CLASS_SCOPE == "orch"), pipeline
-  # AND signal loops — one-directional by design; target/both are untouched.
-
   # NEW IN #4795 — the #4739 dev_target resume record, read by the #4653
   # qa_target builder-in-flight hold's resume arm. A single dict — decide.py
   # is its ONLY writer: `_rule_pipeline_dispatch` stamps it at plan time
@@ -469,17 +451,6 @@ def _validate_ticket_type_routing() -> None:
 
 
 _validate_ticket_type_routing()
-
-# Class -> taxonomy scope projection (issue #4161). The orch-realm share
-# guard suppresses ORCH-scope dispatch only: classes whose taxonomy row
-# carries scope "orch". "target" rows are never touched (the guard is
-# one-directional by design — it exists to stop orchestrator self-work from
-# crowding out Target work, not the reverse), and "both" rows (health) are
-# realm-agnostic whole-system probes, so they are never suppressed either.
-# Derived from the same validated alphabet as CLASS_SKILL so the guard can
-# never disagree with the scope column the Turn Snapshot folds the usage
-# share over.
-CLASS_SCOPE = {r["name"]: r["scope"] for r in CLASS_TAXONOMY}
 
 # Dispatch isolation policy (issue #4476, design-concept issue-4476 INV-1/INV-2).
 #
@@ -1447,17 +1418,15 @@ def make_cascade_blocked_event(
     """Construct one `cascade_routing_blocked` telemetry event (issue #3284).
 
     Emitted by `_rule_escalation` when a budget gate — the Subscription Usage
-    Tracker hard-stop (`dispatch_blocked`), the usage-shed soft throttle
-    (`usage_shed`, issue #4441), or the orch-realm weekly-share guard
-    (`orch_realm_share_exceeded`, issue #4235) — suppresses an escalation the
+    Tracker hard-stop (`dispatch_blocked`) or the usage-shed soft throttle
+    (`usage_shed`, issue #4441) — suppresses an escalation the
     cascade reducer would OTHERWISE have fired. It answers the "is the gate too restrictive?" question
     the issue flags: without this event a throttled escalation is invisible and
     cannot be told apart from "cascading never triggered".
 
     `block_reason` is the gate verdict — `usage_dispatch_blocked` (the
-    Subscription Usage Tracker hard stop), `usage_shed` (the class is in this
-    turn's usage-eligibility shed set, issue #4441), or `orch_realm_share_exceeded`
-    (the orch-realm weekly-share guard, issue #4235); `to_model` is the
+    Subscription Usage Tracker hard stop) or `usage_shed` (the class is in this
+    turn's usage-eligibility shed set, issue #4441); `to_model` is the
     escalate-to tier the gate suppressed. `trigger_reason` is
     the stop-status→pattern that WOULD have escalated. Every value is
     string-serialisable for XADD.
@@ -2520,7 +2489,7 @@ def _rule_instant_death_replay(
     `instant-death` dispatch is never replayed again), join-checked (a slot's
     `dispatch_id` must equal the recorded `worktreeBranch`), and suppressed -
     with a named reason - when `admission.admit` refuses it (usage hard stop /
-    shed, burned, orch-realm share; gate order is owned by
+    shed, burned; gate order is owned by
     `scripts/autopilot/admission.py`). `freed_slots` are the slots this plan
     reaps, so the replay's own dead slot does not count as busy (#5479). Returns the replayed
     class set so the escalation, signal and pipeline rules never double-dispatch.
@@ -2568,8 +2537,6 @@ def _rule_instant_death_replay(
             slots=lane.state.get("slots") or {},
             freed_slots={cls} if own_slot_freed else frozenset(),
             burned_classes=set(lane.state.get("burned_classes") or []),
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
         )
         if not verdict.admitted:
@@ -2705,17 +2672,17 @@ def _rule_escalation(
     `_rule_pipeline_dispatch` / `_rule_signal_classes` (issue #4441, INV-4):
     before this rule, an escalation for a shed class bypassed the usage tracker
     entirely because `_rule_escalation` consulted only `dispatch_blocked` (the
-    HARD stop) and `orch_realm_share_exceeded` — the observed bug (issue #4441)
+    HARD stop) — the observed bug (issue #4441)
     was a `cleanup_orch` escalation firing while `cleanup_orch` sat in
     `usage_eligibility.shed`. When the reducer says escalate but `slot` is in
     `shed_classes`, this rule now emits exactly ONE `cascade_routing_blocked`
     event with `block_reason="usage_shed"` and dispatches nothing — same
-    suppress-but-record contract as the `dispatch_blocked` / orch-realm-share
-    branches below. Gate precedence is the single order owned by
+    suppress-but-record contract as the `dispatch_blocked`
+    branch below. Gate precedence is the single order owned by
     `scripts/autopilot/admission.py` (#5479; `freed_slots` are the slots the
     plan already reaps, so the just-stopped slot is not busy): `usage_dispatch_blocked`,
-    `usage_shed`, `slot_busy`, `burned`, then
-    `orch_realm_share_exceeded`; `block_reason` carries the refusing gate code.
+    `usage_shed`, `slot_busy`, then
+    `burned`; `block_reason` carries the refusing gate code.
 
     Pure w.r.t. fs/network/Redis; reads state.slot_events + state.slots + signals.
     """
@@ -2766,7 +2733,7 @@ def _rule_escalation(
         # `cascade_routing_blocked` observability event and dispatches nothing,
         # exactly mirroring the suppress-but-record contract.
         # ONE admission verdict (#5479): the gate order -- usage hard stop,
-        # usage shed, slot busy, burned, orch-realm share -- is
+        # usage shed, slot busy, burned -- is
         # owned by `scripts/autopilot/admission.py`. Suppress-but-record: ONE
         # `cascade_routing_blocked` event whose `block_reason` is the gate code,
         # no dispatch, no escalation event, no escalated_slots entry.
@@ -2777,16 +2744,8 @@ def _rule_escalation(
             slots=slots,
             freed_slots=freed_slots,
             burned_classes=burned,
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
         )
         if not verdict.admitted:
-            if verdict.gate == admission.GATE_ORCH_REALM_SHARE_EXCEEDED:
-                cap = orch_realm_share_state(state)
-                out.debug.setdefault("orch_realm_share_skipped", {
-                    "max_share": cap["max_share"],
-                    "share": cap["share"],
-                })
             out.events.append(
                 make_cascade_blocked_event(
                     state,
@@ -3175,13 +3134,6 @@ def _record_admission_refusal(
         outcome, reason = "cooldown", "slot busy"
     elif gate == admission.GATE_BURNED:
         outcome, reason = "cooldown", burned_reason
-    elif gate == admission.GATE_ORCH_REALM_SHARE_EXCEEDED:
-        cap = orch_realm_share_state(state)
-        out.debug.setdefault("orch_realm_share_skipped", {
-            "max_share": cap["max_share"],
-            "share": cap["share"],
-        })
-        outcome, reason = "budget", "orch realm weekly share exceeded"
     elif gate == admission.GATE_LINE_MOTHBALLED:
         outcome, reason = "budget", "Target line has a 0% usage share (mothballed, ADR-0048)"
     elif gate == admission.GATE_CONCURRENCY_CAP:
@@ -3292,8 +3244,6 @@ def _rule_pipeline_dispatch(
             slots=state.get("slots") or {},
             freed_slots=frozenset(),
             burned_classes=set(state.get("burned_classes") or []),
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
             **(allocation_gate.refusals(cls, lane.target_id) if allocation_gate else {}),
         )
@@ -3328,7 +3278,7 @@ def _rule_pipeline_dispatch(
             out.skipped += 1
             continue
         # Target WIP-saturation guard (issue #4475, CSB swap prep, ex-#4241) —
-        # checked BEFORE the selector, mirroring the orch-realm guard above, so it
+        # checked BEFORE the selector, so it
         # suppresses dev_target on the
         # target_board_work_available trigger. The boolean
         # is pre-resolved by the Turn Snapshot via scripts/autopilot/target-wip.py
@@ -3544,8 +3494,6 @@ def _rule_signal_classes(
             slots={},  # signal classes have no slot-busy gate; escalation is handled below
             freed_slots=frozenset(),
             burned_classes=set(state.get("burned_classes") or []),
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
             **(allocation_gate.refusals(sig, lane.target_id) if allocation_gate else {}),
         )
@@ -4255,7 +4203,6 @@ def decide(
         )
     )
 
-
     # 7. Stamp `worktreeBranch` + `dispatchSentinel` on every dispatch action
     #    (issue #527 / issue #692) — once per plan, after dispatch decisions
     #    are finalised, so every dispatch carries a stable identifier.
@@ -4707,117 +4654,6 @@ def _research_force_stamp(state: dict, slot: str, now: int) -> None:
     by_day[slot] = used + 1
     # Prune: keep only today's bucket (prior-day keys are never read again).
     state["research_force_counter"] = {today: by_day}
-
-
-# ---------------------------------------------------------------------------
-# Orch-realm weekly-share guard (issue #4161)
-# ---------------------------------------------------------------------------
-#
-# The USD-denominated scout / per-cycle dev_target cost gates were removed
-# (issue #5175): `HYDRA_TOKEN_USD_RATE` was never set post-ADR-0006 and #704
-# stripped the dollar-conversion machinery, so their spend counters were
-# structurally $0 and no cap value could ever make them fire.
-#
-# The one live budget-split signal is the orch-vs-target REALM share of the
-# rolling weekly window. Signal-seam split (issue #4161 AC1/AC2, restored by
-# the operator seam correction):
-#
-#   - ENUMERATION lives in the Turn Snapshot. It folds `/api/usage`
-#     `bySkillByModel` (the only trustworthy per-skill surface — NOT
-#     `costByClass`, which covers only ~13% of measured spend) over the
-#     taxonomy `scope` column in scripts/autopilot/classes.json and emits ONE
-#     pre-qualified line: `orch_realm_weekly_share=<0..1 | unavailable>`.
-#     Best-effort on the sibling contract: the collect step never fails, and
-#     an unreadable meter degrades to a value that leaves this guard
-#     disabled — an unreadable meter must never suppress dispatch (the same
-#     fail-open direction ADR-0032 chose for the drainer heartbeat, and the
-#     opposite of the #4128 fabricated-certainty failure).
-#   - POLICY lives here. This predicate reads that one signal verbatim from
-#     the Turn Snapshot's `orch_realm_weekly_share` and stays a pure function of
-#     (state, events, now): no network, no FS, no Redis.
-#
-# The share is operator-configurable via `state.limits.orch_realm_weekly_share_cap`
-# and DEFAULTS TO DISABLED (absent / 0 / unparseable / >1 = never fires),
-# matching the ADR-0021 D5 rule: per-run limits stay subordinate to the Pace
-# Gate and never become a second governor switched on behind the operator's
-# back. The guard suppresses ORCH-scope dispatch only (see CLASS_SCOPE) —
-# one-directional by design, so a Target-heavy week is never throttled by it.
-ORCH_REALM_SHARE_CAP_DISABLED = 0.0
-
-
-def _realm_share_finite(value) -> float | None:
-    """Coerce a realm share to a usable float in [0, 1], or None.
-
-    Accepts a number OR a numeric string — the playbook merges the Turn Snapshot
-    lines as strings (the same shape as `wayfinder_orch_inflight_global`).
-    Rejects bools, non-numerics, NaN/±inf, and anything outside [0, 1]
-    (a share is a fraction of the realm-attributed window, never >100%).
-    `None` means "no usable reading this turn" and every caller treats that
-    as fail-open (guard disabled) — the AC1 direction.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        f = float(value)
-    elif isinstance(value, str):
-        try:
-            f = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(f) or f < 0 or f > 1:
-        return None
-    return f
-
-
-def orch_realm_share_state(state: dict) -> dict:
-    """Resolve the orch-realm weekly-share guard inputs from state (issue #4161).
-
-    Reads (with fail-open fallbacks):
-      - state.limits.orch_realm_weekly_share_cap   (default 0 = DISABLED)
-      - the Turn Snapshot's orch_realm_weekly_share signal (null = unreadable)
-
-    Returns `{max_share, share, enforced}`. `enforced` is False when the
-    ceiling is not armed — absent / 0 / unparseable / negative / NaN / >1 all
-    resolve to disabled, the fail-safe direction because the alternative (a
-    tiny accidental ceiling) would suppress every orch dispatch instantly —
-    and when the signal is not a usable reading this turn (absent key,
-    "unavailable", out-of-range), which is the AC1 "unreadable meter never
-    suppresses dispatch" rule.
-
-    Pure: no side effects.
-    """
-    limits = state.get("limits") or {}
-
-    try:
-        max_share = float(
-            limits.get("orch_realm_weekly_share_cap", ORCH_REALM_SHARE_CAP_DISABLED)
-        )
-    except (TypeError, ValueError):
-        max_share = ORCH_REALM_SHARE_CAP_DISABLED
-    if not math.isfinite(max_share) or max_share <= 0 or max_share > 1:
-        max_share = ORCH_REALM_SHARE_CAP_DISABLED
-
-    share = _realm_share_finite(ts.scalar(state, "orch_realm_weekly_share"))
-
-    return {
-        "max_share": max_share,
-        "share": share,
-        "enforced": max_share > 0 and share is not None,
-    }
-
-
-def orch_realm_share_exceeded(state: dict) -> bool:
-    """True when the orch-realm weekly-share guard should suppress ORCH-scope dispatch.
-
-    Pure wrapper over `orch_realm_share_state` — separated so callers can
-    log either the bool decision or the full breakdown. `>=` semantics,
-    """
-    s = orch_realm_share_state(state)
-    if not s["enforced"]:
-        return False
-    return s["share"] >= s["max_share"]
 
 
 def _check_termination(state: dict, now: int, events: list[dict] | None = None) -> dict | None:

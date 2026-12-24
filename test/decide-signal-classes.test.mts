@@ -1935,7 +1935,7 @@ for r in m.CLASS_TAXONOMY:
     actions = [{"type": "dispatch", "slot": s, "skill": m.CLASS_SKILL[s]}]
     m._stamp_dispatch_metadata(actions, {"run_id": "r1", "turn": 1})
     out[s] = actions[0].get("isolation")
-print(json.dumps({"stamped": out, "scope": m.CLASS_SCOPE}))
+print(json.dumps({"stamped": out, "scope": {r["name"]: r["scope"] for r in m.CLASS_TAXONOMY}}))
 `);
 
   const cases: Array<[string, string]> = [
