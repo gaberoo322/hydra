@@ -2333,6 +2333,21 @@
       }
     },
     {
+      "name": "HYDRA_TS_RUN",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/recover-stale.sh"
+        },
+        {
+          "path": "scripts/branch-prune.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/recover-stale.sh"
+      }
+    },
+    {
       "name": "HYDRA_TUNNEL_URL",
       "readSites": [
         {

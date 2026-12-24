@@ -1876,6 +1876,7 @@
           "HYDRA_REDIS_HOST",
           "HYDRA_REDIS_PORT",
           "HYDRA_ROOT",
+          "HYDRA_TS_RUN",
           "REPO",
           "TMPDIR"
         ],
