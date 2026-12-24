@@ -26,6 +26,9 @@ An `active` **Target** whose share in the allocation file (`config/fleet/allocat
 **Readiness check**:
 The deterministic, read-only five-point check that gates a **Target**'s move from `onboarding` to `active`: repo and checkout, **Target Manifest**, **Target Vision** and **Target Outcomes**, the board's label set, and CI with a required test check, branch protection, auto-merge and its dedicated runner online. Its verdict is a script's exit code, never an agent's claim.
 
+**Target Onboarding**:
+The operator-invoked scaffold that adds a **Target** to the **Target Registry** as `onboarding` (ADR-0048 Decision 2). The operator creates the repo, supplies secrets and later sets the Target's share; the scaffold does the rest, idempotently and dry-run by default, and writes **Target Vision** and **Target Outcomes** only from what the operator supplies. A passing **Readiness check** then allows the move to `active`. Not an autopilot class.
+
 **Lean Target / Full Target**:
 A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
