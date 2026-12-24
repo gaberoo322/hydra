@@ -21,7 +21,6 @@ export async function setCycleMetrics(
   await r.zadd(redisKeys.metricsIndex(), Date.now(), cycleId);
 }
 
-
 /**
  * Fetch the N most recent cycle IDs from the metrics index.
  */

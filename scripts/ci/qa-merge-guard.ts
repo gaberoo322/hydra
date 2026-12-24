@@ -273,9 +273,8 @@ export function runQaMergeGuard(
 }
 
 // ---------------------------------------------------------------------------
-// CLI — REST `gh api` only.
+// gh seam helpers — REST `gh api` only.
 // ---------------------------------------------------------------------------
-
 
 /** Result of {@link ghApiLines}: the parsed rows, or the seam's failure code. Never throws. */
 export type GhApiLinesResult = GhResult<unknown[]>;
@@ -357,6 +356,10 @@ export function createGhQaMergeGuardFetcher(repo: string): QaMergeGuardFetcher {
     };
   };
 }
+
+// ---------------------------------------------------------------------------
+// CLI entry
+// ---------------------------------------------------------------------------
 
 if (isEntrypoint(import.meta.url)) {
   const parseArg = (flag: string, fallback: string): string => {

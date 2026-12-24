@@ -235,7 +235,6 @@ export function runChangedTestsMode(base: string, head: string): { lines: string
   }
 }
 
-
 if (isEntrypoint(import.meta.url)) {
   const parseArg = (flag: string): string => {
     const idx = process.argv.indexOf(flag);
