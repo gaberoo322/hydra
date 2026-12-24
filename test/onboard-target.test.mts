@@ -64,6 +64,10 @@ interface World {
   protectionReadFails: number | null;
   /** Contexts of an existing protection that lacks the required check; null = none. */
   foreignContexts: string[] | null;
+  /** The branch is protected but carries no required_status_checks block. */
+  bareProtection: boolean;
+  /** A POST to the required-status-checks contexts endpoint is rejected. */
+  contextsPostFails: boolean;
   registry: string;
   openPrs: Record<string, number>;
   writes: string[];
@@ -78,6 +82,8 @@ function freshWorld(): World {
     protectedBranch: false,
     protectionReadFails: null,
     foreignContexts: null,
+    bareProtection: false,
+    contextsPostFails: false,
     registry: REGISTRY,
     openPrs: {},
     writes: [],
@@ -140,6 +146,7 @@ function makeDeps(): OnboardDeps {
       if (args[0] === "api" && args[1] === "-X") {
         world.writes.push(`gh:${args[2]} ${args[3]}`);
         if (args[2] === "POST" && args[3].endsWith("/required_status_checks/contexts")) {
+          if (world.contextsPostFails) return failRes(422);
           world.protectedBranch = true;
           return okRes();
         }
@@ -155,6 +162,7 @@ function makeDeps(): OnboardDeps {
       if (p === `repos/${REPO}`) return world.repoExists ? json({ allow_auto_merge: world.autoMerge, default_branch: "main" }) : failRes(404);
       if (p.includes("/protection")) {
         if (world.protectionReadFails !== null) return failRes(world.protectionReadFails);
+        if (world.bareProtection) return json({});
         if (world.foreignContexts !== null && !world.protectedBranch) return json({ required_status_checks: { contexts: world.foreignContexts } });
         return world.protectedBranch ? json({ required_status_checks: { contexts: [REQUIRED_CI_CHECK] } }) : failRes(404);
       }
@@ -418,14 +426,86 @@ describe("onboardTarget", () => {
     assert.equal(world.writes.some((w) => w.startsWith(`gh:pr-create ${HYDRA_REPO}`)), false);
   });
 
-  test("the registry PR adds the entry as onboarding, from a temporary worktree, and validates", async () => {
-    await onboardTarget(flagsFor(), makeDeps());
-    assert.ok(world.writes.some((w) => w.startsWith("git:-C") && w.includes("worktree add")));
+  test("the registry PR commits an onboarding entry for the Target into the worktree's registry", async () => {
+    const deps = makeDeps();
+    const baseGit = deps.git;
+    let committed: string | null = null;
+    deps.git = (args, cwd) => {
+      if (args[0] === "-C" && args[2] === "add") committed = fs.readFileSync(path.join(args[1], "config", "fleet", "targets.yaml"), "utf8");
+      return baseGit(args, cwd);
+    };
+    await onboardTarget(flagsFor(), deps);
     assert.ok(world.writes.includes(`gh:pr-create ${HYDRA_REPO} onboard-target/widget`));
-    const added = loadTargetRegistryFromText(appendRegistryEntry(REGISTRY, {
-      id: "widget", repo: REPO, workspace: "~/widget", baseBranch: "main", ciRunner: "hydra-server-widget", lifecycle: "onboarding",
-    }));
-    assert.ok(added.ok);
+    assert.notEqual(committed, null);
+    const loaded = loadTargetRegistryFromText(committed!);
+    assert.ok(loaded.ok);
+    if (loaded.ok) {
+      const entry = loaded.targets.find((t) => t.id === "widget");
+      assert.equal(entry?.lifecycle, "onboarding");
+      assert.equal(entry?.repo, REPO);
+      assert.equal(entry?.webUrl, "http://localhost:3400");
+      assert.ok(loaded.targets.some((t) => t.id === "existing" && t.lifecycle === "active"));
+    }
+  });
+
+  test("a step that throws becomes a step-crashed row and later steps still run", async () => {
+    const deps = makeDeps();
+    deps.runner.install = () => {
+      throw new Error("boom");
+    };
+    const report = await onboardTarget(flagsFor(), deps);
+    assert.equal(status(report, "runner")!.code, "step-crashed");
+    assert.equal(report.ok, false);
+    assert.ok(status(report, "registry-pr"));
+  });
+
+  test("a registry file write that throws fails registry-pr with registry-pr-failed", async () => {
+    const deps = makeDeps();
+    const base = deps.fs;
+    deps.fs = {
+      ...base,
+      write: (p, c) => {
+        if (p.endsWith("targets.yaml")) throw Object.assign(new Error("denied"), { code: "EACCES" });
+        base.write(p, c);
+      },
+    };
+    const report = await onboardTarget(flagsFor(), deps);
+    const reg = status(report, "registry-pr")!;
+    assert.equal(reg.code, "registry-pr-failed");
+    assert.match(reg.detail, /cannot write the registry file: EACCES/);
+    assert.equal(world.writes.some((w) => w.startsWith(`gh:pr-create ${HYDRA_REPO}`)), false);
+  });
+
+  test("a temporary worktree dir that cannot be created fails registry-pr with registry-pr-failed", async () => {
+    const deps = makeDeps();
+    deps.fs = {
+      ...deps.fs,
+      mkdtemp: () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      },
+    };
+    const report = await onboardTarget(flagsFor(), deps);
+    const reg = status(report, "registry-pr")!;
+    assert.equal(reg.code, "registry-pr-failed");
+    assert.match(reg.detail, /cannot create a temporary worktree dir: ENOSPC/);
+  });
+
+  test("a rejected add of the required check to existing protection fails protection with protection-failed", async () => {
+    world.foreignContexts = ["lint"];
+    world.contextsPostFails = true;
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    const prot = status(report, "protection")!;
+    assert.equal(prot.status, "failed");
+    assert.equal(prot.code, "protection-failed");
+  });
+
+  test("a protected branch with no required status checks asks for a hand edit and writes nothing", async () => {
+    world.bareProtection = true;
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    const prot = status(report, "protection")!;
+    assert.equal(prot.code, "protection-failed");
+    assert.match(prot.detail, /protected without required status checks/);
+    assert.equal(world.writes.some((w) => w.startsWith("gh:PUT") || w.includes("/contexts")), false);
   });
 
   test("a protection read that fails with a non-404 status never pushes the scaffold to the base branch", async () => {
