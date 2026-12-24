@@ -658,6 +658,12 @@
       "title": "Hydra Target Incident"
     },
     {
+      "path": "docs/operator-playbooks/hydra-target-onboard.md",
+      "tier": "playbook",
+      "route": "/docs/skill/hydra-target-onboard",
+      "title": "Hydra Target Onboard"
+    },
+    {
       "path": "docs/operator-playbooks/hydra-target-qa.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-target-qa",

@@ -204,6 +204,7 @@
         "docs/operator-playbooks/hydra-grill.md",
         "docs/operator-playbooks/hydra-qa.md",
         "docs/operator-playbooks/hydra-sweep.md",
+        "docs/operator-playbooks/hydra-target-onboard.md",
         "docs/operator-playbooks/hydra-tool-scout.md",
         "docs/operator-playbooks/hydra-wire-or-retire.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
@@ -1360,6 +1361,7 @@
         "docs/operator-playbooks/hydra-skill-prune.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
         "docs/operator-playbooks/hydra-target-incident.md",
+        "docs/operator-playbooks/hydra-target-onboard.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
         "docs/reference.md",
         "docs/target-swap-runbook.md"

@@ -40,6 +40,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ghExecSync, gitBin, isGhSyncFailure, type GhSyncOptions, type GhSyncResult } from "../../src/github/exec.ts";
+import { DEFAULT_GITHUB_REPO } from "../../src/github/repo-handle.ts";
 import { DEFAULT_LABEL_LIMIT } from "../../src/github/labels.ts";
 import { loadOutcomes } from "../../src/outcomes.ts";
 import { TargetEntrySchema, type TargetEntry } from "../../src/schemas/target-registry.ts";
@@ -56,7 +57,7 @@ import {
 } from "./readiness-check.ts";
 
 /** The orchestrator repo that holds the Target Registry. */
-export const HYDRA_REPO = "gaberoo322/hydra";
+export const HYDRA_REPO = DEFAULT_GITHUB_REPO;
 export const HYDRA_BASE_BRANCH = "master";
 export const REGISTRY_REL_PATH = "config/fleet/targets.yaml";
 
