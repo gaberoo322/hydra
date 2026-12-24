@@ -783,12 +783,15 @@
       "name": "HYDRA_AUTOPILOT_SCOPE",
       "readSites": [
         {
-          "path": "scripts/autopilot/bootstrap.sh"
+          "path": "scripts/autopilot/args-parse.sh"
+        },
+        {
+          "path": "scripts/autopilot/pace-gate.sh"
         }
       ],
       "inEnvExample": false,
       "source": {
-        "path": "scripts/autopilot/bootstrap.sh"
+        "path": "scripts/autopilot/args-parse.sh"
       }
     },
     {
@@ -1026,18 +1029,6 @@
       }
     },
     {
-      "name": "HYDRA_BETTING_URL",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/target-config.ts"
-      }
-    },
-    {
       "name": "HYDRA_BRANCH_PRUNE_LOG",
       "readSites": [
         {
@@ -1107,21 +1098,6 @@
       "inEnvExample": false,
       "source": {
         "path": "src/transcript-store.ts"
-      }
-    },
-    {
-      "name": "HYDRA_CONFIG_PATH",
-      "readSites": [
-        {
-          "path": "src/api/config.ts"
-        },
-        {
-          "path": "src/scheduler/chores/wiring-liveness-timer.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/api/config.ts"
       }
     },
     {
@@ -1996,18 +1972,6 @@
       }
     },
     {
-      "name": "HYDRA_PROJECT_WORKSPACE",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": true,
-      "source": {
-        "path": "src/target-config.ts"
-      }
-    },
-    {
       "name": "HYDRA_REAP_KILL_SINK",
       "readSites": [
         {
@@ -2237,6 +2201,9 @@
       "name": "HYDRA_ROOT",
       "readSites": [
         {
+          "path": "scripts/autopilot/pace-gate.sh"
+        },
+        {
           "path": "scripts/autopilot/status.sh"
         },
         {
@@ -2290,7 +2257,7 @@
       ],
       "inEnvExample": false,
       "source": {
-        "path": "scripts/autopilot/status.sh"
+        "path": "scripts/autopilot/pace-gate.sh"
       }
     },
     {
@@ -2342,30 +2309,6 @@
       }
     },
     {
-      "name": "HYDRA_TARGET_GITHUB_REPO",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/target-config.ts"
-      }
-    },
-    {
-      "name": "HYDRA_TARGET_NAME",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/target-config.ts"
-      }
-    },
-    {
       "name": "HYDRA_TARGET_REGISTRY_PATH",
       "readSites": [
         {
@@ -2375,33 +2318,6 @@
       "inEnvExample": false,
       "source": {
         "path": "src/target-registry.ts"
-      }
-    },
-    {
-      "name": "HYDRA_TARGET_REPO",
-      "readSites": [
-        {
-          "path": "scripts/autopilot/turn-snapshot.ts"
-        },
-        {
-          "path": "scripts/branch-prune.sh"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "scripts/autopilot/turn-snapshot.ts"
-      }
-    },
-    {
-      "name": "HYDRA_TARGET_WEB_URL",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/target-config.ts"
       }
     },
     {
@@ -3070,18 +2986,6 @@
       "inEnvExample": false,
       "source": {
         "path": "scripts/hydra-watchdog.ts"
-      }
-    },
-    {
-      "name": "HYDRA_WORKSPACE",
-      "readSites": [
-        {
-          "path": "src/target-config.ts"
-        }
-      ],
-      "inEnvExample": false,
-      "source": {
-        "path": "src/target-config.ts"
       }
     },
     {

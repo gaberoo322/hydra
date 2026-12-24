@@ -2,8 +2,8 @@
 
 Every Python reader under scripts/autopilot/ (decide.py, render-dispatch.py,
 run_ledger.py, heartbeat.py, assert_invariants.py) loads classes.json through
-this module, so the validation, the HYDRA_CLASSES_JSON override, the scope
-derivation and the per-skill completion obligations live in exactly one place
+this module, so the validation, the HYDRA_CLASSES_JSON override
+and the per-skill completion obligations live in exactly one place
 (epic #5471, issues #5472, #5473). The table holds per-class and per-skill
 facts; decide.py keeps dispatch policy (order, gating, preemption).
 
@@ -301,35 +301,9 @@ def signal_cooldowns(rows: Iterable[dict]) -> dict[str, int]:
     return {r["name"]: r["cooldownSeconds"] for r in rows if r["kind"] == "signal"}
 
 
-# ---------------------------------------------------------------------------
-# Scope exclusion -- DERIVED from the `scope` column (issue #5472)
-# ---------------------------------------------------------------------------
-
-# autopilot scope -> the row scope it excludes. `all` excludes nothing and
-# `scope: both` rows (health) are never excluded under any scope.
-_SCOPE_EXCLUDES = {"orch-only": "target", "target-only": "orch"}
-
-
 def allocation_overhead_classes(rows: Iterable[dict]) -> frozenset[str]:
     """The Allocation-overhead classes (ADR-0048): charged to no line, never held by the global cap."""
     return frozenset(r["name"] for r in rows if r["allocationOverhead"])
-
-
-def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> bool:
-    """Is class `cls` excluded under the autopilot `scope`?
-
-    `orch-only` excludes every `scope: target` row, `target-only` excludes every
-    `scope: orch` row, `scope: both` rows and the `all` scope exclude nothing. A
-    class with no taxonomy row is never excluded (it has no scope to violate).
-    `rows` defaults to the loaded taxonomy.
-    """
-    excluded_row_scope = _SCOPE_EXCLUDES.get(scope)
-    if excluded_row_scope is None:
-        return False
-    for row in rows if rows is not None else load_taxonomy():
-        if row["name"] == cls:
-            return row["scope"] == excluded_row_scope
-    return False
 
 
 # ---------------------------------------------------------------------------

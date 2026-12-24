@@ -55,6 +55,7 @@
       "path": "config/fleet/allocation.yaml",
       "section": null,
       "readBy": [
+        "scripts/autopilot/retired-scope-warning.sh",
         "src/allocation.ts",
         "src/schemas/allocation.ts",
         "src/untouchable.ts"
@@ -69,8 +70,13 @@
       "path": "config/fleet/targets.yaml",
       "section": null,
       "readBy": [
+        "scripts/branch-prune.sh",
         "scripts/sync-target-gate.sh",
+        "scripts/target/post-merge-health.ts",
+        "scripts/target/print-target-facts.ts",
         "scripts/test/redis-db-launch.mjs",
+        "src/attention/target.ts",
+        "src/operator-actions/registry.ts",
         "src/schemas/target-registry.ts",
         "src/target-config.ts",
         "src/target-registry.ts"

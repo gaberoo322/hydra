@@ -125,7 +125,7 @@ The READ scope depends on the `scope` argument (`orch` or `target`):
 **Resolve ONE `REPO` from the scope argument, before anything below.** The
 anchor issue number lives on the artifact's own repo — `orch` →
 `gaberoo322/hydra`; `target` → `TARGET_GH_REPO` from the same
-`target-config.ts` seam the server's `getTargetGithubRepo()` reads (ADR-0013).
+Target Registry entry the server reads (ADR-0048).
 Shell state does not persist across Bash tool calls, so re-run this snippet in
 every Bash call that uses `$REPO` (the issue-body read and the escalation):
 

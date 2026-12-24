@@ -18,7 +18,8 @@ import { resolveFleet, type FleetTarget, type TargetCliDeps } from "../src/autop
 import { collectTargetPause, targetPausePath } from "../src/autopilot/turn-snapshot/target-pause.ts";
 import { serializeTurnSnapshot, type BuiltTurnSnapshot } from "../src/autopilot/turn-snapshot/json-snapshot.ts";
 import { ALL_DEGRADED_SIGNALS, TARGET_SIGNAL_KEYS, TurnSnapshotSchema, type TurnSnapshotDoc } from "../src/schemas/turn-snapshot.ts";
-import { __resetTargetRegistryForTests, listActiveTargets, TARGET_REGISTRY_PATH_ENV } from "../src/target-registry.ts";
+import { __resetTargetRegistryForTests, TARGET_REGISTRY_PATH_ENV, type ResolvedTarget } from "../src/target-registry.ts";
+import { RETIRED_TARGET_ENV } from "./_helpers/target-registry.mts";
 
 const NOW_MS = Date.UTC(2026, 9, 7, 12, 0, 0);
 const AUTOPILOT_DIR = resolve(import.meta.dirname, "..", "scripts", "autopilot");
@@ -51,6 +52,18 @@ function useRegistry(rows: readonly (readonly [string, string])[]): string {
   writeFileSync(path, `targets:\n${body}`);
   process.env[TARGET_REGISTRY_PATH_ENV] = path;
   return path;
+}
+
+/** Set env vars; returns the undo. */
+function setEnv(vars: Readonly<Record<string, string>>): () => void {
+  const prev = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  return () => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
 }
 
 /** Every adapter down: each method throws, so the orch-side collectors take their crash arms. */
@@ -116,7 +129,7 @@ async function runFleetSnapshot(fakes: Record<string, FakeTarget>) {
       env: {},
       passthrough: { host: down(), env: {} },
       remaining: { redis: down() },
-      fleet: () => resolveFleet(() => "env-target"),
+      fleet: () => resolveFleet(),
       target: (t?: FleetTarget) => {
         const id = (t as FleetTarget).id;
         built.push(id);
@@ -189,14 +202,32 @@ describe("turn snapshot: per-Target maps (#6066)", () => {
     assert.ok(!/^target alpha:/m.test(stderr), "a single Target's stderr notes stay unprefixed");
   });
 
-  test("a registry with no active entry falls back to the one env-chain Target, keyed by its env name", () => {
+  test("a registry with no active entry yields a named empty fleet, whatever the retired env vars hold", async () => {
     useRegistry([["early", "onboarding"]]);
-    assert.deepEqual(
-      resolveFleet(() => "env-target").map((m) => [m.id, m.entry]),
-      [["env-target", null]],
-    );
-    const active = listActiveTargets();
-    assert.deepEqual(active.ok === true ? active.targets : null, [], "the shared predicate sees no active entry");
+    const restore = setEnv(RETIRED_TARGET_ENV);
+    try {
+      const { doc, built } = await runFleetSnapshot({});
+      assert.deepEqual(doc.targets, {}, "present and empty: decide() gives no _target class a lane");
+      assert.deepEqual(built, [], "no Target realm is built");
+      for (const key of TARGET_SIGNAL_KEYS) assert.deepEqual(doc.signals[key], ALL_DEGRADED_SIGNALS[key], key);
+      assert.ok(!doc.degraded.some((d) => d.field === "targets"), "an empty fleet is not a failed read");
+    } finally {
+      restore();
+    }
+  });
+
+  test("an unreadable registry is a degraded empty fleet: noted on stderr, never an env Target, the document still emitted", async () => {
+    process.env[TARGET_REGISTRY_PATH_ENV] = join(dir, "missing.yaml");
+    const restore = setEnv(RETIRED_TARGET_ENV);
+    try {
+      const { doc, built, stderr } = await runFleetSnapshot({});
+      assert.deepEqual(doc.targets, {});
+      assert.deepEqual(built, []);
+      assert.ok(doc.degraded.some((d) => d.field === "targets" && d.reason === DEGRADE.READ_FAILED));
+      assert.match(stderr, /no Target dispatched this turn.*registry-unreadable/);
+    } finally {
+      restore();
+    }
   });
 
   test("the healthy board-state read names the Target it is for", async () => {
@@ -370,7 +401,7 @@ describe("productionTargetDeps wires each registry Target's own realm (#6066 INV
       `  - id: ${id}\n    repo: acme/${id}\n    workspace: ${dir}/${id}\n    baseBranch: main\n${web}    ciRunner: runner-${id}\n    lifecycle: active\n`;
     writeFileSync(path, `targets:\n${row("alpha", "    webUrl: http://localhost:4100\n")}${row("beta", "")}`);
     process.env[TARGET_REGISTRY_PATH_ENV] = path;
-    return resolveFleet(() => "env-target");
+    return resolveFleet();
   }
 
   test("each Target's github reads name its own repo, its workspace and board-state call carry its own id, and no webUrl means no experiment status reader", async () => {
@@ -388,8 +419,8 @@ describe("productionTargetDeps wires each registry Target's own realm (#6066 INV
       argv.push(args);
       return { ok: true as const, stdout: "[]", stderr: "" };
     };
-    const a = productionTargetDeps({ hydra: hydra as never, transport, target: alpha });
-    const b = productionTargetDeps({ hydra: hydra as never, transport, target: beta });
+    const a = productionTargetDeps({ hydra: hydra as never, transport, target: alpha.entry as ResolvedTarget });
+    const b = productionTargetDeps({ hydra: hydra as never, transport, target: beta.entry as ResolvedTarget });
 
     await a.github.listOpenPrs(1);
     await b.github.listOpenPrs(1);
@@ -401,10 +432,5 @@ describe("productionTargetDeps wires each registry Target's own realm (#6066 INV
     assert.deepEqual(boardReads, ["alpha", "beta"]);
     assert.equal(typeof a.experimentStatus, "function", "alpha has a webUrl");
     assert.equal(b.experimentStatus, undefined, "beta has no webUrl");
-  });
-
-  test("the env-chain Target (no registry entry) keeps its experiment status reader", () => {
-    const deps = productionTargetDeps({ target: { id: "env-target", entry: null } });
-    assert.equal(typeof deps.experimentStatus, "function");
   });
 });

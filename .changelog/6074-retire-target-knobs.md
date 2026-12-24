@@ -1,0 +1,1 @@
+- refactor: Target identity comes only from the Target Registry; the Target env vars, HYDRA_CONFIG_PATH, the autopilot scope knob and the swap runbook are retired, and a leftover value is ignored (#6074)

@@ -468,7 +468,6 @@ describe("scripts/autopilot/bootstrap.sh", () => {
       assert.equal(s.limits.idle_drain_turns, 5);
       assert.equal(s.limits.subagent_max_tokens, 400000);
       assert.equal(s.limits.subagent_hard_max_tokens, 800000);
-      assert.equal(s.limits.scope, "all");
       assert.deepEqual(s.burned_classes, []);
       assert.equal(s.cumulative_tokens, 0);
       // The 7 fixed pipeline slots: the 6 from the #426 decision-brain
@@ -865,7 +864,6 @@ describe("scripts/autopilot/bootstrap.sh", () => {
           HYDRA_AUTOPILOT_TOKEN_BUDGET: "100000",
           HYDRA_AUTOPILOT_MAX_SEC: "120",
           HYDRA_AUTOPILOT_IDLE_TURNS: "2",
-          HYDRA_AUTOPILOT_SCOPE: "orch-only",
         },
         tmp,
       );
@@ -874,7 +872,6 @@ describe("scripts/autopilot/bootstrap.sh", () => {
       assert.equal(s.limits.token_budget, 100000);
       assert.equal(s.limits.wall_clock_max_sec, 120);
       assert.equal(s.limits.idle_drain_turns, 2);
-      assert.equal(s.limits.scope, "orch-only");
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
@@ -892,17 +889,6 @@ describe("scripts/autopilot/bootstrap.sh", () => {
       );
       assert.notEqual(r.status, 0);
       assert.match(r.stdout + r.stderr, /FATAL.*exceeds/);
-    } finally {
-      rmSync(tmp.dir, { recursive: true, force: true });
-    }
-  });
-
-  test("rejects invalid scope value", () => {
-    const tmp = makeTempState();
-    try {
-      const r = runBootstrap({ HYDRA_AUTOPILOT_SCOPE: "invalid-scope" }, tmp);
-      assert.notEqual(r.status, 0);
-      assert.match(r.stdout + r.stderr, /FATAL.*SCOPE.*invalid/);
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
@@ -1865,7 +1851,7 @@ describe("scripts/autopilot/bootstrap.sh — dev_resume_pending carry-forward (i
     const tmp = makeTempState();
     try {
       if (prior !== null) writeFileSync(tmp.state, prior);
-      const r = runBootstrap({ HYDRA_AUTOPILOT_SCOPE: "all" }, tmp);
+      const r = runBootstrap({}, tmp);
       assert.equal(r.status, 0, `bootstrap exited non-zero: ${r.stderr}`);
       return JSON.parse(readFileSync(tmp.state, "utf-8"));
     } finally {
@@ -1938,7 +1924,7 @@ describe("scripts/autopilot/bootstrap.sh — dev_resume_pending carry-forward (i
     const tmp = makeTempState();
     try {
       writeFileSync(tmp.state, JSON.stringify({ pid: 0, dev_resume_pending: [record(4510)] }));
-      const r = runBootstrap({ HYDRA_AUTOPILOT_SCOPE: "all" }, tmp);
+      const r = runBootstrap({}, tmp);
       assert.equal(r.status, 0, `bootstrap exited non-zero: ${r.stderr}`);
       const cands = join(tmp.dir, "cands.json");
       const events = join(tmp.dir, "events.json");
@@ -1974,7 +1960,6 @@ describe("scripts/autopilot/reap.py", () => {
         token_budget: 2000000,
         wall_clock_max_sec: 28800,
         idle_drain_turns: 5,
-        scope: "all",
         subagent_max_tokens: 400000,
         subagent_hard_max_tokens: 800000,
       },
@@ -2324,7 +2309,7 @@ describe("scripts/autopilot/bootstrap.sh — zero_yield_backoff carry-forward (i
     const tmp = makeTempState();
     try {
       if (prior !== null) writeFileSync(tmp.state, prior);
-      const r = runBootstrap({ HYDRA_AUTOPILOT_SCOPE: "all" }, tmp);
+      const r = runBootstrap({}, tmp);
       assert.equal(r.status, 0, `bootstrap exited non-zero: ${r.stderr}`);
       return JSON.parse(readFileSync(tmp.state, "utf-8"));
     } finally {

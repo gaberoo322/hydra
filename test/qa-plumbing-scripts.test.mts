@@ -34,6 +34,7 @@ import { createReviewerCommitPorts, finishReviewerCommit, finishTargetCommit, op
 import type { TargetFacts } from "../scripts/target/print-target-facts.ts";
 import { classifyTargetQaVerdict } from "../scripts/target/target-qa-verdict.ts";
 import { TARGET_REGISTRY_PATH_ENV } from "../src/target-registry.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "pr-4754-status-check-rollup.json");
@@ -2652,8 +2653,8 @@ describe("Target reviewer commit (issue #5835)", () => {
 
   test("the production seam port reads the manifest from the Target workspace, never TARGET_MANIFEST_ROOT", async () => {
     const dir = mkdtempSync(join(tmpdir(), "qa-target-facts-"));
-    const keys = ["HYDRA_PROJECT_WORKSPACE", "TARGET_MANIFEST_ROOT"] as const;
-    const saved = keys.map((k) => process.env[k]);
+    const undoRegistry = useTargetRegistry([{ id: "alpha", workspace: join(dir, "ws") }]);
+    const savedRoot = process.env.TARGET_MANIFEST_ROOT;
     try {
       for (const name of ["ws", "head"]) {
         mkdirSync(join(dir, name, ".hydra"), { recursive: true });
@@ -2662,15 +2663,13 @@ describe("Target reviewer commit (issue #5835)", () => {
           JSON.stringify({ version: 1, verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" }, riskCritical: { surface: [`from/${name}/`], mutationKillFloor: 60 } }),
         );
       }
-      process.env.HYDRA_PROJECT_WORKSPACE = join(dir, "ws");
       process.env.TARGET_MANIFEST_ROOT = join(dir, "head");
       const facts = (await createReviewerCommitPorts()).targetFacts?.();
       assert.deepEqual(facts?.manifest.ok === true ? facts.manifest.surface : facts, ["from/ws/"]);
     } finally {
-      keys.forEach((k, i) => {
-        if (saved[i] === undefined) delete process.env[k];
-        else process.env[k] = saved[i];
-      });
+      undoRegistry();
+      if (savedRoot === undefined) delete process.env.TARGET_MANIFEST_ROOT;
+      else process.env.TARGET_MANIFEST_ROOT = savedRoot;
       rmSync(dir, { recursive: true, force: true });
     }
   });

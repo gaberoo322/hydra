@@ -14,7 +14,7 @@
  *   - INV-10 — drift pins keeping PRODUCERLESS_SIGNALS,
  *     CLASS_TRIGGER_INPUTS, decide.py and reap_state.py honest.
  *   - INV-11 — pipeline-only slotOccupant under the verdict's freshness.
- *   - INV-12 — the envelope shape + header gates (scope, usage,
+ *   - INV-12 — the envelope shape + header gates (usage,
  *     burnedClasses, quotaDeltaCap, degraded).
  *   - INV-13 — readClassState degradation with injectable deps (never
  *     throws, names failed sources in header.degraded).
@@ -484,7 +484,7 @@ describe("class-state envelope + header (INV-11/INV-12)", () => {
     assert.equal("slotOccupant" in row(res, "dev_orch"), false);
   });
 
-  test("scope + quotaDeltaCap parse from the run hash's limits JSON", () => {
+  test("quotaDeltaCap parses from the run hash's limits JSON; a leftover scope is not reported", () => {
     const res = composeClassState(
       baselineInputs({
         runRow: {
@@ -493,13 +493,12 @@ describe("class-state envelope + header (INV-11/INV-12)", () => {
       }),
       NOW_MS,
     );
-    assert.equal(res.header.scope, "orch-only");
+    assert.equal("scope" in res.header, false);
     assert.deepEqual(res.header.quotaDeltaCap, { weekMaxPts: 900 });
   });
 
-  test("unparseable limits JSON degrades scope/quota to null and names 'run-row'", () => {
+  test("unparseable limits JSON degrades quota to null and names 'run-row'", () => {
     const res = composeClassState(baselineInputs({ runRow: { limits: "{not-json" } }), NOW_MS);
-    assert.equal(res.header.scope, null);
     assert.equal(res.header.quotaDeltaCap, null);
     assert.ok(res.header.degraded.includes("run-row"));
   });

@@ -1,394 +1,110 @@
-import test from "node:test";
+import test, { afterEach, beforeEach, describe } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import os from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
-import {
-  getTargetName,
-  getTargetWorkspace,
-  getTargetServiceName,
-  getTargetWorktreePrefix,
-  getTargetGithubRepo,
-  getTargetCommitUrl,
-  getTargetWebUrl,
-  __resetForTests,
-} from "../src/target-config.ts";
+import { getTargetWebUrl } from "../src/target-config.ts";
+import { TargetUnresolvedError } from "../src/errors.ts";
+import { RETIRED_TARGET_ENV, useTargetRegistry, useTargetRegistryPath, writeTargetRegistry } from "./_helpers/target-registry.mts";
 
-type EnvSnapshot = {
-  HYDRA_TARGET_NAME: string | undefined;
-  HYDRA_PROJECT_WORKSPACE: string | undefined;
-  HYDRA_WORKSPACE: string | undefined;
-  HYDRA_TARGET_GITHUB_REPO: string | undefined;
-  HYDRA_TARGET_WEB_URL: string | undefined;
-  HYDRA_BETTING_URL: string | undefined;
-};
+let undo: () => void = () => {};
+let savedEnv: Record<string, string | undefined>;
 
-let snapshot: EnvSnapshot;
-let warnCalls: unknown[][];
-let originalWarn: typeof console.warn;
+beforeEach(() => {
+  savedEnv = Object.fromEntries(Object.keys(RETIRED_TARGET_ENV).map((k) => [k, process.env[k]]));
+  for (const k of Object.keys(RETIRED_TARGET_ENV)) delete process.env[k];
+});
 
-function saveEnv(): EnvSnapshot {
-  return {
-    HYDRA_TARGET_NAME: process.env.HYDRA_TARGET_NAME,
-    HYDRA_PROJECT_WORKSPACE: process.env.HYDRA_PROJECT_WORKSPACE,
-    HYDRA_WORKSPACE: process.env.HYDRA_WORKSPACE,
-    HYDRA_TARGET_GITHUB_REPO: process.env.HYDRA_TARGET_GITHUB_REPO,
-    HYDRA_TARGET_WEB_URL: process.env.HYDRA_TARGET_WEB_URL,
-    HYDRA_BETTING_URL: process.env.HYDRA_BETTING_URL,
-  };
+afterEach(() => {
+  undo();
+  undo = () => {};
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+describe("target-config reads the Target Registry's single active entry", () => {
+  test("the web URL comes from the registry with no Target env var set", () => {
+    undo = useTargetRegistry([{ id: "alpha" }, { id: "beta", lifecycle: "onboarding" }]);
+    assert.equal(getTargetWebUrl(), "http://localhost:4100");
+  });
+
+  test("the web URL ignores every retired Target env var", () => {
+    undo = useTargetRegistry([{ id: "alpha" }]);
+    Object.assign(process.env, RETIRED_TARGET_ENV);
+    assert.equal(getTargetWebUrl(), "http://localhost:4100");
+  });
+
+  test("a Target with no webUrl has an empty web URL, never one from the environment", () => {
+    undo = useTargetRegistry([{ id: "alpha", webUrl: null }]);
+    Object.assign(process.env, RETIRED_TARGET_ENV);
+    assert.equal(getTargetWebUrl(), "");
+  });
+});
+
+describe("target-config names no Target when the registry has no single active entry", () => {
+  const CASES: Array<{ why: string; code: string; use: () => () => void }> = [
+    { why: "no active entry", code: "no-active-target", use: () => useTargetRegistry([{ id: "alpha", lifecycle: "onboarding" }]) },
+    { why: "several active entries", code: "ambiguous-active-target", use: () => useTargetRegistry([{ id: "alpha" }, { id: "beta" }]) },
+    { why: "an unreadable registry", code: "registry-unreadable", use: () => useTargetRegistryPath("/nonexistent/targets.yaml") },
+    { why: "an invalid registry", code: "registry-invalid", use: () => useTargetRegistry([{ id: "alpha", lifecycle: "paused" }]) },
+  ];
+  for (const { why, code, use } of CASES) {
+    test(`${why}: the web URL throws target-unresolved carrying ${code}, retired env vars set or not`, () => {
+      undo = use();
+      Object.assign(process.env, RETIRED_TARGET_ENV);
+      assert.throws(
+        getTargetWebUrl,
+        (err: unknown) => err instanceof TargetUnresolvedError && err.code === "target-unresolved" && err.registryCode === code,
+      );
+    });
+  }
+});
+
+const ROOT = resolve(import.meta.dirname, "..");
+const SCOPE = "HYDRA_AUTOPILOT_SCOPE";
+const RETIRED_NAMES = [...Object.keys(RETIRED_TARGET_ENV), "HYDRA_CONFIG_PATH", SCOPE];
+/** Everything that runs or is followed as instructions, plus the env template. Docs that record the retirement are not here. */
+const SHIPPED = ["src", "scripts", "bin", "dashboard/src", ".github", "docs/operator-playbooks", ".env.example"];
+/** The two places that name the scope variable, both only to warn that it is ignored: the session log and the unit journal. */
+const SCOPE_TRIPWIRES = ["scripts/autopilot/args-parse.sh", "scripts/autopilot/pace-gate.sh"];
+
+/** `path: name` for every retired name in `text`, or for a mention of the retired env file. */
+function mentions(path: string, text: string): string[] {
+  const hits = RETIRED_NAMES.filter((name) => new RegExp(`(?<![A-Z_])${name}(?![A-Z_])`).test(text));
+  if (/(?<!\w)target\.env\b/.test(text)) hits.push("target.env");
+  return hits.map((name) => `${path}: ${name}`);
 }
 
-function restoreEnv(snap: EnvSnapshot) {
-  for (const key of [
-    "HYDRA_TARGET_NAME",
-    "HYDRA_PROJECT_WORKSPACE",
-    "HYDRA_WORKSPACE",
-    "HYDRA_TARGET_GITHUB_REPO",
-    "HYDRA_TARGET_WEB_URL",
-    "HYDRA_BETTING_URL",
-  ] as const) {
-    const v = snap[key];
-    if (v === undefined) delete process.env[key];
-    else process.env[key] = v;
-  }
-}
+describe("the retired Target env vars and autopilot scope knob (ADR-0048 D2)", () => {
+  test("the scan finds a read in any language, and does not match a longer live name", () => {
+    assert.deepEqual(mentions("a.ts", "process.env.HYDRA_TARGET_REPO"), ["a.ts: HYDRA_TARGET_REPO"]);
+    assert.deepEqual(mentions("a.service", "EnvironmentFile=%h/.config/hydra/target.env"), ["a.service: target.env"]);
+    assert.deepEqual(mentions("a.sh", '"${HYDRA_AUTOPILOT_SCOPE:-all}"'), ["a.sh: HYDRA_AUTOPILOT_SCOPE"]);
+    assert.deepEqual(mentions("a.ts", "HYDRA_TARGET_REGISTRY_PATH HYDRA_TARGET_REPO_X target.envelope"), []);
+  });
 
-function setup() {
-  snapshot = saveEnv();
-  delete process.env.HYDRA_TARGET_NAME;
-  delete process.env.HYDRA_PROJECT_WORKSPACE;
-  delete process.env.HYDRA_WORKSPACE;
-  delete process.env.HYDRA_TARGET_GITHUB_REPO;
-  delete process.env.HYDRA_TARGET_WEB_URL;
-  delete process.env.HYDRA_BETTING_URL;
-  warnCalls = [];
-  originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnCalls.push(args);
-  };
-  __resetForTests();
-}
+  test("no shipped code, unit or playbook names one, except the scope warning", () => {
+    const files = execFileSync("git", ["ls-files", "-z", ...SHIPPED], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+    assert.ok(files.includes("src/target-config.ts") && SCOPE_TRIPWIRES.every((f) => files.includes(f)), "the scan reaches the shipped tree");
+    const hits = files.filter((f) => existsSync(join(ROOT, f))).flatMap((f) => mentions(f, readFileSync(join(ROOT, f), "utf8")));
+    assert.deepEqual(hits, SCOPE_TRIPWIRES.map((f) => `${f}: ${SCOPE}`));
+  });
 
-function teardown() {
-  console.warn = originalWarn;
-  restoreEnv(snapshot);
-  __resetForTests();
-}
-
-test("getTargetName reads HYDRA_TARGET_NAME when set", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "my-target";
-    assert.equal(getTargetName(), "my-target");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetName returns claw-street-bets and warns once when unset", () => {
-  setup();
-  try {
-    assert.equal(getTargetName(), "claw-street-bets");
-    assert.equal(getTargetName(), "claw-street-bets");
-    assert.equal(getTargetName(), "claw-street-bets");
-    assert.equal(warnCalls.length, 1);
-    assert.match(String(warnCalls[0]?.[0] ?? ""), /HYDRA_TARGET_NAME is unset/);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetName treats empty string as unset", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "";
-    assert.equal(getTargetName(), "claw-street-bets");
-    assert.equal(warnCalls.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace reads HYDRA_PROJECT_WORKSPACE when set", () => {
-  setup();
-  try {
-    process.env.HYDRA_PROJECT_WORKSPACE = "/srv/projects/foo";
-    assert.equal(getTargetWorkspace(), "/srv/projects/foo");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace reads HYDRA_WORKSPACE legacy alias and warns once", () => {
-  setup();
-  try {
-    process.env.HYDRA_WORKSPACE = "/srv/legacy/bar";
-    assert.equal(getTargetWorkspace(), "/srv/legacy/bar");
-    assert.equal(getTargetWorkspace(), "/srv/legacy/bar");
-    const legacyWarns = warnCalls.filter((c) =>
-      /HYDRA_WORKSPACE is deprecated/.test(String(c[0])),
-    );
-    assert.equal(legacyWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace canonical takes precedence over legacy", () => {
-  setup();
-  try {
-    process.env.HYDRA_PROJECT_WORKSPACE = "/srv/canonical";
-    process.env.HYDRA_WORKSPACE = "/srv/legacy";
-    assert.equal(getTargetWorkspace(), "/srv/canonical");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace falls back to <homedir>/<targetName> and warns when neither env is set", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "thing";
-    assert.equal(getTargetWorkspace(), path.resolve(os.homedir(), "thing"));
-    const workspaceWarns = warnCalls.filter((c) =>
-      /HYDRA_PROJECT_WORKSPACE is unset/.test(String(c[0])),
-    );
-    assert.equal(workspaceWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace homedir-fallback warning fires at most once per process", () => {
-  setup();
-  try {
-    getTargetWorkspace();
-    getTargetWorkspace();
-    getTargetWorkspace();
-    const workspaceWarns = warnCalls.filter((c) =>
-      /HYDRA_PROJECT_WORKSPACE is unset/.test(String(c[0])),
-    );
-    assert.equal(workspaceWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorkspace treats empty strings as unset on both env vars", () => {
-  setup();
-  try {
-    process.env.HYDRA_PROJECT_WORKSPACE = "";
-    process.env.HYDRA_WORKSPACE = "";
-    process.env.HYDRA_TARGET_NAME = "alpha";
-    assert.equal(getTargetWorkspace(), path.resolve(os.homedir(), "alpha"));
-    const legacyWarns = warnCalls.filter((c) =>
-      /HYDRA_WORKSPACE is deprecated/.test(String(c[0])),
-    );
-    assert.equal(legacyWarns.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetServiceName derives from HYDRA_TARGET_NAME", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "weather-app";
-    assert.equal(getTargetServiceName(), "weather-app-web.service");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWorktreePrefix derives from HYDRA_TARGET_NAME", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "weather-app";
-    assert.equal(getTargetWorktreePrefix(), "weather-app-worktree");
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetName warning fires at most once per process across many calls", () => {
-  setup();
-  try {
-    for (let i = 0; i < 10; i++) getTargetName();
-    const nameWarns = warnCalls.filter((c) =>
-      /HYDRA_TARGET_NAME is unset/.test(String(c[0])),
-    );
-    assert.equal(nameWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("no warnings when both canonical env vars are set", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_NAME = "explicit";
-    process.env.HYDRA_PROJECT_WORKSPACE = "/srv/explicit";
-    getTargetName();
-    getTargetWorkspace();
-    getTargetServiceName();
-    getTargetWorktreePrefix();
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetGithubRepo reads HYDRA_TARGET_GITHUB_REPO when set", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_GITHUB_REPO = "acme/widgets";
-    assert.equal(getTargetGithubRepo(), "acme/widgets");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetGithubRepo returns gaberoo322/claw-street-bets and warns once when unset", () => {
-  setup();
-  try {
-    assert.equal(getTargetGithubRepo(), "gaberoo322/claw-street-bets");
-    assert.equal(getTargetGithubRepo(), "gaberoo322/claw-street-bets");
-    assert.equal(getTargetGithubRepo(), "gaberoo322/claw-street-bets");
-    const repoWarns = warnCalls.filter((c) =>
-      /HYDRA_TARGET_GITHUB_REPO is unset/.test(String(c[0])),
-    );
-    assert.equal(repoWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetGithubRepo treats empty string as unset", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_GITHUB_REPO = "";
-    assert.equal(getTargetGithubRepo(), "gaberoo322/claw-street-bets");
-    const repoWarns = warnCalls.filter((c) =>
-      /HYDRA_TARGET_GITHUB_REPO is unset/.test(String(c[0])),
-    );
-    assert.equal(repoWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetCommitUrl builds URL from configured repo and sha", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_GITHUB_REPO = "acme/widgets";
-    assert.equal(
-      getTargetCommitUrl("deadbeef1234"),
-      "https://github.com/acme/widgets/commit/deadbeef1234",
-    );
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetCommitUrl falls back to default repo with a one-time warn when env unset", () => {
-  setup();
-  try {
-    const url = getTargetCommitUrl("abc123");
-    assert.equal(url, "https://github.com/gaberoo322/claw-street-bets/commit/abc123");
-    // Calling again should not produce additional warnings
-    getTargetCommitUrl("def456");
-    const repoWarns = warnCalls.filter((c) =>
-      /HYDRA_TARGET_GITHUB_REPO is unset/.test(String(c[0])),
-    );
-    assert.equal(repoWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl reads HYDRA_TARGET_WEB_URL when set", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_WEB_URL = "https://target.example:8080";
-    assert.equal(getTargetWebUrl(), "https://target.example:8080");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl reads HYDRA_BETTING_URL legacy alias and warns once", () => {
-  setup();
-  try {
-    process.env.HYDRA_BETTING_URL = "http://legacy-betting:3333";
-    assert.equal(getTargetWebUrl(), "http://legacy-betting:3333");
-    assert.equal(getTargetWebUrl(), "http://legacy-betting:3333");
-    const legacyWarns = warnCalls.filter((c) =>
-      /HYDRA_BETTING_URL is deprecated/.test(String(c[0])),
-    );
-    assert.equal(legacyWarns.length, 1);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl canonical takes precedence over legacy", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_WEB_URL = "https://canonical:9000";
-    process.env.HYDRA_BETTING_URL = "http://legacy:3333";
-    assert.equal(getTargetWebUrl(), "https://canonical:9000");
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl falls back to localhost default without warning when neither env is set", () => {
-  setup();
-  try {
-    assert.equal(getTargetWebUrl(), "http://localhost:3334");
-    // The localhost default is the ordinary single-host case, not a migration
-    // hazard, so it must NOT warn.
-    assert.equal(warnCalls.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl treats empty strings as unset on both env vars", () => {
-  setup();
-  try {
-    process.env.HYDRA_TARGET_WEB_URL = "";
-    process.env.HYDRA_BETTING_URL = "";
-    assert.equal(getTargetWebUrl(), "http://localhost:3334");
-    const legacyWarns = warnCalls.filter((c) =>
-      /HYDRA_BETTING_URL is deprecated/.test(String(c[0])),
-    );
-    assert.equal(legacyWarns.length, 0);
-  } finally {
-    teardown();
-  }
-});
-
-test("getTargetWebUrl legacy deprecation warning fires at most once per process", () => {
-  setup();
-  try {
-    process.env.HYDRA_BETTING_URL = "http://legacy:3333";
-    getTargetWebUrl();
-    getTargetWebUrl();
-    getTargetWebUrl();
-    const legacyWarns = warnCalls.filter((c) =>
-      /HYDRA_BETTING_URL is deprecated/.test(String(c[0])),
-    );
-    assert.equal(legacyWarns.length, 1);
-  } finally {
-    teardown();
-  }
+  test("the Target facts are identical with every retired variable set and with none set", () => {
+    const registry = writeTargetRegistry([{ id: "alpha", workspace: "/srv/alpha" }]);
+    const bare = Object.fromEntries(Object.entries(process.env).filter(([k]) => !RETIRED_NAMES.includes(k)));
+    const facts = (extra: Record<string, string>) => {
+      const r = spawnSync(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/target/print-target-facts.ts")], {
+        encoding: "utf8",
+        env: { ...bare, HYDRA_TARGET_REGISTRY_PATH: registry, ...extra },
+      });
+      return JSON.parse(r.stdout) as { name: string; githubRepo: string; workspace: string };
+    };
+    const without = facts({});
+    assert.deepEqual([without.name, without.githubRepo, without.workspace], ["alpha", "acme/alpha", "/srv/alpha"]);
+    assert.deepEqual(facts({ ...RETIRED_TARGET_ENV, HYDRA_CONFIG_PATH: "/from/env", [SCOPE]: "orch-only" }), without);
+  });
 });

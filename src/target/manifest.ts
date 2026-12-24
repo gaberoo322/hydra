@@ -22,7 +22,7 @@
  * `loadManifest` reads the file on every call — there is no cache. The `rootDir`
  * parameter lets the same leaf serve build-time (workspace), synced-gate
  * (worktree), and in-process grounding call sites; the loader deliberately does
- * NOT hardcode `getTargetWorkspace()`.
+ * NOT resolve a workspace itself.
  *
  * # Sync (ADR-0026 decision, dev choice)
  *

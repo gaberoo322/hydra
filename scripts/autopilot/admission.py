@@ -8,31 +8,25 @@ table-testable function and each emitter keeps owning the reason text and the
 
 Gate order (the first failing gate is the verdict):
   usage hard stop, usage shed, Target paused, line mothballed, slot busy,
-  scope excluded, burned, global concurrency cap.
+  burned, global concurrency cap.
 
 Emitter-specific gates (cooldown, Target WIP, qa_target hold, wire_or_retire
 risk, zero-yield, selectors, stagger, skip-sets) are NOT here; they stay in
 their emitter. assert_invariants.py deliberately does NOT import this module
 (it is the independent check on the plan this module helps build).
 
-Stdlib + the taxonomy leaf only. Imports neither `decide` nor `decide_base`.
+Stdlib only. Imports neither `decide` nor `decide_base`.
 """
 
 from __future__ import annotations
 
-import os
-import sys
-from typing import Collection, Iterable, Mapping, NamedTuple
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import taxonomy  # noqa: E402
+from typing import Collection, Mapping, NamedTuple
 
 GATE_USAGE_DISPATCH_BLOCKED = "usage_dispatch_blocked"
 GATE_USAGE_SHED = "usage_shed"
 GATE_TARGET_PAUSED = "target_paused"
 GATE_LINE_MOTHBALLED = "line_mothballed"
 GATE_SLOT_BUSY = "slot_busy"
-GATE_SCOPE_EXCLUDED = "scope_excluded"
 GATE_BURNED = "burned"
 GATE_CONCURRENCY_CAP = "concurrency_cap"
 
@@ -43,7 +37,6 @@ GATE_ORDER = (
     GATE_TARGET_PAUSED,
     GATE_LINE_MOTHBALLED,
     GATE_SLOT_BUSY,
-    GATE_SCOPE_EXCLUDED,
     GATE_BURNED,
     GATE_CONCURRENCY_CAP,
 )
@@ -66,9 +59,7 @@ def admit(
     shed_classes: Collection[str],
     slots: Mapping[str, object],
     freed_slots: Collection[str],
-    scope: str,
     burned_classes: Collection[str],
-    rows: Iterable[dict],
     target_paused: bool = False,
     line_mothballed: bool = False,
     concurrency_capped: bool = False,
@@ -77,7 +68,7 @@ def admit(
 
     `slots` maps class -> occupant (None / absent == free). A class whose slot
     is occupied is refused unless it is in `freed_slots` (slots the plan is
-    already freeing). `rows` is the loaded taxonomy (the scope mask's source). `target_paused` is
+    already freeing). `target_paused` is
     the Target pause of the named Target this dispatch would serve (ADR-0048 D1,
     #6067 INV-15): a drain, so it refuses a new dispatch and leaves in-flight
     slots alone. The caller supplies it: decide's per-Target lanes feed it for every `_target`
@@ -97,8 +88,6 @@ def admit(
         return Verdict(False, GATE_LINE_MOTHBALLED)
     if slots.get(cls) is not None and cls not in freed_slots:
         return Verdict(False, GATE_SLOT_BUSY)
-    if taxonomy.scope_excluded(scope, cls, rows):
-        return Verdict(False, GATE_SCOPE_EXCLUDED)
     if cls in burned_classes:
         return Verdict(False, GATE_BURNED)
     if concurrency_capped:

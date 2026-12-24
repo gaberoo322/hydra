@@ -84,8 +84,6 @@
         "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/historical/hydra-betting/direction/goals.md",
         "docs/historical/hydra-betting/direction/roadmap.md",
-        "docs/reference.md",
-        "docs/target-swap-runbook.md",
         "src/prospecting/CONTEXT.md"
       ],
       "source": {
@@ -451,7 +449,6 @@
       "readWhen": "Proposing multi-target or \"make it general\" work, or asking which Target is the crucible and why.",
       "citedBy": [
         "CONTEXT-MAP.md",
-        "README.md",
         "config/orchestrator/vision.md",
         "docs/adr/0025-target-operate-layer-single-realm-incident-skill.md",
         "docs/adr/0026-target-manifest.md",
@@ -460,8 +457,6 @@
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
         "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md",
         "docs/operator-playbooks/hydra-architect.md",
-        "docs/operator-playbooks/hydra-grill.md",
-        "docs/operator-playbooks/hydra-review.md",
         "docs/operator-playbooks/hydra-target-build.md",
         "docs/operator-playbooks/hydra-target-experiment.md",
         "src/prospecting/CONTEXT.md"
@@ -787,8 +782,7 @@
         "docs/historical/hydra-betting/direction/roadmap.md",
         "docs/operator-playbooks/hydra-target-build.md",
         "docs/operator-playbooks/hydra-target-qa.md",
-        "docs/operator-playbooks/hydra-wire-or-retire.md",
-        "docs/target-swap-runbook.md"
+        "docs/operator-playbooks/hydra-wire-or-retire.md"
       ],
       "source": {
         "path": "docs/adr/0026-target-manifest.md"
@@ -1360,13 +1354,15 @@
         "docs/agents/triage-labels.md",
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-architecture-scan.md",
+        "docs/operator-playbooks/hydra-grill.md",
         "docs/operator-playbooks/hydra-prospect.md",
         "docs/operator-playbooks/hydra-retro.md",
         "docs/operator-playbooks/hydra-skill-prune.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
         "docs/operator-playbooks/hydra-target-incident.md",
         "docs/operator-playbooks/thermo-nuclear-code-quality-review.md",
-        "docs/reference.md"
+        "docs/reference.md",
+        "docs/target-swap-runbook.md"
       ],
       "source": {
         "path": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md"

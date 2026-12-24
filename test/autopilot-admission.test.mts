@@ -16,25 +16,18 @@ interface Case {
   shed?: string[];
   slots?: Record<string, unknown>;
   freed?: string[];
-  scope?: string;
   burned?: string[];
   paused?: boolean;
   mothballed?: boolean;
   capped?: boolean;
 }
 
-const ROWS = [
-  { name: "dev_orch", scope: "orch" },
-  { name: "dev_target", scope: "target" },
-  { name: "health", scope: "both" },
-];
-
 function admit(c: Case): string | null {
   return admitFull(c).gate;
 }
 
 function admitFull(c: Case): { gate: string | null; order: string[] } {
-  const payload = JSON.stringify({ rows: ROWS, ...c });
+  const payload = JSON.stringify(c);
   const code = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(DIR)})
@@ -46,9 +39,7 @@ v = admission.admit(
     shed_classes=set(c.get("shed", [])),
     slots=c.get("slots", {}),
     freed_slots=set(c.get("freed", [])),
-    scope=c.get("scope", "all"),
     burned_classes=set(c.get("burned", [])),
-    rows=c["rows"],
     target_paused=c.get("paused", False),
     line_mothballed=c.get("mothballed", False),
     concurrency_capped=c.get("capped", False),
@@ -66,7 +57,6 @@ const FAIL: Record<string, Case> = {
   target_paused: { paused: true },
   line_mothballed: { mothballed: true },
   slot_busy: { slots: { dev_orch: "agent-1" } },
-  scope_excluded: { scope: "target-only" },
   burned: { burned: ["dev_orch"] },
   concurrency_cap: { capped: true },
 };

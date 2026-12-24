@@ -83,7 +83,7 @@ import { resolveAction } from "../attention.ts";
 import { REGISTRY } from "../operator-actions/registry.ts";
 import { ghJson } from "../github/gh.ts";
 import { resolveGithubRepo } from "../github/issues.ts";
-import { getTargetGithubRepo } from "../target-config.ts";
+import { resolveCurrentTarget } from "../target-registry.ts";
 
 // ---------------------------------------------------------------------------
 // Green-light criterion (issue #736)
@@ -206,6 +206,19 @@ function repoOfRequest(req: Request, res: Response): string | null {
     return null;
   }
   return parsed.data.repo ?? resolveGithubRepo();
+}
+
+/**
+ * The repo a target-scope artifact belongs to: the single active Target's. Answers
+ * 400 with the registry's own code, and returns null, when there is not exactly one.
+ */
+function currentTargetRepo(res: Response): string | null {
+  const current = resolveCurrentTarget();
+  if (current.ok === false) {
+    res.status(400).json({ code: current.code, errors: current.errors });
+    return null;
+  }
+  return current.target.repo;
 }
 
 export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) {
@@ -430,7 +443,8 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
       logger.error({ anchorRef, err }, "[api/design-concepts] approve-preconditions: artifact read failed");
     }
 
-    const repo = dc?.scope === "target" ? getTargetGithubRepo() : resolveGithubRepo();
+    const repo = dc?.scope === "target" ? currentTargetRepo(res) : resolveGithubRepo();
+    if (repo === null) return;
     const controlPreconditions = approvePreconditions();
     const resolved =
       number === null
@@ -656,7 +670,8 @@ export function createDesignConceptsRouter(deps: DesignConceptsRouterDeps = {}) 
 
       // The repo qualifier follows the artifact's scope (the same mapping the
       // approve-preconditions route uses for its gh repo).
-      const keyRepo = body.scope === "target" ? getTargetGithubRepo() : resolveGithubRepo();
+      const keyRepo = body.scope === "target" ? currentTargetRepo(res) : resolveGithubRepo();
+      if (keyRepo === null) return;
       const dc = await saveDesignConcept(keyRepo, {
         anchorRef: body.anchorRef,
         scope: body.scope,

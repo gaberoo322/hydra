@@ -394,8 +394,7 @@ from decide_selectors.wire_or_retire import _select_signal_wire_or_retire_target
 # invocation of decide.py still exits non-zero with the message.
 #
 # The brain keeps all POLICY — selectors, cooldown enforcement, the dispatch
-# ORDER tuples, the BACKFILL_SIGNAL_CLASSES stagger set. The scope masks are
-# derived from the `scope` column (taxonomy.scope_excluded).
+# ORDER tuples, the BACKFILL_SIGNAL_CLASSES stagger set.
 # The table is only the ALPHABET (ADR-0012). Row order is the file/declaration
 # order of the derived tuples and of the TS views (pinned by the parity tests)
 # — it is NOT dispatch priority: _rule_pipeline_dispatch iterates the hardcoded
@@ -404,8 +403,8 @@ from decide_selectors.wire_or_retire import _select_signal_wire_or_retire_target
 # merely coincides with row order — nothing couples them (issue #4468).
 # Dispatch priority is POLICY and stays here in the brain.
 #
-# Loading, validation, the HYDRA_CLASSES_JSON test seam (issue #5202) and the
-# scope-exclusion derivation all live in taxonomy.py (issue #5472), the one
+# Loading, validation and the HYDRA_CLASSES_JSON test seam (issue #5202) all
+# live in taxonomy.py (issue #5472), the one
 # loader every Python reader shares; decide.py only consumes the validated rows.
 
 _TAXONOMY_PATH = taxonomy.taxonomy_path()
@@ -1708,26 +1707,6 @@ def should_auto_merge(
 
 
 # ---------------------------------------------------------------------------
-# Scope filtering (exclusion mask)
-# ---------------------------------------------------------------------------
-
-def scope_excluded(scope: str, cls: str) -> bool:
-    """True iff `cls` is excluded under the autopilot scope filter.
-
-    Scope values: "all" | "orch-only" | "target-only". The filter is an
-    exclusion mask (grilled decision 3). Only `health` is fully scope-
-    agnostic (whole-system probes apply regardless of which side the
-    operator is focused on); qa_orch and qa_target ARE excluded by the
-    opposite-side scopes because reviewing a target PR while in
-    `orch-only` mode would mean dispatching against a class the scope
-    explicitly disallows (INV-008).
-    """
-    # Derived from the taxonomy `scope` column (issue #5472): no hand-kept
-    # per-scope class lists. `health` is scope `both`, so never excluded.
-    return taxonomy.scope_excluded(scope, cls, CLASS_TAXONOMY)
-
-
-# ---------------------------------------------------------------------------
 # Event/heartbeat helpers
 # ---------------------------------------------------------------------------
 
@@ -2500,7 +2479,6 @@ def _rule_instant_death_replay(
     *,
     dispatch_blocked: bool = False,
     shed_classes: set[str] = frozenset(),
-    scope: str = "all",
     freed_slots: Collection[str] = frozenset(),
 ) -> tuple[_RuleOutput, set[str]]:
     """Step 2.45 - replay a Fable instant death ONCE on opus (#5323).
@@ -2511,7 +2489,7 @@ def _rule_instant_death_replay(
     `instant-death` dispatch is never replayed again), join-checked (a slot's
     `dispatch_id` must equal the recorded `worktreeBranch`), and suppressed -
     with a named reason - when `admission.admit` refuses it (usage hard stop /
-    shed, scope excluded, burned; gate order is owned by
+    shed, burned; gate order is owned by
     `scripts/autopilot/admission.py`). `freed_slots` are the slots this plan
     reaps, so the replay's own dead slot does not count as busy (#5479). Returns the replayed
     class set so the escalation, signal and pipeline rules never double-dispatch.
@@ -2558,9 +2536,7 @@ def _rule_instant_death_replay(
             shed_classes=shed_classes,
             slots=lane.state.get("slots") or {},
             freed_slots={cls} if own_slot_freed else frozenset(),
-            scope=scope,
             burned_classes=set(lane.state.get("burned_classes") or []),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
         )
         if not verdict.admitted:
@@ -2643,7 +2619,6 @@ def _rule_escalation(
     shed_classes: set[str] = frozenset(),
     skip_slots: set[str] = frozenset(),
     freed_slots: Collection[str] = frozenset(),
-    scope: str = "all",
 ) -> tuple[_RuleOutput, set[str]]:
     """Cascade-routing escalation re-dispatch (issue #3274, design-concept issue-3274).
 
@@ -2706,7 +2681,7 @@ def _rule_escalation(
     branch below. Gate precedence is the single order owned by
     `scripts/autopilot/admission.py` (#5479; `freed_slots` are the slots the
     plan already reaps, so the just-stopped slot is not busy): `usage_dispatch_blocked`,
-    `usage_shed`, `slot_busy`, `scope_excluded`, then
+    `usage_shed`, `slot_busy`, then
     `burned`; `block_reason` carries the refusing gate code.
 
     Pure w.r.t. fs/network/Redis; reads state.slot_events + state.slots + signals.
@@ -2758,7 +2733,7 @@ def _rule_escalation(
         # `cascade_routing_blocked` observability event and dispatches nothing,
         # exactly mirroring the suppress-but-record contract.
         # ONE admission verdict (#5479): the gate order -- usage hard stop,
-        # usage shed, slot busy, scope excluded, burned -- is
+        # usage shed, slot busy, burned -- is
         # owned by `scripts/autopilot/admission.py`. Suppress-but-record: ONE
         # `cascade_routing_blocked` event whose `block_reason` is the gate code,
         # no dispatch, no escalation event, no escalated_slots entry.
@@ -2768,9 +2743,7 @@ def _rule_escalation(
             shed_classes=shed_classes,
             slots=slots,
             freed_slots=freed_slots,
-            scope=scope,
             burned_classes=burned,
-            rows=CLASS_TAXONOMY,
         )
         if not verdict.admitted:
             out.events.append(
@@ -3142,7 +3115,6 @@ def _record_admission_refusal(
     now: int,
     cls: str,
     gate: str,
-    scope: str,
     *,
     burned_reason: str,
     target_id: str | None = None,
@@ -3160,8 +3132,6 @@ def _record_admission_refusal(
         outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
-    elif gate == admission.GATE_SCOPE_EXCLUDED:
-        outcome, reason = "idle", f"scope excluded ({scope})"
     elif gate == admission.GATE_BURNED:
         outcome, reason = "cooldown", burned_reason
     elif gate == admission.GATE_LINE_MOTHBALLED:
@@ -3239,7 +3209,6 @@ def _rule_pipeline_dispatch(
     state: dict,
     candidates: dict | None,
     events: list[dict],
-    scope: str,
     now: int,
     *,
     dispatch_blocked: bool,
@@ -3250,7 +3219,7 @@ def _rule_pipeline_dispatch(
     """Step 4 — pipeline dispatch over the fixed slots, in priority order.
 
     A free slot is filled iff the class is allowed by the usage gate, the slot
-    is free, the class isn't burned (soft-cap, #395) or scope-excluded, and the
+    is free, the class isn't burned (soft-cap, #395), and the
     selector finds eligible work. One `dispatch_decision` event is emitted per
     candidate class (dispatched OR skipped) for observability (issue #668).
     `allocation_gate` adds the global cap and the mothball gate (ADR-0048 D5).
@@ -3274,20 +3243,18 @@ def _rule_pipeline_dispatch(
             shed_classes=shed_classes,
             slots=state.get("slots") or {},
             freed_slots=frozenset(),
-            scope=scope,
             burned_classes=set(state.get("burned_classes") or []),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
             **(allocation_gate.refusals(cls, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
-                out, state, now, cls, verdict.gate, scope, burned_reason="class burned (soft-cap)",
+                out, state, now, cls, verdict.gate, burned_reason="class burned (soft-cap)",
                 target_id=lane.target_id,
             )
             continue  # do NOT break — keep emitting one event per class
         # Pipeline re-fire interval (issue #4611) — checked BEFORE the selector
-        # (and after scope_excluded, so an excluded class neither emits a
+        # (and after admission, so a refused class neither emits a
         # cooldown event nor gets stamped), mirroring `_select_for_signal`'s
         # cooldown-first ordering: inside the window the outcome is "cooldown"
         # whether or not the trigger signal is present. Only classes in
@@ -3475,7 +3442,6 @@ def _apply_zero_yield_gate(
 def _rule_signal_classes(
     state: dict,
     events: list[dict],
-    scope: str,
     now: int,
     *,
     dispatch_blocked: bool,
@@ -3527,15 +3493,13 @@ def _rule_signal_classes(
             shed_classes=shed_classes,
             slots={},  # signal classes have no slot-busy gate; escalation is handled below
             freed_slots=frozenset(),
-            scope=scope,
             burned_classes=set(state.get("burned_classes") or []),
-            rows=CLASS_TAXONOMY,
             target_paused=lane.paused,
             **(allocation_gate.refusals(sig, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
-                out, state, now, sig, verdict.gate, scope,
+                out, state, now, sig, verdict.gate,
                 burned_reason="signal class burned (soft-cap)",
                 target_id=lane.target_id,
             )
@@ -3625,7 +3589,7 @@ def _rule_signal_classes(
         # >24h is FORCED through even when another backfill class already
         # dispatched this turn — the stagger round-robin must never let a quality
         # class go dark for a full day. The floor is checked AFTER the saturation
-        # cap / cooldown / scope / burned gates above (all of which already
+        # cap / cooldown / burned gates above (all of which already
         # passed, since `action` is non-None) so a starved class can NEVER bypass
         # the saturation cap (the FIRST gate) — it only overrides the
         # one-per-turn stagger. The starved dispatch does NOT consume the
@@ -3924,8 +3888,6 @@ def decide(
       2. Completion reaps for any slot that received a completion event.
          `reap` actions always precede `dispatch` actions (INV-006).
 
-      3. Scope filter: drop any class excluded by limits.scope (INV-008).
-
       3.95. Global concurrency cap (ADR-0048 D5): when the snapshot carries a
          usable `allocation` and a named fleet, steps 4 and 5 first run as a
          probe on a copy of state, and the real pass refuses what
@@ -3935,13 +3897,12 @@ def decide(
          qa_orch → qa_target → dev_orch → dev_target → research_orch → research_target.
          A free slot is filled iff:
            a) class not in burned_classes (soft cap, #395)
-           b) class not scope-excluded
-           c) at least one eligible candidate / signal for that slot
-           d) for dev_orch: `orch_work_available` signal is set (post-#458)
-           e) for dev_target: `target_board_work_available` signal is set; the top
+           b) at least one eligible candidate / signal for that slot
+           c) for dev_orch: `orch_work_available` signal is set (post-#458)
+           d) for dev_target: `target_board_work_available` signal is set; the top
               /api/anchor/candidates entry is surfaced as an anchor hint
               when its score >= 0.5
-           f) for research_target: top candidate score below 0.5 forces a
+           e) for research_target: top candidate score below 0.5 forces a
               research_target dispatch capped at 4/day (post-#458 this
               moved off research_orch)
 
@@ -4003,9 +3964,6 @@ def decide(
     # by it). Pure: derived solely from the pre-resolved input signal.
     if _orch_board_read_degraded(state, events):
         plan.debug["orch_board_read_degraded"] = True
-
-    limits = state.get("limits") or {}
-    scope = str(limits.get("scope", "all"))
 
     def fold(out: _RuleOutput) -> None:
         """Merge a rule's contribution into the running Plan, in place.
@@ -4118,13 +4076,12 @@ def decide(
     }
     replay_out, replayed_slots = _rule_instant_death_replay(
         state, events, dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        scope=scope,
         freed_slots=reaped_slots,
     )
     fold(replay_out)
     escalation_out, escalated_slots = _rule_escalation(
         state, events, now, dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        skip_slots=replayed_slots, scope=scope, freed_slots=reaped_slots,
+        skip_slots=replayed_slots, freed_slots=reaped_slots,
     )
     fold(escalation_out)
     escalated_slots = escalated_slots | replayed_slots
@@ -4160,12 +4117,12 @@ def decide(
         """Steps 4 and 5 over `pass_state`: the pipeline rule, then the signal rule."""
         return (
             _rule_pipeline_dispatch(
-                pass_state, candidates, events, scope, now,
+                pass_state, candidates, events, now,
                 dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
                 skip_slots=replayed_slots, allocation_gate=gate,
             ),
             _rule_signal_classes(
-                pass_state, events, scope, now,
+                pass_state, events, now,
                 dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
                 escalated_slots=escalated_slots, allocation_gate=gate,
             ),
@@ -4245,8 +4202,6 @@ def decide(
             cap_held=allocation_gate is not None and allocation_gate.admitted is not None,
         )
     )
-
-    plan.debug["scope"] = scope
 
     # 7. Stamp `worktreeBranch` + `dispatchSentinel` on every dispatch action
     #    (issue #527 / issue #692) — once per plan, after dispatch decisions
@@ -4558,7 +4513,7 @@ def _reset_zero_yield_streaks(state: dict, events: list[dict]) -> None:
     """INV-5 reset (#4999) — zero every enrolled class's streak on positive evidence.
 
     Runs once per turn from the decide composer, before BOTH dispatch loops
-    (#5957), so no cooldown / scope / burned / budget skip can hide a reset turn. Only
+    (#5957), so no cooldown / burned / budget skip can hide a reset turn. Only
     the streak zeroes; `last_fired` stays (a re-climbing ladder measures from
     the most recent FIRE either way, since every fire re-stamps it)."""
     container = state.get("zero_yield_backoff")
@@ -4667,7 +4622,7 @@ def _research_force_stamp(state: dict, slot: str, now: int) -> None:
 
     Issue #1666 — the write half of the daily force-research cap. Called at
     plan time, at the exact point `_select_for_slot` commits to the forced
-    dispatch (every gate that could drop the action — burned class, scope,
+    dispatch (every gate that could drop the action — burned class,
     busy slot, usage shed — has already passed by then, so a stamp always
     corresponds to an emitted dispatch action). Stamping at plan time rather
     than reap time is deliberate: the motivating run left 49 dispatch records

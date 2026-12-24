@@ -727,7 +727,7 @@
       "path": "docs/target-swap-runbook.md",
       "tier": "living",
       "route": "/docs/ref/target-swap-runbook",
-      "title": "Target Swap Runbook (swap-mode, one target at a time)"
+      "title": "Changing what Hydra builds"
     },
     {
       "path": "src/autopilot/CONTEXT.md",

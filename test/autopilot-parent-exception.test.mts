@@ -170,15 +170,6 @@ describe("decide.py - Fable instant-death replay (#5323)", () => {
     assert.ok(plan.actions.some((a: any) => a.type === "reap" && a.slot === "dev_target"), "the reap is still emitted");
   });
 
-  test("a scope-excluded class is not replayed; the skip names the scope_excluded gate (#5479)", () => {
-    const st = busyState();
-    st.limits.scope = "orch-only";
-    const { plan } = runDecideReadBack(st, null, [death()]);
-    assert.equal(replays(plan).length, 0);
-    assert.ok(plan.reasons.includes("instant-death-replay-suppressed:dev_target:scope_excluded"), plan.reasons.join());
-    assert.ok(plan.actions.some((a: any) => a.type === "reap" && a.slot === "dev_target"), "the reap is still emitted");
-  });
-
   test("an orchestrator class is replayed when an older state file carries an exceeded realm share", () => {
     const st = busyState({
       slots: { dev_target: null },

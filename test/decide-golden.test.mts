@@ -50,6 +50,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { DECIDE } from "./_helpers/decide-harness.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -283,7 +284,7 @@ describe("decide CLI Run Ledger seam: persistence + load contract (#5074 INV-5/6
     const { r, before, after } = runCli(FIXTURE);
     assert.equal(r.status, 0, r.stderr);
     const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-      (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
+      (k) => !isDeepStrictEqual(before[k], after[k]),
     );
     // #5323: decide() records each emitted dispatch in the decide-owned
     // `last_dispatch_by_class` row (the instant-death replay's source); that is

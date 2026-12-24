@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LEDGER_GENERATOR_SCRIPT, LEDGER_RELATIVE_PATH, shQuote } from "../scripts/target/target-capabilities.ts";
 import * as emitter from "../scripts/ci/hydra-target-wire-or-retire-emit.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PLAYBOOKS = [
@@ -93,6 +94,8 @@ describe("shQuote", () => {
 });
 
 describe("print-target-facts CLI (INV-7)", () => {
+  /** A registry whose single active Target is checked out at `workspace`. */
+  const registryFor = (workspace: string) => writeTargetRegistry([{ id: "alpha", workspace }]);
   let root: string;
   const script = join(REPO_ROOT, "scripts/target/print-target-facts.ts");
 
@@ -118,7 +121,7 @@ describe("print-target-facts CLI (INV-7)", () => {
   function run(args: string[]) {
     return spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], {
       encoding: "utf8",
-      env: { ...process.env, HYDRA_PROJECT_WORKSPACE: root, TARGET_MANIFEST_ROOT: root },
+      env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: registryFor(root), TARGET_MANIFEST_ROOT: root },
     });
   }
 
@@ -185,7 +188,7 @@ describe("print-target-facts CLI (INV-7)", () => {
   });
 
   test("the plain preamble run (no flag, no TARGET_MANIFEST_ROOT) exports TARGET_MANIFEST_ROOT = the workspace", () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, HYDRA_PROJECT_WORKSPACE: root };
+    const env: NodeJS.ProcessEnv = { ...process.env, HYDRA_TARGET_REGISTRY_PATH: registryFor(root) };
     delete env.TARGET_MANIFEST_ROOT;
     const r = spawnSync(process.execPath, ["--experimental-strip-types", script, "--sh"], { encoding: "utf8", env });
     assert.equal(r.status, 0, r.stderr);
@@ -210,7 +213,7 @@ describe("print-target-facts CLI (INV-7)", () => {
       writeFileSync(join(bad, "knip.json"), "{}");
       const r = spawnSync(process.execPath, ["--experimental-strip-types", script], {
         encoding: "utf8",
-        env: { ...process.env, HYDRA_PROJECT_WORKSPACE: bad, TARGET_MANIFEST_ROOT: bad },
+        env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: registryFor(bad), TARGET_MANIFEST_ROOT: bad },
       });
       assert.equal(r.status, 1);
       assert.deepEqual(JSON.parse(r.stdout).capabilities.knipConfig, { ok: true, value: "knip.json" });

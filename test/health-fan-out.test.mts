@@ -15,6 +15,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
 import { collectProbeInputs, type CollectProbeDeps } from "../src/health/fan-out.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 // A fully-stubbed dep set: every probe resolves to a recognizable value so the
 // test can assert the positional-to-named mapping end-to-end. Callers override
@@ -103,6 +104,27 @@ describe("collectProbeInputs — full fan-out pipeline (issue #2089)", () => {
 
     // Issue #3270 — the attribution ledger LLEN (an async settle-array probe).
     assert.equal(probes.attributionLedgerCount, 7);
+  });
+
+  test("the Target web unit follows the registry: the active Target's unit is probed, and with none it reads unknown unprobed", async () => {
+    for (const [lifecycle, state, probed] of [["active", "active", ["alpha-web.service"]], ["onboarding", "unknown", []]] as const) {
+      const undo = useTargetRegistry([{ id: "alpha", lifecycle }]);
+      const units: string[] = [];
+      try {
+        const probes = await collectProbeInputs(happyDeps({
+          targetServiceName: undefined,
+          serviceStatus: (async (unit: string) => {
+            units.push(unit);
+            return { ok: true, data: "active" };
+          }) as any,
+        }));
+        assert.equal(probes.sysdTargetWeb, state, lifecycle);
+        assert.equal(probes.sysdOrchestrator, "active", "the orchestrator's own probe is unaffected");
+      } finally {
+        undo();
+      }
+      assert.deepEqual(units.filter((u) => u.endsWith("-web.service")), probed, lifecycle);
+    }
   });
 
   test("empty attribution ledger (count 0) flows into attributionLedgerCount (issue #3270)", async () => {

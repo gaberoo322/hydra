@@ -76,7 +76,6 @@ const STARTED_EPOCH = 1_700_000_000;
 const FROZEN_NOW = STARTED_EPOCH + 200;
 
 interface StateOverrides {
-  scope?: string;
   signals?: Record<string, unknown>;
   slotEvents?: any[];
   slots?: Record<string, unknown>;
@@ -90,7 +89,6 @@ function cascadeState(o: StateOverrides = {}): any {
     started_epoch: STARTED_EPOCH,
     turn: 3,
     run_id: "abcd1234-0000-0000-0000-000000000000",
-    scope: o.scope ?? "all",
     failure_log: o.failure_log ?? [],
     ...(o.slots !== undefined ? { slots: o.slots } : {}),
     signals: o.signals ?? {},
@@ -823,16 +821,6 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
     assert.deepEqual(blocked(plan).map((e: any) => e.block_reason), ["burned"]);
   });
 
-  test("a scope-excluded class is not escalated; block_reason=scope_excluded", () => {
-    const state = cascadeState({
-      scope: "target-only",
-      slotEvents: [stopEvent("dev_orch", "failure", "tSCOPE", "npm test failed")],
-    });
-    const plan = runAtFrozenNow(state);
-    assert.equal(devOrchDispatches(plan).length, 0);
-    assert.deepEqual(blocked(plan).map((e: any) => e.block_reason), ["scope_excluded"]);
-  });
-
   test("an occupied slot is not escalated into; block_reason=slot_busy", () => {
     const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "", "npm test failed")],
@@ -954,7 +942,6 @@ function eventsState(o: Partial<{
     turn: o.turn ?? 7,
     ...(o.started_epoch !== undefined ? { started_epoch: o.started_epoch } : {}),
     ...(o.cumulative_tokens !== undefined ? { cumulative_tokens: o.cumulative_tokens } : {}),
-    scope: o.scope ?? "all",
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     ...(o.slots !== undefined ? { slots: o.slots } : {}),
     ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),
@@ -1144,14 +1131,6 @@ describe("decide.py — dispatch_decision per candidate class", () => {
     const decision = dispatchDecisionFor(plan, "dev_orch");
     assert.ok(decision);
     assert.equal(decision.outcome, "idle");
-  });
-
-  test("idle outcome on scope exclusion (target scope blocks orch classes)", () => {
-    const plan = runEventsDecide(eventsState({ scope: "target-only" }));
-    const decision = dispatchDecisionFor(plan, "dev_orch");
-    assert.ok(decision);
-    assert.equal(decision.outcome, "idle");
-    assert.match(decision.reason, /scope/i);
   });
 
   test("cooldown outcome when class is burned (soft-cap)", () => {

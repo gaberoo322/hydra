@@ -10,6 +10,7 @@
   "scripts/branch-prune.sh": 5,
   "scripts/ci/brain-source.ts": 3,
   "scripts/ci/branch-prune.ts": 2,
+  "scripts/ci/hydra-target-wire-or-retire-emit.ts": 2,
   "scripts/ci/mutation-check.ts": 2,
   "scripts/ci/redis-seam-check.ts": 2,
   "scripts/ci/test-typecheck-check.ts": 2,
@@ -41,7 +42,6 @@
   "src/redis/alerts.ts": 2,
   "src/review-pickup.ts": 2,
   "src/schemas/qa-plumbing-cli.ts": 2,
-  "src/target-config.ts": 2,
   "src/target/board-move.ts": 2,
   "src/taxonomy/classes.ts": 2,
   "src/worktree-orphan.ts": 2

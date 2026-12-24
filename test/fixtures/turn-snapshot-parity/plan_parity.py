@@ -22,8 +22,10 @@ replay mode.
 The golden Plans were recorded from the 6a expand PR's JSON path, then
 re-recorded for intentional decide.py changes (#5058 GLM signals folded into
 the resume pick, #5318 red-CI cap tracker retired, #5078 `qa-verdict` without
-`verdict_at_head` is stale, #6068 orch-realm weekly-share guard retired). Entries
-keep signals and limits a retired feature read: decide() must ignore them.
+`verdict_at_head` is stale, #6068 orch-realm weekly-share guard retired, #6074
+autopilot scope retired: `debug.scope` is gone and entries captured under a
+restricted scope plan the full fleet). Entries keep signals and limits a retired
+feature read: decide() must ignore them.
 
   python3 plan_parity.py [--dump <path>] [corpus.jsonl.gz]
       compare against the golden Plans; `--dump` writes each entry's

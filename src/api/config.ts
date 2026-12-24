@@ -28,7 +28,7 @@ export function createConfigRouter() {
   const router = Router();
 
   const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME, "hydra");
-  const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
+  const CONFIG_PATH = resolve(HYDRA_ROOT, "config");
 
   // -----------------------------------------------------------------------
   // Config endpoints — read/write git-tracked config files

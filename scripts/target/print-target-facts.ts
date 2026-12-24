@@ -10,8 +10,8 @@
  * `~/hydra-betting`, `~/hydra-betting/web`, `hydra-betting-web.service`,
  * `:3333`, and `decide.py` hardcoded a `web/`-nested risk-carveout tuple
  * (`WIRE_OR_RETIRE_RISK_CARVEOUT`) — all wrong the moment the Target swaps
- * (ADR-0013 Decision 4). Every default already lives in ONE place,
- * `src/target-config.ts` (ADR-0002); this script is the thin composition
+ * (ADR-0013 Decision 4). Identity lives in ONE place, the Target Registry
+ * (`config/fleet/targets.yaml`, ADR-0048); this script is the thin composition
  * layer a *playbook's shell* can consume — `npx tsx` from a prose block, not
  * a TypeScript import — plus the risk surface from the Target Manifest
  * (`scripts/target/target-risk-surface.ts`, ADR-0026).
@@ -97,14 +97,8 @@
  * exit 1 — never an uncaught exception. Fail-loud/fail-closed per CLAUDE.md
  * and ADR-0026 decision 7.
  */
-import {
-  getTargetName,
-  getTargetGithubRepo,
-  getTargetWorkspace,
-  getTargetServiceName,
-  getTargetWebUrl,
-  targetServiceNameFor,
-} from "../../src/target-config.ts";
+import { targetServiceNameFor } from "../../src/target-config.ts";
+import { resolveCurrentTarget } from "../../src/target-registry.ts";
 import { gitExec } from "../../src/github/git.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
 import { targetWorktreeRoot } from "../../src/target/worktree-root.ts";
@@ -169,26 +163,37 @@ export function toRepoRelative(appSubdir: string, entry: string): string {
 /**
  * Compose every Target fact into the {@link TargetFacts} shape. Never throws.
  *
- * `target` is a manifest root (identity stays on the target-config getters) or
- * a {@link TargetSelector}; a selector naming an id takes identity from that
- * registry entry. With nothing named, only `TARGET_MANIFEST_ROOT` can resolve a
- * root — there is no ambient workspace default — and an unresolved root fails
- * closed to `{ ok:false, errors }`.
+ * `target` is a manifest root or a {@link TargetSelector}. A selector naming an id
+ * takes identity from that registry entry; otherwise identity is the registry's
+ * single active Target. With nothing named, only `TARGET_MANIFEST_ROOT` can resolve
+ * a root — there is no ambient workspace default. An unresolved root or an
+ * unresolved identity (every identity field is then "") fails closed to
+ * `{ ok:false, errors }`.
  */
 export function collectTargetFacts(target: string | TargetSelector = {}): TargetFacts {
   const sel: TargetSelector = typeof target === "string" ? { root: target } : target;
   const resolved = resolveManifestRoot(sel);
-  const entry = resolved.ok ? resolved.target : null;
+  const current =
+    resolved.ok && resolved.target !== null
+      ? { ok: true as const, target: resolved.target }
+      : resolved.ok === false && sel.targetId !== undefined
+        ? resolved // the named id was refused: never answer with another Target's identity
+        : resolveCurrentTarget();
+  const entry = current.ok ? current.target : null;
   const base = {
-    name: entry ? entry.id : getTargetName(),
-    githubRepo: entry ? entry.repo : getTargetGithubRepo(),
-    workspace: entry ? entry.workspace : getTargetWorkspace(),
-    serviceName: entry ? targetServiceNameFor(entry.id) : getTargetServiceName(),
-    webUrl: entry ? (entry.webUrl ?? "") : getTargetWebUrl(),
+    name: entry?.id ?? "",
+    githubRepo: entry?.repo ?? "",
+    workspace: entry?.workspace ?? "",
+    serviceName: entry ? targetServiceNameFor(entry.id) : "",
+    webUrl: entry?.webUrl ?? "",
     manifestRoot: resolved.ok ? resolved.root : "",
   };
   if (resolved.ok === false) {
     return { ...base, worktreeRoot: null, manifest: { ok: false, errors: resolved.errors } };
+  }
+
+  if (current.ok === false) {
+    return { ...base, worktreeRoot: null, manifest: { ok: false, errors: current.errors } };
   }
 
   const loaded = loadManifest(resolved.root);

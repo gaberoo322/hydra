@@ -131,7 +131,7 @@ function main(): number {
   // Fail LOUD, fail CLOSED (ADR-0026 decision 7): a missing/malformed manifest
   // aborts the guard with exit 1 rather than silently passing every diff as
   // "not money-critical" (which would disable the protected-paths gate). The
-  // self-hosted runner resolves the Target workspace via getTargetWorkspace();
+  // self-hosted runner resolves the Target workspace through the Target Registry;
   // TARGET_MANIFEST_ROOT overrides it when set.
   const targetFlags = parseTargetFlags(process.argv.slice(2));
   const cliTarget =

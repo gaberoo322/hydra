@@ -145,6 +145,7 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
   test("happy path: appends the fresh observation and returns the trailing series", async () => {
     const appends: number[] = [];
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => fakeResponse({ ok: true, json: { funnelBreakdown: { registryPairs: 7 } } }),
       appendObservation: async (_s, _p, v) => {
         appends.push(v);
@@ -162,6 +163,7 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
   test("non-2xx => {ok:false}, no append", async () => {
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => fakeResponse({ ok: false, status: 503 }),
       appendObservation: async () => {
         appended += 1;
@@ -174,9 +176,22 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
     assert.equal(appended, 0);
   });
 
+  test("no single active Target => {ok:false} naming the registry code, with no fetch and no append", async () => {
+    let touched = 0;
+    const touch = async (): Promise<never> => {
+      touched += 1;
+      throw new Error("must not be called");
+    };
+    const res = await productionOutputReader({ fetchImpl: touch, appendObservation: touch, readSeries: touch })(entry);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.match(res.reason, /Target unresolved: .*no-active-target/);
+    assert.equal(touched, 0);
+  });
+
   test("network error => {ok:false}, no append", async () => {
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => {
         throw new Error("ECONNREFUSED");
       },
@@ -194,6 +209,7 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
   test("malformed JSON => {ok:false}, no append", async () => {
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => fakeResponse({ ok: true, jsonThrows: true }),
       appendObservation: async () => {
         appended += 1;
@@ -209,6 +225,7 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
   test("missing/non-numeric jsonPath => {ok:false}, no append (Target outage never fabricates a zero)", async () => {
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => fakeResponse({ ok: true, json: { funnelBreakdown: {} } }),
       appendObservation: async () => {
         appended += 1;
@@ -225,6 +242,7 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
     // End-to-end through the pure evaluator: the reader has only one observation,
     // so the runs:3 window is not full and the verdict is OK, not below-floor.
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => fakeResponse({ ok: true, json: { funnelBreakdown: { registryPairs: 0 } } }),
       appendObservation: async () => {},
       readSeries: async () => [0],

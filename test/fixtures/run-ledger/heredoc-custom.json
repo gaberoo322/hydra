@@ -10,7 +10,6 @@
     "idle_drain_turns": 5,
     "context_compaction_turns": 8,
     "quota_week_max_pts": 12.5,
-    "scope": "orch-only",
     "subagent_max_tokens": 400000,
     "subagent_hard_max_tokens": 800000,
     "unattended": true,

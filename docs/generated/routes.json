@@ -237,7 +237,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -260,7 +259,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -283,7 +281,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -304,7 +301,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -325,7 +321,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -346,7 +341,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -367,7 +361,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -1031,7 +1024,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1052,7 +1045,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1073,7 +1066,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1094,7 +1087,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1117,7 +1110,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1138,7 +1131,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1161,7 +1154,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1182,7 +1175,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1203,7 +1196,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"

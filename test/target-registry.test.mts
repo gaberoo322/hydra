@@ -10,51 +10,29 @@ import {
   lookupTarget,
   resolveCurrentTarget,
   registryPath,
+  __resetTargetRegistryForTests as __resetForTests,
   TARGET_REGISTRY_PATH_ENV,
   TARGET_WORKTREES_DIRNAME,
 } from "../src/target-registry.ts";
 import { TARGET_LIFECYCLES, TargetRegistrySchema } from "../src/schemas/target-registry.ts";
-import {
-  getTargetName,
-  getTargetWorkspace,
-  getTargetGithubRepo,
-  getTargetWebUrl,
-  __resetForTests,
-} from "../src/target-config.ts";
 const TEST_TARGET_REGISTRY_PATH = fileURLToPath(new URL("./fixtures/target-registry-empty.yaml", import.meta.url));
 import { TARGET_WORKTREES_DIRNAME as WORKTREE_ROOT_DIRNAME } from "../src/target/worktree-root.ts";
 
 const REAL_REGISTRY = fileURLToPath(new URL("../config/fleet/targets.yaml", import.meta.url));
 
-const ENV_KEYS = [
-  TARGET_REGISTRY_PATH_ENV,
-  "HYDRA_TARGET_NAME",
-  "HYDRA_PROJECT_WORKSPACE",
-  "HYDRA_WORKSPACE",
-  "HYDRA_TARGET_GITHUB_REPO",
-  "HYDRA_TARGET_WEB_URL",
-  "HYDRA_BETTING_URL",
-] as const;
+const ENV_KEYS = [TARGET_REGISTRY_PATH_ENV] as const;
 
 let saved: Record<string, string | undefined>;
 let tmp: string;
-let warnCalls: unknown[][];
-let originalWarn: typeof console.warn;
 
 beforeEach(() => {
   saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   for (const k of ENV_KEYS) delete process.env[k];
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "target-registry-test-"));
-  warnCalls = [];
-  originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnCalls.push(args);
-  };
   __resetForTests();
 });
 
 afterEach(() => {
-  console.warn = originalWarn;
   for (const k of ENV_KEYS) {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
@@ -88,25 +66,9 @@ function registry(...entries: string[]): string {
   return `targets:\n${entries.join("\n")}\n`;
 }
 
-function warnTexts(): string[] {
-  return warnCalls.map((c) => String(c[0]));
-}
-
-test("the checked-in registry parses and holds exactly one active Target matching the env fallback chain", () => {
-  const real = loadTargetRegistry(REAL_REGISTRY);
-  assert.equal(real.ok, true);
-  if (!real.ok) return;
-  assert.equal(real.targets.length, 1);
-  assert.equal(real.targets[0].lifecycle, "active");
-
-  // The env chain with an empty registry resolves today's production values.
-  process.env[TARGET_REGISTRY_PATH_ENV] = TEST_TARGET_REGISTRY_PATH;
-  __resetForTests();
-  const t = real.targets[0];
-  assert.equal(t.id, getTargetName());
-  assert.equal(t.repo, getTargetGithubRepo());
-  assert.equal(t.webUrl, getTargetWebUrl());
-  assert.equal(t.workspace, path.resolve(os.homedir(), getTargetName()));
+test("the checked-in registry parses and resolves one current Target", () => {
+  assert.equal(loadTargetRegistry(REAL_REGISTRY).ok, true);
+  assert.equal(resolveCurrentTarget(REAL_REGISTRY).ok, true);
 });
 
 test("the default registry path is module-relative and the env override wins", () => {
@@ -259,78 +221,4 @@ test("current Target: none active and several active are distinct typed failures
   );
   assert.equal(several.ok, false);
   if (!several.ok) assert.equal(several.code, "ambiguous-active-target");
-});
-
-test("getTargetName: the registry wins over a conflicting HYDRA_TARGET_NAME", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(registry(entry()));
-  process.env.HYDRA_TARGET_NAME = "from-env";
-  assert.equal(getTargetName(), "alpha");
-});
-
-test("getTargetWorkspace: the registry wins over a conflicting HYDRA_PROJECT_WORKSPACE", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(registry(entry()));
-  process.env.HYDRA_PROJECT_WORKSPACE = "/from/env";
-  assert.equal(getTargetWorkspace(), "/srv/alpha");
-});
-
-test("getTargetGithubRepo: the registry wins over a conflicting HYDRA_TARGET_GITHUB_REPO", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(registry(entry()));
-  process.env.HYDRA_TARGET_GITHUB_REPO = "env/repo";
-  assert.equal(getTargetGithubRepo(), "acme/alpha");
-});
-
-test("getTargetWebUrl: the registry wins over a conflicting HYDRA_TARGET_WEB_URL", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(registry(entry()));
-  process.env.HYDRA_TARGET_WEB_URL = "http://localhost:9";
-  assert.equal(getTargetWebUrl(), "http://localhost:4100");
-});
-
-test("getTargetWebUrl: an entry without webUrl falls through to env", () => {
-  const body = "targets:\n  - id: alpha\n    repo: acme/alpha\n    workspace: /srv/alpha\n    baseBranch: main\n    ciRunner: r\n    lifecycle: active\n";
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(body);
-  process.env.HYDRA_TARGET_WEB_URL = "http://localhost:9";
-  assert.equal(getTargetWebUrl(), "http://localhost:9");
-});
-
-test("a valid registry with no active Target falls back to env silently", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = TEST_TARGET_REGISTRY_PATH;
-  process.env.HYDRA_TARGET_NAME = "from-env";
-  process.env.HYDRA_PROJECT_WORKSPACE = "/from/env";
-  process.env.HYDRA_TARGET_GITHUB_REPO = "env/repo";
-  process.env.HYDRA_TARGET_WEB_URL = "http://localhost:9";
-  assert.equal(getTargetName(), "from-env");
-  assert.equal(getTargetWorkspace(), "/from/env");
-  assert.equal(getTargetGithubRepo(), "env/repo");
-  assert.equal(getTargetWebUrl(), "http://localhost:9");
-  assert.deepEqual(warnTexts(), []);
-});
-
-test("several active Targets fall back to env", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(
-    registry(entry(), entry({ id: "beta", repo: "acme/beta", webUrl: "http://localhost:4101" })),
-  );
-  process.env.HYDRA_TARGET_NAME = "from-env";
-  assert.equal(getTargetName(), "from-env");
-});
-
-test("a missing registry falls back to env and warns exactly once", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = path.join(tmp, "absent.yaml");
-  process.env.HYDRA_TARGET_NAME = "from-env";
-  process.env.HYDRA_PROJECT_WORKSPACE = "/from/env";
-  assert.equal(getTargetName(), "from-env");
-  assert.equal(getTargetWorkspace(), "/from/env");
-  assert.equal(getTargetName(), "from-env");
-  const registryWarnings = warnTexts().filter((w) => w.includes("Target Registry failed to load"));
-  assert.equal(registryWarnings.length, 1);
-  assert.match(registryWarnings[0], /registry-unreadable/);
-});
-
-test("a schema-invalid registry falls back to env and warns exactly once", () => {
-  process.env[TARGET_REGISTRY_PATH_ENV] = writeRegistry(registry(entry({ lifecycle: "paused" })));
-  process.env.HYDRA_TARGET_GITHUB_REPO = "env/repo";
-  assert.equal(getTargetGithubRepo(), "env/repo");
-  assert.equal(getTargetGithubRepo(), "env/repo");
-  const registryWarnings = warnTexts().filter((w) => w.includes("Target Registry failed to load"));
-  assert.equal(registryWarnings.length, 1);
-  assert.match(registryWarnings[0], /registry-invalid/);
 });
