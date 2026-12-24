@@ -44,12 +44,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
+import { RETIRED_TARGET_ENV, useTargetRegistry } from "./_helpers/target-registry.mts";
 
 // Every temp dir this file creates is removed when the file finishes, so
 // runs do not leak into the shared /tmp (#5326).
 const makeTmpDir = tmpDirTracker();
-
-const { __resetForTests } = await import("../src/target-config.ts");
 
 const {
   loadConfig,
@@ -64,43 +63,16 @@ const {
   buildIncidentContext,
   fetchTargetHealth,
   runWatch,
+  runCli,
   parseArgs,
 } = await import("../scripts/target/post-merge-health.ts");
 
-// A baseline config with the documented defaults (env-empty). NOTE (issue
-// #4524): apiUrl now flows through the target-config seam (getTargetWebUrl()),
-// which reads process.env directly — NOT the `env` argument, which governs
-// only the HYDRA_PMH_* knobs. Config tests therefore manipulate
-// process.env.HYDRA_TARGET_WEB_URL / HYDRA_BETTING_URL directly, mirroring
-// test/target-config.test.mts.
+// The Target every config in this file watches unless a case names another.
+const TARGET = { id: "alpha", webUrl: "http://localhost:3334" };
+
+// A baseline config with the documented defaults (HYDRA_PMH_* env empty).
 function baseConfig() {
-  return loadConfig({} as NodeJS.ProcessEnv);
-}
-
-// Hermetic process.env for the seam-resolved fields: save/delete/restore the
-// two URL env vars around each config test so an ambient operator shell (the
-// services export HYDRA_TARGET_WEB_URL) cannot leak into assertions.
-type UrlEnvSnapshot = {
-  HYDRA_TARGET_WEB_URL: string | undefined;
-  HYDRA_BETTING_URL: string | undefined;
-  HYDRA_TARGET_API_URL: string | undefined;
-};
-let urlEnvSnapshot: UrlEnvSnapshot;
-
-function saveUrlEnv(): UrlEnvSnapshot {
-  return {
-    HYDRA_TARGET_WEB_URL: process.env.HYDRA_TARGET_WEB_URL,
-    HYDRA_BETTING_URL: process.env.HYDRA_BETTING_URL,
-    HYDRA_TARGET_API_URL: process.env.HYDRA_TARGET_API_URL,
-  };
-}
-
-function restoreUrlEnv(snap: UrlEnvSnapshot) {
-  for (const key of ["HYDRA_TARGET_WEB_URL", "HYDRA_BETTING_URL", "HYDRA_TARGET_API_URL"] as const) {
-    const v = snap[key];
-    if (v === undefined) delete process.env[key];
-    else process.env[key] = v;
-  }
+  return loadConfig({} as NodeJS.ProcessEnv, TARGET);
 }
 
 // A fake fetch returning a given JSON body with HTTP 200.
@@ -120,23 +92,15 @@ function fakeFetchThrows(message: string): typeof fetch {
 }
 
 describe("post-merge-health: config (issue #1054 — configurable noise floor)", () => {
-  beforeEach(() => {
-    urlEnvSnapshot = saveUrlEnv();
-    delete process.env.HYDRA_TARGET_WEB_URL;
-    delete process.env.HYDRA_BETTING_URL;
-    delete process.env.HYDRA_TARGET_API_URL;
-    __resetForTests();
-  });
+  let restore: () => void = () => {};
   afterEach(() => {
-    restoreUrlEnv(urlEnvSnapshot);
-    __resetForTests();
+    restore();
+    restore = () => {};
   });
 
-  test("defaults are applied when env is empty — apiUrl comes from the target-config seam (issue #4524)", () => {
+  test("defaults are applied when env is empty, and apiUrl is the watched Target's webUrl", () => {
     const c = baseConfig();
-    // getTargetWebUrl()'s soft default (DEFAULT_TARGET_WEB_URL in
-    // src/target-config.ts) — the script itself carries NO port literal.
-    assert.equal(c.apiUrl, "http://localhost:3334");
+    assert.equal(c.apiUrl, TARGET.webUrl);
     assert.deepEqual(c.alarmOnOverall, ["error"]);
     assert.equal(c.maxExecutionErrors, 0);
     assert.equal(c.maxProviderErrors, 1);
@@ -154,8 +118,8 @@ describe("post-merge-health: config (issue #1054 — configurable noise floor)",
     assert.equal(c.alarmWithoutBaseline, true);
   });
 
-  test("HYDRA_TARGET_WEB_URL (the target-config seam) drives apiUrl, trailing slash stripped (issue #4524)", () => {
-    process.env.HYDRA_TARGET_WEB_URL = "http://target.local:9999/";
+  test("with no Target named, the single active registry Target's webUrl drives apiUrl, trailing slash stripped", () => {
+    restore = useTargetRegistry([{ id: "solo", webUrl: "http://target.local:9999/" }]);
     const c = loadConfig({
       HYDRA_PMH_ALARM_ON_OVERALL: "error, degraded",
       HYDRA_PMH_MAX_EXECUTION_ERRORS: "3",
@@ -164,6 +128,7 @@ describe("post-merge-health: config (issue #1054 — configurable noise floor)",
       HYDRA_PMH_DISPATCH: "1",
     } as unknown as NodeJS.ProcessEnv);
     assert.equal(c.apiUrl, "http://target.local:9999");
+    assert.equal(c.targetId, "solo");
     assert.deepEqual(c.alarmOnOverall, ["error", "degraded"]);
     assert.equal(c.maxExecutionErrors, 3);
     assert.equal(c.maxProviderErrors, 4);
@@ -171,10 +136,17 @@ describe("post-merge-health: config (issue #1054 — configurable noise floor)",
     assert.equal(c.dispatch, true);
   });
 
-  test("the retired HYDRA_TARGET_API_URL is no longer consulted (issue #4524)", () => {
-    process.env.HYDRA_TARGET_API_URL = "http://stale-override:1111";
-    const c = baseConfig();
-    assert.equal(c.apiUrl, "http://localhost:3334", "the script-local override is gone; only the seam resolves the URL");
+  test("with no single active Target there is no base URL to probe, whatever the retired env vars hold", () => {
+    for (const targets of [[{ id: "early", lifecycle: "onboarding" }], [{ id: "a" }, { id: "b" }]]) {
+      const undo = useTargetRegistry(targets);
+      try {
+        const c = loadConfig({ ...RETIRED_TARGET_ENV } as NodeJS.ProcessEnv);
+        assert.equal(c.apiUrl, "");
+        assert.equal(c.targetId, undefined);
+      } finally {
+        undo();
+      }
+    }
   });
 
   test("malformed integer env falls back to the default", () => {
@@ -265,7 +237,7 @@ describe("post-merge-health: incident context", () => {
     assert.ok(ctx.includes("do NOT assume an auto-revert"));
     assert.ok(ctx.includes("abc1234"));
     assert.ok(ctx.includes("scanner=error"));
-    assert.ok(ctx.includes("claw-street-bets"), "the Target name comes from getTargetName(), never a literal");
+    assert.ok(ctx.includes("claw-street-bets"), "the Target name comes from the caller, never a literal");
     assert.ok(
       ctx.includes("http://localhost:3334/api/health (route: basic)"),
       "the Target API line names the route actually sampled",
@@ -690,7 +662,7 @@ describe("post-merge-health: runWatch end-to-end (injected I/O)", () => {
     const config = loadConfig({
       HYDRA_PMH_ALARM_WITHOUT_BASELINE: "1",
       HYDRA_PMH_DISPATCH: "1",
-    } as unknown as NodeJS.ProcessEnv);
+    } as unknown as NodeJS.ProcessEnv, TARGET);
     const result = await runWatch(
       config,
       { mergeSha: "optin1817", baselinePath: join(tmpdir(), "pmh-missing-baseline", "nope.json") },
@@ -1026,7 +998,7 @@ describe("post-merge-health: runWatch end-to-end freshness-flap (issue #1817)", 
 
 // ---------------------------------------------------------------------------
 // Issue #4524 — the Target may serve only the basic /api/health shape; the
-// base URL comes from the target-config seam; an unreachable Target is a loud
+// base URL comes from the Target Registry; an unreachable Target is a loud
 // explicit failure. These cases pin the smoke-build no-op fix.
 // ---------------------------------------------------------------------------
 
@@ -1279,7 +1251,7 @@ describe("post-merge-health: unreachable is a loud, explicit failure (issue #452
     }).then(() => lines);
   }
 
-  test("post-merge unreachable logs PROBE FAILURE naming both URLs and HYDRA_TARGET_WEB_URL; no dispatch, no throw", async () => {
+  test("post-merge unreachable logs PROBE FAILURE naming both URLs and the registry webUrl; no dispatch, no throw", async () => {
     let spawned = false;
     const spawnSpy = (() => {
       spawned = true;
@@ -1297,7 +1269,7 @@ describe("post-merge-health: unreachable is a loud, explicit failure (issue #452
     assert.ok(line, `a PROBE FAILURE line is logged among: ${lines.join(" || ")}`);
     assert.ok(line.includes("/api/health/full (and "), "both probed URLs are named");
     assert.ok(line.includes("/api/health)"), "the basic URL is named");
-    assert.ok(line.includes("HYDRA_TARGET_WEB_URL"), "the knob that resolves the base URL is named");
+    assert.ok(line.includes("webUrl"), "the setting that resolves the base URL is named");
     assert.ok(!lines.some((l) => l.includes("no-op:")), "the quiet no-op wording is gone");
     assert.equal(spawned, false, "unreachable must still never dispatch hydra-target-incident");
   });
@@ -1315,7 +1287,7 @@ describe("post-merge-health: unreachable is a loud, explicit failure (issue #452
     const line = lines.find((l) => l.includes("BASELINE FAILURE"));
     assert.ok(line, `a BASELINE FAILURE line is logged among: ${lines.join(" || ")}`);
     assert.ok(line.includes("Step 8.6 will run without a baseline"));
-    assert.ok(line.includes("HYDRA_TARGET_WEB_URL"));
+    assert.ok(line.includes("webUrl"));
     assert.equal(existsSync(baselinePath), false, "no baseline written when unreachable");
   });
 
@@ -1337,5 +1309,119 @@ describe("post-merge-health: unreachable is a loud, explicit failure (issue #452
       assert.ok(result.reason.includes("/api/health"));
     }
     assert.equal(spawned, false);
+  });
+});
+
+describe("post-merge-health: --target carries one Target id end to end (ADR-0048 D7)", () => {
+  const REGISTRY_ENV = "HYDRA_TARGET_REGISTRY_PATH";
+  let savedRegistry: string | undefined;
+  let registryFile: string;
+
+  beforeEach(() => {
+    savedRegistry = process.env[REGISTRY_ENV];
+    const dir = makeTmpDir("pmh-registry-");
+    registryFile = join(dir, "targets.yaml");
+    writeFileSync(
+      registryFile,
+      [
+        "targets:",
+        "  - id: alpha-target",
+        "    repo: owner/alpha",
+        "    workspace: /tmp/pmh-alpha",
+        "    baseBranch: trunk",
+        "    webUrl: http://localhost:39001",
+        "    ciRunner: runner-alpha",
+        "    lifecycle: active",
+        "  - id: beta-target",
+        "    repo: owner/beta",
+        "    workspace: /tmp/pmh-beta",
+        "    baseBranch: trunk",
+        "    ciRunner: runner-beta",
+        "    lifecycle: active",
+        "",
+      ].join("\n"),
+    );
+    process.env[REGISTRY_ENV] = registryFile;
+  });
+
+  afterEach(() => {
+    if (savedRegistry === undefined) delete process.env[REGISTRY_ENV];
+    else process.env[REGISTRY_ENV] = savedRegistry;
+  });
+
+  const failingBody = { status: "error", services: { database: { status: "error" } } };
+
+  test("the dispatched prompt ends with exactly the --target id the watch ran for", async () => {
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    const spawnSpy = ((cmd: string, args: string[]) => {
+      calls.push({ cmd, args });
+      return { unref() {}, on() {} };
+    }) as unknown as typeof import("node:child_process").spawn;
+    const dir = makeTmpDir("pmh-target-");
+    const baselinePath = join(dir, "baseline.json");
+    writeBaseline(baselinePath, parseHealthSnapshot({ status: "ok", services: { database: { status: "ok" } } }));
+
+    const code = await runCli(["--dispatch", "--baseline", baselinePath, "--target", "alpha-target"], {
+      fetchImpl: fakeFetchOk(failingBody),
+      spawnImpl: spawnSpy,
+    });
+
+    assert.equal(code, 75, "an alarm exits with the informational 75");
+    assert.equal(calls.length, 1);
+    const prompt = calls[0].args[calls[0].args.length - 1];
+    assert.ok(prompt.startsWith("/hydra-target-incident "), prompt);
+    assert.ok(prompt.endsWith(" --target alpha-target"), `trailing token pair must be the watched id: ${prompt}`);
+    assert.equal(prompt.split("--target").length, 2, "exactly one --target token in the prompt");
+  });
+
+  test("an unknown id exits 2 with zero fetches and zero spawns", async () => {
+    let fetched = 0;
+    let spawned = 0;
+    const countingFetch = (async () => {
+      fetched++;
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const spawnSpy = (() => {
+      spawned++;
+      return { unref() {}, on() {} };
+    }) as unknown as typeof import("node:child_process").spawn;
+
+    const code = await runCli(["--dispatch", "--target", "no-such-target"], {
+      fetchImpl: countingFetch,
+      spawnImpl: spawnSpy,
+    });
+
+    assert.equal(code, 2);
+    assert.equal(fetched, 0);
+    assert.equal(spawned, 0);
+  });
+
+  test("an empty --target value is a usage error", () => {
+    const parsed = parseArgs(["--target="]);
+    assert.equal(parsed.ok, false);
+  });
+
+  test("a registry entry with no webUrl is unreachable: zero fetches, naming the id", async () => {
+    let fetched = 0;
+    const countingFetch = (async () => {
+      fetched++;
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const lines: string[] = [];
+    const origError = console.error;
+    console.error = (...a: unknown[]) => void lines.push(a.join(" "));
+    let result;
+    try {
+      result = await runWatch(
+        loadConfig({} as NodeJS.ProcessEnv, { id: "beta-target" }),
+        {},
+        { fetchImpl: countingFetch },
+      );
+    } finally {
+      console.error = origError;
+    }
+    assert.equal(result.kind, "unreachable");
+    assert.equal(fetched, 0, "never probes another Target's URL");
+    assert.ok(lines.some((l) => l.includes("beta-target")), `the log names the id: ${lines.join(" || ")}`);
   });
 });

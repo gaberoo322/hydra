@@ -27,7 +27,7 @@ Where the domain language lives. Read this to find the glossary entries and ADRs
 | `src/metrics/`, `src/aggregators/` | Cost | — | ADR-0016, ADR-0028, ADR-0039 | — |
 | `src/api/`, `src/api.ts` | — (see `docs/generated/routes.json`) | n/a | ADR-0011, ADR-0022, ADR-0024 | [API Endpoints](docs/reference.md#api-endpoints-port-4000-all-under-api) |
 | `src/logger.ts` | — | n/a | ADR-0027 | — |
-| `src/target-config.ts` | Target Manifest | n/a | ADR-0026, ADR-0048 | [Target swap runbook](docs/target-swap-runbook.md), [ADR-0002 target swap](docs/reference.md#adr-0002-target-swap-issue-258--259) |
+| `src/target-config.ts` | Target Manifest | n/a | ADR-0026, ADR-0048 | [Target identity](docs/reference.md#target-identity), [Changing what Hydra builds](docs/target-swap-runbook.md) |
 | ~~`src/knowledge-base/`~~ | ~~Knowledge Base, OpenViking Request Adapter~~ — **RETIRED**, directory deleted | n/a | ADR-0033 | — |
 | ~~`src/anchor-selection/`~~ | ~~Reframe Queue~~ — **RETIRED**, directory deleted; ~~Candidate Feed~~ retired with it (#3455) | n/a | ADR-0010, ADR-0036 | — |
 | `src/design-concept.ts`, `src/redis/design-concept.ts` | Design Concept | n/a | ADR-0008, ADR-0018 | — |
@@ -45,7 +45,7 @@ get their own rows:
 | `.github/workflows/` (Verifier Core) | ADR-0015, ADR-0019, ADR-0020 | [Quality gates](docs/quality-gates.md) |
 | `scripts/autopilot/` (`decide.py`, `classes.json`, `run_ledger.py` — the Run Ledger) | ADR-0007, ADR-0012, ADR-0029, ADR-0032, ADR-0043 | — |
 | `dashboard/` | ADR-0034 | [Deploy recipe](docs/reference.md#deploy-recipe) |
-| `config/direction/`, `config/orchestrator/` | ADR-0005, ADR-0048 | [Config](docs/reference.md#config-hydraconfig--git-tracked), [Target Outcomes](docs/reference.md#target-outcomes-issue-241-adr-0003--adr-0015) |
+| `src/target/direction.ts`, `config/orchestrator/` | ADR-0005, ADR-0048 | [Config](docs/reference.md#config-hydraconfig--git-tracked), [Target Outcomes](docs/reference.md#target-outcomes-issue-241-adr-0003--adr-0015) |
 | `scripts/sync-skills.sh`, `src/skills/` (skill generation) | ADR-0041 | — |
 | `docs/adr/` itself | ADR-0037 | — |
 | `test/`, `scripts/test/` (the suite itself) | ADR-0038 | [Process cleanup](docs/operations/process-cleanup.md) |

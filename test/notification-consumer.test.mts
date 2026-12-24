@@ -78,8 +78,9 @@ test("ALERT_TYPES is an exported, non-empty Set of event-type strings", () => {
   assert.ok(ALERT_TYPES.has("consumer:dead"));
 });
 
-test("ALERT_TYPES holds exactly the 7 live alert types (issue #5044)", () => {
+test("ALERT_TYPES holds exactly the 8 live alert types (issue #5044)", () => {
   assert.deepEqual([...ALERT_TYPES].sort(), [
+    "allocation:unmetered",
     "consumer:dead",
     "dlq:alert",
     "glm:drainer_sterile",

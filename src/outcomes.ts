@@ -2,7 +2,7 @@
  * Target Outcomes loader (issue #241, ADR-0004 work-order step 1).
  *
  * Declares the structured contract between the target vision (prose) and
- * the orchestrator's behavior (code). Reads `config/direction/outcomes.yaml`,
+ * the orchestrator's behavior (code). Reads `.hydra/direction/outcomes.yaml`,
  * validates schema, and exposes a typed value-fetch adapter for the `file`
  * source.
  *
@@ -14,9 +14,8 @@
  * SECOND source is implemented — see the FUTURE SOURCES note above
  * `getOutcomeValue`.
  *
- * Foundational dependency for #243/#244 (Tier-2 outcome holdback) and
- * the capacity-floor dispatcher (#245). (#242 stuckness detector retired
- * in ADR-0010.) Per CLAUDE.md conventions:
+ * Foundational dependency for #243/#244 (Tier-2 outcome holdback). (#242
+ * stuckness detector retired in ADR-0010.) Per CLAUDE.md conventions:
  *   - Never throws. All error paths return structured `{ ok: false, errors }`.
  *   - All errors logged with `[outcomes]` prefix.
  *   - Zero new dependencies — uses node:fs + a hand-rolled YAML subset parser
@@ -25,7 +24,9 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import { join, resolve, isAbsolute } from "node:path";
+import { resolve, isAbsolute } from "node:path";
+import { logger } from "./logger.ts";
+import { resolveDirectionPath } from "./target/direction.ts";
 import { parseOutcomesYaml, type YamlScalar } from "./outcomes-yaml.ts";
 import type {
   OutcomeKind,
@@ -38,13 +39,6 @@ import type {
 } from "./outcomes-types.ts";
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hydra");
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
-/**
- * Default path to `config/direction/outcomes.yaml`. Exported so the sibling
- * Outcome Regression Policy module (`src/outcome-regression.ts`) can reuse the
- * same default when sampling leading outcomes through this loader.
- */
-export const DEFAULT_OUTCOMES_FILE = join(CONFIG_PATH, "direction", "outcomes.yaml");
 
 // ---------------------------------------------------------------------------
 // Types
@@ -202,25 +196,47 @@ function validateOutcome(
 // ---------------------------------------------------------------------------
 
 /**
- * Load and validate `config/direction/outcomes.yaml`.
+ * Load and validate the Target Outcomes (`outcomes.yaml`).
+ *
+ * With no `filePath`, reads `<active Target workspace>/.hydra/direction/outcomes.yaml`
+ * fresh on every call, resolved through the Target Registry (ADR-0048 D2); there
+ * is no fallback to `config/direction/`. An explicit `filePath` is the
+ * fixture/test seam.
  *
  * Never throws. Returns:
  *   - `{ ok: true, outcomes }` on success
- *   - `{ ok: false, errors }` on parse or schema violations
+ *   - `{ ok: false, errors }` on parse or schema violations, an unresolvable
+ *     Target, or (default path only) a missing `outcomes.yaml` in a resolved
+ *     Target — Target Outcomes are mandatory for an active Target, so that is
+ *     never a silent empty set
  *
- * Missing file is treated as `{ ok: true, outcomes: [] }` per the
- * acceptance criterion ("missing file returns empty array, not crash").
+ * An explicit `filePath` that does not exist is `{ ok: true, outcomes: [] }`.
  */
-export async function loadOutcomes(filePath: string = DEFAULT_OUTCOMES_FILE): Promise<LoadOutcomesResult> {
+export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResult> {
+  let resolvedPath = filePath;
+  if (resolvedPath === undefined) {
+    const dir = resolveDirectionPath("outcomes.yaml");
+    if (dir.ok === false) {
+      const errors = dir.errors.map((e) => `[outcomes] target unresolvable (${dir.code}): ${e}`);
+      logger.error({ code: dir.code, errors: dir.errors }, "[outcomes] target unresolvable");
+      return { ok: false, errors };
+    }
+    resolvedPath = dir.path;
+  }
   let raw: string;
   try {
-    raw = await readFile(filePath, "utf-8");
+    raw = await readFile(resolvedPath, "utf-8");
   } catch (err: any) {
     if (err && err.code === "ENOENT") {
+      if (filePath === undefined) {
+        const msg = `[outcomes] direction-outcomes-missing: ${resolvedPath} does not exist`;
+        logger.error(msg);
+        return { ok: false, errors: [msg] };
+      }
       return { ok: true, outcomes: [] };
     }
-    const msg = `[outcomes] failed to read ${filePath}: ${err?.message || String(err)}`;
-    console.error(msg);
+    const msg = `[outcomes] failed to read ${resolvedPath}: ${err?.message || String(err)}`;
+    logger.error(msg);
     return { ok: false, errors: [msg] };
   }
 
@@ -264,7 +280,7 @@ export async function loadOutcomes(filePath: string = DEFAULT_OUTCOMES_FILE): Pr
 //   1. widen `OutcomeSource` to the new union member,
 //   2. add its `case` arm + a real adapter below,
 //   3. add it back to `VALID_SOURCES`,
-//   4. update the `source` field doc in `config/direction/outcomes.yaml`.
+//   4. update the `source` field doc in `.hydra/direction/outcomes.yaml`.
 // That second adapter is the "two adapters means a real seam" trigger that
 // re-opens the dispatch switch for a genuine reason.
 // ---------------------------------------------------------------------------
@@ -341,7 +357,7 @@ export async function getOutcomeValue(outcome: Outcome): Promise<OutcomeReading 
 // ---------------------------------------------------------------------------
 // Outcome Holdback regression policy (issue #786, ADR-0004 step 4) was extracted
 // from this loader into the sibling `src/outcome-regression.ts` Module.
-// `snapshotLeadingOutcomes`, `detectRegressions`, `isOutcomeRegressed`,
+// `snapshotLeadingOutcomesChecked`, `detectRegressions`, `isOutcomeRegressed`,
 // `decideHoldback`, and the `LeadingOutcomeSample` / `OutcomeRegression` types
 // now live there, imported by the sole production caller `src/holdback.ts`. They
 // read leading outcomes back through THIS loader (`loadOutcomes` +

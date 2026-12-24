@@ -105,7 +105,7 @@ function writeState(path: string, overrides: Record<string, unknown> = {}): void
     started_epoch: 1747267200,
     pid: 12345,
     run_id: "test-run-abc",
-    limits: { token_budget: 1_000_000, scope: "all" },
+    limits: { token_budget: 1_000_000 },
     cumulative_tokens: 0,
     dispatches: 0,
     turn: 0,

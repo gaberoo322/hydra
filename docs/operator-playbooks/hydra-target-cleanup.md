@@ -84,26 +84,28 @@ One pass: detect → filter → emit → report, then exit.
 
 ### 1. Detect (deterministic — knip in the Target)
 
-Sync the scan base to current Target `main` first (the #1318 stale-base lesson, applied to the Target):
+Sync the scan base to the current Target base branch first (the #1318 stale-base lesson, applied to the Target):
 
 Shell state does NOT persist across Bash tool calls, so each block below re-resolves the Target seam itself instead of relying on a variable exported by an earlier block (issue #4939: an empty `$TARGET_WS` made `cd ""` a silent no-op, the fetch ran in `~/hydra`, and the agent then "corrected" `~/hydra`'s `origin` to the Target repo). Never run `git remote set-url|add|remove` — if `origin` looks wrong, the seam var is empty: re-run the seam preamble in THIS Bash call.
 
 ```bash
-_target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh)" \
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
+_target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh ${TARGET_ID:+--target "$TARGET_ID"})" \
   || { echo "hydra-target-cleanup: target seam unresolved — aborting" >&2; exit 1; }
 eval "$_target_seam_sh"; unset _target_seam_sh
 cd "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" \
-  && git fetch origin main \
-  || { echo "hydra-target-cleanup: fetch origin/main failed — aborting (cannot guarantee a current scan base)"; exit 1; }
-git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" merge-base --is-ancestor origin/main HEAD \
-  || git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" merge --ff-only origin/main \
-  || { echo "hydra-target-cleanup: working tree not fast-forwardable onto origin/main — aborting (stale/diverged base)"; exit 1; }
+  && git fetch origin "${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" \
+  || { echo "hydra-target-cleanup: fetch of the base branch failed — aborting (cannot guarantee a current scan base)"; exit 1; }
+git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" merge-base --is-ancestor "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" HEAD \
+  || git -C "${TARGET_WS:?unset - re-run the seam preamble in this Bash call}" merge --ff-only "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" \
+  || { echo "hydra-target-cleanup: working tree not fast-forwardable onto the base branch — aborting (stale/diverged base)"; exit 1; }
 ```
 
 Then run knip in the Target's app workspace (knip is a Target devDependency; its committed config is `$TARGET_CAP_KNIP_CONFIG`, relative to `$TARGET_WS` — when empty the knip step is a real skip, not a run against defaults):
 
 ```bash
-_target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh)" \
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
+_target_seam_sh="$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh ${TARGET_ID:+--target "$TARGET_ID"})" \
   || { echo "hydra-target-cleanup: target seam unresolved — aborting" >&2; exit 1; }
 eval "$_target_seam_sh"; unset _target_seam_sh
 if [ -n "$TARGET_CAP_KNIP_CONFIG" ]; then
@@ -116,7 +118,7 @@ fi
 
 If knip is not installed, print a one-line hint (`npm ci` in `$TARGET_APP_DIR`) and exit cleanly — do NOT fall back to a heuristic scan.
 
-**The emit runner refuses a stale report (issue #1766 — report-staleness guard, made lane-symmetric by issue #4523).** The Step 2 runner checks `/tmp/knip-target-report.json`'s mtime and **aborts** (non-zero exit, with a re-run instruction) when the report is older than 60 minutes (`KNIP_REPORT_MAX_AGE_MS`, shared with the Orchestrator lane via `scripts/ci/hydra-knip-source.ts`). A report older than one scan cadence cannot be trusted to reflect `origin/main`; always run `knip` freshly (after the Step 1 fetch + fast-forward) in the same pass as the emit — the same #1766 dup-wave signature the Orchestrator lane already guards against.
+**The emit runner refuses a stale report (issue #1766 — report-staleness guard, made lane-symmetric by issue #4523).** The Step 2 runner checks `/tmp/knip-target-report.json`'s mtime and **aborts** (non-zero exit, with a re-run instruction) when the report is older than 60 minutes (`KNIP_REPORT_MAX_AGE_MS`, shared with the Orchestrator lane via `scripts/ci/hydra-knip-source.ts`). A report older than one scan cadence cannot be trusted to reflect `origin/$TARGET_BASE_BRANCH`; always run `knip` freshly (after the Step 1 fetch + fast-forward) in the same pass as the emit — the same #1766 dup-wave signature the Orchestrator lane already guards against.
 
 ### 2–3. Filter + emit — run the deterministic runner, do NOT hand-roll a loop
 
@@ -128,7 +130,7 @@ npx tsx scripts/ci/hydra-target-cleanup-emit.ts /tmp/knip-target-report.json
 npx tsx scripts/ci/hydra-target-cleanup-emit.ts /tmp/knip-target-report.json --apply
 ```
 
-**Target resolution (issue #4902 — same seam as the wire-or-retire runner's #4553).** The runner resolves the workspace, app dir and findings repo itself, lazily at CLI time through `scripts/target/print-target-facts.ts` (the target-config seam, ADR-0048) — the same resolution the seam preamble above exports. Nothing Target-identity-shaped is hardcoded: a manifest failure degrades the app dir to the bare workspace and the run then drops every finding (fail closed) rather than file against a guessed path or repo. Knip report paths stay app-relative exactly as knip emits them; the runner joins them onto repo-relative form with the one shared `toRepoRelative(appSubdir, path)` rule for the age probe, the source read and every rendered body alike.
+**Target resolution (issue #4902 — same seam as the wire-or-retire runner's #4553).** The runner resolves the workspace, app dir and findings repo itself, lazily at CLI time through `scripts/target/print-target-facts.ts` (the target seam, ADR-0048) — the same resolution the seam preamble above exports. Nothing Target-identity-shaped is hardcoded: a manifest failure degrades the app dir to the bare workspace and the run then drops every finding (fail closed) rather than file against a guessed path or repo. Knip report paths stay app-relative exactly as knip emits them; the runner joins them onto repo-relative form with the one shared `toRepoRelative(appSubdir, path)` rule for the age probe, the source read and every rendered body alike.
 
 The runner (`planTargetCleanupEmit()`, pure + tested) owns the whole pipeline:
 

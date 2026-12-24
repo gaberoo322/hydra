@@ -19,9 +19,8 @@
  * future read-side caller a domain home to import from.
  *
  * This mirrors the established pure-leaf-from-Redis-coordinator precedent in
- * this codebase: `src/outcome-regression.ts` (from `holdback.ts`, #2507),
- * `src/backlog/stale-escalation-policy.ts` (from `stale-escalation.ts`, #2678),
- * and `capacity-floor-classifier.ts` (from `capacity-floor.ts`, #2211).
+ * this codebase: `src/outcome-regression.ts` (from `holdback.ts`, #2507)
+ * and `src/backlog/stale-escalation-policy.ts` (from `stale-escalation.ts`, #2678).
  *
  * The one exception to the zero-Redis / pure-string contract: this leaf reads
  * the machine-readable dispatch-class alphabet (`DISPATCH_CLASSES` from

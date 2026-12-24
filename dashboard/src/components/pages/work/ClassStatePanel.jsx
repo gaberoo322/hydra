@@ -74,10 +74,6 @@ function ClassStateHeader({ header }) {
         </dd>
       </div>
       <div>
-        <dt className="text-zinc-500 uppercase tracking-wide">Scope</dt>
-        <dd className="text-zinc-200 font-mono">{orUnknown(header?.scope)}</dd>
-      </div>
-      <div>
         <dt className="text-zinc-500 uppercase tracking-wide">Usage gate</dt>
         <dd className="text-zinc-200">
           {orUnknown(usage, (u) => (

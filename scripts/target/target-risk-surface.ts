@@ -26,13 +26,12 @@
  * rule lives in THIS module (`resolveManifestRoot`, `resolveCliTarget`,
  * `parseTargetFlags`); no caller re-implements the precedence, the lifecycle
  * refusals or the single-active rule. There is NO ambient default: with no
- * root, no `TARGET_MANIFEST_ROOT`, no id and no `envFallback`, resolution fails
+ * root, no `TARGET_MANIFEST_ROOT` and no id, resolution fails
  * closed. A synced-gate invocation inside a Target worktree passes
  * `TARGET_MANIFEST_ROOT` (the worktree root — the PARENT of the `web/` appDir).
  */
 import { loadManifest } from "../../src/target/manifest.ts";
 import type { RiskSurface } from "../../src/target/risk-critical.ts";
-import { getTargetWorkspace } from "../../src/target-config.ts";
 import { lookupTarget, resolveCurrentTarget, type ResolvedTarget } from "../../src/target-registry.ts";
 
 /**
@@ -49,8 +48,6 @@ export type TargetSelector = {
   targetId?: string;
   root?: string;
   allowOnboarding?: boolean;
-  /** Transitional (#6074): resolve the env chain's workspace. Produced only by {@link resolveCliTarget}. */
-  envFallback?: true;
 };
 
 export type TargetSeamFailureCode =
@@ -58,6 +55,7 @@ export type TargetSeamFailureCode =
   | "unknown-target"
   | "retired-target"
   | "onboarding-target"
+  | "no-active-target"
   | "ambiguous-active-target"
   | "registry-unreadable"
   | "registry-unparseable"
@@ -95,8 +93,7 @@ function selectTarget(
  *
  * A named `targetId` is validated first (unknown / retired / onboarding refuse).
  * Then, in order: explicit `root`, `TARGET_MANIFEST_ROOT` (an empty value is
- * unset), the id's registry workspace, `envFallback`'s `getTargetWorkspace()`,
- * else `{ ok:false, code:"no-target" }`.
+ * unset), the id's registry workspace, else `{ ok:false, code:"no-target" }`.
  */
 export function resolveManifestRoot(sel: TargetSelector = {}): ResolveManifestRootResult {
   let target: ResolvedTarget | null = null;
@@ -109,7 +106,6 @@ export function resolveManifestRoot(sel: TargetSelector = {}): ResolveManifestRo
   const fromEnv = process.env.TARGET_MANIFEST_ROOT;
   if (fromEnv && fromEnv.trim()) return { ok: true, root: fromEnv.trim(), target };
   if (target) return { ok: true, root: target.workspace, target };
-  if (sel.envFallback === true) return { ok: true, root: getTargetWorkspace(), target: null };
   return {
     ok: false,
     code: "no-target",
@@ -120,8 +116,8 @@ export function resolveManifestRoot(sel: TargetSelector = {}): ResolveManifestRo
 /**
  * The CLI "manual run" rule (ADR-0048 D7). With an id, apply the lifecycle
  * refusals. Without one, the registry's single `active` Target; several active
- * abort listing every id. Zero active (or an unloadable registry) takes the
- * transitional env chain until #6074 retires it.
+ * abort listing every id, and zero active or an unloadable registry abort with the
+ * registry's own code.
  */
 export function resolveCliTarget(
   opts: { targetId?: string; allowOnboarding?: boolean; acceptEnvRoot?: boolean } = {},
@@ -137,20 +133,17 @@ export function resolveCliTarget(
   if (current.ok === true) {
     return { ok: true, selector: { targetId: current.target.id }, workspace: current.target.workspace };
   }
-  if (current.code === "ambiguous-active-target") {
-    // An explicit manifest root names the Target on its own, so it satisfies the gate without the registry.
-    // Only the gate CLIs opt in: a surface read for judgement (guard, reviewer-commit) must not come from the env root (INV-7).
-    const envRoot = opts.acceptEnvRoot === true ? process.env.TARGET_MANIFEST_ROOT?.trim() : undefined;
-    if (envRoot) return { ok: true, selector: { envFallback: true }, workspace: envRoot };
-    return current as TargetSeamFailure;
-  }
-  return { ok: true, selector: { envFallback: true }, workspace: getTargetWorkspace() };
+  // An explicit manifest root names the Target on its own, so it satisfies the gate without the registry.
+  // Only the gate CLIs opt in: a surface read for judgement (guard, reviewer-commit) must not come from the env root (INV-7).
+  const envRoot = opts.acceptEnvRoot === true ? process.env.TARGET_MANIFEST_ROOT?.trim() : undefined;
+  if (envRoot) return { ok: true, selector: { root: envRoot }, workspace: envRoot };
+  return current;
 }
 
 /**
  * The selector for an in-process caller that means "the current Target" (the
  * single active one) and has no CLI flags to parse. An unresolvable current
- * Target (several active) yields the empty selector, which fails closed. Owned
+ * Target (none or several active) yields the empty selector, which fails closed. Owned
  * by #6066 / #6062, which replace each call with an explicit id.
  */
 export function currentTargetSelector(): TargetSelector {

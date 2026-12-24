@@ -2,7 +2,7 @@
  * src/qa/one-way-door.ts — the one-way-door detector (issue #5257, S1 of #5255).
  *
  * Classifies a PR diff into the four one-way (hard-to-reverse) classes or
- * `unknown`. PURE LEAF: imports nothing, does no fs/network. The data it reads
+ * `unknown`. PURE LEAF: imports only the pure risk-critical classifier, does no fs/network. The data it reads
  * (changed paths + unified diff text) is fetched by someone else (the
  * QaVerdictFetchers adapter, src/qa/fetchers.ts). It is content-based, not
  * path-based, except for classes 3 and 4 where the location IS the effect.
@@ -16,6 +16,8 @@
  * deliberately absent from the path lists: the reversibility axis never applies
  * inside Verifier Core (T4 is already maximum depth, ADR-0046 D5).
  */
+
+import { isRiskCriticalPath, type RiskSurface } from "../target/risk-critical.ts";
 
 export type OneWayDoorClass =
   | "persistent-state"
@@ -57,12 +59,16 @@ export interface OneWayDoorInput {
   paths: readonly string[];
   /** Unified diff text as `gh pr diff` / `git diff` emit. */
   diff: string;
-  /** Caller-supplied path prefixes whose change is an external-risk surface. */
-  riskCriticalPaths?: readonly string[];
+  /**
+   * The dispatch Target's risk surface (manifest `riskCritical.surface` +
+   * `verify.appSubdir`). Absent means the OWD-EXTERNAL-RISK-SURFACE rule cannot
+   * fire; present-but-malformed fails closed to `unknown`.
+   */
+  riskSurface?: { surface: RiskSurface; appSubdir: string };
 }
 
 interface RuleContext {
-  riskCriticalPaths: readonly string[];
+  riskSurface: { surface: RiskSurface; appSubdir: string } | undefined;
 }
 
 export interface OneWayDoorRule {
@@ -135,7 +141,8 @@ export const ONE_WAY_DOOR_RULES: readonly OneWayDoorRule[] = [
     id: "OWD-EXTERNAL-RISK-SURFACE",
     class: "external-side-effect",
     kind: "path",
-    match: (path, _p, ctx) => ctx.riskCriticalPaths.some((prefix) => prefix !== "" && path.startsWith(prefix)),
+    match: (path, _p, ctx) =>
+      ctx.riskSurface !== undefined && isRiskCriticalPath(path, ctx.riskSurface.surface, ctx.riskSurface.appSubdir),
   },
   {
     id: "OWD-WAYBACK-DEPLOY-PATH",
@@ -314,7 +321,18 @@ export function detectOneWayDoor(input: OneWayDoorInput): OneWayDoorResult {
     ) {
       throw new TypeError("one-way-door: input must be {paths: string[], diff: string}");
     }
-    const ctx: RuleContext = { riskCriticalPaths: input.riskCriticalPaths ?? [] };
+    const rs = input.riskSurface;
+    if (
+      rs !== undefined &&
+      (rs === null ||
+        typeof rs !== "object" ||
+        !Array.isArray(rs.surface) ||
+        rs.surface.some((e) => typeof e !== "string") ||
+        typeof rs.appSubdir !== "string")
+    ) {
+      throw new TypeError("one-way-door: riskSurface must be {surface: string[], appSubdir: string}");
+    }
+    const ctx: RuleContext = { riskSurface: rs };
     const parsed = walkDiff(input.diff);
     const allPaths: string[] = [];
     for (const p of [...input.paths.map(normalizePath), ...parsed.files]) {

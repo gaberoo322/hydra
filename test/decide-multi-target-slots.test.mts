@@ -9,7 +9,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { ledgerState } from "./_helpers/decide-harness.mts";
+import { ledgerState, runDecide, runDecideReadBack } from "./_helpers/decide-harness.mts";
+import { TARGET_SIGNAL_KEYS } from "../src/schemas/turn-snapshot.ts";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -243,7 +244,7 @@ describe("reap.py completion addresses the slot by key", () => {
         ledgerState({
           run_id: RUN_ID,
           turn: 4,
-          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000, scope: "all" },
+          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000 },
           slots,
         }),
       ),
@@ -404,7 +405,7 @@ describe("Target pause is an admission gate (INV-15)", () => {
   const ADMIT =
     `import admission\n` +
     `def verdict(**over):\n` +
-    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), scope="all", burned_classes=set(), orch_share_exceeded=False, rows=[{"name": "dev_target", "scope": "target"}])\n` +
+    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), burned_classes=set())\n` +
     `    kw.update(over)\n` +
     `    return admission.admit("dev_target", **kw).gate\n`;
 
@@ -431,7 +432,7 @@ describe("Target pause is an admission gate (INV-15)", () => {
     const r = pyLoad(
       `decide = load("decide", "decide.py")\nimport admission\n` +
         `out = decide._RuleOutput()\n` +
-        `decide._record_admission_refusal(out, {"run_id": "abcdef01-2345", "turn": 1}, 1000, "dev_target", admission.GATE_TARGET_PAUSED, "all", burned_reason="x")\n` +
+        `decide._record_admission_refusal(out, {"run_id": "abcdef01-2345", "turn": 1}, 1000, "dev_target", admission.GATE_TARGET_PAUSED, burned_reason="x")\n` +
         `ev = out.events[-1]\n` +
         `print(json.dumps({"outcome": ev.get("outcome"), "in_set": ev.get("outcome") in decide.DISPATCH_DECISION_OUTCOMES, "debug": out.debug.get("target_paused")}))`,
     );
@@ -473,5 +474,380 @@ describe("assert_invariants refuses a dispatch for a paused Target (INV-15)", ()
   test("a legacy dispatch carrying no targetId is not subject to the Target pause", () => {
     const r = pyLoad(CHECK + `print(json.dumps(verdict({"alpha": {"paused": True}}, target_id=None)))`);
     assert.equal(r, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-Target decision lanes (#6067, ADR-0048 D1): decide() runs every `_target`
+// class once per Target in the snapshot's `targets` map.
+// ---------------------------------------------------------------------------
+
+const WORK = { target_board_work_available: true, target_wip_saturated: false };
+const RESEARCH_DUE = { target_board_research_due: true };
+const entry = (signals: Record<string, unknown>, paused: unknown = false) => ({
+  signals,
+  paused,
+  risk_surface: { ok: true, surfaceRepoRelative: ["web/src/"] },
+});
+
+/** A ledger whose Turn Snapshot carries `targets` (and, when given, the flat Target signals a legacy read sees). */
+function fleetState(targets: Record<string, unknown> | undefined, flat: Record<string, unknown> = {}, over: Record<string, unknown> = {}): any {
+  const state = withTurnSnapshot(ledgerState({ signals: flat, ...over }));
+  if (targets !== undefined) state.turn_snapshot.targets = targets;
+  return state;
+}
+
+const dispatches = (plan: any, slot: string): any[] => plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === slot);
+const targetsOf = (plan: any, slot: string): (string | undefined)[] => dispatches(plan, slot).map((a) => a.targetId);
+
+describe("decide runs each _target class once per Target (INV-3, INV-4, INV-20)", () => {
+  test("two Targets each get their own dev_target dispatch in one Plan, with distinct dispatch ids", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK), beta: entry(WORK) }), null);
+    assert.deepEqual(targetsOf(plan, "dev_target").sort(), ["alpha", "beta"]);
+    const ids = dispatches(plan, "dev_target").map((a) => a.worktreeBranch);
+    assert.equal(new Set(ids).size, 2);
+    for (const a of dispatches(plan, "dev_target")) assert.ok(String(a.worktreeBranch).endsWith(`-${a.targetId}`), a.worktreeBranch);
+  });
+
+  test("a Target's own facts decide its dispatch: a Target with no work gets none even when the flat signals say work", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK), beta: entry({ target_board_work_available: false }) }, WORK), null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
+  });
+
+  test("an orchestrator class never carries a targetId", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK) }, { orch_work_available: true }), null);
+    const orch = plan.actions.filter((a: any) => a.type === "dispatch" && /_orch$/.test(a.slot));
+    assert.ok(orch.length > 0, "fixture must dispatch an orchestrator class");
+    for (const a of orch) assert.equal("targetId" in a, false, JSON.stringify(a));
+  });
+
+  test("an empty targets map runs no _target class", () => {
+    const plan = runDecide(fleetState({}, WORK), null);
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+  });
+
+  test("the pipeline loop stays class-major: every dev_target dispatch precedes every research_target dispatch", () => {
+    const plan = runDecide(fleetState({ alpha: entry({ ...WORK, ...RESEARCH_DUE }), beta: entry({ ...WORK, ...RESEARCH_DUE }) }), null);
+    const order = plan.actions.filter((a: any) => a.type === "dispatch").map((a: any) => a.slot);
+    const lastDev = order.lastIndexOf("dev_target");
+    const firstResearch = order.indexOf("research_target");
+    assert.ok(lastDev >= 0 && firstResearch > lastDev, order.join(","));
+  });
+});
+
+describe("per-Target isolation (INV-5, INV-6, INV-7)", () => {
+  test("an occupied dev_target slot of one Target never blocks another Target", () => {
+    const slots = { "dev_target@alpha": { skill: "hydra-target-build", task_id: "t1", started: "t0", started_epoch: 1, dispatch_id: "x" } };
+    const plan = runDecide(fleetState({ alpha: entry(WORK), beta: entry(WORK) }, {}, { slots }), null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["beta"]);
+  });
+
+  test("an occupied bare dev_target slot is unattributed and blocks every Target", () => {
+    const slots = { dev_target: { skill: "hydra-target-build", task_id: "t1", started: "t0", started_epoch: 1, dispatch_id: "x" } };
+    const plan = runDecide(fleetState({ alpha: entry(WORK), beta: entry(WORK) }, {}, { slots }), null);
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+  });
+
+  test("a null bare dev_target slot is inert", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK) }, {}, { slots: { dev_target: null } }), null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
+  });
+
+  test("a re-fire stamp recorded for one Target is never read when deciding another", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const state = fleetState({ alpha: entry(RESEARCH_DUE), beta: entry(RESEARCH_DUE) }, {}, { signal_last_fired: { "research_target@alpha": now } });
+    const plan = runDecide(state, null);
+    assert.deepEqual(targetsOf(plan, "research_target"), ["beta"]);
+  });
+
+  test("a dispatch stamps its Target's own slot-key re-fire entry and no bare one", () => {
+    const { stateAfter } = runDecideReadBack(fleetState({ alpha: entry(RESEARCH_DUE) }), null);
+    assert.ok(stateAfter.signal_last_fired["research_target@alpha"] > 0);
+    assert.equal(stateAfter.signal_last_fired.research_target, 0);
+  });
+
+  test("a Target's resume pin records its own dev_target_resume_inflight entry", () => {
+    const pick = { ...WORK, target_dev_resume_pick: { issue: 176, pr: 57, branch: "feature/resume-176" } };
+    const { plan, stateAfter } = runDecideReadBack(fleetState({ alpha: entry(pick), beta: entry(WORK) }), null);
+    assert.equal(dispatches(plan, "dev_target").length, 2);
+    const rec = stateAfter.dev_target_resume_inflight.alpha;
+    assert.equal(rec.branch, "feature/resume-176");
+    assert.ok(rec.token.endsWith("-dev_target-alpha"), rec.token);
+    assert.equal("beta" in stateAfter.dev_target_resume_inflight, false);
+  });
+
+  test("a burned Target slot key blocks that Target and not another", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK), beta: entry(WORK) }, {}, { burned_classes: ["dev_target@alpha"] }), null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["beta"]);
+  });
+});
+
+describe("per-Target streaks, item stamps and lane write-back (INV-5, INV-6)", () => {
+  test("new evidence resets only its own Target's zero-yield streak", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const backoff = { streak: 3, last_fired: now, fingerprint: "r=1|p=" };
+    const sets = (ready: number[]) => entry({ ...WORK, target_ready_issue_numbers: ready, target_open_pr_numbers: [] });
+    const state = fleetState({ alpha: sets([2]), beta: sets([1]) }, {}, {
+      zero_yield_backoff: { "dev_target@alpha": backoff, "dev_target@beta": backoff },
+    });
+    const { plan, stateAfter } = runDecideReadBack(state, null);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
+    assert.equal(stateAfter.zero_yield_backoff["dev_target@alpha"].streak, 1);
+    assert.deepEqual(stateAfter.zero_yield_backoff["dev_target@beta"], backoff);
+  });
+
+  test("a sweep reads, stamps and prunes only its own Target's item stamps", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const triage = entry({ needs_triage_target: true, target_needs_triage_items: [11] });
+    const state = fleetState({ alpha: triage, beta: triage }, {}, {
+      target_triage_item_stamps: { "alpha#11": now - 60, "alpha#99": 5, "beta#7": 5 },
+    });
+    const { plan, stateAfter } = runDecideReadBack(state, null);
+    assert.deepEqual(targetsOf(plan, "sweep_target"), ["beta"]);
+    const { "beta#11": betaStamp, ...rest } = stateAfter.target_triage_item_stamps;
+    assert.ok(betaStamp >= now, String(betaStamp));
+    assert.deepEqual(rest, { "alpha#11": now - 60, "alpha#99": 5 });
+  });
+
+  const commitAfter = (mutate: string) =>
+    py(`
+import json, decide_lanes
+real = {"signal_last_fired": {"sweep_orch": 1, "research_target@alpha": 2, "experiment_target@alpha": 3}}
+rows = [{"name": n, "scope": "target"} for n in ("research_target", "experiment_target")]
+lane = decide_lanes.Lanes(dict(real, turn_snapshot={"targets": {"alpha": {}}}), rows).for_target("alpha")
+real = lane.real
+real["signal_last_fired"]["sweep_orch"] = 50
+${mutate}
+lane.commit()
+print(json.dumps(real["signal_last_fired"]))
+`);
+
+  test("a lane commit leaves a newer orchestrator-class stamp in place", () => {
+    assert.deepEqual(commitAfter(`lane.state["signal_last_fired"]["research_target"] = 9`), {
+      sweep_orch: 50,
+      "research_target@alpha": 9,
+      "experiment_target@alpha": 3,
+    });
+  });
+
+  test("a lane commit writes back its Target's removed stamp", () => {
+    assert.deepEqual(commitAfter(`del lane.state["signal_last_fired"]["research_target"]`), {
+      sweep_orch: 50,
+      "experiment_target@alpha": 3,
+    });
+  });
+});
+
+describe("a paused Target drains (INV-15, INV-16)", () => {
+  test("a paused Target gets no dispatch from any rule while another Target still dispatches", () => {
+    const plan = runDecide(fleetState({ alpha: entry({ ...WORK, ...RESEARCH_DUE }, true), beta: entry({ ...WORK, ...RESEARCH_DUE }) }), null);
+    const forAlpha = plan.actions.filter((a: any) => a.type === "dispatch" && a.targetId === "alpha");
+    assert.deepEqual(forAlpha, []);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["beta"]);
+    assert.deepEqual(targetsOf(plan, "research_target"), ["beta"]);
+  });
+
+  test("the refusal names the paused Target's slot key in plan.debug.target_paused", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK, true) }), null);
+    assert.ok(plan.debug.target_paused.includes("dev_target@alpha"), JSON.stringify(plan.debug.target_paused));
+    assert.ok(plan.debug.target_paused.includes("sweep_target@alpha"), "the signal rule's refusals join the pipeline rule's");
+  });
+
+  test("an unreadable pause value reads as paused", () => {
+    const plan = runDecide(fleetState({ alpha: entry(WORK, "no"), beta: entry(WORK, null) }), null);
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+  });
+
+  test("the usage hard stop stops every Target", () => {
+    const state = fleetState({ alpha: entry(WORK), beta: entry(WORK) }, {}, { usage_eligibility: { allow: false, reasons: {} } });
+    const plan = runDecide(state, null);
+    assert.deepEqual(plan.actions.filter((a: any) => a.type === "dispatch"), []);
+  });
+
+  test("a Fable instant death on a Target's slot is replayed for that Target, with its own dispatch id", () => {
+    const branch = "worktree-agent-4dfd1dc9-t3-dev_target-alpha";
+    const state = fleetState({ alpha: entry({}), beta: entry({}) }, {}, {
+      run_id: RUN_ID,
+      turn: 3,
+      slots: { "dev_target@alpha": { skill: "hydra-target-build", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: branch } },
+      last_dispatch_by_class: {
+        "dev_target@alpha": { turn: 2, skill: "hydra-target-build", prompt_args: { attempt: 1 }, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: branch },
+      },
+    });
+    const death = { type: "completion", slot: "dev_target", task_id: "abc123", total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    const plan = runDecide(state, null, [death]);
+    assert.deepEqual(targetsOf(plan, "dev_target"), ["alpha"]);
+    assert.equal(dispatches(plan, "dev_target")[0].prompt_args.escalate_model, "opus");
+  });
+
+  const unslottedReplay = (targets: Record<string, unknown>, slots: Record<string, unknown>) => {
+    const branch = "worktree-agent-4dfd1dc9-t3-dev_target-alpha";
+    const state = fleetState(targets, {}, {
+      run_id: RUN_ID,
+      turn: 3,
+      slots,
+      last_dispatch_by_class: { "dev_target@alpha": { turn: 2, skill: "hydra-target-build", prompt_args: {}, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: branch } },
+    });
+    const death = { type: "completion", slot: "dev_target@alpha", task_id: "abc123", total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    return runDecide(state, null, [death]);
+  };
+  const suppressedBy = (plan: any) => plan.reasons.filter((r: string) => r.startsWith("instant-death-replay-suppressed:dev_target@alpha:"));
+
+  test("an instant-death replay is suppressed while a bare-keyed slot is occupied", () => {
+    const busy = { skill: "hydra-target-build", task_id: "other", started: "t0", started_epoch: 1, dispatch_id: "x" };
+    const plan = unslottedReplay({ alpha: entry({}) }, { dev_target: busy });
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+    assert.equal(suppressedBy(plan).length, 1, JSON.stringify(plan.reasons));
+  });
+
+  test("an instant-death replay for a Target the snapshot no longer lists is suppressed", () => {
+    const plan = unslottedReplay({ beta: entry({}) }, {});
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+    assert.equal(suppressedBy(plan).length, 1, JSON.stringify(plan.reasons));
+  });
+
+  test("an instant-death replay for a paused Target is suppressed", () => {
+    const branch = "worktree-agent-4dfd1dc9-t3-dev_target-alpha";
+    const state = fleetState({ alpha: entry({}, true) }, {}, {
+      run_id: RUN_ID,
+      turn: 3,
+      slots: { "dev_target@alpha": { skill: "hydra-target-build", task_id: "abc123", started: "t0", started_epoch: 1, dispatch_id: branch } },
+      last_dispatch_by_class: { "dev_target@alpha": { turn: 2, skill: "hydra-target-build", prompt_args: {}, intent: { kind: "TargetFresh", anchor: "issue-9" }, worktreeBranch: branch } },
+    });
+    const death = { type: "completion", slot: "dev_target@alpha", task_id: "abc123", total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    const plan = runDecide(state, null, [death]);
+    assert.deepEqual(dispatches(plan, "dev_target"), []);
+    assert.ok(plan.reasons.some((r: string) => r.startsWith("instant-death-replay-suppressed:dev_target@alpha")), JSON.stringify(plan.reasons));
+  });
+});
+
+describe("a signal-class completion carrying the bare class joins its Target's dispatch (INV-10)", () => {
+  const branch = "worktree-agent-4dfd1dc9-t3-sweep_target-alpha";
+  const action = { type: "dispatch", slot: "sweep_target", targetId: "alpha", skill: "hydra-target-sweep", worktreeBranch: branch };
+  const stampedLedger = () =>
+    py(`
+import importlib.util, json
+spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+record = {"turn": 3, "skill": "hydra-target-sweep", "prompt_args": {"escalate_model": "fable"}, "worktreeBranch": "${branch}"}
+state = {"run_id": "${RUN_ID}", "turn": 3, "slots": {}, "last_dispatch_by_class": {"sweep_target@alpha": record}}
+m.stamp(state, {"actions": [json.loads(${JSON.stringify(JSON.stringify(action))})]}, "sweep_target@alpha", "abc123", "fable", now=1000)
+print(json.dumps(state["last_dispatch_by_class"]))
+`) as Record<string, unknown>;
+  const replayOf = (taskId: string) => {
+    const state = fleetState({ alpha: entry({}), beta: entry({}) }, {}, { run_id: RUN_ID, turn: 3, last_dispatch_by_class: stampedLedger() });
+    const death = { type: "completion", slot: "sweep_target", task_id: taskId, total_tokens: 0, tool_uses: 0, duration_ms: 800, notice: "You're out of usage credits" };
+    return runDecide(state, null, [death]);
+  };
+
+  test("a Fable instant death is replayed on opus for the Target that dispatched it", () => {
+    const plan = replayOf("abc123");
+    assert.deepEqual(targetsOf(plan, "sweep_target"), ["alpha"], JSON.stringify(plan.reasons));
+    assert.equal(dispatches(plan, "sweep_target")[0].prompt_args.escalate_model, "opus");
+  });
+
+  test("a task id no Target dispatch was stamped with replays nothing", () => {
+    assert.deepEqual(dispatches(replayOf("zzz999"), "sweep_target"), []);
+  });
+});
+
+describe("one-Target plan parity with the legacy lane (INV-19)", () => {
+  const facts = { ...WORK, ...RESEARCH_DUE, needs_triage_target: true, target_needs_triage_items: [11, 12] };
+  const shape = (plan: any) =>
+    plan.actions
+      .filter((a: any) => a.type === "dispatch")
+      .map(({ slot, skill, prompt_args, intent }: any) => ({ slot, skill, prompt_args, intent }))
+      .sort((a: any, b: any) => a.slot.localeCompare(b.slot));
+
+  test("a snapshot naming exactly one Target dispatches the same set as the legacy lane for the same facts", () => {
+    const legacy = runDecide(fleetState(undefined, facts), null);
+    const named = runDecide(fleetState({ csb: entry(facts) }, facts), null);
+    assert.ok(shape(legacy).length > 1, "fixture must dispatch several classes");
+    assert.deepEqual(shape(named), shape(legacy));
+    for (const a of legacy.actions.filter((x: any) => x.type === "dispatch")) assert.equal("targetId" in a, false);
+  });
+
+  test("the comparison diverges when the Target's own facts differ from the legacy facts", () => {
+    const legacy = runDecide(fleetState(undefined, facts), null);
+    const mutated = runDecide(fleetState({ csb: entry({ ...facts, target_board_work_available: false }) }, facts), null);
+    assert.notDeepEqual(shape(mutated), shape(legacy));
+  });
+});
+
+describe("per-Target ledger keys survive and validate", () => {
+  const LEDGER = `import json, run_ledger\n`;
+  test("item-stamp keys accept the <targetId>#<issue> form and drop other shapes", () => {
+    const out = py(
+      LEDGER +
+        `f = run_ledger._norm_item_stamps\nctx = {"now": 2000}\n` +
+        `print(json.dumps(f({"12": 100, "alpha#13": 100, "#14": 100, "alpha#x": 100, "alpha#15": 0}, ctx)))`,
+    );
+    assert.deepEqual(out, { "12": 100, "alpha#13": 100 });
+  });
+
+  test("a carried class keeps its per-Target stamp across a relaunch and an uncarried class re-arms", () => {
+    const out = py(
+      LEDGER +
+        `ctx = run_ledger._carry_ctx(run_ledger.load_classes(), 2000)\n` +
+        `carried = ctx["carry_classes"][0]\n` +
+        `prior = {carried + "@alpha": 77, "discover_target@alpha": 88}\n` +
+        `res = run_ledger._norm_signal_last_fired(prior, ctx)\n` +
+        `print(json.dumps({"kept": res.get(carried + "@alpha"), "rearmed": "discover_target@alpha" in res}))`,
+    ) as { kept: number; rearmed: boolean };
+    assert.equal(out.kept, 77);
+    assert.equal(out.rearmed, false);
+  });
+
+  test("the Python per-Target signal list is the TS TARGET_SIGNAL_KEYS", () => {
+    const out = py(`import json, decide_lanes\nprint(json.dumps(list(decide_lanes.TARGET_SIGNAL_KEYS)))`);
+    assert.deepEqual(out, [...TARGET_SIGNAL_KEYS]);
+  });
+});
+
+describe("assert_invariants addresses slots by key (INV-002, INV-003)", () => {
+  const CHECK =
+    `ai = load("ai", "assert_invariants.py")\n` +
+    `def verdict(fn, actions, state):\n` +
+    `    try:\n        getattr(ai, fn)(actions, state)\n    except ai.InvariantError as e:\n        return e.code\n    return None\n` +
+    `occ = {"task_id": "x"}\n` +
+    `d = lambda t: {"type": "dispatch", "slot": "dev_target", "targetId": t}\n`;
+
+  test("a Target dispatch into its own occupied slot key is refused while another Target's passes", () => {
+    const r = pyLoad(
+      CHECK + `st = {"slots": {"dev_target@alpha": occ}}\n` + `print(json.dumps([verdict("check_inv002", [d("alpha")], st), verdict("check_inv002", [d("beta")], st)]))`,
+    );
+    assert.deepEqual(r, ["INV-002", null]);
+  });
+
+  const reapThenDispatch = (slots: string) =>
+    pyLoad(
+      CHECK +
+        `reap = {"type": "reap", "slot": "dev_target", "task_id": "x"}\n` +
+        `print(json.dumps(verdict("check_inv002", [reap, d("alpha")], {"slots": ${slots}})))`,
+    );
+
+  test("a bare reap frees its Target's slot although the bare class key is seeded null", () => {
+    assert.equal(reapThenDispatch(`{"dev_target": None, "dev_target@alpha": occ}`), null);
+  });
+
+  test("a bare reap of an occupied bare slot frees no Target slot held by another task", () => {
+    assert.equal(reapThenDispatch(`{"dev_target": occ, "dev_target@alpha": {"task_id": "y"}}`), "INV-002");
+  });
+
+  test("two same-class dispatches for different Targets in one plan are not a double-fill", () => {
+    const r = pyLoad(CHECK + `print(json.dumps(verdict("check_inv002", [d("alpha"), d("beta")], {"slots": {}})))`);
+    assert.equal(r, null);
+  });
+
+  test("an occupied bare slot blocks a named-Target dispatch", () => {
+    const r = pyLoad(CHECK + `print(json.dumps(verdict("check_inv002", [d("alpha")], {"slots": {"dev_target": occ}})))`);
+    assert.equal(r, "INV-002");
+  });
+
+  test("a burned slot key refuses its Target only", () => {
+    const r = pyLoad(
+      CHECK + `st = {"burned_classes": ["dev_target@alpha"]}\n` + `print(json.dumps([verdict("check_inv003", [d("alpha")], st), verdict("check_inv003", [d("beta")], st)]))`,
+    );
+    assert.deepEqual(r, ["INV-003", null]);
   });
 });

@@ -18,7 +18,7 @@ Generated: see `docs/generated/routes.json`. Routes are split into domain sub-ro
 
 ## Target Outcomes (issue #241, ADR-0003 + ADR-0015)
 
-`config/direction/outcomes.yaml` declares the structured contract between target vision (prose) and orchestrator behavior (code). Loader: `src/outcomes.ts`. API: `GET /api/outcomes`.
+The active Target's `.hydra/direction/outcomes.yaml` (read fresh through the Target Registry, `src/target/direction.ts`) declares the structured contract between target vision (prose) and orchestrator behavior (code). Loader: `src/outcomes.ts`. API: `GET /api/outcomes`.
 
 **Schema (per outcome):**
 
@@ -79,19 +79,15 @@ curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
 
 The Turn Snapshot carries it as `targets[<id>].paused`; a read that cannot be trusted is `paused: true` plus a degraded marker for that Target, and a corrupt stored record reads as paused. The `decide.py` normaliser reads an absent or non-boolean `paused` as true.
 
-## ADR-0002 target swap (issue #258 / #259)
+## Target identity
 
-The orchestrator builds one Target Project per instance. The operator switches targets by editing the env vars below and restarting the service. All path/name lookups route through `src/target-config.ts` rather than reading the env directly.
+Every Target's name, repo, workspace, base branch, web URL and CI runner come from its entry in the Target Registry, `config/fleet/targets.yaml` (reader `src/target-registry.ts`, ADR-0048). No environment variable names a Target. A caller with a Target id uses `lookupTarget(id)`; a fleet scan uses `listActiveTargets()`.
 
-| Var | Default | Effect |
-|---|---|---|
-| `HYDRA_PROJECT_WORKSPACE` | `<homedir>/<HYDRA_TARGET_NAME>` (with one-time warn) | Absolute path to the target workspace. Drives where `hydra-target-build` subagents run, where context-builder reads, where worktrees are rooted, etc. |
-| `HYDRA_TARGET_NAME` | `claw-street-bets` (with one-time warn) | Short slug used for the systemd unit name (`${name}-web.service`), the worktree directory prefix (`${name}-worktree`), and operator-instruction strings. |
-| `HYDRA_TARGET_GITHUB_REPO` | `gaberoo322/claw-street-bets` (with one-time warn) | GitHub repo identifier in `owner/repo` form. Read via `getTargetGithubRepo()` / `getTargetCommitUrl(sha)` wherever a Target commit link is rendered. |
-| `HYDRA_TARGET_WEB_URL` | the localhost soft default (no warn) | Base URL of the Target's web service, read via `getTargetWebUrl()`. `HYDRA_BETTING_URL` is its deprecated legacy alias (one-time warn). |
-| `HYDRA_WORKSPACE` | — | **Deprecated.** Legacy alias for `HYDRA_PROJECT_WORKSPACE`. `getTargetWorkspace()` falls back to it with a one-time deprecation warning. |
+`src/target-config.ts` serves callers that name no Target. `getTargetWebUrl()` answers for the single `active` entry and throws `TargetUnresolvedError` (`err.code` `target-unresolved`, the registry's own code in `err.registryCode`) when there is none, when several are active, or when the registry does not load. Never default around that error: a guessed Target is another Target's service.
 
-`src/target-config.ts` exposes seven pure leaf-level helpers — `getTargetName()`, `getTargetWorkspace()`, `getTargetServiceName()`, `getTargetWorktreePrefix()`, `getTargetGithubRepo()`, `getTargetCommitUrl(sha)`, `getTargetWebUrl()` — that memoize their warnings so each fires at most once per process. Per ADR-0002, the helpers return a single string each; no multi-target abstraction.
+`HYDRA_TARGET_REGISTRY_PATH` points the reader at another registry file; tests use it. `HYDRA_TARGET_NAME`, `HYDRA_PROJECT_WORKSPACE`, `HYDRA_TARGET_GITHUB_REPO`, `HYDRA_TARGET_WEB_URL`, `HYDRA_TARGET_REPO` and `HYDRA_CONFIG_PATH` are retired: nothing reads them, set or unset. The `TARGET_*` names a playbook uses are shell variables that the seam preamble exports for that run.
+
+To start, stop or change a Target, see [`docs/target-swap-runbook.md`](./target-swap-runbook.md).
 
 ## Target worktree lifecycle (issue #2115 / #2465 / #3136 / #4177)
 
@@ -139,7 +135,7 @@ Every tier auto-merges once it clears its depth: tier names verification depth, 
 
 ## Outcome Holdback — Post-merge Regression Check (issue #786, ADR-0004 step 4)
 
-T2, T3 and T4 merges are enrolled in an **Outcome Holdback** (issue #741): the orchestrator watches the **leading** Target Outcomes (declared in `config/direction/outcomes.yaml`, kind `leading`) for a tier-aware window after the merge. If any leading outcome regresses unfavorably past its `noise_epsilon` vs the pre-merge baseline, the commit is **auto-reverted** via a `git revert` PR.
+T2, T3 and T4 merges are enrolled in an **Outcome Holdback** (issue #741): the orchestrator watches the **leading** Target Outcomes (declared in the Target's `.hydra/direction/outcomes.yaml`, kind `leading`) for a tier-aware window after the merge. If any leading outcome regresses unfavorably past its `noise_epsilon` vs the pre-merge baseline, the commit is **auto-reverted** via a `git revert` PR.
 
 **This is the autopilot-only producer, not an in-process watcher.** The original in-process timer-watcher (with its `src/post-merge.ts` / `src/control-loop.ts` wiring and its tier-2 kill-switch key) was **deleted in the ADR-0006 codex cut-over** and is gone. The replacement is the **hydra-qa Post-merge Regression Check** (`docs/operator-playbooks/hydra-qa.md` → "Post-merge Regression Check"): request-scoped work the autopilot poll loop dispatches *after* a merge — no timer, no sampler, no long-lived loop (reintroducing one is the orphaned-recorder failure mode that retired the stuckness detector, ADR-0010). Holdback is read-only with respect to merge; its only action is to open a revert PR.
 
@@ -147,7 +143,7 @@ Implementation seam:
 - `src/holdback.ts` — request-scoped producer: `enrollHoldback` (snapshot baseline), `checkHoldback` (sample, detect regression, enforce cap, emit events, return a `decision`), `reportRevertFailed`.
 - `src/holdback-policy.ts` — the pure enrollment policy: which tiers enroll, the tier-aware watch window, and `isHoldbackEligibleOutcome`.
 - `src/redis/holdback.ts` — typed Redis accessor for the per-merge baseline + per-day revert counter (ADR-0009 seam).
-- `src/outcomes.ts` — `snapshotLeadingOutcomes` / `detectRegressions` helpers (leading-only, null = no-data).
+- `src/outcome-regression.ts` — `snapshotLeadingOutcomesChecked` / `detectRegressions` helpers (leading-only, null = no-data, `ok: false` = Outcomes unreadable).
 - `src/api/holdback.ts` — `POST /api/holdback/{enroll,check,revert-failed,pending}` and `GET /api/holdback/enrolments`, the HTTP surface the playbook drives.
 - `src/operator-channel/route-event.ts` — the consumer of the holdback.* events: `holdback.revert_failed` is a Page, the others are Morning Brief items (ADR-0045).
 
@@ -165,7 +161,7 @@ Published on `STREAMS.NOTIFICATIONS` (routed by `src/operator-channel/route-even
 
 ### Tunables (named, env-overridable — ADR-0005)
 
-Defaults live in `src/holdback-policy.ts` (windows), `src/redis/holdback.ts` (cap, TTL) and `src/outcome-regression.ts` (cycle length); documented in `config/direction/outcomes.yaml`:
+Defaults live in `src/holdback-policy.ts` (windows), `src/redis/holdback.ts` (cap, TTL) and `src/outcome-regression.ts` (cycle length); documented in the Target's `.hydra/direction/outcomes.yaml`:
 
 - `HYDRA_HOLDBACK_WINDOW_CYCLES` (default 5) — the T2 floor of the tier-aware watch window; `HYDRA_HOLDBACK_WINDOW_CYCLES_T3` (default 7) and `HYDRA_HOLDBACK_WINDOW_CYCLES_T4` (default 10) carry it up the ladder, clamped monotonic.
 - `HYDRA_HOLDBACK_MAX_REVERTS_PER_DAY` (default 3) — global per-UTC-day revert cap.
@@ -210,7 +206,11 @@ Leave every `OTEL_LOG_*` content switch unset (user prompts, tool details, tool 
 
 ## Allocation deficit (issue #6065, ADR-0048 Decisions 5-6)
 
-`GET /api/allocation` (`src/api/allocation.ts`) serves the one allocation object, always with HTTP 200 (a degraded read is `metered: false` plus an `unmeteredReason`). It takes no query parameters. `src/allocation/snapshot.ts` reads the inputs and `src/allocation/deficit.ts` computes the object; the Turn Snapshot's `allocation` field carries the same body unchanged. `POST /api/allocation/turns` takes `{ activeLines: string[] }` and records the lines active this turn; the server stamps the turn time. The per-turn record is one hash per UTC day (field = turn time in epoch ms, value = JSON list of line ids) written and read only through `src/redis/allocation.ts`, and expires 8 days after the end of the turn's UTC day.
+`GET /api/allocation` (`src/api/allocation.ts`) serves the one allocation object, always with HTTP 200 (a degraded read is `metered: false` plus an `unmeteredReason`). It takes no query parameters. `src/allocation/snapshot.ts` reads the inputs and `src/allocation/deficit.ts` computes the object; the Turn Snapshot's `allocation` field carries the same body unchanged. `POST /api/allocation/turns` takes `{ activeLines: string[], slotWaits?: { line, waitMs }[] }` and records the lines active this turn plus the slot-wait samples the turn closed (a line's wait before the global concurrency cap admitted it); the server stamps the turn time. Its caller is `main()` in `scripts/autopilot/decide.py`, once per turn that ran under the cap and did not terminate. Samples live in a sibling per-UTC-day hash with the same expiry, and each line in the object carries `slotWaitP50Ms` / `slotWaitP95Ms` (nearest rank over the 7-day window, `null` with no samples). `inFlight` is populated whenever the usage read succeeded, including while `metered` is false, so the cap can bind before the ledger fills. A dispatch is in flight only while its `hydra:dispatches:subagent:*` row exists and the autopilot run that launched it is live: the run's lifecycle (`src/autopilot/run-lifecycle-state.ts`) reads `running` and its per-turn heartbeat is younger than `WATCHDOG_SUBAGENT_SHIELD_CEILING_S` (`src/autopilot/stale-thresholds.ts`). Otherwise its usage is charged as settled; a row with no run id is not in flight, and a failed dispatch or run read is logged and counts nothing as in flight. A dispatch class flagged `allocationOverhead` in `scripts/autopilot/classes.json` is Allocation overhead: charged to no line and never held by the cap. The per-turn record is one hash per UTC day (field = turn time in epoch ms, value = JSON list of line ids) written and read only through `src/redis/allocation.ts`, and expires 8 days after the end of the turn's UTC day.
+
+**Dispatching under the cap (#6068).** `scripts/autopilot/decide_allocation.py` owns the arithmetic; `decide.py` applies it when the Turn Snapshot carries a usable `allocation` and a `targets` map, and otherwise plans as if there were no cap. The dispatch rules first run on a copy of state to learn what would dispatch. The free slots go to the lines furthest behind (by share of what is in flight while unmetered), and every other class is refused at admission with gate `concurrency_cap`. A Target whose line is at 0% or missing is refused with `line_mothballed`. Both are `dispatch_decision` outcome `budget`. An unusable or unmetered allocation adds one `allocation-unusable:<reason>` or `allocation-unmetered:<reason>` entry to `plan.reasons` and never pauses. `plan.debug.allocation` holds the turn's cap, free slots, line order, admitted and held slot keys, active lines and closed slot-waits. A turn that only held work waits a heartbeat; it is not an idle drain. Open slot-waits live in the Run Ledger field `allocation_slot_wait` (line -> epoch seconds it was first held) and carry across a relaunch.
+
+The assembler adds three fields the deficit function does not compute. Each Target line carries `paused`, its Target pause (`null` when the read failed); the orchestrator line has none. `unmeteredSinceMs` is when the current unmetered episode was first observed, or `null` when metered, not yet observed or unreadable. `inFlightKnown` is false when a read behind the in-flight counts failed: `inFlight` stays a number and reads 0 then, so the scheduler fails open while the panel shows it as unknown. The heartbeat tick (`src/scheduler/tick-unmetered-alert.ts`) is the only writer of that episode (`hydra:allocation:unmetered`): it opens one on the first unmetered tick, publishes one `allocation:unmetered` event (a dashboard alert plus a Morning Brief line, never a page) once the episode passes `UNMETERED_ALERT_AFTER_MS`, and closes it on the first metered tick. The start is that first observation and never `lastUsageMs`, so an outage that began earlier is dated from the first tick that saw it. The dashboard's Allocation panel on Health and Builder Health's orchestrator-line tile read this route and take every line's share and deficit from it; the only figures computed on the client are overhead's percentage of the total and the slots in use.
 
 ## GitHub API rate-limit handling (issue #3137)
 
@@ -262,13 +262,11 @@ Conceptual definitions live in `CONTEXT.md` (**Pattern Memory**, **Reflections**
 
 Generated: see `docs/generated/config.json` (every file under `config/`, with its section and readers; `unread: true` rows have no live reader). Operator edits these (or uses the dashboard):
 
-- `config/direction/vision.md` — **target product** vision (prose)
-- `config/direction/outcomes.yaml` — structured **Target Outcomes** metrics (ADR-0003)
 - `config/orchestrator/vision.md` — **orchestrator-self** vision (trade-offs when ambiguous)
-- `config/direction/priorities.md` — what to work on next (refreshed by `/hydra-target-research`)
+- `config/orchestrator/architecture-review.md`, `config/orchestrator/liveness.yaml` — orchestrator-level review and wiring-liveness manifest
 - `config/research/` — research agent configs (director, domain/technical/market researchers, strategist)
 
-`config/direction/goals.md` was deleted. The legacy `config/*.md` agent personality files (`architect.md`, `builder.md`, …) are still on disk but have no reader; they and the retired `config/feedback/to-*.md` files date from the codex cut-over — see `docs/historical/`. Runtime state is all in Redis (see **Redis Keys** above).
+Target direction docs (vision, outcomes, priorities, roadmap, goals) live in each Target's `.hydra/direction/`, not here. The legacy `config/*.md` agent personality files (`architect.md`, `builder.md`, …) are still on disk but have no reader; they and the retired `config/feedback/to-*.md` files date from the codex cut-over — see `docs/historical/`. Runtime state is all in Redis (see **Redis Keys** above).
 
 ## Backups
 

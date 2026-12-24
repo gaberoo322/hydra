@@ -5,8 +5,7 @@ import LocalTimestamp from "../../LocalTimestamp.jsx";
 
 /**
  * OutcomeCards — one card per declared Target Outcome. Renders gracefully
- * with the single-outcome case (today only `orchestrator-self-improvement-share`
- * is declared) and with N>1.
+ * with the single-outcome case and with N>1.
  *
  * Polls every 5min (slow review cadence per PRD #615).
  *
@@ -35,7 +34,7 @@ export function OutcomeCards({ windowDays = 7 }) {
       loading={loading}
       error={error}
       empty={!loading && !error && outcomes.length === 0}
-      emptyMessage="No outcomes declared in config/direction/outcomes.yaml."
+      emptyMessage="No outcomes declared in the active Target's .hydra/direction/outcomes.yaml."
     >
       <div className={`grid gap-3 ${outcomes.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"}`}>
         {outcomes.map((o) => (

@@ -20,8 +20,8 @@
  */
 
 import {
-  snapshotLeadingOutcomes,
   type LeadingOutcomeSample,
+  type LeadingOutcomeSnapshot,
 } from "../outcome-regression.ts";
 import { loadOutcomes } from "../outcomes.ts";
 import {
@@ -73,11 +73,11 @@ export async function fetchMergeStatusViaGh(prNumber: number): Promise<MergeStat
 export interface OpenWindowsCtx {
   listPending: typeof pendingEnrollList;
   fetchMergeStatus: (prNumber: number) => Promise<MergeStatus | null>;
-  snapshot: (filePath?: string) => Promise<LeadingOutcomeSample[]>;
+  snapshot: (filePath?: string) => Promise<LeadingOutcomeSnapshot>;
   loadOutcomesFn: typeof loadOutcomes;
   openWindowFn: typeof openWindow;
   listWindowsFn: typeof listOpenWindows;
-  outcomesFile: string;
+  outcomesFile: string | undefined;
   nowMs: number;
   result: AttributionRecordResult;
 }
@@ -150,7 +150,15 @@ async function openWindowsForOneMerge(
 ): Promise<void> {
   let leading: LeadingOutcomeSample[];
   try {
-    leading = await ctx.snapshot(ctx.outcomesFile);
+    const snap = await ctx.snapshot(ctx.outcomesFile);
+    if (snap.ok === false) {
+      console.error(
+        `[attribution] record: Target Outcomes unreadable (baseline) for pr ${entry.prNumber}: ${snap.errors.join("; ")}`,
+      );
+      ctx.result.errors += 1;
+      return;
+    }
+    leading = snap.samples;
   } catch (err: any) {
     console.error(
       `[attribution] record: snapshot (baseline) threw for pr ${entry.prNumber}: ${err?.message || String(err)}`,
@@ -188,7 +196,7 @@ async function openWindowsForOneMerge(
  */
 async function loadMetricWindowMs(
   loadOutcomesFn: typeof loadOutcomes,
-  outcomesFile: string,
+  outcomesFile: string | undefined,
   result: AttributionRecordResult,
 ): Promise<Map<string, number | undefined>> {
   const map = new Map<string, number | undefined>();

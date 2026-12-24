@@ -125,7 +125,6 @@ interface ClassStateHeader {
     latestTurnN: number | null;
     latestTurnEpoch: number | null;
   } | null;
-  scope: string | null;
   usage: { allow: boolean; shed: string[] } | null;
   burnedClasses: string[] | null;
   quotaDeltaCap: { weekMaxPts: number } | null;
@@ -220,7 +219,7 @@ export function composeClassState(
   const turns = inputs.turns ?? [];
   const latest = turns.length > 0 ? (turns[0] as ClassStateTurn) : null;
   // A run we know exists whose run hash could not be read is a source
-  // failure (scope/quota fields degrade); with no run at all there is
+  // failure (the quota field degrades); with no run at all there is
   // simply nothing to read.
   if (runId !== null && inputs.runRow === null) degraded.push("run-row");
   if (runId !== null && inputs.turns === null) degraded.push("turns");
@@ -238,19 +237,15 @@ export function composeClassState(
         }
       : null;
 
-  // scope + quotaDeltaCap from the run hash's limits JSON (bootstrap.sh's
+  // quotaDeltaCap from the run hash's limits JSON (bootstrap.sh's
   // run-start POST; no new write — the design concept's glossary note).
-  let scope: string | null = null;
   let quotaDeltaCap: { weekMaxPts: number } | null = null;
   if (inputs.runRow !== null) {
     const rawLimits = inputs.runRow.limits;
     if (typeof rawLimits === "string" && rawLimits.length > 0) {
       try {
         const limits = JSON.parse(rawLimits) as Record<string, unknown>;
-        if (limits && typeof limits === "object" && typeof limits.scope === "string") {
-          scope = limits.scope;
-        }
-        const qw = (limits as Record<string, unknown>).quota_week_max_pts;
+        const qw = limits.quota_week_max_pts;
         if (typeof qw === "number") {
           quotaDeltaCap = { weekMaxPts: qw };
         }
@@ -363,7 +358,6 @@ export function composeClassState(
   return {
     header: {
       run: headerRun,
-      scope,
       usage,
       burnedClasses,
       quotaDeltaCap,

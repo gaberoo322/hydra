@@ -17,14 +17,13 @@
 #                                                cadence in Autopilot Turns)
 #   HYDRA_AUTOPILOT_SUBAGENT_MAX_TOKENS         (default 400000 — soft cap)
 #   HYDRA_AUTOPILOT_SUBAGENT_HARD_MAX_TOKENS    (default 800000 — hard cap)
-#   HYDRA_AUTOPILOT_SCOPE                       (default all | orch-only | target-only)
 #   HYDRA_AUTOPILOT_UNATTENDED                  (default auto — `true` if stdin is
 #                                                NOT a TTY, `false` otherwise; an
 #                                                explicit value of true|false wins
 #                                                over the TTY auto-detect — issue #413)
 #
 # Inputs (slash args, all optional; processed by args-parse.sh; args > env):
-#   --scope=<v>          --tokens=<N>          --token-budget=<N>
+#   --tokens=<N>         --token-budget=<N>
 #   --max-sec=<N>        --max-seconds=<N>     --idle-turns=<N>
 #   --subagent-soft=<N>  --subagent-hard=<N>   --unattended=<true|false>
 #
@@ -1053,7 +1052,7 @@ QUOTA_WEEK_MAX="${HYDRA_AUTOPILOT_QUOTA_WEEK_MAX:-0}"
 # is a JSON number, like token_budget). So a typo — `--quota-week-max=ten` — would
 # otherwise emit torn JSON and break every downstream jq/json.load reader at
 # Phase 0 with a baffling parse error instead of a clear message. Validate here
-# and FATAL loudly, matching the --scope validator's style.
+# and FATAL loudly.
 # The `.*` and `*.` arms (issue #4129) reject a BARE leading/trailing decimal
 # point — `.5` and `5.` parse as tokens but are not JSON numbers either, and
 # the glob without them let both slip through to the same torn-JSON fate. A
@@ -1088,13 +1087,6 @@ fi
 #   daily_spend_cap_usd = 50.0  — operator-facing daily Claude Code budget
 #                                  (matches the dashboard's $50/day cap).
 DAILY_SPEND_CAP_USD="${HYDRA_AUTOPILOT_DAILY_SPEND_CAP_USD:-50.0}"
-
-# Resolve scope from env. Allowed: all | orch-only | target-only. Default: all.
-SCOPE="${HYDRA_AUTOPILOT_SCOPE:-all}"
-case "$SCOPE" in
-  all|orch-only|target-only) ;;
-  *) echo "[autopilot] FATAL: HYDRA_AUTOPILOT_SCOPE=$SCOPE invalid (expected all|orch-only|target-only)"; exit 1 ;;
-esac
 
 # Resolve unattended mode (issue #413). Detection precedence chain:
 #   1. Explicit HYDRA_AUTOPILOT_UNATTENDED=true|false  (always wins)
@@ -1317,7 +1309,6 @@ if ! python3 "${RUN_LEDGER}" seed "${STATE_PATH}" \
   "idle_drain_turns=${IDLE_DRAIN_TURNS}" \
   "context_compaction_turns=${CONTEXT_COMPACTION_TURNS}" \
   "quota_week_max_pts=${QUOTA_WEEK_MAX}" \
-  "scope=\"${SCOPE}\"" \
   "subagent_max_tokens=${SUBAGENT_MAX_TOKENS}" \
   "subagent_hard_max_tokens=${SUBAGENT_HARD_MAX_TOKENS}" \
   "unattended=${UNATTENDED}" \
@@ -1335,7 +1326,7 @@ if [ "${ISOLATED_RUN}" != "1" ]; then
 fi
 
 # Echo resolved limits so the model captures them in conversation context
-echo "[autopilot] limits resolved: token_budget=${TOKEN_BUDGET} wall_clock_max_sec=${WALL_CLOCK_MAX_SEC} idle_drain_turns=${IDLE_DRAIN_TURNS} context_compaction_turns=${CONTEXT_COMPACTION_TURNS} quota_week_max_pts=${QUOTA_WEEK_MAX} scope=${SCOPE} subagent_soft=${SUBAGENT_MAX_TOKENS} subagent_hard=${SUBAGENT_HARD_MAX_TOKENS} unattended=${UNATTENDED} schema_version=${SCHEMA_VERSION} daily_spend_cap_usd=${DAILY_SPEND_CAP_USD}"
+echo "[autopilot] limits resolved: token_budget=${TOKEN_BUDGET} wall_clock_max_sec=${WALL_CLOCK_MAX_SEC} idle_drain_turns=${IDLE_DRAIN_TURNS} context_compaction_turns=${CONTEXT_COMPACTION_TURNS} quota_week_max_pts=${QUOTA_WEEK_MAX} subagent_soft=${SUBAGENT_MAX_TOKENS} subagent_hard=${SUBAGENT_HARD_MAX_TOKENS} unattended=${UNATTENDED} schema_version=${SCHEMA_VERSION} daily_spend_cap_usd=${DAILY_SPEND_CAP_USD}"
 echo "[autopilot] state schema_version=${SCHEMA_VERSION} (playbook must match HYDRA_AUTOPILOT_PLAYBOOK_SCHEMA marker; see Phase 0 handshake)"
 
 # Issue #435 — overwrite the Phase 0 heartbeat with the structured
@@ -1387,7 +1378,6 @@ else
     "idle_drain_turns": ${IDLE_DRAIN_TURNS},
     "context_compaction_turns": ${CONTEXT_COMPACTION_TURNS},
     "quota_week_max_pts": ${QUOTA_WEEK_MAX},
-    "scope": "${SCOPE}",
     "subagent_max_tokens": ${SUBAGENT_MAX_TOKENS},
     "subagent_hard_max_tokens": ${SUBAGENT_HARD_MAX_TOKENS},
     "unattended": ${UNATTENDED},

@@ -31,8 +31,7 @@ import { join } from "node:path";
 import Redis from "ioredis";
 
 // ---------------------------------------------------------------------------
-// Setup: isolate Redis (DB 1) and HYDRA_CONFIG_PATH BEFORE importing the
-// learning module — CONFIG_PATH is captured at module-load time.
+// Setup: isolate Redis (DB 1) before importing the learning module.
 // ---------------------------------------------------------------------------
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379/1";
@@ -44,7 +43,6 @@ process.env.REDIS_URL = REDIS_URL;
 process.env.HYDRA_ESCALATION_DISABLED = "1";
 
 let tempConfigRoot: string;
-let originalConfigPath: string | undefined;
 let redis: any;
 
 let captureSubagentLesson: typeof import("../src/pattern-memory/subagent-capture.ts").captureSubagentLesson;
@@ -80,13 +78,9 @@ describe("subagent lesson capture (issue #392)", () => {
       );
     }
 
-    originalConfigPath = process.env.HYDRA_CONFIG_PATH;
-    process.env.HYDRA_CONFIG_PATH = tempConfigRoot;
 
     redis = new Redis(REDIS_URL);
 
-    // Import AFTER setting HYDRA_CONFIG_PATH so the module's CONFIG_PATH
-    // constant points at our temp dir.
     const mod = await import("../src/pattern-memory/subagent-capture.ts");
     captureSubagentLesson = mod.captureSubagentLesson;
     agentForSkill = mod.agentForSkill;
@@ -111,8 +105,6 @@ describe("subagent lesson capture (issue #392)", () => {
       await cleanKeys();
       redis.disconnect();
     }
-    if (originalConfigPath === undefined) delete process.env.HYDRA_CONFIG_PATH;
-    else process.env.HYDRA_CONFIG_PATH = originalConfigPath;
     await rm(tempConfigRoot, { recursive: true, force: true });
   });
 

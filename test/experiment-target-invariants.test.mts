@@ -78,7 +78,7 @@ describe("operator-only surface guard stays in the experiment playbook (INV-5)",
       sb.fake("npx", `exit ${guardExit}`);
       sb.fake("git");
       const wt = join(sb.dir, "target-wt");
-      const result = sb.run(pushSpans[0], { TARGET_WT: wt });
+      const result = sb.run(pushSpans[0], { TARGET_WT: wt, TARGET_NAME: "target-under-test" });
       return { result, wt, guard: sb.calls("npx"), git: sb.calls("git") };
     };
     test("the playbook has exactly one inline command that pushes", () => {

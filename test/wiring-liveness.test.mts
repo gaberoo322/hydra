@@ -478,12 +478,12 @@ describe("wiring-liveness: runWiringLiveness (output integration)", () => {
   });
 
   test("production reader (issue #2578 default) marks an unreachable-Target output UNREADABLE, never below-floor", async () => {
-    // The production default now hits the Target over HYDRA_TARGET_WEB_URL rather
-    // than a no-op. A Target outage must surface as UNREADABLE (informational) —
+    // The production default hits the Target's registry webUrl. A Target outage must surface as UNREADABLE (informational) —
     // never a fabricated below-floor — so we inject the production reader with a
     // failing fetch + a redis accessor that is NEVER touched on a failed read.
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => {
         throw new Error("ECONNREFUSED");
       },
@@ -639,7 +639,7 @@ describe("wiring-liveness: runWiringLiveness (dark-outcome integration)", () => 
 // + two output checks were retired with it, so wiring-liveness stops reporting
 // a deliberate shutdown as MISSING / BELOW-FLOOR every hour (the same
 // false-flag mode #3613/#2519 documented for earlier ADR-0002 retirements).
-// These load the REAL config/direction/liveness.yaml (not a fixture) so a
+// These load the REAL config/orchestrator/liveness.yaml (not a fixture) so a
 // future edit that re-adds a dead entry — or breaks the bare `entries:` key
 // shape the hand-rolled parser requires — is caught by the suite.
 // ===========================================================================
@@ -651,7 +651,7 @@ describe("wiring-liveness: shipped manifest declares zero entries after the bett
     dirname(fileURLToPath(import.meta.url)),
     "..",
     "config",
-    "direction",
+    "orchestrator",
     "liveness.yaml",
   );
 

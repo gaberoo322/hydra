@@ -98,7 +98,7 @@ describe("run_ledger seed — golden vs the pre-change bootstrap heredoc", () =>
     const golden = JSON.parse(readFileSync(join(FIXTURES, "heredoc-default.json"), "utf-8"));
     withDir((dir) => {
       const path = join(dir, "state.json");
-      const args = seedArgsFrom(golden).filter((a) => !a.startsWith("scope="));
+      const args = seedArgsFrom(golden).filter((a) => !a.startsWith("token_budget="));
       const r = ledger(["seed", path, ...args]);
       assert.equal(r.status, 2);
       assert.deepEqual(readdirSync(dir), []);
@@ -132,7 +132,7 @@ describe("run_ledger load/persist via the CLI", () => {
     withDir((dir) => {
       const path = seeded(dir);
       assert.equal(ledger(["get", path, "limits.schema_version"]).stdout.trim(), "2");
-      assert.equal(ledger(["get", path, "limits.scope"]).stdout.trim(), "all");
+      assert.equal(ledger(["get", path, "limits.subagent_max_tokens"]).stdout.trim(), "400000");
       assert.equal(ledger(["get", path, "nope"]).status, 1);
     });
   });
@@ -172,7 +172,7 @@ describe("run_ledger load/persist via the CLI", () => {
       const path = seeded(dir);
       const golden = JSON.parse(readFileSync(join(FIXTURES, "heredoc-custom.json"), "utf-8"));
       assert.equal(ledger(["seed", path, ...seedArgsFrom(golden)]).status, 0);
-      assert.equal(ledger(["get", path, "limits.scope"]).stdout.trim(), "orch-only");
+      assert.equal(ledger(["get", path, "limits.token_budget"]).stdout.trim(), String(golden.limits.token_budget));
       assert.deepEqual(readdirSync(dir), ["state.json"]);
     });
   });
@@ -323,6 +323,7 @@ describe("run ledger decide-owned diff seam (#5074)", () => {
     const r = py("print(json.dumps(sorted(r.DECIDE_OWNED_KEYS)))");
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), [
+      "allocation_slot_wait",
       "dev_resume_pending",
       "dev_target_resume_inflight",
       "last_dispatch_by_class",
@@ -681,6 +682,17 @@ describe("run_ledger item-stamp maps carry across a relaunch (issue #5717)", () 
     for (const k of ["target_triage_item_stamps", "target_stale_item_stamps", "target_blocked_item_stamps"]) {
       assert.deepEqual(c[k], {}, k);
     }
+  });
+
+  test("an open slot-wait carries across a relaunch by Allocation line; malformed entries drop", () => {
+    const c = carry(
+      JSON.stringify({
+        allocation_slot_wait: { orchestrator: NOW - 60, csb: NOW - 30.0, late: NOW + 1, zero: 0, frac: 1.5, flag: true, text: "x", "": 5 },
+      }),
+      NOW,
+    );
+    assert.deepEqual(c.allocation_slot_wait, { orchestrator: NOW - 60, csb: NOW - 30 });
+    assert.deepEqual(carry(JSON.stringify({ allocation_slot_wait: [1] }), NOW).allocation_slot_wait, {});
   });
 
   test("INV-2/3: no backoff-age filter at seed — an ancient stamp is carried (decide treats it as eligible)", () => {

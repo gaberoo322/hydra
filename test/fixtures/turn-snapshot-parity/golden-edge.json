@@ -82,8 +82,7 @@
     "wayfinder_orch_ticket_type": "",
     "wayfinder_orch_inflight_global": 2,
     "tickets_available": false,
-    "tickets_orch_pending_spec": null,
-    "orch_realm_weekly_share": 1
+    "tickets_orch_pending_spec": null
   },
   "blobs": {
     "emergency_brake": {
@@ -138,7 +137,9 @@
           "actualShare": 1,
           "deficitMicros": 100,
           "normalizedDeficit": 0.16666666666666666,
-          "inFlight": 1
+          "inFlight": 1,
+          "slotWaitP50Ms": null,
+          "slotWaitP95Ms": null
         }
       ],
       "overhead": {
@@ -167,7 +168,6 @@
       },
       "failedServices": 0
     },
-    "direction_drift": false,
     "scheduler": {
       "codex_running": {
         "ok": true,

@@ -2,7 +2,7 @@
 
 Hydra is an **autonomous software development orchestrator**: a control plane that builds software continuously — selecting its own work, dispatching Claude Code subagents in isolated git worktrees, verifying with hard checks, and merging via PR — without a human in the per-change loop. The operator steers through vision documents, outcome metrics, and a narrow escalation channel, not per-PR review.
 
-Hydra is a **swappable single-target builder** ([ADR-0013](./docs/adr/0013-swappable-single-target-builder.md)): one instance points at exactly one target codebase and specializes into it. The current target is [claw-street-bets](https://github.com/gaberoo322/claw-street-bets) — the defaults live in `src/target-config.ts` and are overridable via `HYDRA_TARGET_NAME` / `HYDRA_TARGET_GITHUB_REPO` / `HYDRA_TARGET_WEB_URL`; the earlier target, hydra-betting, is mothballed. The durable asset is the builder itself — generality lives in the *swap*, never in the session.
+Hydra builds the **Targets** listed in its Target Registry, [`config/fleet/targets.yaml`](./config/fleet/targets.yaml) ([ADR-0048](./docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)); each has its own repo, vision, outcomes and risk rules, and the Usage Allocation (`config/fleet/allocation.yaml`) shares subscription usage between them and the orchestrator itself. The active Target today is [claw-street-bets](https://github.com/gaberoo322/claw-street-bets); the earlier one, hydra-betting, is retired. The durable asset is the builder itself, so nothing Target-specific belongs in `src/`.
 
 > **Dashboard**: [admin.clawstreetbets.xyz](https://admin.clawstreetbets.xyz) — orchestrator dashboard (also at `http://localhost:4000`)
 
@@ -50,13 +50,13 @@ Three layers:
 
 Terms in **bold** are defined precisely in [`CONTEXT.md`](./CONTEXT.md); [`CONTEXT-MAP.md`](./CONTEXT-MAP.md) maps domain language to code areas.
 
-- **Two-Vision Steering** — [`config/direction/vision.md`](./config/direction/vision.md) describes what the *target product* should become; [`config/orchestrator/vision.md`](./config/orchestrator/vision.md) describes what good autonomous building looks like and how Hydra resolves ambiguous trade-offs. [`config/direction/outcomes.yaml`](./config/direction/outcomes.yaml) declares the **Target Outcomes** — the terminal success signal ("outcome signal over cycle metrics").
+- **Two-Vision Steering** — the Target's own `.hydra/direction/vision.md` describes what the *target product* should become; [`config/orchestrator/vision.md`](./config/orchestrator/vision.md) describes what good autonomous building looks like and how Hydra resolves ambiguous trade-offs. The Target's `.hydra/direction/outcomes.yaml` declares the **Target Outcomes** — the terminal success signal ("outcome signal over cycle metrics").
 - **Self-Modification Tiers** — every PR, regardless of author, is classified by blast radius on a monotonic ladder T1→T4; the tier names required *verification depth*, not merge authority ([ADR-0004](./docs/adr/0004-self-modification-tiers.md), [ADR-0015](./docs/adr/0015-verification-depth-replaces-merge-authority.md)). See [Safety Model](#safety-model).
 - **Verifier Core** — the files that prove the work shipped (CI workflows, the tier classifier, the protected-paths list itself, `src/untouchable.ts`; the exact list is `VERIFIER_CORE_PATHS` in that file). Hydra cannot quietly modify its own brakes ([ADR-0001](./docs/adr/0001-untouchable-core-and-gate-extraction.md)).
 - **Outcome Holdback** — Tier-2 changes auto-merge but enter a multi-cycle watch against the pre-merge outcome baseline; regressions auto-revert. Reversibility over speed.
 - **Evidence-Backed State** — verification output, test results, diffs, and verdicts are stored in Redis per task transition. Agents don't self-report success; the system records proof.
 - **Compound Learning** — per-dispatch lesson capture, failure-pattern consolidation in Redis (recurring patterns are promoted in Redis and escalated to GitHub issues), and retro skills that turn completed runs into capped, deduplicated improvement proposals.
-- **Capacity floor** — 25% of capacity is reserved for orchestrator self-improvement regardless of target state; under-investing in the builder is the most expensive mistake to discover late ([ADR-0003](./docs/adr/0003-terminal-goal-hierarchy.md)).
+- **Orchestrator allocation line** — self-improvement is a required line in the operator-set usage allocation (`config/fleet/allocation.yaml`), so Target work cannot crowd out investment in the builder ([ADR-0048](./docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)).
 
 ## Safety Model
 
@@ -75,9 +75,9 @@ Operator escalation is a **closed list** ([ADR-0005](./docs/adr/0005-operator-es
 
 The intended rhythm: the autopilot runs unattended (overnight operation is the design point), and the operator periodically reviews a small queue of genuine decisions and adjusts direction. Steering levers, in order of leverage:
 
-- **Vision documents** — edit `config/direction/vision.md` (target) or `config/orchestrator/vision.md` (builder trade-offs)
-- **Outcomes** — declare named metrics in `config/direction/outcomes.yaml` (role, direction, baseline, target); consumed by the dashboard and the Outcome Holdback producer and chores
-- **Priorities** — curate `config/direction/priorities.md`; for "do this next", label the issue `ready-for-agent` — `hydra-dev` self-selects from that label (there is no queue endpoint)
+- **Vision documents** — edit the Target's `.hydra/direction/vision.md` (target) or `config/orchestrator/vision.md` (builder trade-offs)
+- **Outcomes** — declare named metrics in the Target's `.hydra/direction/outcomes.yaml` (role, direction, baseline, target); consumed by the dashboard and the Outcome Holdback producer and chores
+- **Priorities** — curate the Target's `.hydra/direction/priorities.md`; for "do this next", label the issue `ready-for-agent` — `hydra-dev` self-selects from that label (there is no queue endpoint)
 - **Review skills** — `/hydra-review` drains the decision queue, `/hydra-hitl-grill` drains the parked-idea lane, `/hydra-digest` summarizes activity, `/hydra-doctor` diagnoses health
 
 The dashboard (React + Vite, served by Express from `dashboard/dist/` — gitignored build output) names its sidebar entries by label: the journey group is Today, Health, Work, Runs, Builder and Now, and a separate reference group holds Docs (the cockpit that renders this documentation corpus, [ADR-0034](./docs/adr/0034-orchestrator-dashboard-page-inventory.md) §10). Run and transcript detail views and legacy redirects sit outside the nav. The page list is generated into [`docs/generated/pages.json`](./docs/generated/pages.json). `/now` is an in-nav journey-group page.
@@ -98,7 +98,7 @@ git clone https://github.com/gaberoo322/hydra.git
 cd hydra && npm install
 
 cp .env.example .env
-# Edit .env: set HYDRA_PROJECT_WORKSPACE to your target project path
+# Edit config/fleet/targets.yaml: one entry per Target (repo, workspace, base branch, web URL)
 
 docker compose up -d          # infrastructure
 npm start                     # orchestrator service (port 4000)

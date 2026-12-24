@@ -132,7 +132,6 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/autopilot/turn": "scripts/autopilot/heartbeat.py + turn.sh — turn lifecycle record",
   "POST /api/builder-health/scope-violation": "scripts/ci/scope-check.ts — CI gate record",
   "POST /api/builder-health/dispatch-pr": "holdback-merge-watch chore — dispatch→PR link record",
-  "POST /api/capacity/orchestrator-merge": "scripts/autopilot/dispatch.sh — capacity-floor merge record",
   "PUT /api/config/:section/:name":
     "agent skills (hydra-architect, hydra-discover, hydra-research) — never a browser control: an edit dirties the prod checkout and trips the deploy guard (ADR-0034 §9.1, ADR-0012)",
   "POST /api/cycle/register": "hydra-target-build playbook — cycle lifecycle record",
@@ -148,7 +147,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/merge/lock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/merge/unlock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/metrics/tokens": "scripts/autopilot/reap.py — token-metric ingestion",
-  "POST /api/allocation/turns": "per-turn active-line record; the autopilot decide step lands as the caller in #6068 (ADR-0048 Decision 5)",
+  "POST /api/allocation/turns": "per-turn active-line and slot-wait record, posted by scripts/autopilot/decide.py main() (ADR-0048 Decision 5)",
   "POST /api/otel/v1/logs": "Claude Code OTLP api_request log exporter (HYDRA_OTEL_INGEST_KEY-gated) — per-request usage ledger (#6058)",
   "POST /api/memory/:agent/pattern": "no playbook caller since #5493; retirement is ADR-0024 inventory work, a separate slice",
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",
@@ -157,7 +156,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * Write routes deleted under ADR-0024 §3 (ADR-0034 §9.1). Each must stay
+ * Write routes deleted under ADR-0024 §3 (ADR-0034 §9.1) or ADR-0048 Decision 6. Each must stay
  * ABSENT from the inventory.
  */
 export const RETIRED_WRITES: Readonly<Record<string, string>> = Object.freeze({
@@ -167,6 +166,7 @@ export const RETIRED_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/research/start": "a disabled no-op responder since #342 — research is the /hydra-target-research skill",
   "POST /api/calibration/outcomes/sync": "zero callers — a pass-through proxy to the Target",
   "PATCH /api/dispatches/subagent/:sessionId/current-step": "zero callers (#5160)",
+  "POST /api/capacity/orchestrator-merge": "ADR-0048 Decision 6 (#6070) — self-work is funded by the orchestrator allocation line, not recorded per merge",
 });
 
 /**
@@ -210,6 +210,7 @@ export const PENDING_CONTROL_WRITES: Readonly<Record<string, PendingControlWrite
  */
 export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/alerts": "dashboard/src/components/pages/health/AlertsPanel.jsx",
+  "GET /api/allocation": "dashboard/src/components/pages/health/AllocationPanel.jsx",
   "GET /api/architecture": "dashboard/src/components/pages/builder/TangledModules.jsx",
   "GET /api/attention/feed": "dashboard/src/components/pages/today/AttentionFeed.jsx",
   "GET /api/attention/counts": "dashboard/src/components/pages/builder/FeedCalibration.jsx",
@@ -229,7 +230,6 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/autopilot/retros": "dashboard/src/pages/now-console/RetroPanel.jsx",
   "GET /api/autopilot/runs/:runId": "dashboard/src/pages/now-console/RunDetailDrawer.jsx",
   "GET /api/builder-health": "dashboard/src/components/pages/outcomes/BuilderHealth.jsx",
-  "GET /api/capacity": "dashboard/src/pages/Health.jsx",
   "GET /api/autopilot/class-state": "dashboard/src/components/pages/work/ClassStatePanel.jsx",
   "GET /api/autopilot/class-stats": "dashboard/src/components/pages/builder/ClassYield.jsx",
   "GET /api/design-concepts/snapshots": "dashboard/src/components/pages/builder/DesignConceptGreenLight.jsx",
@@ -281,7 +281,6 @@ export const HOMED_READS: Readonly<Record<string, string>> = Object.freeze({
 
 /** GETs with no dashboard consumer but a live non-dashboard caller. Value = the caller. */
 export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
-  "GET /api/allocation": "Turn Snapshot allocation collector (src/autopilot/turn-snapshot/passthrough.ts) — the one allocation object (ADR-0048 Decision 6)",
   "GET /api/autopilot/class-pause/:class": "Turn Snapshot collectTargetExperiment (the experiment_target operator pause) + docs/reference.md operator curl",
   "GET /api/autopilot/target-pause/:targetId": "Turn Snapshot target-pause read (scripts/autopilot/turn-snapshot.ts, the per-Target `paused` flag) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
@@ -308,7 +307,7 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * GETs deleted under ADR-0024 §3 (ADR-0034 §9.4 — the eleven, then the six parked candidates #5160 retired). Each must stay
+ * GETs deleted under ADR-0024 §3 (ADR-0034 §9.4 — the eleven, then the six parked candidates #5160 retired) or ADR-0048 Decision 6. Each must stay
  * ABSENT from the inventory.
  */
 export const RETIRED_READS: Readonly<Record<string, string>> = Object.freeze({
@@ -330,6 +329,7 @@ export const RETIRED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/metrics/instrumentation": "zero callers (#5160) — the src/metrics/instrumentation.ts timing module went with it",
   "GET /api/observability/config": "zero callers (#5160)",
   "GET /api/today/decision-queue": "zero callers (#5160) — the overnight decision queue was retired by #4445",
+  "GET /api/capacity": "ADR-0048 Decision 6 (#6070) — superseded by GET /api/allocation",
 });
 
 /**

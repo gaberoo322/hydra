@@ -119,7 +119,7 @@ import taxonomy  # noqa: E402  (per-skill completion obligations, #5473)
 import reap_state  # noqa: E402  (attribute access: STATE_PATH is the persist target)
 import run_ledger  # noqa: E402  (the ONE state-document writer, #5075)
 
-# Issue #4398: the `gh` subprocess seam, REPO/TARGET_REPO repo constants, and
+# Issue #4398: the `gh` subprocess seam, REPO constant and Target-repo resolver, and
 # the PR-reference/closing predicates all moved to the prerequisite leaf
 # reap_ghrefs.py (absorbed from #4366's originally-separate reap_ghrefs
 # slice — see that module's docstring for why reap_stall.py needs it as a
@@ -132,12 +132,12 @@ import run_ledger  # noqa: E402  (the ONE state-document writer, #5075)
 # name-binding import here is what keeps that resolving unedited.
 from reap_ghrefs import (
     REPO,
-    TARGET_REPO,
+    resolve_target_repo,
     # Issue #4248: the PR-existence predicate for the soft-cap reflection
     # gate — same referenced (branch-or-body) predicate the #3866 stall check
     # uses, so "did this dispatch open a PR" has one definition in reap
     # (design-concept INV-7). Payload-driven and repo-agnostic: the dev_target
-    # gate passes the TARGET_REPO payload through the same function.
+    # gate passes the Target repo payload through the same function.
     _dev_orch_pr_exists_for_anchor,
     _fetch_dev_orch_pr_list_json,
     _fetch_pr_list_json,
@@ -176,7 +176,7 @@ REFL_SOURCES_DIR = Path(os.environ.get("HYDRA_AUTOPILOT_REFL_DIR", "/tmp"))
 # (issue #430). Research and discover dispatches are subagent work but
 # don't fit the "cycle" semantic — a cycle here is one autopilot turn that
 # dispatched a code-writing class (ADR-0006). Sweeping/research dispatches
-# stay observable via the run log and the existing capacity writeback.
+# stay observable via the run log.
 #
 # Issue #466 (Phase B of #437) adds `hydra-grill` to this set. Grilling is
 # not code-writing, but it IS the artifact-producing predecessor to a
@@ -755,8 +755,8 @@ def _fire_cycle_record(
                 effective_cycle_id,
                 status,
                 skill,
-                "",  # pr_number — not known at reap time; capacity-writeback
-                     # carries the PR number on the merged path.
+                "",  # pr_number — not known at reap time; the merge-watch
+                     # chore carries the PR number on the merged path.
                 task_title or "",  # issue #2012: resolvable anchor as task title
                 anchor_ref or "",  # issue #2012: per-cycle anchor reference
                 str(duration_ms or 0),  # issue #1591: wall-clock cycle span (ms)
@@ -1587,17 +1587,15 @@ def _resolve_completion_slot(s: dict, key: str, task_id: str) -> tuple[str, str 
 
     ADR-0048 D1 (#6067, INV-10/INV-11): the argument is a slot key
     (`taxonomy.slot_key`) or a bare class. A key names its slot directly. A bare
-    class on a named fleet falls back to the one `<class>@<targetId>` slot whose
-    stamped `task_id` is the completing task, so a hook-synthesised completion
+    class on a named fleet falls back to the `<class>@<targetId>` record whose
+    stamped `task_id` is the completing task (`taxonomy.resolve_slot_key`), so a hook-synthesised completion
     (which knows the class, not the Target) still frees the right Target's slot.
     No match keeps the bare key, exactly as before."""
     cls, target_id = taxonomy.split_slot_key(key)
     if target_id is not None:
         return cls, target_id, key
-    found = taxonomy.slot_for_task(s.get("slots"), cls, task_id)
-    if found is not None:
-        return cls, taxonomy.split_slot_key(found)[1], found
-    return cls, None, key
+    found = taxonomy.resolve_slot_key(s, key, task_id)
+    return cls, taxonomy.split_slot_key(found)[1], found
 
 
 def _snapshot_completion_slot(s: dict, slot_key: str, task_id: str) -> CompletionSnapshot:
@@ -1913,8 +1911,12 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # soft-cap `failed` wins, and every other class keeps `completed`.
     if status == "completed" and cls == "dev_orch" and _dispatch_made_no_work(task_id, total_tokens) is True:
         status = "empty"
-    if soft_cap_hit and cls not in s.get("burned_classes", []):
-        s.setdefault("burned_classes", []).append(cls)
+    # A named Target's burn is keyed by its slot key (design-concept INV-5) so one
+    # Target's runaway never stops the class on another; bare `cls` stays for
+    # legacy and signal reaps (`decide_lanes.burned_view` reads both shapes).
+    burn_key = slot_key if target_id else cls
+    if soft_cap_hit and burn_key not in s.get("burned_classes", []):
+        s.setdefault("burned_classes", []).append(burn_key)
 
     # ------------------------------------------------------------------
     # Phase 1 — SNAPSHOT (issue #4304). Every slot-derived field the fire
@@ -2108,8 +2110,11 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     if cls == "dev_orch" and snap.anchor_ref:
         dev_orch_pr_list_json = _fetch_dev_orch_pr_list_json(snap.anchor_ref)
     dev_target_pr_list_json: str | None = None
+    target_repo: str | None = None
     if cls == "dev_target" and snap.anchor_ref:
-        dev_target_pr_list_json = _fetch_pr_list_json(TARGET_REPO, snap.anchor_ref)
+        target_repo = resolve_target_repo(target_id)
+        if target_repo is not None:
+            dev_target_pr_list_json = _fetch_pr_list_json(target_repo, snap.anchor_ref)
 
     # Issue #4248: derive the PR-existence signal for the soft-cap reflection
     # gate from the SAME payload the stall handlers below consume (INV-7: the
@@ -2117,7 +2122,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # deliberately NOT the stricter closing-verb one, so the gate and the
     # #3866 stall check can never disagree on "did this dispatch open a PR").
     # The predicate is payload-driven and repo-agnostic — the dev_target gate
-    # passes the TARGET_REPO payload through the same function. None for every
+    # passes the Target repo payload through the same function. None for every
     # other class: only dev_orch/dev_target open PRs, so there is nothing to
     # check and the gate fails open to today's behaviour (INV-2).
     pr_exists: bool | None = None
@@ -2176,7 +2181,7 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     _handle_dev_orch_needs_qa_promotion(cls, snap.anchor_ref, dev_orch_pr_list_json)
 
     # Issue #4195: the dev_target mirror of the #3866 block above — the
-    # TARGET_REPO PR list was fetched above (the hoisted #4248 block), so the
+    # Target repo PR list was fetched above (the hoisted #4248 block), so the
     # strict closing predicate in `_handle_dev_target_stall` answers for the
     # Target repo off the SAME payload. Mutually exclusive with the dev_orch
     # guard above, so a dev_target completion can never touch dev_orch's
@@ -2190,7 +2195,8 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     # in-progress -> ready-for-agent so the slot frees on the next board
     # read. Fully best-effort/non-fatal, like the dev_orch block above.
     _handle_dev_target_stall(
-        s, cls, skill, snap.anchor_ref, task_id, snap.worktree_branch, dev_target_pr_list_json
+        s, cls, skill, snap.anchor_ref, task_id, snap.worktree_branch, dev_target_pr_list_json,
+        target_repo,
     )
 
     # Issue #911: reclaim the just-freed worktree (and any other orphans) at

@@ -39,7 +39,7 @@ From here on, `$WT` is your cwd. **Architecture Shape**'s `npm test` and
 
 ## What Hydra Is
 
-Autonomous development system: research → prioritize → plan → challenge → execute → verify → merge → learn. Vision in `~/hydra/config/direction/vision.md`. Architecture in `~/hydra/`.
+Autonomous development system: research → prioritize → plan → challenge → execute → verify → merge → learn. Vision in `~/hydra/config/orchestrator/vision.md`. Architecture in `~/hydra/`.
 
 ## Phase 1: Collect Evidence (parallel)
 
@@ -78,8 +78,8 @@ fi
 ```
 
 ### Context files (parallel)
-- `~/hydra/config/direction/vision.md`
-- `~/hydra/config/direction/priorities.md`
+- `~/hydra/config/orchestrator/vision.md`
+- `$TARGET_WS/.hydra/direction/priorities.md`
 - `~/hydra/CLAUDE.md`
 - `$TARGET_WS/CLAUDE.md` (resolve `$TARGET_WS` via the Target seam above; skip when unresolved)
 
@@ -117,8 +117,8 @@ For each: **What / Why / Evidence / Risk / Dependency**.
 
 ## Phase 5: Write Report
 
-Write `config/direction/architecture-review.md` **resolved against `$WT`**,
-never the absolute `~/hydra/config/direction/architecture-review.md` path (the
+Write `config/orchestrator/architecture-review.md` **resolved against `$WT`**,
+never the absolute `~/hydra/config/orchestrator/architecture-review.md` path (the
 #4174 dirty-tree bug):
 
 ```yaml
@@ -137,7 +137,7 @@ leave the report as an uncommitted worktree edit:
 
 ```bash
 cd "$WT"
-git add config/direction/architecture-review.md
+git add config/orchestrator/architecture-review.md
 git commit -m "docs(direction): architecture review $(date +%Y-%m-%d)"
 git push -u origin HEAD
 gh pr create --title "docs(direction): architecture review $(date +%Y-%m-%d)" \
@@ -148,7 +148,7 @@ Architecture review report -- scorecard, key findings, 3-tier recommendations.
 
 ## Files in scope
 
-config/direction/architecture-review.md
+config/orchestrator/architecture-review.md
 EOF
 ```
 

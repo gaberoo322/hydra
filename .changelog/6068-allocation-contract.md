@@ -1,0 +1,1 @@
+- refactor: retire the orch-realm weekly-share guard (#4161) and its Turn Snapshot signal; the usage allocation (ADR-0048 D5) is the one budget split, and an older state file's leftover limit is ignored

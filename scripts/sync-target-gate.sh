@@ -88,8 +88,8 @@ GATE_DIR_SUFFIX=".hydra-gate"
 # decision leaf):
 #   scripts/target/mutation-check.ts             → src/mutation-gate-inputs.ts (issue #4346 shared leaf), src/mutation.ts, src/target/risk-critical.ts, scripts/target/target-risk-surface.ts
 #   scripts/target/target-design-concept.ts      → src/target/risk-critical.ts, scripts/target/target-risk-surface.ts
-#   scripts/target/post-merge-health.ts          → src/target-config.ts, src/cli-args.ts (issue #4565 shared CLI-arg seam)
-#   scripts/target/target-risk-surface.ts        → src/target/manifest.ts, src/target/risk-critical.ts (type), src/target-config.ts
+#   scripts/target/post-merge-health.ts          → src/target-registry.ts, src/cli-args.ts (issue #4565 shared CLI-arg seam)
+#   scripts/target/target-risk-surface.ts        → src/target/manifest.ts, src/target/risk-critical.ts (type), src/target-registry.ts
 #   scripts/target/verify-install-decision.ts    → src/cli-args.ts (issue #4526 — the pure Step-6 install decision + CLI wrapper; issue #4565 shared CLI-arg seam)
 #   src/mutation-gate-inputs.ts                  → src/mutation.ts (type-only; issue #4346 — the ONE shared home of the pure input-parse/classify helpers both mutation gates import, so the Orchestrator and Target copies can never drift)
 #   src/mutation.ts                              → src/exec-with-timeout.ts
@@ -97,7 +97,6 @@ GATE_DIR_SUFFIX=".hydra-gate"
 #   src/target/risk-critical.ts                  → (no imports)
 #   src/target/manifest.ts                       → src/schemas/target-manifest.ts
 #   src/schemas/target-manifest.ts               → zod (resolved via the ancestor node_modules walk — see below)
-#   src/target-config.ts                         → src/target-registry.ts (Target Registry reader; registry wins over env)
 #   src/target-registry.ts                       → src/config-yaml.ts, src/schemas/target-registry.ts, config/fleet/targets.yaml (read module-relative, so the file is mirrored too)
 #   src/schemas/target-registry.ts               → zod (resolved via the ancestor node_modules walk — see below)
 #   src/config-yaml.ts                           → (no imports)
@@ -117,7 +116,6 @@ GATE_FILES=(
   "src/target/risk-critical.ts"
   "src/target/manifest.ts"
   "src/schemas/target-manifest.ts"
-  "src/target-config.ts"
   "src/target-registry.ts"
   "src/schemas/target-registry.ts"
   "src/config-yaml.ts"

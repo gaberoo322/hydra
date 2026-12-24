@@ -25,7 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { writeFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 
 import { getRedisConnection } from "../src/redis/connection.ts";
 import { decideAdmission } from "../src/cost/index.ts";
@@ -115,10 +115,11 @@ function eligibilityServer(
 function runPaceGate(
   eligibilityUrl: string,
   args: string[] = [],
-  extraEnv: Record<string, string> = {},
+  extraEnv: Record<string, string | undefined> = {},
+  script = PACE_GATE,
 ): Promise<{ status: number; stdout: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("bash", [PACE_GATE, ...args], {
+    const child = spawn("bash", [script, ...args], {
       env: {
         ...process.env,
         ...DEFAULT_MODEL_PAIR_ENV,
@@ -900,5 +901,65 @@ describe("pace-gate.sh token-refresh nudge in the meter-unavailable arm (issue #
     } finally {
       srv.close();
     }
+  });
+});
+
+/**
+ * hydra-autopilot.service runs this script with stdout going to the journal; the
+ * session it launches keeps its own output in a transcript. So the operator learns
+ * about a leftover scope restriction from this script's stdout or not at all.
+ */
+describe("pace-gate.sh exec mode: a leftover autopilot scope (ADR-0048 D2)", () => {
+  const WARNING = /WARNING: HYDRA_AUTOPILOT_SCOPE=orch-only is retired and IGNORED/;
+  const launch = async (scope: string | undefined, script?: string, env: Record<string, string> = {}) => {
+    const srv = await eligibilityServer(eligiblePayload());
+    try {
+      return await runPaceGate(
+        srv.url,
+        ["--exec-autopilot"],
+        { HYDRA_PACE_GATE_DRY_RUN: "0", HYDRA_PACE_GATE_EXEC_CMD: "echo launched-session", HYDRA_AUTOPILOT_SCOPE: scope, ...env },
+        script,
+      );
+    } finally {
+      srv.close();
+    }
+  };
+  /** The layout the deploy leaves in ~/.local/bin: this script alone, no sibling files. */
+  const installedCopy = () => {
+    const dir = makeTmpDir("pace-gate-installed-");
+    const script = join(dir, "hydra-pace-gate.sh");
+    copyFileSync(PACE_GATE, script);
+    return { dir, script };
+  };
+
+  test("orch-only is reported as ignored, with both ways to stop a Target, before the session launches", async () => {
+    const r = await launch("orch-only");
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, WARNING);
+    assert.match(r.stdout, /0% line in config\/fleet\/allocation\.yaml.*\/api\/autopilot\/target-pause\//);
+    assert.match(r.stdout, /IGNORED[^]*^launched-session$/m);
+  });
+
+  for (const [label, scope] of [["all", "all"], ["an empty value", ""], ["an unset variable", undefined]] as const) {
+    test(`${label} launches with no scope warning`, async () => {
+      const r = await launch(scope);
+      assert.equal(r.status, 0);
+      assert.doesNotMatch(r.stdout, /WARNING/);
+      assert.match(r.stdout, /^launched-session$/m);
+    });
+  }
+
+  test("the installed copy finds the warning in the checkout", async () => {
+    const r = await launch("orch-only", installedCopy().script, { HYDRA_ROOT: join(import.meta.dirname, "..") });
+    assert.match(r.stdout, WARNING);
+    assert.match(r.stdout, /^launched-session$/m);
+  });
+
+  test("a warning file that is missing is reported and does not stop the launch", async () => {
+    const { dir, script } = installedCopy();
+    const r = await launch("orch-only", script, { HYDRA_ROOT: dir });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /retired-scope-warning\.sh did not load/);
+    assert.match(r.stdout, /^launched-session$/m);
   });
 });

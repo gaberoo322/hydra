@@ -27,7 +27,7 @@ import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { ghExecSync, isGhFailure, isGhSyncFailure } from "../../src/github/exec.ts";
 import { isFullCommitSha } from "../../src/github/commit-sha.ts";
-import { getTargetGithubRepo } from "../../src/target-config.ts";
+import { listActiveTargets } from "../../src/target-registry.ts";
 import {
   createGhQaMergeGuardFetcher,
   ghApiLines,
@@ -109,18 +109,29 @@ export interface RunQaMergeOptions {
   repo?: string;
   /** Caller-judged path, Target repo only: the commit the caller verified. */
   judgedSha?: string;
-  /** The configured Target repo; defaults to `getTargetGithubRepo()`. */
+  /** The Target repo a caller-judged merge may name; defaults to every active Target in the registry. */
   targetRepo?: string;
 }
 
 const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** The Target repos a merge may name. A registry that does not load allows none (fail closed). */
+function targetRepos(opts: RunQaMergeOptions): string[] {
+  if (opts.targetRepo !== undefined) return [opts.targetRepo];
+  const listed = listActiveTargets();
+  if (listed.ok === false) {
+    console.error(`qa-merge: Target registry did not load (${listed.code}): ${listed.errors.join("; ")}`);
+    return [];
+  }
+  return listed.targets.map((t) => t.repo);
+}
 
 /** Which judge may decide this merge, or the refusal reason. Pure; runs before any gh call. */
 function selectJudge(opts: RunQaMergeOptions): "qa-guard" | "caller" | QaMergeRefusalReason {
   const orchRepo = resolveGithubRepo();
   const repo = opts.repo ?? orchRepo;
   if (sameRepo(repo, orchRepo)) return opts.judgedSha === undefined ? "qa-guard" : "judge-not-allowed";
-  if (!sameRepo(repo, opts.targetRepo ?? getTargetGithubRepo())) return "unknown-repo";
+  if (!targetRepos(opts).some((r) => sameRepo(repo, r))) return "unknown-repo";
   return opts.judgedSha === undefined ? "judged-sha-required" : "caller";
 }
 

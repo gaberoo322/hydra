@@ -1,10 +1,10 @@
 /**
  * Project Goals
  *
- * Loads and parses the project goals document from config/direction/.
+ * Loads and parses the project goals document from the Target's .hydra/direction/.
  * This is the "compass" that guides research and prioritization.
  *
- * Expected file: {HYDRA_PATH}/direction/goals.md
+ * Expected file: <active Target workspace>/.hydra/direction/goals.md
  *
  * Format:
  * ---
@@ -26,10 +26,8 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(process.env.HOME, "hydra", "config");
-const GOALS_FILE = join(CONFIG_PATH, "direction", "goals.md");
+import { logger } from "./logger.ts";
+import { resolveDirectionPath } from "./target/direction.ts";
 
 /**
  * Structured output shape of the project goals document parser.
@@ -165,14 +163,20 @@ export function parseProjectGoals(raw: string): ProjectGoalsDoc {
 
 /**
  * Load and parse the project goals document.
- * Returns a structured object or null if no goals file exists.
+ * Returns a structured object, or null when no goals file exists or the active
+ * Target cannot be resolved (logged). Reads `<target>/.hydra/direction/goals.md` fresh.
  *
  * Thin file-loading wrapper around the pure `parseProjectGoals` Seam.
  */
 export async function loadProjectGoals(): Promise<ProjectGoalsDoc | null> {
+  const dir = resolveDirectionPath("goals.md");
+  if (dir.ok === false) {
+    logger.error({ code: dir.code, errors: dir.errors }, "[project-goals] target unresolvable");
+    return null;
+  }
   let raw: string;
   try {
-    raw = await readFile(GOALS_FILE, "utf-8");
+    raw = await readFile(dir.path, "utf-8");
   } catch {
     /* intentional: no goals file → null per the documented contract above */
     return null;

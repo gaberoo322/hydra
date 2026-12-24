@@ -1,5 +1,5 @@
 /**
- * Roadmap config reader — typed reader for `config/direction/roadmap.md`.
+ * Roadmap config reader — typed reader for the active Target's `.hydra/direction/roadmap.md`.
  *
  * This module owns *planning-document* reads (config files on disk), as opposed
  * to the Backlog Module (`src/backlog/`), which owns *kanban-lane state* (Redis).
@@ -7,8 +7,8 @@
  * it here: that module's contract is "non-mutating Redis queries the dashboard
  * and scheduler consume", and a direct `fs.readFile` of a config file violated it.
  *
- * Path-resolution mirrors `src/project-goals.ts` / `src/outcomes.ts`: the config
- * root is `HYDRA_CONFIG_PATH`, falling back to `~/hydra/config`. This is the
+ * Path resolution goes through `src/target/direction.ts` (Target Registry), read
+ * fresh per call, like `src/project-goals.ts` / `src/outcomes.ts`. This is the
  * natural expansion point for any future roadmap-derived metric (e.g. "days since
  * last milestone completion") — those land here, not in the Backlog Module.
  *
@@ -17,17 +17,20 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(process.env.HOME, "hydra", "config");
-const ROADMAP_FILE = join(CONFIG_PATH, "direction", "roadmap.md");
+import { logger } from "../logger.ts";
+import { resolveDirectionPath } from "../target/direction.ts";
 
 /**
  * Parse the active milestone from roadmap.md and return progress.
  */
 export async function getCurrentMilestoneProgress() {
+  const dir = resolveDirectionPath("roadmap.md");
+  if (dir.ok === false) {
+    logger.error({ code: dir.code, errors: dir.errors }, "[config/roadmap] target unresolvable");
+    return null;
+  }
   try {
-    const roadmap = await readFile(ROADMAP_FILE, "utf-8");
+    const roadmap = await readFile(dir.path, "utf-8");
     const blocks = roadmap.split(/^## /m).filter(Boolean);
     for (const block of blocks) {
       if (!block.includes("status: active")) continue;

@@ -42,104 +42,6 @@
     },
     {
       "kind": "file",
-      "path": "config/direction/architecture-review.md",
-      "section": "direction",
-      "readBy": [
-        "docs/operator-playbooks/hydra-architect.md",
-        "docs/operator-playbooks/hydra-discover.md",
-        "docs/operator-playbooks/hydra-research.md"
-      ],
-      "unread": false,
-      "source": {
-        "path": "config/direction/architecture-review.md"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/liveness.yaml",
-      "section": "direction",
-      "readBy": [
-        "scripts/ci/wiring-caller-check.ts",
-        "src/scheduler/chores/wiring-liveness-timer.ts",
-        "src/scheduler/chores/wiring-liveness.ts",
-        "src/schemas/liveness.ts"
-      ],
-      "unread": false,
-      "source": {
-        "path": "config/direction/liveness.yaml"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/outcomes.yaml",
-      "section": "direction",
-      "readBy": [
-        "src/aggregators/outcome-trends.ts",
-        "src/api/outcomes.ts",
-        "src/holdback-policy.ts",
-        "src/metrics/publish.ts",
-        "src/notification/cycle-completed-reactor.ts",
-        "src/outcomes-yaml.ts",
-        "src/outcomes.ts",
-        "src/scheduler/chores/wiring-liveness-outcomes.ts",
-        "src/scheduler/chores/wiring-liveness.ts"
-      ],
-      "unread": false,
-      "source": {
-        "path": "config/direction/outcomes.yaml"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/priorities.md",
-      "section": "direction",
-      "readBy": [
-        "docs/operator-playbooks/hydra-architect.md",
-        "docs/operator-playbooks/hydra-research.md",
-        "docs/operator-playbooks/hydra-target-build.md",
-        "docs/operator-playbooks/hydra-target-research.md"
-      ],
-      "unread": false,
-      "source": {
-        "path": "config/direction/priorities.md"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/proposal-policy.md",
-      "section": "direction",
-      "readBy": [],
-      "unread": false,
-      "source": {
-        "path": "config/direction/proposal-policy.md"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/tech-preferences.md",
-      "section": "direction",
-      "readBy": [],
-      "unread": false,
-      "source": {
-        "path": "config/direction/tech-preferences.md"
-      }
-    },
-    {
-      "kind": "file",
-      "path": "config/direction/vision.md",
-      "section": "direction",
-      "readBy": [
-        "docs/operator-playbooks/hydra-architect.md",
-        "docs/operator-playbooks/hydra-target-build.md",
-        "docs/operator-playbooks/hydra-target-research.md"
-      ],
-      "unread": false,
-      "source": {
-        "path": "config/direction/vision.md"
-      }
-    },
-    {
-      "kind": "file",
       "path": "config/domain-researcher.md",
       "section": null,
       "readBy": [],
@@ -153,6 +55,7 @@
       "path": "config/fleet/allocation.yaml",
       "section": null,
       "readBy": [
+        "scripts/autopilot/retired-scope-warning.sh",
         "src/allocation.ts",
         "src/schemas/allocation.ts",
         "src/untouchable.ts"
@@ -167,8 +70,13 @@
       "path": "config/fleet/targets.yaml",
       "section": null,
       "readBy": [
+        "scripts/branch-prune.sh",
         "scripts/sync-target-gate.sh",
+        "scripts/target/post-merge-health.ts",
+        "scripts/target/print-target-facts.ts",
         "scripts/test/redis-db-launch.mjs",
+        "src/attention/target.ts",
+        "src/operator-actions/registry.ts",
         "src/schemas/target-registry.ts",
         "src/target-config.ts",
         "src/target-registry.ts"
@@ -228,6 +136,21 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/architecture-review.md",
+      "section": null,
+      "readBy": [
+        "docs/operator-playbooks/hydra-architect.md",
+        "docs/operator-playbooks/hydra-discover.md",
+        "docs/operator-playbooks/hydra-research.md",
+        "scripts/docs/inventories/corpus.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/architecture-review.md"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/builder-health-baselines.json",
       "section": null,
       "readBy": [
@@ -266,6 +189,21 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/liveness.yaml",
+      "section": null,
+      "readBy": [
+        "scripts/ci/wiring-caller-check.ts",
+        "src/scheduler/chores/wiring-liveness-timer.ts",
+        "src/scheduler/chores/wiring-liveness.ts",
+        "src/schemas/liveness.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/liveness.yaml"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/qa-rollout.json",
       "section": null,
       "readBy": [
@@ -282,6 +220,7 @@
       "path": "config/orchestrator/vision.md",
       "section": null,
       "readBy": [
+        "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-autopilot.md",
         "scripts/docs/inventories/corpus.ts"
       ],
@@ -427,17 +366,6 @@
       "ext": ".md",
       "exists": false,
       "fileCount": 0,
-      "source": {
-        "path": "src/api/config-io.ts"
-      }
-    },
-    {
-      "kind": "section",
-      "section": "direction",
-      "dir": "direction",
-      "ext": ".md",
-      "exists": true,
-      "fileCount": 5,
       "source": {
         "path": "src/api/config-io.ts"
       }

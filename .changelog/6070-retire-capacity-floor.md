@@ -1,0 +1,1 @@
+- refactor: retire the cycle-count capacity floor and its `/api/capacity` routes; self-improvement is funded and measured by the orchestrator allocation line (#6070)

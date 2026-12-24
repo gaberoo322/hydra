@@ -29,6 +29,24 @@
       }
     },
     {
+      "builder": "allocationUnmetered",
+      "pattern": "hydra:allocation:unmetered",
+      "params": [],
+      "callSites": 5,
+      "accessors": [
+        "src/redis/allocation.ts"
+      ],
+      "servedBy": [
+        "GET /api/allocation",
+        "POST /api/allocation/turns"
+      ],
+      "home": "/health",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
       "builder": "architectureLastRun",
       "pattern": "hydra:architecture:last-run",
       "params": [],

@@ -177,6 +177,11 @@ export interface MergeWatchHealthRecord {
    * persisted before #4119 lacks this field; the 2-day TTL ages those out.)
    */
   droppedClosed: number;
+  /**
+   * How many landed PRs left the registry with NO holdback watch because their
+   * enroll attempts were exhausted; each has a `failed` enrol-state record.
+   */
+  enrolFailed: number;
 }
 
 /**

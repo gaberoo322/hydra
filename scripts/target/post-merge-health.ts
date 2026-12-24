@@ -34,7 +34,7 @@
  * network blip, or a body that is not health-shaped JSON — e.g. a proxy HTML
  * error page), the run returns the explicit `{ kind: "unreachable" }` result
  * and logs a loud BASELINE FAILURE (snapshot mode) / PROBE FAILURE (post-merge
- * mode) line naming the URL(s) probed and the HYDRA_TARGET_WEB_URL knob — an
+ * mode) line naming the URL(s) probed and the registry webUrl — an
  * unreachable Target means the post-merge watch compares NOTHING, which is
  * itself alarm-worthy operator signal, not something to swallow quietly. It
  * still MUST NOT throw — an unreachable Target is not itself a merge
@@ -136,19 +136,14 @@
  * toward the generic "services not ok" floor, so a brand-new failing service is
  * never silently ignored.
  *
- * BASE URL VIA THE TARGET-CONFIG SEAM (issue #4524)
+ * BASE URL FROM THE TARGET REGISTRY (issue #4524, ADR-0048 D2)
  * ------------------------------------------------
- * The base URL is resolved by getTargetWebUrl() in src/target-config.ts (env
- * HYDRA_TARGET_WEB_URL, legacy alias HYDRA_BETTING_URL, soft default
- * DEFAULT_TARGET_WEB_URL) — this script carries NO port literal and no
- * Target-specific URL. The retired script-local HYDRA_TARGET_API_URL override
- * is gone: one fact, one seam (ADR-0013).
+ * The base URL is the watched Target's `webUrl` in config/fleet/targets.yaml:
+ * the `--target <id>` entry, else the single active one. This script carries NO
+ * port literal and no Target-specific URL, and reads no URL from the environment.
  *
  * NOISE FLOOR (all configurable via env — see DEFAULTS below)
  * ----------------------------------------------------------
- *   - HYDRA_TARGET_WEB_URL             base URL of the Target web service
- *                                     (resolved via the target-config seam;
- *                                     the script reads no URL env itself)
  *   - HYDRA_PMH_ALARM_ON_OVERALL      overall statuses that alarm (csv)
  *   - HYDRA_PMH_MAX_DEGRADED_SERVICES services-not-ok count tolerated before alarm
  *   - HYDRA_PMH_MAX_EXECUTION_ERRORS  execution-class not-ok count tolerated
@@ -209,8 +204,8 @@
  *
  * Intended to be fired by hydra-target-build right after an emulated
  * merge-on-green lands (see docs/operator-playbooks/hydra-target-build.md). It
- * is leaf-level: it imports only Node stdlib plus the target-config seam
- * (`src/target-config.ts` — itself `node:`-stdlib-only, and already in the
+ * is leaf-level: it imports only Node stdlib plus the Target Registry reader
+ * (`src/target-registry.ts`, already in the
  * sync-target-gate.sh mirror closure) and the shared CLI-arg seam
  * (`src/cli-args.ts`, `node:util`-only, also in the mirror closure — issue
  * #4565), so it has no coupling to the orchestrator service and can run from
@@ -222,7 +217,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { getTargetName, getTargetWebUrl } from "../../src/target-config.ts";
+import { lookupTarget, resolveCurrentTarget } from "../../src/target-registry.ts";
 import { parseCliArgs } from "../../src/cli-args.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
@@ -274,6 +269,12 @@ export type ServiceStatus = "ok" | "degraded" | "error" | string;
 
 export interface PostMergeHealthConfig {
   apiUrl: string;
+  /**
+   * The registry Target id this watch is bound to: `--target <id>` (ADR-0048 D7),
+   * else the single active Target. Absent when neither resolved, and then nothing
+   * is probed or dispatched.
+   */
+  targetId?: string;
   alarmOnOverall: string[];
   maxDegradedServices: number;
   maxExecutionErrors: number;
@@ -376,21 +377,32 @@ function parseIntEnv(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+/** The registry's single active Target, or null (logged) when there is not exactly one. */
+function currentTarget(): { id: string; webUrl?: string } | null {
+  const current = resolveCurrentTarget();
+  if (current.ok === true) return current.target;
+  console.error(`[post-merge-health] no single active Target (${current.code}): ${current.errors.join("; ")}`);
+  return null;
+}
+
 /**
  * Build the watcher config from the environment, layering env overrides over
  * DEFAULTS. `dispatch` defaults to false (dry-run); set HYDRA_PMH_DISPATCH=1 (or
  * pass --dispatch) to actually spawn hydra-target-incident.
  *
- * BASE URL (issue #4524): `apiUrl` is resolved by getTargetWebUrl()
- * (src/target-config.ts — env HYDRA_TARGET_WEB_URL, legacy alias
- * HYDRA_BETTING_URL, soft default DEFAULT_TARGET_WEB_URL), so this script
- * carries no port literal and the retired script-local HYDRA_TARGET_API_URL
- * override is gone. The `env` parameter governs only the HYDRA_PMH_* knobs;
- * the seam reads process.env itself, exactly as every other consumer does.
+ * BASE URL (issue #4524): `apiUrl` is the named Target's registry `webUrl`, else
+ * the single active Target's. The `env` parameter governs only the HYDRA_PMH_* knobs.
  */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): PostMergeHealthConfig {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  target: { id: string; webUrl?: string } | null = currentTarget(),
+): PostMergeHealthConfig {
+  // A Target probes ITS webUrl only; an entry without one, or no resolved Target, yields
+  // an empty base URL, which runWatch reports unreachable (never another Target's URL).
+  const apiUrl = (target?.webUrl ?? "").replace(/\/+$/, "");
   return {
-    apiUrl: getTargetWebUrl().replace(/\/+$/, ""),
+    apiUrl,
+    ...(target ? { targetId: target.id } : {}),
     alarmOnOverall: parseCsvEnv(env.HYDRA_PMH_ALARM_ON_OVERALL, DEFAULTS.alarmOnOverall),
     maxDegradedServices: parseIntEnv(env.HYDRA_PMH_MAX_DEGRADED_SERVICES, DEFAULTS.maxDegradedServices),
     maxExecutionErrors: parseIntEnv(env.HYDRA_PMH_MAX_EXECUTION_ERRORS, DEFAULTS.maxExecutionErrors),
@@ -649,7 +661,7 @@ export function evaluateDelta(
 /**
  * Compose the `$context` argument handed to the hydra-target-incident skill. Pure +
  * deterministic so it can be asserted in tests. `targetName` (issue #4524) is
- * supplied by the caller from getTargetName() so the script carries no Target
+ * supplied by the caller from the Target Registry so the script carries no Target
  * name; `route` names which health route was actually sampled, so the Target
  * API line never hardcodes `/api/health/full`.
  */
@@ -670,7 +682,7 @@ export function buildIncidentContext(
   const route = opts.route ?? "full";
   const routeUrl = `${opts.apiUrl}/api/health${route === "full" ? "/full" : ""}`;
   const lines = [
-    `Post-merge operational-health regression detected on the Target (${opts.targetName ?? "name unavailable via target-config"}).`,
+    `Post-merge operational-health regression detected on the Target (${opts.targetName ?? "name unavailable"}).`,
     "ALARM-ONLY signal from scripts/target/post-merge-health.ts (issue #1054) — investigate; do NOT assume an auto-revert happened.",
     opts.mergeSha ? `Merge SHA: ${opts.mergeSha}` : "Merge SHA: (not provided)",
     `Target API: ${routeUrl} (route: ${route})`,
@@ -786,7 +798,7 @@ export async function fetchTargetHealth(
         ok: false,
         reason:
           `Target serves neither ${fullUrl} nor ${basicUrl} (both answered HTTP 404) — ` +
-          `is HYDRA_TARGET_WEB_URL (${config.apiUrl}) pointing at the Target web service?`,
+          `does the registry webUrl (${config.apiUrl}, config/fleet/targets.yaml) point at the Target web service?`,
       };
     }
     return {
@@ -859,20 +871,21 @@ export function readBaseline(
  * may run minutes). Never throws — a spawn failure is logged and reported as not
  * dispatched, because failing to alarm must not look like a build failure.
  *
- * Realm note (ADR-0025, issue #2553): post-merge Target regressions route to
- * the Target-scoped hydra-target-incident — each Operate-layer incident skill is
- * single-realm.
+ * Realm note (ADR-0025 as amended by ADR-0048 D7): post-merge Target regressions
+ * route to the Target-scoped hydra-target-incident, one Target per run — the
+ * prompt carries exactly one trailing `--target <id>` token pair.
  *
  * `spawnImpl` is injectable so tests can assert the argv without spawning.
  */
 export function dispatchIncident(
   context: string,
+  targetId: string,
   spawnImpl: typeof spawn = spawn,
 ): { dispatched: boolean; reason?: string } {
   try {
     const child = spawnImpl(
       "claude",
-      ["--dangerously-skip-permissions", "-p", `/hydra-target-incident ${context}`],
+      ["--dangerously-skip-permissions", "-p", `/hydra-target-incident ${context} --target ${targetId}`],
       { detached: true, stdio: "ignore" },
     );
     child.unref?.();
@@ -916,6 +929,17 @@ export async function runWatch(
 ): Promise<WatchResult> {
   const fetchImpl = deps.fetchImpl ?? fetch;
 
+  if (config.apiUrl === "") {
+    // FAIL-LOUD, NEVER THROW: no Target resolved, or its registry entry declares no
+    // webUrl, so there is nothing to probe, and never another Target's URL.
+    const reason =
+      config.targetId === undefined
+        ? "no single active Target in the registry; pass --target <id>"
+        : `registry Target "${config.targetId}" declares no webUrl`;
+    console.error(`[post-merge-health] PROBE FAILURE: Target unreachable: ${reason}; nothing probed`);
+    return { kind: "unreachable", reason };
+  }
+
   const fetched: FetchHealthResult = await fetchTargetHealth(config, fetchImpl);
   if (fetched.ok !== true) {
     // FAIL-LOUD, NEVER THROW (issue #4524): an unreachable Target means this
@@ -928,12 +952,12 @@ export async function runWatch(
     if (opts.snapshotOut) {
       console.error(
         `[post-merge-health] BASELINE FAILURE — Target unreachable at ${probed}: ${fetched.reason}; ` +
-          `Step 8.6 will run without a baseline (base URL resolved via HYDRA_TARGET_WEB_URL → ${config.apiUrl})`,
+          `Step 8.6 will run without a baseline (base URL from the Target Registry webUrl → ${config.apiUrl})`,
       );
     } else {
       console.error(
         `[post-merge-health] PROBE FAILURE — Target unreachable at ${probed}: ${fetched.reason} ` +
-          `(base URL resolved via HYDRA_TARGET_WEB_URL → ${config.apiUrl})`,
+          `(base URL from the Target Registry webUrl → ${config.apiUrl})`,
       );
     }
     return { kind: "unreachable", reason: fetched.reason };
@@ -1010,14 +1034,14 @@ export async function runWatch(
     return { kind: "inconclusive", verdict, reason };
   }
 
-  // The Target name comes from the target-config seam (issue #4524) — the
-  // script itself carries no Target identity.
+  // The id the incident run carries: the watched Target's registry id.
+  const incidentTargetId = config.targetId;
   const context = buildIncidentContext(verdict, {
     mergeSha: opts.mergeSha,
     apiUrl: config.apiUrl,
     mode,
     route: fetched.route,
-    targetName: getTargetName(),
+    targetName: incidentTargetId,
   });
   console.error(`[post-merge-health] ALARM — post-merge operational-health regression:\n${context}`);
 
@@ -1029,7 +1053,12 @@ export async function runWatch(
     return { kind: "alarm", verdict, dispatched: false, mode };
   }
 
-  const { dispatched } = dispatchIncident(context, deps.spawnImpl ?? spawn);
+  if (incidentTargetId === undefined) {
+    console.error("[post-merge-health] NOT dispatching hydra-target-incident: the watch names no Target id.");
+    return { kind: "alarm", verdict, dispatched: false, mode };
+  }
+
+  const { dispatched } = dispatchIncident(context, incidentTargetId, deps.spawnImpl ?? spawn);
   if (dispatched) {
     console.error("[post-merge-health] dispatched hydra-target-incident (alarm-only; no revert performed).");
   }
@@ -1046,11 +1075,13 @@ interface CliArgs {
   snapshotOut?: string;
   /** Post-merge delta mode: compare against the baseline snapshot at this path. */
   baseline?: string;
+  /** Registry Target id the watch is bound to (`--target <id>`). */
+  target?: string;
 }
 
-/** Usage line printed (with the error) on a bad argument; main() exits 2. */
+/** Usage line printed (with the error) on a bad argument; runCli() exits 2. */
 const USAGE =
-  "Usage: post-merge-health.ts [--merge-sha <sha>] [--dispatch] [--dry-run] [--snapshot-out <path>] [--baseline <path>]";
+  "Usage: post-merge-health.ts [--merge-sha <sha>] [--dispatch] [--dry-run] [--snapshot-out <path>] [--baseline <path>] [--target <id>]";
 
 /**
  * Parse argv (everything after `node script.ts`). Pure for testability: returns
@@ -1064,6 +1095,7 @@ export function parseArgs(argv: string[]): { ok: true; args: CliArgs } | { ok: f
     "dry-run": { type: "boolean" },
     "snapshot-out": { type: "string" },
     baseline: { type: "string" },
+    target: { type: "string" },
   });
   if (parsed.ok === false) return parsed;
   const v = parsed.values;
@@ -1073,27 +1105,50 @@ export function parseArgs(argv: string[]): { ok: true; args: CliArgs } | { ok: f
   if (v["dry-run"]) args.dryRun = true;
   if (v["snapshot-out"] !== undefined) args.snapshotOut = v["snapshot-out"];
   if (v.baseline !== undefined) args.baseline = v.baseline;
+  if (v.target !== undefined) {
+    if (v.target.trim() === "") return { ok: false, error: "--target needs a Target id" };
+    args.target = v.target;
+  }
   return { ok: true, args };
 }
 
-async function main(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2));
+/** CLI body, exported so a test can drive it with injected fetch/spawn. Returns the exit code. */
+export async function runCli(
+  argv: string[],
+  deps: { fetchImpl?: typeof fetch; spawnImpl?: typeof spawn } = {},
+): Promise<number> {
+  const parsed = parseArgs(argv);
   if (parsed.ok === false) {
     console.error(parsed.error);
     console.error(USAGE);
     return 2;
   }
   const args = parsed.args;
-  const config = loadConfig();
+  let config: PostMergeHealthConfig;
+  if (args.target !== undefined) {
+    const looked = lookupTarget(args.target);
+    if (looked.ok === false) {
+      console.error(`[post-merge-health] --target ${args.target}: ${looked.errors.join("; ")}`);
+      console.error(USAGE);
+      return 2;
+    }
+    config = loadConfig(process.env, { id: looked.target.id, webUrl: looked.target.webUrl });
+  } else {
+    config = loadConfig();
+  }
   // CLI flags override env: --dispatch forces dispatch, --dry-run forces off.
   if (args.dispatch) config.dispatch = true;
   if (args.dryRun) config.dispatch = false;
 
-  const result = await runWatch(config, {
-    mergeSha: args.mergeSha,
-    snapshotOut: args.snapshotOut,
-    baselinePath: args.baseline,
-  });
+  const result = await runWatch(
+    config,
+    {
+      mergeSha: args.mergeSha,
+      snapshotOut: args.snapshotOut,
+      baselinePath: args.baseline,
+    },
+    deps,
+  );
 
   // Exit code is informational only — this is alarm-only and must never look
   // like a failing merge gate. 0 = no regression / clean no-op (including the
@@ -1106,7 +1161,7 @@ async function main(): Promise<number> {
 
 // Only run main when invoked directly (not when imported by tests).
 if (isEntrypoint(import.meta.url)) {
-  main()
+  runCli(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {
       // Defensive: main() is built not to throw, but if it ever does, log and

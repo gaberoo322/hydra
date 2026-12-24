@@ -1127,6 +1127,15 @@
       }
     },
     {
+      "name": "SlotWaitSampleSchema",
+      "file": "src/schemas/allocation-query.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/allocation-query.ts"
+      }
+    },
+    {
       "name": "StuckSignalSchema",
       "file": "src/schemas/now-page.ts",
       "importedBy": [],

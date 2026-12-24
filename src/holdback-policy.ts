@@ -47,7 +47,7 @@ export const HOLDBACK_WINDOW_CYCLES = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES",
  * override can never make a deeper tier watch for *less* time).
  *
  * Defaults: T2=5 (floor), T3=7, T4=10. All env-overridable (ADR-0005 — named,
- * not magic literals), documented in `config/direction/outcomes.yaml`.
+ * not magic literals), documented in the Target's `.hydra/direction/outcomes.yaml`.
  */
 export const HOLDBACK_WINDOW_CYCLES_T3 = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES_T3", 7);
 const HOLDBACK_WINDOW_CYCLES_T4 = numFromEnv("HYDRA_HOLDBACK_WINDOW_CYCLES_T4", 10);
@@ -78,7 +78,7 @@ const HOLDBACK_ENROLLED_TIERS: ReadonlyArray<number> = [2, 3, 4];
  *     orchestrator never reverts a merge on it — no `src/` edit required.
  *
  * Applied at the holdback call site only (`src/holdback.ts` passes it as the
- * `select` option of `snapshotLeadingOutcomes`), so the outcome-attribution
+ * `select` option of `snapshotLeadingOutcomesChecked`), so the outcome-attribution
  * ledger keeps seeing excluded outcomes as display numbers.
  */
 export function isHoldbackEligibleOutcome(o: Pick<Outcome, "kind" | "holdback">): boolean {

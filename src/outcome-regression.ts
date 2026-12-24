@@ -25,8 +25,7 @@
  * accidentally watch one.
  *
  * Per CLAUDE.md conventions:
- *   - Never throws: a failed load yields an empty snapshot (logged by
- *     `loadOutcomes`); the pure helpers return `false`/`[]` on no-data.
+ *   - Never throws: a failed load yields an `ok: false` snapshot; the pure helpers return `false`/`[]` on no-data.
  *   - Adapter outages surface as `value: null` — never a synthetic 0 — so a
  *     missing reading is treated as no-data, never a false regression.
  */
@@ -34,7 +33,6 @@
 import {
   loadOutcomes,
   getOutcomeValue,
-  DEFAULT_OUTCOMES_FILE,
   type Outcome,
   type OutcomeDirection,
 } from "./outcomes.ts";
@@ -42,6 +40,7 @@ import {
   HOLDBACK_MAX_REVERTS_PER_DAY,
   type HoldbackBaseline,
 } from "./redis/holdback.ts";
+import { logger } from "./logger.ts";
 
 // ---------------------------------------------------------------------------
 // Snapshot + regression detection
@@ -58,7 +57,7 @@ export interface LeadingOutcomeSample {
 }
 
 /**
- * Options for {@link snapshotLeadingOutcomes}.
+ * Options for {@link snapshotLeadingOutcomesChecked}.
  */
 export interface SnapshotLeadingOutcomesOptions {
   /**
@@ -73,39 +72,53 @@ export interface SnapshotLeadingOutcomesOptions {
   select?: (o: Outcome) => boolean;
 }
 
+/** Result of {@link snapshotLeadingOutcomesChecked}: samples, or why the Target Outcomes could not be loaded. */
+export type LeadingOutcomeSnapshot =
+  | { ok: true; samples: LeadingOutcomeSample[] }
+  | { ok: false; errors: string[] };
+
 /**
  * Snapshot the current value of every `kind: leading` outcome.
  *
  * Returns one sample per leading outcome (terminal outcomes are excluded).
  * Adapter outages surface as `value: null` — never as a synthetic 0 — so the
  * regression detector can treat them as no-data rather than a false regression.
- * Never throws: a failed load yields an empty array (logged by `loadOutcomes`).
+ * Never throws: a failed `loadOutcomes` (unresolvable Target, missing or invalid
+ * outcomes.yaml) is `{ ok: false, errors }`, so "could not read the Outcomes" is
+ * never confused with "declares none".
  *
  * An optional `opts.select` narrows the leading set further BEFORE sampling
  * (see {@link SnapshotLeadingOutcomesOptions}); the leaf itself stays free of
  * holdback policy.
  */
-export async function snapshotLeadingOutcomes(
-  filePath: string = DEFAULT_OUTCOMES_FILE,
+export async function snapshotLeadingOutcomesChecked(
+  filePath?: string,
   opts: SnapshotLeadingOutcomesOptions = {},
-): Promise<LeadingOutcomeSample[]> {
-  const result = await loadOutcomes(filePath);
-  if (result.ok === false) return [];
-  const select = opts.select;
-  const leading = result.outcomes.filter(
-    (o) => o.kind === "leading" && (select === undefined || select(o)),
-  );
-  return Promise.all(
-    leading.map(async (o) => {
-      const reading = await getOutcomeValue(o);
-      return {
-        name: o.name,
-        direction: o.direction,
-        noiseEpsilon: o.noise_epsilon,
-        value: reading?.value ?? null,
-      };
-    }),
-  );
+): Promise<LeadingOutcomeSnapshot> {
+  try {
+    const result = await loadOutcomes(filePath);
+    if (result.ok === false) return { ok: false, errors: result.errors };
+    const select = opts.select;
+    const leading = result.outcomes.filter(
+      (o) => o.kind === "leading" && (select === undefined || select(o)),
+    );
+    const samples = await Promise.all(
+      leading.map(async (o) => {
+        const reading = await getOutcomeValue(o);
+        return {
+          name: o.name,
+          direction: o.direction,
+          noiseEpsilon: o.noise_epsilon,
+          value: reading?.value ?? null,
+        };
+      }),
+    );
+    return { ok: true, samples };
+  } catch (err: any) {
+    const msg = `[outcomes] leading-outcome snapshot failed: ${err?.message || String(err)}`;
+    logger.error({ err }, "[outcomes] leading-outcome snapshot failed");
+    return { ok: false, errors: [msg] };
+  }
 }
 
 /**
@@ -214,7 +227,7 @@ export interface DecideHoldbackInput {
    * Freshly sampled leading-outcome values to compare against the baseline.
    * Only `{ name, value }` is consulted (by {@link detectRegressions}); the
    * direction/epsilon come from the enrolled baseline, so the full
-   * {@link LeadingOutcomeSample} (which `snapshotLeadingOutcomes` returns) is
+   * {@link LeadingOutcomeSample} (which `snapshotLeadingOutcomesChecked` returns) is
    * accepted but only its `name`/`value` matter.
    */
   current: Array<{ name: string; value: number | null }>;

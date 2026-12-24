@@ -117,6 +117,14 @@ state.json {
     #     state the floor exists to break).
   }
 
+  # NEW IN #6067 — per-Target keys. On a snapshot that carries a `targets` map a
+  # `_target` class runs once per Target (scripts/autopilot/decide_lanes.py), and
+  # its ledger state is keyed by SLOT KEY (`<class>@<targetId>`, taxonomy.slot_key)
+  # in `slots`, `signal_last_fired`, `zero_yield_backoff`, `last_dispatch_by_class`
+  # and `burned_classes`; `dev_target_resume_inflight` holds one record per Target
+  # id; the three Target item-stamp maps below key `<targetId>#<issue>`. A snapshot
+  # with no `targets` key is the unnamed legacy lane: bare keys, unchanged.
+
   # NEW IN #3729 — per-item verdict-stability stamps for sweep_target. Keyed by
   # the STRING Target issue number, valued by the unix epoch of the last
   # sweep_target dispatch that examined it. decide.py stamps every item in the
@@ -163,24 +171,6 @@ state.json {
     "captured_epoch": unix-epoch,
     "rebased_epoch": unix-epoch|null
   }
-
-  # NEW IN #4161 — orch-realm weekly-share guard (the one LIVE budget split).
-  # Two keys, both optional and absent on
-  # a default run, so default state stays byte-identical:
-  #   limits.orch_realm_weekly_share_cap   (operator ceiling, fraction 0..1;
-  #                                  absent/0/unparseable/>1 = guard DISABLED
-  #                                  — ADR-0021 D5: never a second governor
-  #                                  switched on behind the operator's back)
-  #   signals.orch_realm_weekly_share (pre-qualified fact folded by
-  #                                  the Turn Snapshot from /api/usage
-  #                                  bySkillByModel over the taxonomy scope
-  #                                  column; a number OR numeric string in
-  #                                  [0,1], or "unavailable"/absent = no
-  #                                  usable reading = guard disabled — an
-  #                                  unreadable meter never suppresses
-  #                                  dispatch)
-  # Suppression is ORCH-scope classes only (CLASS_SCOPE == "orch"), pipeline
-  # AND signal loops — one-directional by design; target/both are untouched.
 
   # NEW IN #4795 — the #4739 dev_target resume record, read by the #4653
   # qa_target builder-in-flight hold's resume arm. A single dict — decide.py
@@ -281,6 +271,8 @@ pattern terminate the autopilot with a `failure_digest_path`.
 
 from __future__ import annotations
 
+import copy
+import http.client
 import json
 import math
 import os
@@ -288,7 +280,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field, asdict
-from typing import Any, Callable, Collection, Iterable, Sequence
+from typing import Any, Callable, Collection, Iterable, NamedTuple, Sequence
 
 # The Turn Snapshot accessor (ADR-0043 Decision 5, #4934): decide.py reads
 # every collector-produced fact through it — `state.turn_snapshot` as the TS
@@ -301,6 +293,8 @@ import turn_snapshot as ts  # noqa: E402
 import run_ledger  # noqa: E402  (leaf module; main() is its only caller)
 import taxonomy  # noqa: E402  (the ONE classes.json loader, #5472)
 import admission  # noqa: E402  (pure dispatch-admission verdict, #5478)
+import decide_lanes  # noqa: E402  (per-Target decision lanes, ADR-0048 D1, #6067)
+import decide_allocation  # noqa: E402  (pure cap + cross-line order, ADR-0048 D5, #6068)
 
 # ---------------------------------------------------------------------------
 # Sibling brain modules (issue #4511) — imports point DOWN only
@@ -400,8 +394,7 @@ from decide_selectors.wire_or_retire import _select_signal_wire_or_retire_target
 # invocation of decide.py still exits non-zero with the message.
 #
 # The brain keeps all POLICY — selectors, cooldown enforcement, the dispatch
-# ORDER tuples, the BACKFILL_SIGNAL_CLASSES stagger set. The scope masks are
-# derived from the `scope` column (taxonomy.scope_excluded).
+# ORDER tuples, the BACKFILL_SIGNAL_CLASSES stagger set.
 # The table is only the ALPHABET (ADR-0012). Row order is the file/declaration
 # order of the derived tuples and of the TS views (pinned by the parity tests)
 # — it is NOT dispatch priority: _rule_pipeline_dispatch iterates the hardcoded
@@ -410,8 +403,8 @@ from decide_selectors.wire_or_retire import _select_signal_wire_or_retire_target
 # merely coincides with row order — nothing couples them (issue #4468).
 # Dispatch priority is POLICY and stays here in the brain.
 #
-# Loading, validation, the HYDRA_CLASSES_JSON test seam (issue #5202) and the
-# scope-exclusion derivation all live in taxonomy.py (issue #5472), the one
+# Loading, validation and the HYDRA_CLASSES_JSON test seam (issue #5202) all
+# live in taxonomy.py (issue #5472), the one
 # loader every Python reader shares; decide.py only consumes the validated rows.
 
 _TAXONOMY_PATH = taxonomy.taxonomy_path()
@@ -458,17 +451,6 @@ def _validate_ticket_type_routing() -> None:
 
 
 _validate_ticket_type_routing()
-
-# Class -> taxonomy scope projection (issue #4161). The orch-realm share
-# guard suppresses ORCH-scope dispatch only: classes whose taxonomy row
-# carries scope "orch". "target" rows are never touched (the guard is
-# one-directional by design — it exists to stop orchestrator self-work from
-# crowding out Target work, not the reverse), and "both" rows (health) are
-# realm-agnostic whole-system probes, so they are never suppressed either.
-# Derived from the same validated alphabet as CLASS_SKILL so the guard can
-# never disagree with the scope column the Turn Snapshot folds the usage
-# share over.
-CLASS_SCOPE = {r["name"]: r["scope"] for r in CLASS_TAXONOMY}
 
 # Dispatch isolation policy (issue #4476, design-concept issue-4476 INV-1/INV-2).
 #
@@ -550,6 +532,9 @@ def class_isolation(slot: str) -> str:
 # /tmp/hydra-last-*.txt files but lives inside state.json now. Per-class
 # cadence rationale lives in the row's `notes` field in classes.json.
 SIGNAL_COOLDOWNS = taxonomy.signal_cooldowns(CLASS_TAXONOMY)
+
+# Charged to no Allocation line, never held by the global concurrency cap (ADR-0048).
+ALLOCATION_OVERHEAD_CLASSES = taxonomy.allocation_overhead_classes(CLASS_TAXONOMY)
 
 # Dispatch ORDER is POLICY and stays in the brain (issue #5472, INV-6): the two
 # tuples below are not taxonomy columns, but each MUST be exactly the set of rows
@@ -1433,17 +1418,15 @@ def make_cascade_blocked_event(
     """Construct one `cascade_routing_blocked` telemetry event (issue #3284).
 
     Emitted by `_rule_escalation` when a budget gate — the Subscription Usage
-    Tracker hard-stop (`dispatch_blocked`), the usage-shed soft throttle
-    (`usage_shed`, issue #4441), or the orch-realm weekly-share guard
-    (`orch_realm_share_exceeded`, issue #4235) — suppresses an escalation the
+    Tracker hard-stop (`dispatch_blocked`) or the usage-shed soft throttle
+    (`usage_shed`, issue #4441) — suppresses an escalation the
     cascade reducer would OTHERWISE have fired. It answers the "is the gate too restrictive?" question
     the issue flags: without this event a throttled escalation is invisible and
     cannot be told apart from "cascading never triggered".
 
     `block_reason` is the gate verdict — `usage_dispatch_blocked` (the
-    Subscription Usage Tracker hard stop), `usage_shed` (the class is in this
-    turn's usage-eligibility shed set, issue #4441), or `orch_realm_share_exceeded`
-    (the orch-realm weekly-share guard, issue #4235); `to_model` is the
+    Subscription Usage Tracker hard stop) or `usage_shed` (the class is in this
+    turn's usage-eligibility shed set, issue #4441); `to_model` is the
     escalate-to tier the gate suppressed. `trigger_reason` is
     the stop-status→pattern that WOULD have escalated. Every value is
     string-serialisable for XADD.
@@ -1721,26 +1704,6 @@ def should_auto_merge(
         return "auto-merge"
     # Unknown tier → fail-safe hold (cannot prove required depth).
     return "hold"
-
-
-# ---------------------------------------------------------------------------
-# Scope filtering (exclusion mask)
-# ---------------------------------------------------------------------------
-
-def scope_excluded(scope: str, cls: str) -> bool:
-    """True iff `cls` is excluded under the autopilot scope filter.
-
-    Scope values: "all" | "orch-only" | "target-only". The filter is an
-    exclusion mask (grilled decision 3). Only `health` is fully scope-
-    agnostic (whole-system probes apply regardless of which side the
-    operator is focused on); qa_orch and qa_target ARE excluded by the
-    opposite-side scopes because reviewing a target PR while in
-    `orch-only` mode would mean dispatching against a class the scope
-    explicitly disallows (INV-008).
-    """
-    # Derived from the taxonomy `scope` column (issue #5472): no hand-kept
-    # per-scope class lists. `health` is scope `both`, so never excluded.
-    return taxonomy.scope_excluded(scope, cls, CLASS_TAXONOMY)
 
 
 # ---------------------------------------------------------------------------
@@ -2435,10 +2398,12 @@ def _event_int(ev: dict, key: str) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def _dispatch_model_alias(state: dict, slot: str) -> str | None:
+def _dispatch_model_alias(state: dict, slot: str, task_id: object = None) -> str | None:
     """The model alias the dead dispatch resolved to: the recorded
     `prompt_args.escalate_model` hint wins, else the classes.json `model` column."""
-    rec = (state.get("last_dispatch_by_class") or {}).get(slot)
+    key = taxonomy.resolve_slot_key(state, slot, task_id)
+    slot = taxonomy.split_slot_key(key)[0]
+    rec = (state.get("last_dispatch_by_class") or {}).get(key)
     pa = rec.get("prompt_args") if isinstance(rec, dict) else None
     hint = pa.get("escalate_model") if isinstance(pa, dict) else None
     if isinstance(hint, str) and hint:
@@ -2469,7 +2434,7 @@ def is_fable_instant_death(ev: dict, state: dict) -> bool:
     slot = ev.get("slot") or ev.get("class")
     if not slot:
         return False
-    return _dispatch_model_alias(state, slot) in ("fable", "inherit")
+    return _dispatch_model_alias(state, slot, ev.get("task_id")) in ("fable", "inherit")
 
 
 def _rule_completion_reaps(events: list[dict], state: dict | None = None) -> _RuleOutput:
@@ -2501,7 +2466,7 @@ def _rule_completion_reaps(events: list[dict], state: dict | None = None) -> _Ru
                 action["instant_death"] = True
                 notice = ev.get("notice")
                 action["notice"] = notice.strip().splitlines()[0] if isinstance(notice, str) and notice.strip() else ""
-                alias = _dispatch_model_alias(state, slot)
+                alias = _dispatch_model_alias(state, slot, task_id)
                 if alias and alias != "inherit":
                     action["dispatch_model"] = alias
             out.emit(action, reason=f"reap:{slot}")
@@ -2514,7 +2479,6 @@ def _rule_instant_death_replay(
     *,
     dispatch_blocked: bool = False,
     shed_classes: set[str] = frozenset(),
-    scope: str = "all",
     freed_slots: Collection[str] = frozenset(),
 ) -> tuple[_RuleOutput, set[str]]:
     """Step 2.45 - replay a Fable instant death ONCE on opus (#5323).
@@ -2525,7 +2489,7 @@ def _rule_instant_death_replay(
     `instant-death` dispatch is never replayed again), join-checked (a slot's
     `dispatch_id` must equal the recorded `worktreeBranch`), and suppressed -
     with a named reason - when `admission.admit` refuses it (usage hard stop /
-    shed, scope excluded, burned, orch-realm share; gate order is owned by
+    shed, burned; gate order is owned by
     `scripts/autopilot/admission.py`). `freed_slots` are the slots this plan
     reaps, so the replay's own dead slot does not count as busy (#5479). Returns the replayed
     class set so the escalation, signal and pipeline rules never double-dispatch.
@@ -2534,14 +2498,17 @@ def _rule_instant_death_replay(
     replayed: set[str] = set()
     slots = state.get("slots") or {}
     recorded = state.get("last_dispatch_by_class") or {}
-    burned = set(state.get("burned_classes") or [])
+    lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
     for ev in events:
         if not is_fable_instant_death(ev, state):
             continue
-        cls = ev.get("slot") or ev.get("class")
-        if cls in replayed:
+        # The replay is addressed by slot key (#6067 INV-10): `cls` is the class and
+        # `target_id` the Target the dead dispatch served (None for `_orch` / legacy).
+        key = taxonomy.resolve_slot_key(state, ev.get("slot") or ev.get("class"), ev.get("task_id"))
+        if key in replayed:
             continue
-        rec = recorded.get(cls) if isinstance(recorded, dict) else None
+        cls, target_id = taxonomy.split_slot_key(key)
+        rec = recorded.get(key) if isinstance(recorded, dict) else None
         if not isinstance(rec, dict) or not rec.get("skill") or not rec.get("worktreeBranch"):
             out.reasons.append(f"instant-death-unjoinable:{cls}")
             continue
@@ -2549,8 +2516,8 @@ def _rule_instant_death_replay(
         # with a `state.slots` entry). A signal class has no slot record
         # (stamp-slot.py writes only `signal_last_fired`), so the recorded
         # `last_dispatch_by_class` alone joins it.
-        if cls in slots:
-            slot_obj = slots.get(cls)
+        if key in slots:
+            slot_obj = slots.get(key)
             slot_dispatch = slot_obj.get("dispatch_id") if isinstance(slot_obj, dict) else None
             if not slot_dispatch or slot_dispatch != rec.get("worktreeBranch"):
                 out.reasons.append(f"instant-death-unjoinable:{cls}")
@@ -2559,19 +2526,21 @@ def _rule_instant_death_replay(
         if prior_args.get("prior_attempt_status") == "instant-death":
             out.reasons.append(f"instant-death-replay-exhausted:{cls}")
             continue
+        # The slot, the burned list and the pause are the Target lane's own.
+        lane = lanes.for_target(target_id)
+        # Reaping the replay's own slot key never frees an unattributed bare occupant.
+        own_slot_freed = key in freed_slots and slots.get(key) is not None
         verdict = admission.admit(
             cls,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
-            slots=slots,
-            freed_slots=freed_slots,
-            scope=scope,
-            burned_classes=burned,
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
+            slots=lane.state.get("slots") or {},
+            freed_slots={cls} if own_slot_freed else frozenset(),
+            burned_classes=set(lane.state.get("burned_classes") or []),
+            target_paused=lane.paused,
         )
         if not verdict.admitted:
-            out.reasons.append(f"instant-death-replay-suppressed:{cls}:{verdict.gate}")
+            out.reasons.append(f"instant-death-replay-suppressed:{key}:{verdict.gate}")
             continue
         try:
             prior_attempt = int(prior_args.get("attempt") or 1)
@@ -2597,15 +2566,15 @@ def _rule_instant_death_replay(
             except ValueError:  # intentional: an unparseable recorded intent is unjoinable, never replayed blind
                 out.reasons.append(f"instant-death-unjoinable:{cls}")
                 continue
-        out.emit(
-            make_dispatch(
-                cls, rec["skill"], prompt_args=args, intent=rec_intent,
-                reason=f"instant-death-replay:{cls}",
-            ),
+        action = make_dispatch(
+            cls, rec["skill"], prompt_args=args, intent=rec_intent,
             reason=f"instant-death-replay:{cls}",
         )
+        if target_id is not None:
+            action["targetId"] = target_id
+        out.emit(action, reason=f"instant-death-replay:{cls}")
         out.dispatched += 1
-        replayed.add(cls)
+        replayed.add(key)
     return out, replayed
 
 
@@ -2617,14 +2586,15 @@ def _record_last_dispatches(actions: list[dict], state: dict) -> None:
     changed = False
     for a in actions:
         if isinstance(a, dict) and a.get("type") == "dispatch" and a.get("slot"):
-            last[a["slot"]] = {
+            key = taxonomy.slot_key(a["slot"], a.get("targetId"))
+            last[key] = {
                 "turn": int(state.get("turn", 0) or 0),
                 "skill": a.get("skill"),
                 "prompt_args": a.get("prompt_args") or {},
                 "worktreeBranch": a.get("worktreeBranch"),
             }
             if a.get("intent") is not None:
-                last[a["slot"]]["intent"] = a["intent"]
+                last[key]["intent"] = a["intent"]
             changed = True
     if changed:
         state["last_dispatch_by_class"] = last
@@ -2649,7 +2619,6 @@ def _rule_escalation(
     shed_classes: set[str] = frozenset(),
     skip_slots: set[str] = frozenset(),
     freed_slots: Collection[str] = frozenset(),
-    scope: str = "all",
 ) -> tuple[_RuleOutput, set[str]]:
     """Cascade-routing escalation re-dispatch (issue #3274, design-concept issue-3274).
 
@@ -2703,17 +2672,17 @@ def _rule_escalation(
     `_rule_pipeline_dispatch` / `_rule_signal_classes` (issue #4441, INV-4):
     before this rule, an escalation for a shed class bypassed the usage tracker
     entirely because `_rule_escalation` consulted only `dispatch_blocked` (the
-    HARD stop) and `orch_realm_share_exceeded` — the observed bug (issue #4441)
+    HARD stop) — the observed bug (issue #4441)
     was a `cleanup_orch` escalation firing while `cleanup_orch` sat in
     `usage_eligibility.shed`. When the reducer says escalate but `slot` is in
     `shed_classes`, this rule now emits exactly ONE `cascade_routing_blocked`
     event with `block_reason="usage_shed"` and dispatches nothing — same
-    suppress-but-record contract as the `dispatch_blocked` / orch-realm-share
-    branches below. Gate precedence is the single order owned by
+    suppress-but-record contract as the `dispatch_blocked`
+    branch below. Gate precedence is the single order owned by
     `scripts/autopilot/admission.py` (#5479; `freed_slots` are the slots the
     plan already reaps, so the just-stopped slot is not busy): `usage_dispatch_blocked`,
-    `usage_shed`, `slot_busy`, `scope_excluded`, `burned`, then
-    `orch_realm_share_exceeded`; `block_reason` carries the refusing gate code.
+    `usage_shed`, `slot_busy`, then
+    `burned`; `block_reason` carries the refusing gate code.
 
     Pure w.r.t. fs/network/Redis; reads state.slot_events + state.slots + signals.
     """
@@ -2764,7 +2733,7 @@ def _rule_escalation(
         # `cascade_routing_blocked` observability event and dispatches nothing,
         # exactly mirroring the suppress-but-record contract.
         # ONE admission verdict (#5479): the gate order -- usage hard stop,
-        # usage shed, slot busy, scope excluded, burned, orch-realm share -- is
+        # usage shed, slot busy, burned -- is
         # owned by `scripts/autopilot/admission.py`. Suppress-but-record: ONE
         # `cascade_routing_blocked` event whose `block_reason` is the gate code,
         # no dispatch, no escalation event, no escalated_slots entry.
@@ -2774,18 +2743,9 @@ def _rule_escalation(
             shed_classes=shed_classes,
             slots=slots,
             freed_slots=freed_slots,
-            scope=scope,
             burned_classes=burned,
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
         )
         if not verdict.admitted:
-            if verdict.gate == admission.GATE_ORCH_REALM_SHARE_EXCEEDED:
-                cap = orch_realm_share_state(state)
-                out.debug.setdefault("orch_realm_share_skipped", {
-                    "max_share": cap["max_share"],
-                    "share": cap["share"],
-                })
             out.events.append(
                 make_cascade_blocked_event(
                     state,
@@ -3155,32 +3115,29 @@ def _record_admission_refusal(
     now: int,
     cls: str,
     gate: str,
-    scope: str,
     *,
     burned_reason: str,
+    target_id: str | None = None,
 ) -> None:
     """Map an `admission.admit` refusal onto the skip event + debug key the
-    pipeline / signal emitters have always written for that gate (#5478)."""
+    pipeline / signal emitters have always written for that gate (#5478).
+    `target_id` names the Target lane a refusal belongs to (#6067); the
+    `target_paused` debug list then carries its slot key."""
     if gate == admission.GATE_USAGE_DISPATCH_BLOCKED:
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
         outcome, reason = "budget", "usage tracker shed"
     elif gate == admission.GATE_TARGET_PAUSED:
-        out.debug.setdefault("target_paused", []).append(cls)
+        out.debug.setdefault("target_paused", []).append(taxonomy.slot_key(cls, target_id))
         outcome, reason = "idle", "target paused"
     elif gate == admission.GATE_SLOT_BUSY:
         outcome, reason = "cooldown", "slot busy"
-    elif gate == admission.GATE_SCOPE_EXCLUDED:
-        outcome, reason = "idle", f"scope excluded ({scope})"
     elif gate == admission.GATE_BURNED:
         outcome, reason = "cooldown", burned_reason
-    elif gate == admission.GATE_ORCH_REALM_SHARE_EXCEEDED:
-        cap = orch_realm_share_state(state)
-        out.debug.setdefault("orch_realm_share_skipped", {
-            "max_share": cap["max_share"],
-            "share": cap["share"],
-        })
-        outcome, reason = "budget", "orch realm weekly share exceeded"
+    elif gate == admission.GATE_LINE_MOTHBALLED:
+        outcome, reason = "budget", "Target line has a 0% usage share (mothballed, ADR-0048)"
+    elif gate == admission.GATE_CONCURRENCY_CAP:
+        outcome, reason = "budget", "global concurrency cap reached; not admitted this turn (ADR-0048 D5)"
     else:
         raise ValueError(f"unknown admission gate: {gate!r}")
     out.events.append(
@@ -3189,53 +3146,115 @@ def _record_admission_refusal(
     out.skipped += 1
 
 
+class _AllocationGate(NamedTuple):
+    """The Allocation verdicts one dispatch pass applies at admission (ADR-0048 D5, #6068).
+
+    `admitted` is the slot keys the cap lets through, or None while the cap does not
+    bind: then only the mothball gate applies."""
+
+    alloc: decide_allocation.Allocation
+    admitted: frozenset[str] | None = None
+
+    def refusals(self, cls: str, target_id: str | None) -> dict[str, bool]:
+        """The `admission.admit` allocation arguments for one (class, Target)."""
+        line = decide_allocation.line_of(cls, target_id, CLASS_TAXONOMY)
+        return {
+            "line_mothballed": decide_allocation.is_mothballed(self.alloc, line),
+            "concurrency_capped": (
+                self.admitted is not None
+                and cls not in ALLOCATION_OVERHEAD_CLASSES
+                and taxonomy.slot_key(cls, target_id) not in self.admitted
+            ),
+        }
+
+
+def _allocation_proposals(actions: list[dict]) -> list[decide_allocation.Proposal]:
+    """The `dispatch` actions among `actions` as arbiter proposals, in emission order."""
+    return [
+        decide_allocation.Proposal(
+            taxonomy.slot_key(a["slot"], a.get("targetId")),
+            decide_allocation.line_of(a["slot"], a.get("targetId"), CLASS_TAXONOMY),
+            a["slot"] in ALLOCATION_OVERHEAD_CLASSES,
+        )
+        for a in actions
+        if a.get("type") == "dispatch"
+    ]
+
+
+def _allocation_free_slots(
+    alloc: decide_allocation.Allocation, state: dict, actions: list[dict], reaped_slots: Collection[str]
+) -> tuple[int, int | None]:
+    """`(in_flight_now, free)` before the dispatch rules run. `actions` is the Plan so far
+    (reaps, then escalation / instant-death re-dispatches); `reaped_slots` its reaped slot keys."""
+    # One task holds one slot, so a hook stop and a harness completion for it count once.
+    reaped_tasks = {
+        a.get("task_id") for a in actions
+        if a.get("type") == "reap" and taxonomy.split_slot_key(a["slot"])[0] not in ALLOCATION_OVERHEAD_CLASSES
+    }
+    occupied = [
+        key for key, occupant in (state.get("slots") or {}).items()
+        if occupant is not None and key not in reaped_slots
+        and taxonomy.split_slot_key(key)[0] in PIPELINE_SLOTS
+        and taxonomy.split_slot_key(key)[0] not in ALLOCATION_OVERHEAD_CLASSES
+    ]
+    return decide_allocation.free_slots(
+        alloc,
+        plan_reaped_in_flight=len(reaped_tasks),
+        occupied_pipeline_slots=len(occupied),
+        plan_redispatched=sum(1 for p in _allocation_proposals(actions) if not p.overhead),
+    )
+
+
 def _rule_pipeline_dispatch(
     state: dict,
     candidates: dict | None,
     events: list[dict],
-    scope: str,
     now: int,
     *,
     dispatch_blocked: bool,
     shed_classes: set[str],
     skip_slots: set[str] = frozenset(),
+    allocation_gate: _AllocationGate | None = None,
 ) -> _RuleOutput:
     """Step 4 — pipeline dispatch over the fixed slots, in priority order.
 
     A free slot is filled iff the class is allowed by the usage gate, the slot
-    is free, the class isn't burned (soft-cap, #395) or scope-excluded, and the
+    is free, the class isn't burned (soft-cap, #395), and the
     selector finds eligible work. One `dispatch_decision` event is emitted per
     candidate class (dispatched OR skipped) for observability (issue #668).
+    `allocation_gate` adds the global cap and the mothball gate (ADR-0048 D5).
     """
     out = _RuleOutput()
-    slots = state.get("slots") or {}
-    burned = set(state.get("burned_classes") or [])
     best = best_candidate(candidates)
     best_score = float(best.get("score", 0.0)) if best else 0.0
 
+    # Class-major, Targets inner (#6067 INV-20). A `_target` class on a named fleet
+    # runs once per Target with `state` rebound to that Target's lane (its own
+    # facts and ledger keys); every other class, and the unnamed legacy lane, runs
+    # on the real state exactly as before.
     pipeline_priority = PIPELINE_PRIORITY
-
-    for cls in pipeline_priority:
-        if cls in skip_slots:  # #5323: already replayed this turn (instant-death)
+    for cls, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(pipeline_priority):
+        state = lane.state
+        if taxonomy.slot_key(cls, lane.target_id) in skip_slots:  # #5323: already replayed this turn (instant-death)
             continue
         verdict = admission.admit(
             cls,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
-            slots=slots,
+            slots=state.get("slots") or {},
             freed_slots=frozenset(),
-            scope=scope,
-            burned_classes=burned,
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
+            burned_classes=set(state.get("burned_classes") or []),
+            target_paused=lane.paused,
+            **(allocation_gate.refusals(cls, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
-                out, state, now, cls, verdict.gate, scope, burned_reason="class burned (soft-cap)"
+                out, state, now, cls, verdict.gate, burned_reason="class burned (soft-cap)",
+                target_id=lane.target_id,
             )
             continue  # do NOT break — keep emitting one event per class
         # Pipeline re-fire interval (issue #4611) — checked BEFORE the selector
-        # (and after scope_excluded, so an excluded class neither emits a
+        # (and after admission, so a refused class neither emits a
         # cooldown event nor gets stamped), mirroring `_select_for_signal`'s
         # cooldown-first ordering: inside the window the outcome is "cooldown"
         # whether or not the trigger signal is present. Only classes in
@@ -3259,7 +3278,7 @@ def _rule_pipeline_dispatch(
             out.skipped += 1
             continue
         # Target WIP-saturation guard (issue #4475, CSB swap prep, ex-#4241) —
-        # checked BEFORE the selector, mirroring the orch-realm guard above, so it
+        # checked BEFORE the selector, so it
         # suppresses dev_target on the
         # target_board_work_available trigger. The boolean
         # is pre-resolved by the Turn Snapshot via scripts/autopilot/target-wip.py
@@ -3348,6 +3367,8 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
+        if lane.target_id is not None:
+            action["targetId"] = lane.target_id  # #6067 INV-2: named-Target dispatches only
         out.emit(action, reason=f"dispatch:{cls}")
         # Issue #4611 — plan-time stamp for a class carrying a re-fire
         # interval. Every gate that could drop the action has passed here, so
@@ -3421,12 +3442,12 @@ def _apply_zero_yield_gate(
 def _rule_signal_classes(
     state: dict,
     events: list[dict],
-    scope: str,
     now: int,
     *,
     dispatch_blocked: bool,
     shed_classes: set[str],
     escalated_slots: set[str],
+    allocation_gate: _AllocationGate | None = None,
 ) -> _RuleOutput:
     """Step 5 — signal classes (health / sweep_* / discover_* / scout / arch / retro).
 
@@ -3456,29 +3477,34 @@ def _rule_signal_classes(
     keeping the saturation cap the FIRST gate) and only to a class that would
     otherwise dispatch. Round-robin across turns emerges from the per-class 1h
     cooldowns, with no persistent rotation state.
+
+    `allocation_gate` adds the global cap and the mothball gate (ADR-0048 D5).
     """
     out = _RuleOutput()
-    burned = set(state.get("burned_classes") or [])
     backfill_dispatched = False
-    for sig in SIGNAL_LOOP_ORDER:
+    # Class-major, Targets inner (#6067 INV-20): a `_target` signal class runs once
+    # per Target with `state` rebound to that Target's lane; the rest run on the
+    # real state, as does the unnamed legacy lane.
+    for sig, lane in decide_lanes.Lanes(state, CLASS_TAXONOMY).sequence(SIGNAL_LOOP_ORDER):
+        state = lane.state
         verdict = admission.admit(
             sig,
             dispatch_blocked=dispatch_blocked,
             shed_classes=shed_classes,
             slots={},  # signal classes have no slot-busy gate; escalation is handled below
             freed_slots=frozenset(),
-            scope=scope,
-            burned_classes=burned,
-            orch_share_exceeded=lambda: orch_realm_share_exceeded(state),
-            rows=CLASS_TAXONOMY,
+            burned_classes=set(state.get("burned_classes") or []),
+            target_paused=lane.paused,
+            **(allocation_gate.refusals(sig, lane.target_id) if allocation_gate else {}),
         )
         if not verdict.admitted:
             _record_admission_refusal(
-                out, state, now, sig, verdict.gate, scope,
+                out, state, now, sig, verdict.gate,
                 burned_reason="signal class burned (soft-cap)",
+                target_id=lane.target_id,
             )
             continue
-        if sig in escalated_slots:
+        if taxonomy.slot_key(sig, lane.target_id) in escalated_slots:
             # The escalation rule (step 2.5) already re-dispatched this class
             # into the reaped slot THIS turn; suppress the ordinary signal-class
             # dispatch so the plan carries exactly one dispatch for the slot
@@ -3563,7 +3589,7 @@ def _rule_signal_classes(
         # >24h is FORCED through even when another backfill class already
         # dispatched this turn — the stagger round-robin must never let a quality
         # class go dark for a full day. The floor is checked AFTER the saturation
-        # cap / cooldown / scope / burned gates above (all of which already
+        # cap / cooldown / burned gates above (all of which already
         # passed, since `action` is non-None) so a starved class can NEVER bypass
         # the saturation cap (the FIRST gate) — it only overrides the
         # one-per-turn stagger. The starved dispatch does NOT consume the
@@ -3590,6 +3616,8 @@ def _rule_signal_classes(
                     f"backfill starvation floor (>24h since last {sig}): "
                     + str(action.get("reason") or "dispatched")
                 )
+        if lane.target_id is not None:
+            action["targetId"] = lane.target_id  # #6067 INV-2: named-Target dispatches only
         out.emit(action, reason=f"signal:{sig}")
         out.events.append(
             make_dispatch_decision_event(
@@ -3662,7 +3690,8 @@ def _rule_silent_wedge(state: dict, events: list[dict], now: int) -> _RuleOutput
 
 
 def _rule_idle_fallback(
-    state: dict, *, dispatched_any: bool, plan_has_actions: bool, events: list[dict] | None = None
+    state: dict, *, dispatched_any: bool, plan_has_actions: bool, events: list[dict] | None = None,
+    cap_held: bool = False,
 ) -> _RuleOutput:
     """Step 6 — idle fallback.
 
@@ -3696,6 +3725,11 @@ def _rule_idle_fallback(
     is starvation, not a drained board. Terminating as `idle` would record the
     wrong cause AND make `endRun` stamp the workless-board backoff
     (`reasons.worklessUntil`) on top of the meter's own recovery window.
+
+    ADR-0048 D5 EXCEPTION (#6068): `cap_held` (the global concurrency cap held at
+    least one eligible dispatch) takes the same heartbeat-wait shape. Signal
+    dispatches occupy no `state.slots` entry, so a cap full of them would
+    otherwise read as a drained board while work is waiting.
 
     Also records the `occupied_slots` debug hint.
     """
@@ -3737,6 +3771,15 @@ def _rule_idle_fallback(
         )
         out.debug["idle_fallback"] = "usage-blocked-wait"
         out.debug["idle_withheld_usage_meter_unavailable"] = blind
+    elif wait_only_empty and cap_held:
+        out.emit(
+            make_wait(
+                WALL_CLOCK_HEARTBEAT_SEC,
+                "global concurrency cap reached; eligible work is held, idle conclusion withheld (ADR-0048 D5)",
+            ),
+            reason="cap-held-heartbeat",
+        )
+        out.debug["idle_fallback"] = "cap-held-wait"
     elif wait_only_empty:
         out.emit(
             make_terminate(
@@ -3845,19 +3888,21 @@ def decide(
       2. Completion reaps for any slot that received a completion event.
          `reap` actions always precede `dispatch` actions (INV-006).
 
-      3. Scope filter: drop any class excluded by limits.scope (INV-008).
+      3.95. Global concurrency cap (ADR-0048 D5): when the snapshot carries a
+         usable `allocation` and a named fleet, steps 4 and 5 first run as a
+         probe on a copy of state, and the real pass refuses what
+         `decide_allocation.arbitrate` held.
 
       4. Pipeline dispatch (the 6 fixed slots, in priority order):
          qa_orch → qa_target → dev_orch → dev_target → research_orch → research_target.
          A free slot is filled iff:
            a) class not in burned_classes (soft cap, #395)
-           b) class not scope-excluded
-           c) at least one eligible candidate / signal for that slot
-           d) for dev_orch: `orch_work_available` signal is set (post-#458)
-           e) for dev_target: `target_board_work_available` signal is set; the top
+           b) at least one eligible candidate / signal for that slot
+           c) for dev_orch: `orch_work_available` signal is set (post-#458)
+           d) for dev_target: `target_board_work_available` signal is set; the top
               /api/anchor/candidates entry is surfaced as an anchor hint
               when its score >= 0.5
-           f) for research_target: top candidate score below 0.5 forces a
+           e) for research_target: top candidate score below 0.5 forces a
               research_target dispatch capped at 4/day (post-#458 this
               moved off research_orch)
 
@@ -3920,9 +3965,6 @@ def decide(
     if _orch_board_read_degraded(state, events):
         plan.debug["orch_board_read_degraded"] = True
 
-    limits = state.get("limits") or {}
-    scope = str(limits.get("scope", "all"))
-
     def fold(out: _RuleOutput) -> None:
         """Merge a rule's contribution into the running Plan, in place.
 
@@ -3933,7 +3975,12 @@ def decide(
         plan.actions.extend(out.actions)
         plan.reasons.extend(out.reasons)
         plan.events.extend(out.events)
+        # The pipeline and signal rules each name the Target slot keys they refused
+        # for a pause (#6067): the second rule's list extends the first's.
+        paused_keys = plan.debug.get("target_paused", []) + out.debug.get("target_paused", [])
         plan.debug.update(out.debug)
+        if paused_keys:
+            plan.debug["target_paused"] = paused_keys
 
     # Slice A of autopilot observability epic (#667 → issue #668):
     # emit `turn_start` at the very top of the decision turn so dashboard
@@ -4023,16 +4070,18 @@ def decide(
     #      later rule double-dispatches it.
     # Slots this plan already reaps are free for a same-class re-dispatch (INV-006);
     # `state.slots` is not mutated by `fold`, so the occupant would otherwise read busy.
-    reaped_slots = {a["slot"] for a in plan.actions if a.get("type") == "reap" and a.get("slot")}
+    reaped_slots = {
+        taxonomy.resolve_slot_key(state, a["slot"], a.get("task_id"))
+        for a in plan.actions if a.get("type") == "reap" and a.get("slot")
+    }
     replay_out, replayed_slots = _rule_instant_death_replay(
         state, events, dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        scope=scope,
         freed_slots=reaped_slots,
     )
     fold(replay_out)
     escalation_out, escalated_slots = _rule_escalation(
         state, events, now, dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        skip_slots=replayed_slots, scope=scope, freed_slots=reaped_slots,
+        skip_slots=replayed_slots, freed_slots=reaped_slots,
     )
     fold(escalation_out)
     escalated_slots = escalated_slots | replayed_slots
@@ -4054,23 +4103,81 @@ def decide(
     #      went non-idle, a changed Target R/P set) restarts the ladder on that
     #      turn whichever loop gates the class. Mutates state in place; main()
     #      persists a changed zero_yield_backoff via the snapshot/compare writeback.
-    _reset_zero_yield_streaks(state, events)
+    zy_lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
+    if zy_lanes.named:
+        # #6067 INV-5: every enrolled class is a `_target` class, so a named fleet
+        # resets each Target's own streaks against that Target's own evidence.
+        for lane in zy_lanes.each_target():
+            _reset_zero_yield_streaks(lane.state, events)
+            lane.commit()
+    else:
+        _reset_zero_yield_streaks(state, events)
 
-    # 4. Pipeline dispatch (the fixed slots, in priority order).
-    pipeline_out = _rule_pipeline_dispatch(
-        state, candidates, events, scope, now,
-        dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        skip_slots=replayed_slots,
-    )
-    fold(pipeline_out)
+    def dispatch_pass(pass_state: dict, gate: _AllocationGate | None) -> tuple[_RuleOutput, _RuleOutput]:
+        """Steps 4 and 5 over `pass_state`: the pipeline rule, then the signal rule."""
+        return (
+            _rule_pipeline_dispatch(
+                pass_state, candidates, events, now,
+                dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
+                skip_slots=replayed_slots, allocation_gate=gate,
+            ),
+            _rule_signal_classes(
+                pass_state, events, now,
+                dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
+                escalated_slots=escalated_slots, allocation_gate=gate,
+            ),
+        )
 
+    # 3.95. Global concurrency cap and cross-line order (ADR-0048 D5, #6068). Inert
+    #      without an `allocation` field or a named fleet. Selectors stamp state before
+    #      they return, so the rules first PROBE on a copy to learn what would dispatch;
+    #      the arbiter admits the first free slots' worth, and the real pass below
+    #      refuses the rest at admission, before any selector runs.
+    alloc = decide_allocation.read_allocation(ts.allocation(state)) if decide_lanes.named_fleet(state) else None
+    allocation_gate: _AllocationGate | None = None
+    proposals: list[decide_allocation.Proposal] = []
+    in_flight_now, free = 0, None
+    if alloc is not None:
+        if alloc.usable:
+            in_flight_now, free = _allocation_free_slots(alloc, state, plan.actions, reaped_slots)
+            allocation_gate = _AllocationGate(alloc)
+            probe = dispatch_pass(copy.deepcopy(state), allocation_gate)
+            proposals = _allocation_proposals([a for out in probe for a in out.actions])
+        arbitration = decide_allocation.arbitrate(alloc, proposals, free)
+        if arbitration.marker:
+            plan.reasons.append(arbitration.marker)
+        if arbitration.held:
+            # A re-dispatched SIGNAL class passes admission so the signal rule's own guard skips it
+            # and names why. The pipeline rule has no such guard, so a re-dispatched pipeline
+            # class stays under the cap: exempting it would let a second dispatch through.
+            redispatched_signals = {k for k in escalated_slots if taxonomy.split_slot_key(k)[0] in SIGNAL_CLASSES}
+            allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | redispatched_signals)
+
+    # 4. Pipeline dispatch (the fixed slots, in priority order), then
     # 5. Signal classes (health / sweep_* / discover_* / scout / arch / retro).
-    signal_out = _rule_signal_classes(
-        state, events, scope, now,
-        dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-        escalated_slots=escalated_slots,
-    )
+    pipeline_out, signal_out = dispatch_pass(state, allocation_gate)
+    fold(pipeline_out)
     fold(signal_out)
+
+    if alloc is not None and alloc.usable:
+        open_waits = state.get("allocation_slot_wait") or {}
+        new_waits, slot_waits = decide_allocation.slot_wait_step(open_waits, now, proposals, arbitration.admitted)
+        if new_waits != open_waits:
+            state["allocation_slot_wait"] = new_waits
+        plan.debug["allocation"] = {
+            "metered": alloc.metered,
+            "unmeteredReason": alloc.unmetered_reason,
+            "cap": alloc.cap,
+            "inFlightNow": in_flight_now,
+            "free": free,
+            "lineOrder": list(arbitration.line_order),
+            "admitted": list(arbitration.admitted),
+            "held": list(arbitration.held),
+            "activeLines": decide_allocation.active_lines(
+                alloc, proposals, [p.line for p in _allocation_proposals(plan.actions) if not p.overhead]
+            ),
+            "slotWaits": slot_waits,
+        }
 
     dispatched_any = (
         pipeline_out.dispatched + signal_out.dispatched + escalation_out.dispatched
@@ -4092,10 +4199,9 @@ def decide(
             dispatched_any=dispatched_any,
             plan_has_actions=bool(plan.actions),
             events=events,
+            cap_held=allocation_gate is not None and allocation_gate.admitted is not None,
         )
     )
-
-    plan.debug["scope"] = scope
 
     # 7. Stamp `worktreeBranch` + `dispatchSentinel` on every dispatch action
     #    (issue #527 / issue #692) — once per plan, after dispatch decisions
@@ -4260,7 +4366,7 @@ def _dev_target_resume_record(action: dict, state: dict) -> dict | None:
         return None
     worktree_branch = action.get("worktreeBranch")
     if not (isinstance(worktree_branch, str) and worktree_branch):
-        worktree_branch = _synthesize_worktree_branch(state, "dev_target")
+        worktree_branch = _synthesize_worktree_branch(state, "dev_target", action.get("targetId"))
     m = _QA_TARGET_BUILDER_TOKEN_RE.match(worktree_branch)
     if not m:
         return None
@@ -4407,7 +4513,7 @@ def _reset_zero_yield_streaks(state: dict, events: list[dict]) -> None:
     """INV-5 reset (#4999) — zero every enrolled class's streak on positive evidence.
 
     Runs once per turn from the decide composer, before BOTH dispatch loops
-    (#5957), so no cooldown / scope / burned / budget skip can hide a reset turn. Only
+    (#5957), so no cooldown / burned / budget skip can hide a reset turn. Only
     the streak zeroes; `last_fired` stays (a re-climbing ladder measures from
     the most recent FIRE either way, since every fire re-stamps it)."""
     container = state.get("zero_yield_backoff")
@@ -4516,7 +4622,7 @@ def _research_force_stamp(state: dict, slot: str, now: int) -> None:
 
     Issue #1666 — the write half of the daily force-research cap. Called at
     plan time, at the exact point `_select_for_slot` commits to the forced
-    dispatch (every gate that could drop the action — burned class, scope,
+    dispatch (every gate that could drop the action — burned class,
     busy slot, usage shed — has already passed by then, so a stamp always
     corresponds to an emitted dispatch action). Stamping at plan time rather
     than reap time is deliberate: the motivating run left 49 dispatch records
@@ -4548,117 +4654,6 @@ def _research_force_stamp(state: dict, slot: str, now: int) -> None:
     by_day[slot] = used + 1
     # Prune: keep only today's bucket (prior-day keys are never read again).
     state["research_force_counter"] = {today: by_day}
-
-
-# ---------------------------------------------------------------------------
-# Orch-realm weekly-share guard (issue #4161)
-# ---------------------------------------------------------------------------
-#
-# The USD-denominated scout / per-cycle dev_target cost gates were removed
-# (issue #5175): `HYDRA_TOKEN_USD_RATE` was never set post-ADR-0006 and #704
-# stripped the dollar-conversion machinery, so their spend counters were
-# structurally $0 and no cap value could ever make them fire.
-#
-# The one live budget-split signal is the orch-vs-target REALM share of the
-# rolling weekly window. Signal-seam split (issue #4161 AC1/AC2, restored by
-# the operator seam correction):
-#
-#   - ENUMERATION lives in the Turn Snapshot. It folds `/api/usage`
-#     `bySkillByModel` (the only trustworthy per-skill surface — NOT
-#     `costByClass`, which covers only ~13% of measured spend) over the
-#     taxonomy `scope` column in scripts/autopilot/classes.json and emits ONE
-#     pre-qualified line: `orch_realm_weekly_share=<0..1 | unavailable>`.
-#     Best-effort on the sibling contract: the collect step never fails, and
-#     an unreadable meter degrades to a value that leaves this guard
-#     disabled — an unreadable meter must never suppress dispatch (the same
-#     fail-open direction ADR-0032 chose for the drainer heartbeat, and the
-#     opposite of the #4128 fabricated-certainty failure).
-#   - POLICY lives here. This predicate reads that one signal verbatim from
-#     the Turn Snapshot's `orch_realm_weekly_share` and stays a pure function of
-#     (state, events, now): no network, no FS, no Redis.
-#
-# The share is operator-configurable via `state.limits.orch_realm_weekly_share_cap`
-# and DEFAULTS TO DISABLED (absent / 0 / unparseable / >1 = never fires),
-# matching the ADR-0021 D5 rule: per-run limits stay subordinate to the Pace
-# Gate and never become a second governor switched on behind the operator's
-# back. The guard suppresses ORCH-scope dispatch only (see CLASS_SCOPE) —
-# one-directional by design, so a Target-heavy week is never throttled by it.
-ORCH_REALM_SHARE_CAP_DISABLED = 0.0
-
-
-def _realm_share_finite(value) -> float | None:
-    """Coerce a realm share to a usable float in [0, 1], or None.
-
-    Accepts a number OR a numeric string — the playbook merges the Turn Snapshot
-    lines as strings (the same shape as `wayfinder_orch_inflight_global`).
-    Rejects bools, non-numerics, NaN/±inf, and anything outside [0, 1]
-    (a share is a fraction of the realm-attributed window, never >100%).
-    `None` means "no usable reading this turn" and every caller treats that
-    as fail-open (guard disabled) — the AC1 direction.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        f = float(value)
-    elif isinstance(value, str):
-        try:
-            f = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(f) or f < 0 or f > 1:
-        return None
-    return f
-
-
-def orch_realm_share_state(state: dict) -> dict:
-    """Resolve the orch-realm weekly-share guard inputs from state (issue #4161).
-
-    Reads (with fail-open fallbacks):
-      - state.limits.orch_realm_weekly_share_cap   (default 0 = DISABLED)
-      - the Turn Snapshot's orch_realm_weekly_share signal (null = unreadable)
-
-    Returns `{max_share, share, enforced}`. `enforced` is False when the
-    ceiling is not armed — absent / 0 / unparseable / negative / NaN / >1 all
-    resolve to disabled, the fail-safe direction because the alternative (a
-    tiny accidental ceiling) would suppress every orch dispatch instantly —
-    and when the signal is not a usable reading this turn (absent key,
-    "unavailable", out-of-range), which is the AC1 "unreadable meter never
-    suppresses dispatch" rule.
-
-    Pure: no side effects.
-    """
-    limits = state.get("limits") or {}
-
-    try:
-        max_share = float(
-            limits.get("orch_realm_weekly_share_cap", ORCH_REALM_SHARE_CAP_DISABLED)
-        )
-    except (TypeError, ValueError):
-        max_share = ORCH_REALM_SHARE_CAP_DISABLED
-    if not math.isfinite(max_share) or max_share <= 0 or max_share > 1:
-        max_share = ORCH_REALM_SHARE_CAP_DISABLED
-
-    share = _realm_share_finite(ts.scalar(state, "orch_realm_weekly_share"))
-
-    return {
-        "max_share": max_share,
-        "share": share,
-        "enforced": max_share > 0 and share is not None,
-    }
-
-
-def orch_realm_share_exceeded(state: dict) -> bool:
-    """True when the orch-realm weekly-share guard should suppress ORCH-scope dispatch.
-
-    Pure wrapper over `orch_realm_share_state` — separated so callers can
-    log either the bool decision or the full breakdown. `>=` semantics,
-    """
-    s = orch_realm_share_state(state)
-    if not s["enforced"]:
-        return False
-    return s["share"] >= s["max_share"]
 
 
 def _check_termination(state: dict, now: int, events: list[dict] | None = None) -> dict | None:
@@ -4829,6 +4824,46 @@ def _xadd_observability_events(events: list[dict]) -> None:
             )
 
 
+def _cli_posts_off() -> bool:
+    """The one off switch for the POSTs main() makes (tests and replay harnesses set it)."""
+    return os.environ.get("HYDRA_AUTOPILOT_RUN_END_POST", "").strip().lower() in ("0", "off", "no", "false")
+
+
+def _api_base() -> str:
+    """The orchestrator API base for main()'s POSTs; an empty HYDRA_API_BASE reads as unset."""
+    return os.environ.get("HYDRA_API_BASE", "").strip() or "http://localhost:4000"
+
+
+def _post_allocation_turn(plan: Plan, state: dict) -> None:
+    """POST /api/allocation/turns: the lines active this turn plus the slot-waits it closed.
+
+    A CLI-side effect, so decide() stays pure. Skipped when the cap was not engaged
+    (no `plan.debug.allocation`), on a terminating Plan, without a `run_id`, or when
+    `_cli_posts_off`. One attempt: the record is per turn, so a lost one costs one
+    turn's sample. A failure is logged and never fatal."""
+    record = plan.debug.get("allocation")
+    run_id = str(state.get("run_id") or "").strip()
+    if not isinstance(record, dict) or not run_id or _cli_posts_off():
+        return
+    if any(a.get("type") == "terminate" for a in plan.actions):
+        return
+    import urllib.request
+
+    url = f"{_api_base()}/api/allocation/turns"
+    body = json.dumps({"activeLines": record["activeLines"], "slotWaits": record["slotWaits"]}).encode("utf-8")
+    try:
+        # Built inside the try: a base with no scheme raises ValueError here.
+        req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read()
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        print(
+            f"decide.py: allocation turn POST to {url} failed (run_id={run_id} turn={plan.turn}): {exc}; "
+            "this turn's active lines and slot-waits are not recorded",
+            file=sys.stderr,
+        )
+
+
 def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     """POST /api/autopilot/run-end when the plan carries a `terminate` action.
 
@@ -4859,8 +4894,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     here — this note records the division of labour so the early POST is not
     "fixed" into a later, cause-losing write.
     """
-    flag = os.environ.get("HYDRA_AUTOPILOT_RUN_END_POST", "").strip().lower()
-    if flag in ("0", "off", "no", "false"):
+    if _cli_posts_off():
         return
     term = next(
         (a for a in actions if isinstance(a, dict) and a.get("type") == "terminate"),
@@ -4874,7 +4908,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     import urllib.request
     import urllib.error
 
-    api_base = os.environ.get("HYDRA_API_BASE", "http://localhost:4000")
+    api_base = _api_base()
     payload = json.dumps({
         "run_id": run_id,
         "cause": str(term.get("cause") or "idle"),
@@ -4882,13 +4916,13 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
     }).encode("utf-8")
     last_exc: Exception | None = None
     for attempt in (1, 2, 3):
-        req = urllib.request.Request(
-            f"{api_base}/api/autopilot/run-end",
-            data=payload,
-            headers={"content-type": "application/json"},
-            method="POST",
-        )
         try:
+            req = urllib.request.Request(
+                f"{api_base}/api/autopilot/run-end",
+                data=payload,
+                headers={"content-type": "application/json"},
+                method="POST",
+            )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 resp.read()
             return
@@ -4898,7 +4932,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
                 # deterministic answer, not a transient fault.
                 return
             last_exc = exc
-        except (urllib.error.URLError, OSError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # intentional: retried, then the last error is logged below
             last_exc = exc
         if attempt < 3:
             time.sleep(float(attempt))
@@ -5134,6 +5168,7 @@ def main(argv: list[str]) -> int:
             _persist_ledger(
                 argv[2], state, what="decide-owned keys: " + ", ".join(changed),
             )
+        _post_allocation_turn(plan, state)
         # Issue #5073 (INV-10): decide.py no longer mirrors to Redis; the stamped
         # counter reaches Redis via the Run Ledger's single mirror writer on reap.
         print(plan.to_json())

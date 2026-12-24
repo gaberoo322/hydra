@@ -25,7 +25,7 @@ Greppable IDs (also asserted by `test/autopilot-invariants.test.mts`):
   INV-005  emit `terminate` when cumulative_tokens >= budget
   INV-006  reap actions precede dispatch actions in the same plan
   INV-007  auto-merge only when the QA verdict is PASS
-  INV-008  no dispatch for a scope-disallowed class (except `health`)
+  INV-008  retired with the autopilot scope knob (ADR-0048 D2); the number is not reused
   INV-009  design_concept_orch precedes dev_orch on the same anchor in
            the same plan (issue #466 — Phase B warn-only: violations are
            printed as one stderr WARN line per anchor, never raised)
@@ -67,7 +67,7 @@ from typing import Iterable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser, #5075)
-import taxonomy  # noqa: E402  (the ONE classes.json loader + scope derivation, #5472)
+import taxonomy  # noqa: E402  (the slot-key leaf, #5472)
 import turn_snapshot as ts  # noqa: E402  (the Turn Snapshot reader; per-Target pause facts)
 from decide_base import _normalize_target_fleet, dispatch_anchor, dispatch_forced  # noqa: E402  (#5381 accessors)
 
@@ -117,7 +117,9 @@ def check_inv002(actions: list[dict], state: dict) -> None:
     """
     slots = state.get("slots") or {}
     # Track within-plan dispatches as occupying the slot, so a single plan
-    # can't double-fill the same slot.
+    # can't double-fill the same slot. Slots are addressed by slot key (ADR-0048
+    # D1, #6067): `<class>@<targetId>` for a named-Target dispatch, the bare class
+    # otherwise.
     occupied = {k for k, v in slots.items() if v is not None}
     for a in actions:
         if a.get("type") == "reap":
@@ -126,8 +128,11 @@ def check_inv002(actions: list[dict], state: dict) -> None:
             # instant-death replay reaps the dead dispatch then dispatches into
             # the same slot. A different/missing task_id frees nothing.
             reap_slot = a.get("slot") or a.get("class")
-            held = slots.get(reap_slot)
             tid = a.get("task_id")
+            if isinstance(reap_slot, str):
+                # A bare class naming a Target's slot resolves through its task id.
+                reap_slot = taxonomy.resolve_slot_key(state, reap_slot, tid)
+            held = slots.get(reap_slot)
             if (
                 reap_slot in occupied
                 and isinstance(held, dict)
@@ -139,9 +144,13 @@ def check_inv002(actions: list[dict], state: dict) -> None:
         if a.get("type") != "dispatch":
             continue
         slot = a.get("slot")
-        if slot in occupied:
-            raise InvariantError("INV-002", f"dispatch into busy slot {slot!r}")
-        occupied.add(slot)
+        key = taxonomy.slot_key(slot, a.get("targetId")) if isinstance(slot, str) else slot
+        if key in occupied:
+            raise InvariantError("INV-002", f"dispatch into busy slot {key!r}")
+        if key != slot and slot in occupied:
+            # An occupied bare `_target` slot is unattributed: busy for every Target (#6067 INV-7).
+            raise InvariantError("INV-002", f"dispatch for {key!r} into unattributed busy slot {slot!r}")
+        occupied.add(key)
 
 
 def check_inv003(actions: list[dict], state: dict) -> None:
@@ -151,8 +160,9 @@ def check_inv003(actions: list[dict], state: dict) -> None:
         if a.get("type") != "dispatch":
             continue
         slot = a.get("slot")
-        if slot in burned:
-            raise InvariantError("INV-003", f"dispatch into burned class {slot!r}")
+        key = taxonomy.slot_key(slot, a.get("targetId")) if isinstance(slot, str) else slot
+        if slot in burned or key in burned:
+            raise InvariantError("INV-003", f"dispatch into burned class {key!r}")
 
 
 def check_inv004(actions: list[dict], state: dict) -> None:
@@ -209,30 +219,6 @@ def check_inv007(actions: list[dict]) -> None:
                 "INV-007",
                 f"auto-merge with qa_verdict={verdict!r} (must be PASS)",
             )
-
-
-def check_inv008(actions: list[dict], state: dict) -> None:
-    """INV-008 no dispatch for a scope-disallowed class (except `health`).
-
-    Issue #466 extends the scope-exclude list to include
-    `design_concept_orch` under `target-only` (the new slot is
-    orch-scope by definition); the exclusion is derived from the taxonomy
-    `scope` column (issue #5472), so every wrong-scope class is flagged.
-    """
-    limits = state.get("limits") or {}
-    scope = str(limits.get("scope", "all"))
-    try:
-        rows = taxonomy.load_taxonomy()  # once per check, not once per slot
-    except RuntimeError as exc:  # TaxonomyError: surface as an invariant verdict
-        raise InvariantError("INV-008", f"taxonomy unreadable: {exc}") from exc
-    for a in actions:
-        if a.get("type") != "dispatch":
-            continue
-        slot = str(a.get("slot") or "")
-        if slot == "health":
-            continue
-        if taxonomy.scope_excluded(scope, slot, rows):
-            raise InvariantError("INV-008", f"dispatch {slot!r} disallowed under scope={scope!r}")
 
 
 def check_inv009(actions: list[dict], state: dict) -> None:
@@ -393,7 +379,6 @@ ALL_CHECKS = (
     ("INV-005", check_inv005, True),
     ("INV-006", check_inv006, False),
     ("INV-007", check_inv007, False),
-    ("INV-008", check_inv008, True),
     ("INV-009", check_inv009, True),
     ("INV-010", check_inv010, True),
     ("INV-011", check_inv011, True),

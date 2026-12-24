@@ -6,7 +6,7 @@
  *
  * # Data path
  *
- * 1. `loadOutcomes()` reads `config/direction/outcomes.yaml` — the canonical
+ * 1. `loadOutcomes()` reads `.hydra/direction/outcomes.yaml` — the canonical
  *    list of declared outcomes (baseline, target, direction).
  * 2. For each outcome, `getOutcomeValue()` produces a single current
  *    reading from its source adapter (`file` — the only implemented source
@@ -25,9 +25,8 @@
  *   outcomes loader (overridable for tests).
  * - **Never throws.** A failed sub-fetch returns the outcome with empty
  *   `points` + `null` delta so the dashboard can still render the card.
- * - **Single declared outcome is the common case.** Today only
- *   `orchestrator-self-improvement-share` is declared. The aggregator
- *   must render gracefully with N=1 AND N>1.
+ * - **Any number of declared outcomes.** The aggregator must render
+ *   gracefully with N=1 AND N>1.
  */
 
 import {

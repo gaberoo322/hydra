@@ -6,7 +6,7 @@
  * (`hydra:holdback:pending-enroll`, seeded by `POST /api/holdback/pending`,
  * issue #2622) — the durable list of PRs the autopilot ARMED for auto-merge but
  * that have not yet landed — and, for each entry whose merge has landed, fires
- * the four merge-coupled follow-ups IN-PROCESS that the autopilot previously
+ * the three merge-coupled follow-ups IN-PROCESS that the autopilot previously
  * did out-of-band:
  *
  *   1. `enrollHoldback({ commitSha, prNumber, tier })` — the server-side
@@ -19,13 +19,7 @@
  *      `completed`, this duplicate post ENRICHES the existing metrics hash with
  *      `filesChanged` + `prNumber` (issue #2063) WITHOUT re-firing any lifetime
  *      counter.
- *   3. The capacity-floor **orchestrator-side stamp** (issue #4299) —
- *      `recordOrchestratorSideMerge("pr-<n>", { commitSha })` plus a share-
- *      metric republish, so the capacity ledger and
- *      `metrics/orchestrator-share.txt` track landed orchestrator merges (the
- *      `dispatch.sh capacity-writeback` out-of-band writer lost its playbook
- *      caller and nothing recorded these for weeks).
- *   4. The **dispatch→PR link** stamp (issue #4405) — `recordDispatchPr`
+ *   3. The **dispatch→PR link** stamp (issue #4405) — `recordDispatchPr`
  *      (`src/autopilot/dispatch-pr-link.ts`), carrying the PR's GitHub
  *      `createdAt` as `openedAt`. The Builder-Health Scorecard derives Autonomy
  *      Rate + time-to-merge from these links; the writer previously had NO
@@ -56,8 +50,13 @@
  * to retry next tick; a failure never aborts the remaining entries. It returns
  * a summary object rather than throwing.
  *
+ * An `enroll` `ok:false` is retried only until `HOLDBACK_ENROL_MAX_ATTEMPTS`
+ * (`src/holdback-policy.ts`): the entry then leaves the registry with a `failed`
+ * enrol-state record, its other follow-ups still fire, and it counts as
+ * `enrolFailed`.
+ *
  * **Observable (AC6).** After every run it persists a `{ ranAt, pendingDepth,
- * landed, droppedExempt, stillOpen, droppedClosed }` health snapshot to Redis
+ * landed, droppedExempt, stillOpen, droppedClosed, enrolFailed }` health snapshot to Redis
  * via {@link setMergeWatchHealth} so a stalled watcher is diagnosable.
  */
 
@@ -85,8 +84,6 @@ import { isEnrolledTier } from "../../holdback-policy.ts";
 import { viewPr } from "../../github/issues.ts";
 import { decodePrStateAndHeadRef } from "../../github/view-pr.ts";
 import { logger } from "../../logger.ts";
-import { recordOrchestratorSideMerge } from "../../capacity-floor.ts";
-import { publishOrchestratorShareMetric } from "../../metrics/publish.ts";
 import { recordDispatchPr } from "../../autopilot/dispatch-pr-link.ts";
 import { resolveGithubRepo } from "../../github/repo-handle.ts";
 
@@ -218,24 +215,6 @@ export interface HoldbackMergeWatchDeps {
   /** Persist the last-run health snapshot. Defaults to `setMergeWatchHealth`. */
   setHealth?: (record: MergeWatchHealthRecord) => Promise<void>;
   /**
-   * Stamp a landed merge into the capacity-floor history (issue #4299).
-   * Defaults to `recordOrchestratorSideMerge` — every PR this watcher
-   * observes lives on the orchestrator repo (the pending-enroll registry is
-   * fed exclusively by the orchestrator autopilot arming its own PRs), so a
-   * landing is orchestrator-side by definition. Tier-independent: the T1/
-   * unknown carry-up exemption governs outcome enrollment, not capacity
-   * accounting — a merged T1 PR is still a merged cycle the 25% floor counts.
-   */
-  recordCapacitySide?: typeof recordOrchestratorSideMerge;
-  /**
-   * Republish the orchestrator-share metric file after a capacity stamp
-   * (issue #4299) so `metrics/orchestrator-share.txt` — the declared
-   * `orchestrator-self-improvement-share` outcome — tracks the window instead
-   * of going stale between `cycle:completed` events (which no orchestrator
-   * flow publishes). Defaults to `publishOrchestratorShareMetric`.
-   */
-  publishShareMetric?: typeof publishOrchestratorShareMetric;
-  /**
    * Stamp the dispatch→PR link for a landed PR (issue #4405). The Builder
    * Health Scorecard derives Autonomy Rate + time-to-merge from these links,
    * and this chore is that link's only in-process writer (pre-#4405 the
@@ -253,9 +232,8 @@ export interface HoldbackMergeWatchDeps {
    * record at all, so the merge-event-enrol chore is the one that eventually
    * classifies + enrols it), this chore now ALSO records the outcome:
    * `enrolled` → `'enrolled'`, T1 → `'exempt'`, no outcome data → `'no-signal'`,
-   * an `enroll` `ok:false` → the shared attempt-failure ladder (this chore's
-   * OWN retry-forever-via-the-pending-registry behaviour is unchanged; this
-   * write is an additional observability row, not a new retry mechanism).
+   * an `enroll` `ok:false` → the shared attempt-failure ladder, whose
+   * `'failed'` verdict ends this chore's retries of that entry.
    * Defaults to the real `src/holdback.ts` writers. Best-effort — a write
    * failure logs and never blocks the mark/remove below.
    */
@@ -281,6 +259,8 @@ export interface HoldbackMergeWatchResult {
    * "PRs we are genuinely waiting on" and from `droppedExempt` (a landed PR).
    */
   droppedClosed: number;
+  /** Landed entries dropped with NO holdback watch: enroll attempts exhausted. */
+  enrolFailed: number;
   /** Entries left in place because a step failed (retried next tick). */
   retried: number;
 }
@@ -295,8 +275,7 @@ export interface HoldbackMergeWatchResult {
  *     without merging, which is terminal and drops the entry (#4119);
  *   - if already processed (per-PR marker set), just drop the stale entry;
  *   - otherwise fire `enrollHoldback` (which drops T1/unknown WITHOUT enrolling,
- *     AC4) + the cycle-record enrichment, the #4299 capacity stamp, and the
- *     #4405 dispatch→PR link, then mark + remove (AC1/AC3).
+ *     AC4) + the cycle-record enrichment and the #4405 dispatch→PR link, then mark + remove (AC1/AC3).
  *
  * Returns a summary; never throws (AC5). Persists a health snapshot (AC6).
  */
@@ -312,8 +291,6 @@ export async function runHoldbackMergeWatch(
   const recordCycleRecord =
     deps.recordCycleRecord ?? ((body) => recordCycle(body));
   const setHealth = deps.setHealth ?? setMergeWatchHealth;
-  const recordCapacitySide = deps.recordCapacitySide ?? recordOrchestratorSideMerge;
-  const publishShareMetric = deps.publishShareMetric ?? publishOrchestratorShareMetric;
   const recordPrLink = deps.recordPrLink ?? recordDispatchPr;
   const recordEnrolOutcomeFn = deps.recordEnrolState?.outcome ?? recordEnrolOutcome;
   const recordEnrolAttemptFailureFn = deps.recordEnrolState?.attemptFailure ?? recordEnrolAttemptFailure;
@@ -324,6 +301,7 @@ export async function runHoldbackMergeWatch(
     droppedExempt: 0,
     stillOpen: 0,
     droppedClosed: 0,
+    enrolFailed: 0,
     retried: 0,
   };
 
@@ -347,8 +325,6 @@ export async function runHoldbackMergeWatch(
       fetchMergeStatus,
       enroll,
       recordCycleRecord,
-      recordCapacitySide,
-      publishShareMetric,
       recordPrLink,
       recordEnrolOutcome: recordEnrolOutcomeFn,
       recordEnrolAttemptFailure: recordEnrolAttemptFailureFn,
@@ -358,7 +334,7 @@ export async function runHoldbackMergeWatch(
 
   await persistHealth(setHealth, result);
 
-  if (result.landed > 0 || result.droppedExempt > 0 || result.droppedClosed > 0) {
+  if (result.landed > 0 || result.droppedExempt > 0 || result.droppedClosed > 0 || result.enrolFailed > 0) {
     logger.info(
       {
         pending: result.pendingDepth,
@@ -366,6 +342,7 @@ export async function runHoldbackMergeWatch(
         droppedExempt: result.droppedExempt,
         stillOpen: result.stillOpen,
         droppedClosed: result.droppedClosed,
+        enrolFailed: result.enrolFailed,
         retried: result.retried,
       },
       "merge-watch: pass complete",
@@ -393,8 +370,6 @@ async function processOne(
       tasksMerged?: number;
       tasksAttempted?: number;
     }) => Promise<CycleRecordResult>;
-    recordCapacitySide: typeof recordOrchestratorSideMerge;
-    publishShareMetric: typeof publishOrchestratorShareMetric;
     recordPrLink: typeof recordDispatchPr;
     recordEnrolOutcome: typeof recordEnrolOutcome;
     recordEnrolAttemptFailure: typeof recordEnrolAttemptFailure;
@@ -452,23 +427,22 @@ async function processOne(
     // Fire the enroll. The server-side carry-up exemption drops T1/unknown-tier
     // WITHOUT enrolling (enrolled:false), so a landed exempt PR is dropped from
     // the registry without a baseline (AC4). A hard error (ok:false) leaves the
-    // entry to retry.
+    // entry to retry until its attempts are exhausted.
     const enrollRes: EnrollResult = await ctx.enroll({
       commitSha,
       prNumber,
       tier: entry.tier,
     });
+    let enrolFailed = false;
     if (enrollRes.ok === false) {
-      logger.error({ prNumber, err: { message: enrollRes.error } }, "merge-watch: enroll failed; retrying next tick");
-      // Issue #4632 INV-7: an additional observability row on the shared
-      // attempt-failure ladder — this chore's OWN retry-forever-via-the-
-      // pending-registry behaviour (ctx.result.retried below) is unchanged;
-      // this write never blocks it. Skipped for a tier-null entry (the #3078
-      // self-arm path never resolves a tier — the merge-event-enrol chore is
-      // the one that eventually classifies + enrols it).
+      // The shared attempt-failure ladder decides when to stop (issue #4632
+      // INV-7). Skipped for a tier-null entry: the merge-event-enrol chore
+      // classifies + enrols it, and `enrollHoldback` answers a null tier before
+      // any I/O, so that entry cannot fail permanently here.
+      let attemptState: "retrying" | "failed" = "retrying";
       if (entry.tier != null) {
         try {
-          await ctx.recordEnrolAttemptFailure({
+          attemptState = await ctx.recordEnrolAttemptFailure({
             commitSha,
             prNumber,
             tier: entry.tier,
@@ -479,8 +453,19 @@ async function processOne(
           logger.error({ prNumber, err }, "merge-watch: enrol-state attempt-failure write failed (non-fatal)");
         }
       }
-      ctx.result.retried += 1;
-      return;
+      if (attemptState === "retrying") {
+        logger.error({ prNumber, err: { message: enrollRes.error } }, "merge-watch: enroll failed; retrying next tick");
+        ctx.result.retried += 1;
+        return;
+      }
+      // Attempts exhausted: give up on the watch, not on the landing. The
+      // `failed` enrol-state row carries the operator's enrol action; the
+      // follow-ups below still fire so the merge stays accounted for.
+      logger.error(
+        { prNumber, commitSha, tier: entry.tier, err: { message: enrollRes.error } },
+        "merge-watch: enroll attempts exhausted; PR has NO holdback watch",
+      );
+      enrolFailed = true;
     }
 
     // Cycle-record merged-status enrichment: an idempotent duplicate post that
@@ -539,31 +524,6 @@ async function processOne(
       );
     }
 
-    // Issue #4299: capacity-ledger stamp. A landed orchestrator-repo PR is
-    // orchestrator-side by definition, so record it directly (no
-    // classification needed) and republish the share metric so the declared
-    // `orchestrator-self-improvement-share` outcome tracks the window. Fired
-    // BEFORE the enrolled marker for the same reason the enrichment is: a
-    // mark-write failure then retries (possibly double-stamping one entry in
-    // the 200-capped observability list) rather than silently losing the
-    // stamp — a visible duplicate beats an invisible gap in a soft signal.
-    // Best-effort: a failure logs and does not block the mark/remove below
-    // (the enrollment remains the correctness-bearing write). The cycleId
-    // matches the `dispatch.sh capacity-writeback` shape (`pr-<n>`) so manual
-    // and in-process writes join on one key.
-    try {
-      await ctx.recordCapacitySide(`pr-${prNumber}`, {
-        commitSha,
-        source: "merge-watch",
-      });
-      await ctx.publishShareMetric();
-    } catch (err: any) {
-      logger.error(
-        { prNumber, err },
-        "merge-watch: capacity stamp failed (non-fatal)",
-      );
-    }
-
     // Issue #4405: dispatch→PR link stamp. The Builder-Health Scorecard derives
     // Autonomy Rate + time-to-merge from these links, and this landed path is
     // the one place that observes every landed orchestrator PR with the PR
@@ -574,9 +534,8 @@ async function processOne(
     // independent: a droppedExempt (T1/unknown) landing is still a dispatched PR
     // that landed autonomously, and gating on enrolled tier would leave the
     // metric near-empty (live snapshot: landed:0, droppedExempt:6). Fired BEFORE
-    // the enrolled marker for the same reason the enrichment + capacity stamp
-    // are: a mark-write failure then retries the whole landed block rather than
-    // losing the link. Best-effort — `recordDispatchPr` returns a result object
+    // the enrolled marker for the same reason the enrichment is: a mark-write
+    // failure then retries the whole landed block rather than losing the link. Best-effort — `recordDispatchPr` returns a result object
     // and never throws; a non-ok result logs and does NOT block the mark/remove
     // below (the enrollment remains the only correctness-bearing write). The
     // underlying `putAutopilotPrLink` is idempotent on `prNumber` and keeps the
@@ -609,7 +568,9 @@ async function processOne(
     }
     await ctx.removePending(prNumber);
 
-    if (isEnrolledTier(entry.tier) && enrollRes.ok && "enrolled" in enrollRes && enrollRes.enrolled) {
+    if (enrolFailed) {
+      ctx.result.enrolFailed += 1;
+    } else if (isEnrolledTier(entry.tier) && enrollRes.ok && "enrolled" in enrollRes && enrollRes.enrolled) {
       ctx.result.landed += 1;
     } else {
       // Landed but not enrolled — T1/unknown, or an enrolled-tier PR whose
@@ -622,7 +583,8 @@ async function processOne(
     // writes NO record — the merge-event-enrol chore is the one that
     // eventually classifies + enrols it. Best-effort, never blocks the
     // mark/remove above (already committed by this point).
-    if (entry.tier != null) {
+    // An exhausted enroll already has its `failed` row.
+    if (entry.tier != null && enrollRes.ok) {
       const outcomeState = enrollRes.enrolled === true ? "enrolled" : classifyEnrolNoEnrollState(enrollRes.reason);
       try {
         await ctx.recordEnrolOutcome({
@@ -658,6 +620,7 @@ async function persistHealth(
       droppedExempt: result.droppedExempt,
       stillOpen: result.stillOpen,
       droppedClosed: result.droppedClosed,
+      enrolFailed: result.enrolFailed,
     });
   } catch (err: any) {
     logger.error({ err }, "merge-watch: health persist failed");

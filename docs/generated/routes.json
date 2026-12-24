@@ -78,8 +78,11 @@
       "path": "/api/allocation",
       "stability": "stable",
       "stabilityNote": null,
-      "consumers": [],
-      "home": "/api/allocation",
+      "consumers": [
+        "dashboard/src/components/pages/health/AllocationPanel.jsx",
+        "dashboard/src/components/pages/outcomes/BuilderHealth.jsx"
+      ],
+      "home": "/health",
       "areas": [
         "src/allocation/",
         "src/redis/",
@@ -234,7 +237,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -257,7 +259,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -280,7 +281,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -301,7 +301,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -322,7 +321,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -343,7 +341,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -364,7 +361,6 @@
         "src/logger.ts",
         "src/redis/",
         "src/schemas/",
-        "src/target-config.ts",
         "src/target-registry.ts"
       ],
       "source": {
@@ -887,40 +883,6 @@
     },
     {
       "method": "GET",
-      "path": "/api/capacity",
-      "stability": "stable",
-      "stabilityNote": null,
-      "consumers": [
-        "dashboard/src/pages/Health.jsx"
-      ],
-      "home": "/health",
-      "areas": [
-        "src/capacity-floor.ts",
-        "src/metrics/",
-        "src/schemas/"
-      ],
-      "source": {
-        "path": "src/api/capacity.ts"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/api/capacity/orchestrator-merge",
-      "stability": "stable",
-      "stabilityNote": null,
-      "consumers": [],
-      "home": "/api/capacity/orchestrator-merge",
-      "areas": [
-        "src/capacity-floor.ts",
-        "src/metrics/",
-        "src/schemas/"
-      ],
-      "source": {
-        "path": "src/api/capacity.ts"
-      }
-    },
-    {
-      "method": "GET",
       "path": "/api/autopilot/class-state",
       "stability": "stable",
       "stabilityNote": null,
@@ -1062,7 +1024,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1083,7 +1045,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1104,7 +1066,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1125,7 +1087,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1148,7 +1110,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1169,7 +1131,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1192,7 +1154,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1213,7 +1175,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -1234,7 +1196,7 @@
         "src/logger.ts",
         "src/operator-actions/",
         "src/schemas/",
-        "src/target-config.ts"
+        "src/target-registry.ts"
       ],
       "source": {
         "path": "src/api/design-concepts.ts"
@@ -2192,7 +2154,8 @@
       "home": "/api/recommendations",
       "areas": [
         "src/logger.ts",
-        "src/scheduler/"
+        "src/scheduler/",
+        "src/target/"
       ],
       "source": {
         "path": "src/api/recommendations.ts"

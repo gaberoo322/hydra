@@ -2,9 +2,6 @@
  * Regression tests for the metrics publisher (issue #315).
  *
  * Bug class this guards against:
- *   - `metrics/orchestrator-share.txt` missing on disk because the
- *     orchestrator never publishes it -> outcomes file adapter logs ENOENT
- *     every Meta-analysis tick.
  *   - Non-finite values (NaN, Infinity) silently written -> file adapter
  *     returns null and the outcome is permanently unobservable.
  *   - Missing `metrics/` directory crashing the publisher (it has to
@@ -18,7 +15,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  ORCHESTRATOR_OWNED_METRIC_QUERIES,
   isTargetMetricCandidateQuery,
   publishTargetOutcomeMetrics,
   writeMetricFile,
@@ -92,7 +88,7 @@ describe("round-trip — writer + outcomes file adapter", () => {
     assert.equal(await writeMetricFile(written, filePath), true);
 
     const outcome: Outcome = {
-      name: "orchestrator-self-improvement-share",
+      name: "sample-share",
       kind: "leading",
       direction: "up",
       source: "file",
@@ -333,26 +329,6 @@ describe("publishTargetOutcomeMetrics — Target /api/outcomes to metrics files 
     assert.equal(await exists(join(dir, "metrics")), false);
   });
 
-  test("orchestrator-owned metrics are excluded even when the Target serves that name", async () => {
-    const dir = await mkdtemp(join(root, "owned-"));
-    const ownedQuery = [...ORCHESTRATOR_OWNED_METRIC_QUERIES][0];
-    assert.equal(ownedQuery, "metrics/orchestrator-share.txt");
-    const mixed = [fileOutcome("owned-share", ownedQuery), fileOutcome("alpha-rate", "metrics/sample/alpha/rate.txt")];
-    const f = recordingFetch(() => jsonResponse({ "owned-share": 0.99, "alpha-rate": 4 }));
-    const res = await publishTargetOutcomeMetrics({
-      loadOutcomes: async () => ({ ok: true as const, outcomes: mixed }),
-      baseUrl: "http://t.test",
-      fetchImpl: f.impl,
-      root: dir,
-    });
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.candidates, 1);
-      assert.deepEqual(res.written, ["alpha-rate"]);
-    }
-    assert.equal(await exists(join(dir, ownedQuery)), false);
-  });
-
   test("empty candidate set makes no HTTP request and logs no failure", async () => {
     const dir = await mkdtemp(join(root, "empty-"));
     const f = recordingFetch(() => jsonResponse({}));
@@ -360,7 +336,7 @@ describe("publishTargetOutcomeMetrics — Target /api/outcomes to metrics files 
       publishTargetOutcomeMetrics({
         loadOutcomes: async () => ({
           ok: true as const,
-          outcomes: [fileOutcome("owned-share", "metrics/orchestrator-share.txt")],
+          outcomes: [fileOutcome("outside-metrics", "config/value.txt")],
         }),
         baseUrl: "http://t.test",
         fetchImpl: f.impl,
@@ -400,7 +376,6 @@ describe("publishTargetOutcomeMetrics — Target /api/outcomes to metrics files 
     assert.equal(isTargetMetricCandidateQuery("metrics/../config/x.txt"), false);
     assert.equal(isTargetMetricCandidateQuery("/abs/metrics/a.txt"), false);
     assert.equal(isTargetMetricCandidateQuery("config/a.txt"), false);
-    assert.equal(isTargetMetricCandidateQuery("metrics/orchestrator-share.txt"), false);
   });
 });
 

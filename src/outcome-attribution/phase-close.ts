@@ -12,13 +12,15 @@
  *
  * The dark-metric skip (null baseline OR null current ⇒ NO row, never a
  * synthetic zero) is carried by the #2629 `recordWindow` this phase delegates
- * to, unchanged by the split. FAIL-LOUD is preserved: every failure
+ * to, unchanged by the split. An unreadable Target Outcomes set is not a dark
+ * metric: every due window stays open for a later tick. FAIL-LOUD is preserved: every failure
  * `console.error`'s with the `[attribution]` prefix and increments
  * `result.errors`; the phase never throws.
  */
 
 import {
   type LeadingOutcomeSample,
+  type LeadingOutcomeSnapshot,
 } from "../outcome-regression.ts";
 import {
   recordWindow,
@@ -38,10 +40,10 @@ import type { AttributionRecordResult } from "./subscribe.ts";
 /** Context for the CLOSE phase ({@link closeDueWindows}). */
 export interface CloseWindowsCtx {
   ledger: AttributionLedger;
-  snapshot: (filePath?: string) => Promise<LeadingOutcomeSample[]>;
+  snapshot: (filePath?: string) => Promise<LeadingOutcomeSnapshot>;
   listWindowsFn: typeof listOpenWindows;
   closeWindowFn: typeof closeWindow;
-  outcomesFile: string;
+  outcomesFile: string | undefined;
   nowMs: number;
   result: AttributionRecordResult;
 }
@@ -67,7 +69,17 @@ export async function closeDueWindows(ctx: CloseWindowsCtx): Promise<void> {
   // current snapshot (each compares to its OWN persisted baseline).
   let current: LeadingOutcomeSample[];
   try {
-    current = await ctx.snapshot(ctx.outcomesFile);
+    const snap = await ctx.snapshot(ctx.outcomesFile);
+    if (snap.ok === false) {
+      // Closing now would drain every due window with no observation row, so
+      // leave them all open for a later tick.
+      console.error(
+        `[attribution] record: Target Outcomes unreadable during close; leaving ${due.length} due window(s) open: ${snap.errors.join("; ")}`,
+      );
+      ctx.result.errors += 1;
+      return;
+    }
+    current = snap.samples;
   } catch (err: any) {
     console.error(
       `[attribution] record: snapshot (current) threw during close: ${err?.message || String(err)}`,

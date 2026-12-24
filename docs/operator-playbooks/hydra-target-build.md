@@ -76,7 +76,7 @@ If either fails, stop. Do not delegate.
 
 **Delegated mode (spawn tool available):** spawn the child with
 `Agent(run_in_background=true, ...)` and the prompt below, passing `$task` if
-provided. **Immediately after spawning, poll the child to a terminal state in
+provided and always forwarding the parent's trailing `--target <id>` pair after it (the child's own seam preamble binds the id from it). **Immediately after spawning, poll the child to a terminal state in
 the FOREGROUND** — repeated status checks with a bounded interval between
 them, in THIS session — before your final message. Do NOT end your turn on a
 still-running child, a narrated future wait ("I'll relay its summary once it
@@ -121,7 +121,7 @@ hydra raw POST /cycle/register "{\"cycleId\":\"$CYCLE_ID\",\"source\":\"claude\"
 
 ### 0.6. Create the target worktree
 
-Symmetric with how `hydra-dev` worktree-isolates `~/hydra`. The target repo (`$TARGET_WS`) is a separate git repo — the harness can't isolate it for us. Create one ourselves with the shared create+verify block below (the ONE source every self-isolated Target class runs; `$TARGET_WS` / `$TARGET_APP_DIR` come from the seam preamble above, and `TARGET_WT_BASE` stays at its `origin/main` default here, except on a resume dispatch — see Step 0.7):
+Symmetric with how `hydra-dev` worktree-isolates `~/hydra`. The target repo (`$TARGET_WS`) is a separate git repo — the harness can't isolate it for us. Create one ourselves with the shared create+verify block below (the ONE source every self-isolated Target class runs; `$TARGET_WS` / `$TARGET_APP_DIR` come from the seam preamble above, and `TARGET_WT_BASE` stays at its `origin/$TARGET_BASE_BRANCH` default here, except on a resume dispatch — see Step 0.7):
 
 @include _fragments/target-self-isolation-preamble.md
 
@@ -148,7 +148,8 @@ export HYDRA_GATE_DIR="${TARGET_WT}.hydra-gate"
 ```bash
 # Fail closed: a missing or malformed manifest prints nothing exportable and
 # exits 1, so the build aborts instead of guessing a verify command.
-_target_seam_sh=$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --manifest-root "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}") || { echo "ABORT: [target-manifest] no valid manifest in $TARGET_WT (see ADR-0026)" >&2; exit 1; }
+TARGET_ID='<id after the trailing --target in the skill arguments, else empty>'
+_target_seam_sh=$(cd "$HOME/hydra" && npx tsx scripts/target/print-target-facts.ts --sh --manifest-root "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" ${TARGET_ID:+--target "$TARGET_ID"}) || { echo "ABORT: [target-manifest] no valid manifest in $TARGET_WT (see ADR-0026)" >&2; exit 1; }
 eval "$_target_seam_sh"
 unset _target_seam_sh
 ```
@@ -250,29 +251,14 @@ git status --short
 ```
 
 Load context (parallel):
-- `~/hydra/config/direction/priorities.md`
-- `~/hydra/config/direction/vision.md`
+- `$TARGET_WS/.hydra/direction/priorities.md`
+- `$TARGET_WS/.hydra/direction/vision.md`
 - The Target board (open issues), via **REST** — never `gh --json` / GraphQL (ADR-0031 Decision 6): `gh api -X GET search/issues -f q="repo:$TARGET_GH_REPO is:issue is:open" --jq '.items[] | "#\(.number) [\(.labels | map(.name) | join(","))] \(.title)"'`.
 
-> **Direction docs are a mirror — refresh if stale.** The
-> `~/hydra/config/direction/priorities.md` file loaded above is the
-> orchestrator's COMMITTED copy and the runtime source of truth for the
-> in-process readers. The LIVE docs that
-> `/hydra-target-research` writes each cycle live in the Target repo at
-> `$HYDRA_TARGET_REPO/direction/` (falls back to `$TARGET_WS/direction/` when
-> `HYDRA_TARGET_REPO` is unset — see `src/target-config.ts`).
-> Nothing auto-syncs the two, so the orch copy can lag the research cycle by
-> milestones. The
-> Turn Snapshot's `direction-drift` collector sets `direction_drift` true when the
-> committed orch copy differs from the live Target docs. When you see that
-> signal (or notice the loaded `priorities.md` frontmatter `updated:` lagging
-> the Target's), refresh the committed copy on a feature branch and open a PR —
-> never write into `config/direction/` from a read-only collector or from the
-> deploy tree (a dirty serving tree blocks the deploy):
->
-> ```bash
-> cp "${HYDRA_TARGET_REPO:-$TARGET_WS}"/direction/priorities.md ~/hydra/config/direction/priorities.md
-> ```
+> **Direction docs live in the Target.** They are read straight from the active
+> Target's `.hydra/direction/` through the Target Registry (`src/target/direction.ts`),
+> fresh on every read; the orchestrator keeps no copy, so there is nothing to
+> refresh or mirror.
 
 > **Superseded direction docs are non-groundable — check the banner before you plan from a doc.** A direction doc whose premise has been retired carries a machine-readable header banner as its first non-blank content line:
 >
@@ -349,7 +335,7 @@ if [ -n "${ANCHOR_NUM:-}" ]; then
   if gh api --paginate "repos/$TARGET_GH_REPO/issues/$ANCHOR_NUM/comments" >"$OD_TMP" 2>/dev/null; then
     # --paginate concatenates pages as adjacent JSON arrays; jq -s add merges
     # them into one. The pure selector tolerates the raw REST objects as-is.
-    if jq -s 'add' "$OD_TMP" >"$OD_TMP.merged" 2>/dev/null && [ -f "$DC_CLI" ] && OD_OUT=$(node --experimental-strip-types "$DC_CLI" select-decision <"$OD_TMP.merged"); then
+    if jq -s 'add' "$OD_TMP" >"$OD_TMP.merged" 2>/dev/null && [ -f "$DC_CLI" ] && OD_OUT=$(node --experimental-strip-types "$DC_CLI" select-decision --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" <"$OD_TMP.merged"); then
       OPERATOR_DECISION_JSON="$OD_OUT"
     else
       echo "hydra-target-build: WARN: operator-decision selection FAILED for ${ANCHOR_REF:-issue-$ANCHOR_NUM} (jq/node error after a successful read) — proceeding on the issue body alone (fail-open)" >&2
@@ -445,7 +431,7 @@ Challenge:
    eval "$TARGET_VERIFY_TYPECHECK"   # red ⇒ NOT orphaned
    # plus the Target's own dead-code ratchet script, if its package.json declares one
    ```
-   An empty bare-basename grep is only a *hint*; the retire is safe **only** when typecheck/deadcode still pass. When a `wire-or-retire` ledger row is the anchor, the row itself is the authoritative orphan source — trust it over a hand-grep, and re-verify each module against `origin/main` before deleting (the ledger lags the active retire wave).
+   An empty bare-basename grep is only a *hint*; the retire is safe **only** when typecheck/deadcode still pass. When a `wire-or-retire` ledger row is the anchor, the row itself is the authoritative orphan source — trust it over a hand-grep, and re-verify each module against `origin/$TARGET_BASE_BRANCH` before deleting (the ledger lags the active retire wave).
 
 If rejected, replan narrower.
 
@@ -483,7 +469,7 @@ DC_KEY="hydra:target:design-concept:${ANCHOR_REF}"
 DC_CLI="${HYDRA_GATE_DIR:-}/scripts/target/target-design-concept.ts"
 if [ -f "$DC_CLI" ]; then
   # SERVING manifest; paths on stdin (zsh won't split); non-zero exit captures.
-  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture --stdin <<<"${EXPECTED_PATHS:-}")
+  CAPTURE=$(TARGET_MANIFEST_ROOT="$TARGET_WS" node --experimental-strip-types "$DC_CLI" should-capture --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --stdin <<<"${EXPECTED_PATHS:-}")
 else
   # Fail CLOSED: this step only runs for risk-critical builds, so a missing
   # mirror must not silently skip the artifact. Treat as capture-required and
@@ -497,13 +483,13 @@ if [ "$CAPTURE" = "no" ]; then
 else
   # Reuse-on-retry: if a prior attempt persisted one, read it back and reuse.
   EXISTING=$(docker exec hydra-redis-1 redis-cli GET "$DC_KEY" 2>/dev/null)
-  REUSED=$(node --experimental-strip-types "$DC_CLI" parse "$EXISTING")
+  REUSED=$(node --experimental-strip-types "$DC_CLI" parse "$EXISTING" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}")
 
   # staleness: a persisted artifact captured BEFORE the latest
   # operator decision — or one carrying no `operatorDecision` field at all —
   # must NOT be reused. Discard and fall through to recapture.
   if [ -n "$REUSED" ] && [ -n "${OPERATOR_DECISION_JSON:-}" ]; then
-    STALE=$(node --experimental-strip-types "$DC_CLI" stale "$REUSED" "$OPERATOR_DECISION_JSON")
+    STALE=$(node --experimental-strip-types "$DC_CLI" stale "$REUSED" "$OPERATOR_DECISION_JSON" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}")
     if [ "$STALE" != "fresh" ]; then  # anything but a clean "fresh" (incl. a node failure) recaptures
       echo "persisted design-concept for $ANCHOR_REF predates the latest operator decision — recapturing"
       REUSED=""
@@ -512,7 +498,7 @@ else
 
   if [ -n "$REUSED" ]; then
     echo "reusing persisted design-concept for $ANCHOR_REF (retry):"
-    printf '%s\n' "$REUSED" | node --experimental-strip-types "$DC_CLI" summarize
+    printf '%s\n' "$REUSED" | node --experimental-strip-types "$DC_CLI" summarize --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"
     # Fold the reused artifact into the plan you hand the executor role.
   else
     # First attempt (or corrupt prior value): the planner authors the four
@@ -523,7 +509,7 @@ else
     if [ -n "${OPERATOR_DECISION_JSON:-}" ]; then
       DC_INPUT_JSON=$(printf '%s' "$DC_INPUT_JSON" | jq --argjson od "$OPERATOR_DECISION_JSON" '. + {operatorDecision: $od}')
     fi
-    DC_JSON=$(node --experimental-strip-types "$DC_CLI" build "$DC_INPUT_JSON")
+    DC_JSON=$(node --experimental-strip-types "$DC_CLI" build "$DC_INPUT_JSON" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}")
     # Persist per-anchor with a 14-day TTL so a stale anchor self-cleans.
     # Never SET an empty artifact (a failed build prints nothing).
     if [ -n "$DC_JSON" ]; then
@@ -548,11 +534,11 @@ consumer; it never blocks a merge by itself.
 
 ### 5. Execute
 
-Step 0.6 already created `$TARGET_WT` on branch `feature/$CYCLE_ID` off `origin/main`. Stay in that worktree — do NOT `cd` into `$TARGET_WS`, do NOT `git checkout main`, do NOT `git pull` from the main checkout (that is a race).
+Step 0.6 already created `$TARGET_WT` on branch `feature/$CYCLE_ID` off `origin/$TARGET_BASE_BRANCH`. Stay in that worktree — do NOT `cd` into `$TARGET_WS`, do NOT check out the base branch, do NOT `git pull` from the main checkout (that is a race).
 
 ```bash
 cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
-git status --short    # must be clean — we just branched off origin/main
+git status --short    # must be clean — we just branched off origin/$TARGET_BASE_BRANCH
 ```
 
 **Path discipline for Read/Edit/Write tools:** every `file_path` argument MUST be either repo-relative (e.g. `$TARGET_APP_SUBDIR/src/foo.ts`) when cwd is `$TARGET_WT`, OR an absolute path anchored to `$TARGET_WT/...`. Do NOT construct paths directly under `$TARGET_APP_DIR/...` (the main checkout) — those bypass the worktree and write to the main checkout. This applies to **Read** too: reading the main-checkout copy of a file anchors you on the path your later Edit/Write would ghost-write into the main tree. The `worktree-write-fence.sh` PreToolUse hook denies a subagent's Edit/Write/MultiEdit into the main checkout (not Bash), naming the worktree root plus relative path — re-issue under `$TARGET_WT/` rather than `cd`-ing out of the worktree.
@@ -587,7 +573,7 @@ cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}/$TARGET_APP
 # The leaf probes worktree-local node_modules presence/symlink itself and
 # answers in one JSON line; the playbook never re-derives the decision.
 LOCKFILE_CHANGED=false
-git diff --quiet origin/main -- package.json package-lock.json || LOCKFILE_CHANGED=true
+git diff --quiet "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" -- package.json package-lock.json || LOCKFILE_CHANGED=true
 DECISION=$(node "$HYDRA_GATE_DIR/scripts/target/verify-install-decision.ts" \
   --app-dir "$PWD" --lockfile-changed "$LOCKFILE_CHANGED")
 ACTION=$(printf '%s' "$DECISION" | jq -r '.action')
@@ -700,7 +686,7 @@ with throwaway tests against untouched lines to chase those mutants.
 
 Handle it as follows:
 - **Confirm the diff is genuinely pure-enrichment** for the scanned file: `git
-  diff "$(git merge-base origin/main HEAD)"...HEAD -- <large-file>` shows only
+  diff "$(git merge-base origin/$TARGET_BASE_BRANCH HEAD)"...HEAD -- <large-file>` shows only
   additive/annotative hunks, no edit to an existing executable line. If your
   diff *does* change logic in that file, the gate verdict stands — fix the
   surviving mutants normally.
@@ -720,7 +706,7 @@ Handle it as follows:
 cd "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}"
 # CHANGED_FILES: the raw repo-rooted diff (the gate strips appSubdir itself).
 # The merge base is resolved first: the Bash guard refuses nested `$( $( ) )`.
-MERGE_BASE=$(git merge-base origin/main HEAD)
+MERGE_BASE=$(git merge-base "origin/${TARGET_BASE_BRANCH:?unset - re-run the seam preamble in this Bash call}" HEAD)
 CHANGED_FILES=$(git diff --name-only "${MERGE_BASE}"...HEAD)
 # $TARGET_APP_SUBDIR comes from the Step 0.6 manifest re-resolution ('' = repo-root app).
 [ "${TARGET_MANIFEST_ROOT:-}" = "${TARGET_WT:?unset - re-run the seam preamble in this Bash call}" ] || { echo "ABORT: manifest facts not read from \$TARGET_WT - re-run the Step 0.6 manifest re-resolution in this Bash call" >&2; exit 1; }
@@ -728,14 +714,13 @@ CHANGED_FILES=$(git diff --name-only "${MERGE_BASE}"...HEAD)
 CHANGED_FILES="$CHANGED_FILES" \
 TARGET_PROJECT_DIR="$TARGET_WT/$TARGET_APP_SUBDIR" \
 TARGET_MANIFEST_ROOT="$TARGET_WS" \
-  npx tsx "$HYDRA_GATE_DIR/scripts/target/mutation-check.ts"
+  npx tsx "$HYDRA_GATE_DIR/scripts/target/mutation-check.ts" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"
 ```
 
 Exit codes: 0 = pass (or skipped/neutral), 2 = kill-rate below the floor (block
-merge), 1 = usage/unexpected error. Tune the floor with
-`TARGET_MUTATION_KILL_FLOOR` (default 60 — higher than the Orchestrator base
-because every file the gate reaches is on the Target's declared risk surface) and the time budget
-with `MUTATION_TIME_BUDGET_MS`. A `[quick-fix]` tag in `PR_BODY` writes a
+merge), 1 = usage/unexpected error. The floor's home is the manifest's
+`riskCritical.mutationKillFloor`; `TARGET_MUTATION_KILL_FLOOR` overrides it.
+Tune the time budget with `MUTATION_TIME_BUDGET_MS`. A `[quick-fix]` tag in `PR_BODY` writes a
 neutral status and exits 0, mirroring the Orchestrator gate's exemption.
 
 ### 6.5. Glossary / ADR gate
@@ -857,7 +842,7 @@ The `blocked` move reads the blocker from the anchor's issue body, not your comm
 
 > **Resume dispatches (Step 0.7) NEVER reach this phase** — the PR already exists (`resume_pr`) and the Target's automerge owns merging. The resume's shipping step is one fast-forward push (`git push origin HEAD:$RESUME_BRANCH`, Step 0.7's push contract) plus the `needs-dev-resume` → `needs-qa` relabel, preceded by the closing-ref guard and fence-label mirror (Step 0.7 pre-push guards); no PR creation, no merge, no changelog fragment, no deploy steps.
 
-> **CONTEXT POINTER:** when you reach the merge phase, read `hydra-target-build-merge-flow.md` (sibling of this SKILL.md). It owns Steps 7–10: the MANDATORY pre-merge health baseline, the PR-only merge path (the build never pushes to `main` and never deploys), the 7b outcome table (already-merged-post-green is SUCCESS; a fenced PR is the operator's to merge, and the fence reads the PR's own labels first, then its linked issues and the anchor, failing closed), deploy observation, post-merge verify with the revert-PR path, the alarm-only health smoke check, worktree cleanup, state sync, the friction report and the summary table.
+> **CONTEXT POINTER:** when you reach the merge phase, read `hydra-target-build-merge-flow.md` (sibling of this SKILL.md). It owns Steps 7–10: the MANDATORY pre-merge health baseline, the PR-only merge path (the build never pushes to the base branch and never deploys), the 7b outcome table (already-merged-post-green is SUCCESS; a fenced PR is the operator's to merge, and the fence reads the PR's own labels first, then its linked issues and the anchor, failing closed), deploy observation, post-merge verify with the revert-PR path, the alarm-only health smoke check, worktree cleanup, state sync, the friction report and the summary table.
 
 Step 8.5 worktree cleanup runs on every successful build, the resume arm included; its recipe lives once, in `hydra-target-build-merge-flow.md` Step 8.5.
 
@@ -867,7 +852,7 @@ Step 8.5 worktree cleanup runs on every successful build, the resume arm include
 
 - **Hydra orchestrator**: `~/hydra/` (TS, ESM, node:test)
 - **Target**: `$TARGET_APP_DIR` (verify commands per the target's own `.hydra/manifest.json`; stack, framework versions, and conventions per the Target's own docs — `$TARGET_WS/CONTEXT.md`, plus `$TARGET_APP_DIR/AGENTS.md` / `CLAUDE.md` when present)
-- **Config**: `~/hydra/config/direction/`
+- **Direction docs**: `$TARGET_WS/.hydra/direction/`
 - **Backlog/API**: `bin/hydra` → http://localhost:4000
 - **Redis**: `docker exec hydra-redis-1 redis-cli`
 

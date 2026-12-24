@@ -34,6 +34,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const FRAGMENT_PATH = join(
@@ -140,7 +141,7 @@ function runStep21(opts: RunOpts): RunResult {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         HYDRA_ROOT: REPO_ROOT,
-        HYDRA_TARGET_GITHUB_REPO: "example/target",
+        HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "target", repo: "example/target" }]),
         GH_LOG: ghLogPath,
         API_LOG: apiLogPath,
         HYDRA_LOG: hydraLogPath,
@@ -435,7 +436,7 @@ function runStep31(opts: Run31Opts): Run31Result {
         GH_LOG: ghLogPath,
         HYDRA_LOG: hydraLogPath,
         HYDRA_ROOT: REPO_ROOT,
-        HYDRA_TARGET_GITHUB_REPO: "example/target",
+        HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "target", repo: "example/target" }]),
       },
     });
     const all = (res.stdout ?? "").split("\n").filter((l) => l.length > 0);

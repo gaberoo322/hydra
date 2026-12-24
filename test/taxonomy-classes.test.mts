@@ -38,6 +38,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { DURATION_PATTERNS } from "../scripts/ci/playbook-vocabulary-ratchet.ts";
+import { ledgerState, runDecide } from "./_helpers/decide-harness.mts";
+import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 
 import {
   BRAIN_BASE,
@@ -49,6 +51,7 @@ import {
 
 import {
   CLASSES_WITHOUT_CYCLE_RECORD,
+  ALLOCATION_OVERHEAD_CLASS_NAMES,
   CLASSES_WITH_CYCLE_RECORD,
   DISPATCH_CLASSES,
   PIPELINE_SLOT_NAMES,
@@ -74,6 +77,8 @@ const TURN_SNAPSHOT_PY = join(REPO_ROOT, "scripts", "autopilot", "turn_snapshot.
 const RUN_LEDGER_PY = join(REPO_ROOT, "scripts", "autopilot", "run_ledger.py");
 const TAXONOMY_PY = join(REPO_ROOT, "scripts", "autopilot", "taxonomy.py");
 const ADMISSION_PY = join(REPO_ROOT, "scripts", "autopilot", "admission.py");
+const DECIDE_LANES_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_lanes.py");
+const DECIDE_ALLOCATION_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_allocation.py");
 const REAP_PY = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
 
 // The exact alphabet decide.py embedded before slice #1670 — order matters
@@ -368,10 +373,8 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]);
     assert.notDeepEqual(order, [...PIPELINE_SLOT_NAMES],
       "pipeline_priority must not collapse onto the taxonomy's row order");
-    assert.match(src, /\n    for cls in pipeline_priority:\n/);
     assert.match(src, /\n    pipeline_priority = PIPELINE_PRIORITY\n/);
     assert.match(src, /\nSIGNAL_LOOP_ORDER = \(\n    "health",\n/);
-    assert.match(src, /\n    for sig in SIGNAL_LOOP_ORDER:\n/);
     for (const forbidden of [
       /for \w+ in _SLOT_SELECTORS/,
       /for \w+ in _SIGNAL_SELECTORS/,
@@ -380,6 +383,22 @@ describe("taxonomy: decide.py derives identical tuples from the same file", () =
     ]) {
       assert.doesNotMatch(brain.joined, forbidden, `a selector registry must never become an ordering source (${forbidden})`);
     }
+  });
+
+  test("both rule loops decide classes in ordering-tuple order, every Target of a class before the next class", () => {
+    const [pipeline, signal] = runBrainProbe([
+      "import decide",
+      "print(json.dumps([list(decide.PIPELINE_PRIORITY), list(decide.SIGNAL_LOOP_ORDER)]))",
+    ]) as string[][];
+    const state = withTurnSnapshot(ledgerState());
+    state.turn_snapshot.targets = { alpha: { signals: {}, paused: false }, beta: { signals: {}, paused: false } };
+    const decided: string[] = runDecide(state, null)
+      .events.filter((e: any) => e.event === "dispatch_decision")
+      .map((e: any) => e.class);
+    assert.ok(decided.filter((c) => c === "dev_target").length === 2, "fixture must decide dev_target once per Target");
+    // Collapsing adjacent repeats leaves each class once only if the walk is class-major.
+    const walked = decided.filter((c, i) => c !== decided[i - 1]);
+    assert.deepEqual(walked, [...pipeline, ...signal]);
   });
 });
 
@@ -525,6 +544,9 @@ function copyBrainInto(dir: string) {
   copyFileSync(TAXONOMY_PY, join(dir, "taxonomy.py"));
   // The pure dispatch-admission verdict (#5478) — decide.py imports it.
   copyFileSync(ADMISSION_PY, join(dir, "admission.py"));
+  // The per-Target decision lanes (#6067) — decide.py imports them.
+  copyFileSync(DECIDE_LANES_PY, join(dir, "decide_lanes.py"));
+  copyFileSync(DECIDE_ALLOCATION_PY, join(dir, "decide_allocation.py"));
 }
 
 /** Import decide.py from `dir` (a tempdir copy) and return the spawn result. */
@@ -1136,6 +1158,24 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
     }
   });
 
+  test("parseClassTaxonomy rejects a row missing allocationOverhead or carrying a non-boolean", () => {
+    const rows = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"));
+    const missing = structuredClone(rows);
+    delete missing.classes[0].allocationOverhead;
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(missing)), /lacks required column.*allocationOverhead/);
+    const wrongType = structuredClone(rows);
+    wrongType.classes[0].allocationOverhead = "yes";
+    assert.throws(() => parseClassTaxonomy(JSON.stringify(wrongType)), /allocationOverhead must be a boolean/);
+  });
+
+  test("ALLOCATION_OVERHEAD_CLASS_NAMES is exactly the rows flagged allocationOverhead, in file order", () => {
+    const flagged = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "autopilot", "classes.json"), "utf-8"))
+      .classes.filter((r: { allocationOverhead: boolean }) => r.allocationOverhead)
+      .map((r: { name: string }) => r.name);
+    assert.deepEqual([...ALLOCATION_OVERHEAD_CLASS_NAMES], flagged);
+    assert.ok(ALLOCATION_OVERHEAD_CLASS_NAMES.length > 0, "at least one overhead class must exist");
+  });
+
   test("CLASSES_WITHOUT_CYCLE_RECORD is the exact complement, in file order", () => {
     const expected = DISPATCH_CLASSES.filter(
       (r) => !r.cycleRecord,
@@ -1201,8 +1241,7 @@ describe("taxonomy: cycle-record coverage from the cycleRecord column (issues #4
 });
 
 // ---------------------------------------------------------------------------
-// Issue #5472 — ONE Python loader (taxonomy.py); scope exclusion DERIVED from the
-// `scope` column; order tuples checked against the rows at import.
+// Issue #5472 — ONE Python loader (taxonomy.py); order tuples checked against the rows at import.
 // ---------------------------------------------------------------------------
 
 const AUTOPILOT_DIR = join(REPO_ROOT, "scripts", "autopilot");
@@ -1218,64 +1257,6 @@ function probeAutopilot(body: string, env: Record<string, string> = {}): any {
 }
 
 describe("taxonomy.py: the one loader (#5472)", () => {
-  // The hand-kept tuples this ticket deleted (decide.py SCOPE_*_EXCLUDE), pinned
-  // here as the expected answer the `scope` column must keep producing.
-  const ORCH_ONLY_EXCLUDED = [
-    "dev_target", "research_target", "experiment_target", "qa_target", "sweep_target", "discover_target",
-    "cleanup_target", "wire_or_retire_target", "design_qa_target",
-  ];
-  const TARGET_ONLY_EXCLUDED = [
-    "dev_orch", "research_orch", "qa_orch", "sweep_orch", "discover_orch",
-    "design_concept_orch", "scout_orch", "architecture_orch", "retro_orch", "cleanup_orch",
-    "skill_prune", "wayfinder_orch", "tickets_orch",
-  ];
-
-  test("derived scope exclusion equals the retired hand-kept lists for every class and scope", () => {
-    const got = probeAutopilot(`
-import decide, taxonomy
-names = [r["name"] for r in decide.CLASS_TAXONOMY]
-out = {}
-for sc in ("all", "orch-only", "target-only"):
-    d = [n for n in names if decide.scope_excluded(sc, n)]
-    t = [n for n in names if taxonomy.scope_excluded(sc, n)]
-    assert d == t, (sc, d, t)
-    out[sc] = d
-print(json.dumps(out))
-`);
-    assert.deepEqual(got["all"], []);
-    assert.deepEqual([...got["orch-only"]].sort(), [...ORCH_ONLY_EXCLUDED].sort());
-    assert.deepEqual([...got["target-only"]].sort(), [...TARGET_ONLY_EXCLUDED].sort());
-  });
-
-  test("scope `both` rows (health) are never excluded; an unknown class is never excluded", () => {
-    const got = probeAutopilot(`
-import taxonomy
-print(json.dumps([taxonomy.scope_excluded(s, c) for s in ("orch-only", "target-only", "all") for c in ("health", "no_such_class")]))
-`);
-    assert.deepEqual(got, [false, false, false, false, false, false]);
-  });
-
-  test("INV-008 flags a wrong-scope dispatch of every non-both class, including cleanup_target and wayfinder_orch", () => {
-    const flagged = probeAutopilot(`
-import taxonomy, assert_invariants as a
-out = {}
-for r in taxonomy.load_taxonomy():
-    for scope, bad in (("orch-only", "target"), ("target-only", "orch")):
-        if r["scope"] != bad:
-            continue
-        try:
-            a.check_inv008([{"type": "dispatch", "slot": r["name"]}], {"limits": {"scope": scope}})
-            out[r["name"]] = False
-        except a.InvariantError as e:
-            out[r["name"]] = e.code == "INV-008"
-print(json.dumps(out))
-`);
-    assert.equal(flagged["cleanup_target"], true);
-    assert.equal(flagged["wayfinder_orch"], true);
-    for (const [name, ok] of Object.entries(flagged)) assert.equal(ok, true, `${name} must trip INV-008 under the wrong scope`);
-    assert.equal(Object.keys(flagged).length, ORCH_ONLY_EXCLUDED.length + TARGET_ONLY_EXCLUDED.length);
-  });
-
   test("no Python file but taxonomy.py parses classes.json; taxonomy.py imports neither decide nor decide_base", () => {
     const offenders: string[] = [];
     for (const f of readdirSync(AUTOPILOT_DIR).filter((n) => n.endsWith(".py") && n !== "taxonomy.py")) {
@@ -1310,7 +1291,7 @@ print(json.dumps(out))
     }
   });
 
-  test("a missing HYDRA_CLASSES_JSON fails carry-classes cleanly (exit 1, no traceback) and INV-008 as InvariantError; the default file still works", () => {
+  test("a missing HYDRA_CLASSES_JSON fails carry-classes cleanly (exit 1, no traceback) ; the default file still works", () => {
     const dir = mkdtempSync(join(tmpdir(), "taxonomy-carry-"));
     try {
       const missing = join(dir, "nope.json");
@@ -1319,15 +1300,6 @@ print(json.dumps(out))
       assert.equal(bad.status, 1, bad.stderr);
       assert.match(bad.stderr, /carry-classes failed/);
       assert.doesNotMatch(bad.stderr, /Traceback/);
-      const inv = probeAutopilot(`
-import assert_invariants as a
-try:
-    a.check_inv008([{"type": "dispatch", "slot": "dev_target"}], {"limits": {"scope": "orch-only"}})
-    print(json.dumps("no-raise"))
-except a.InvariantError as e:
-    print(json.dumps(e.code))
-`, { HYDRA_CLASSES_JSON: missing });
-      assert.equal(inv, "INV-008");
       // Sibling shape: the default taxonomy keeps its old verdict.
       const ok = spawnSync("python3", [ledger, "carry-classes"], { encoding: "utf-8", env: { ...process.env, HYDRA_CLASSES_JSON: "" } });
       assert.equal(ok.status, 0, ok.stderr);

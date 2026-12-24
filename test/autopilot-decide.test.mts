@@ -18,7 +18,7 @@
  *   1. Pipeline-protected dispatch (qa_orch / dev_orch / research_orch / ...)
  *   2. Confidence threshold + research force-dispatch
  *   3. Option C merge policy (T1-T4 monotonic ladder, mechanical carve-out, scope-justif)
- *   4. Scope filter (exclusion mask, INV-008)
+ *   4. The retired scope limit is ignored (ADR-0048 D2)
  *   5. Completion reap + INV-006 ordering
  *   6. Termination (budget / wall-clock / idle / failure backstop)
  *   7. Signal classes (cooldowns + presence)
@@ -610,66 +610,40 @@ describe("decide.py — emergency brake (#744)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. Scope filter (exclusion mask, INV-008)
+// 4. The retired scope limit is ignored (ADR-0048 D2)
 // ---------------------------------------------------------------------------
 
-describe("decide.py — scope filter exclusion mask (INV-008)", () => {
-  test("orch-only scope drops dev_target / research_target / qa_target/sweep_target/discover_target", () => {
+describe("decide.py — a scope left in an old run's state file is ignored (ADR-0048 D2)", () => {
+  const planWith = (scope?: string) => {
     const state = ledgerState({
-      scope: "orch-only",
-      signals: {
-        target_board_work_available: true,
-        target_board_research_due: true,
-        needs_qa_target: true,
-        needs_triage_target: true,
-        target_backfill_idle: true,
-      },
-    });
-    const plan = runDecide(state, null);
-    const types = (plan.actions ?? []).map((a: any) => a.slot ?? null);
-    assert.equal(types.includes("dev_target"), false);
-    assert.equal(types.includes("research_target"), false);
-    assert.equal(types.includes("qa_target"), false);
-    assert.equal(types.includes("sweep_target"), false);
-    assert.equal(types.includes("discover_target"), false);
-  });
-
-  test("target-only scope drops dev_orch / research_orch / qa_orch/sweep_orch/discover_orch", () => {
-    const state = ledgerState({
-      scope: "target-only",
       signals: {
         needs_qa_orch: true,
-        needs_research: true,
-        needs_triage_orch: true,
-        orch_backfill_idle: true,
+        scout_walk_due: true,
+        target_board_work_available: true,
+        needs_qa_target: true,
       },
     });
-    const cands = { candidates: [{ issue: 1, anchorRef: "x", score: 0.95 }] };
-    const plan = runDecide(state, cands);
-    const types = (plan.actions ?? []).map((a: any) => a.slot ?? null);
-    assert.equal(types.includes("dev_orch"), false);
-    assert.equal(types.includes("research_orch"), false);
-    assert.equal(types.includes("qa_orch"), false);
-    assert.equal(types.includes("sweep_orch"), false);
-    assert.equal(types.includes("discover_orch"), false);
+    if (scope === undefined) delete (state.limits as any).scope;
+    else (state.limits as any).scope = scope;
+    return runDecide(state, null);
+  };
+  const dispatched = (plan: any) =>
+    (plan.actions ?? []).filter((a: any) => a.type === "dispatch").map((a: any) => a.slot);
+
+  test("with no scope, both orchestrator and Target classes dispatch", () => {
+    const slots = dispatched(planWith());
+    for (const slot of ["qa_orch", "scout_orch", "dev_target", "qa_target"]) {
+      assert.ok(slots.includes(slot), `${slot} must dispatch, got ${slots.join()}`);
+    }
   });
 
-  test("health is scope-agnostic — always allowed", () => {
-    const state = ledgerState({ scope: "target-only", signals: { health_fail: true } });
-    const plan = runDecide(state, null);
-    assert.ok(findAction(plan, (a) => a.type === "dispatch" && a.slot === "health"));
-  });
-
-  test("scope=all is the identity filter", () => {
-    const state = ledgerState({
-      scope: "all",
-      signals: { needs_qa_orch: true, target_board_work_available: true },
+  for (const scope of ["orch-only", "target-only", "all", "not-a-scope"]) {
+    test(`limits.scope=${scope} dispatches exactly what a state without it does`, () => {
+      const plan = planWith(scope);
+      assert.deepEqual(dispatched(plan), dispatched(planWith()));
+      assert.equal("scope" in (plan.debug ?? {}), false, "the plan reports no scope");
     });
-    const plan = runDecide(state, null);
-    const slots = (plan.actions ?? []).map((a: any) => a.slot);
-    assert.ok(slots.includes("qa_orch"));
-    assert.ok(slots.includes("dev_target"));
-  });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1143,31 +1117,6 @@ describe("decide.py — signal classes with cooldowns", () => {
     );
   });
 
-  test("scout_orch is excluded by target-only scope (orch-scope by definition)", () => {
-    const state = ledgerState({
-      scope: "target-only",
-      signals: { scout_walk_due: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "scout_orch"),
-      undefined,
-      "target-only scope must exclude scout_orch (INV-008)",
-    );
-  });
-
-  test("scout_orch is allowed under orch-only scope", () => {
-    const state = ledgerState({
-      scope: "orch-only",
-      signals: { scout_walk_due: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "scout_orch"),
-      "orch-only must NOT exclude scout_orch",
-    );
-  });
-
   test("scout_orch in burned_classes is NOT re-dispatched (mirrors #432)", () => {
     const state = ledgerState({
       burned_classes: ["scout_orch"],
@@ -1198,183 +1147,37 @@ describe("decide.py — signal classes with cooldowns", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6d. Orch-realm weekly-share guard (issue #4161)
+// 6d. An older state file may still carry the retired orch-realm share cap
 // ---------------------------------------------------------------------------
-//
-// The USD-denominated cost gates were removed (issue #5175): their spend
-// counters were permanently $0. The one live budget-split signal is the orch-vs-target REALM share of the rolling weekly window:
-//
-//  - the Turn Snapshot folds /api/usage bySkillByModel over the taxonomy's
-//    scope column (scripts/autopilot/classes.json) and emits ONE pre-qualified
-//    line, `orch_realm_weekly_share=<0..1 fraction | unavailable>` — the
-//    enumeration seam (issue #4161 AC1).
-//  - decide.py reads that signal verbatim from
-//    `state.signals.orch_realm_weekly_share` and stays a pure function of
-//    (state, events, now) — the policy seam (AC2).
-//  - The guard suppresses ORCH-scope dispatch only (pipeline AND signal
-//    classes with taxonomy scope "orch"); target-scope and "both"-scope
-//    (health) classes are never touched — the guard is one-directional by
-//    design (AC3/AC5).
-//  - `state.limits.orch_realm_weekly_share_cap` configures the ceiling; 0 / absent /
-//    unparseable / >1 means DISABLED (the default), matching ADR-0021 D5 —
-//    per-run limits stay subordinate to the Pace Gate and never become a
-//    second governor switched on behind the operator's back (AC4).
-//  - Fail-open: an absent / unparseable / out-of-range signal value leaves
-//    the guard disabled — an unreadable meter must never suppress dispatch
-//    (AC1, same direction ADR-0032 chose for the drainer heartbeat).
-//
-// New TOP-LEVEL describe with its own lifecycle (decide.py is a pure CLI over
-// temp state files — nothing shared to tear down — kept top-level per the
-// CLAUDE.md authoring rule).
-describe("decide.py — orch-realm weekly-share guard (issue #4161)", () => {
-  function realmState(o: {
-    maxShare?: number;
-    share?: number | string;
-    signals?: Record<string, unknown>;
-    signalLastFired?: Record<string, number>;
-  }): any {
-    // orch_work_available arms dev_orch; target_board_work_available arms dev_target,
-    // so one fixture can pin both directions of the one-directional guard.
-    const s = ledgerState({
-      signals: o.signals ?? { orch_work_available: true, target_board_work_available: true },
+
+describe("decide.py — a leftover orch-realm share limit and signal are ignored", () => {
+  const NOW = 1_798_000_000;
+  const planWith = (leftover?: { cap: unknown; share: unknown }) => {
+    const state = ledgerState({
+      started_epoch: NOW - 60,
+      signals: { orch_work_available: true, needs_triage_orch: true, needs_triage_target: true },
     });
-    if (o.maxShare !== undefined) s.limits.orch_realm_weekly_share_cap = o.maxShare;
-    if (o.share !== undefined) s.signals.orch_realm_weekly_share = o.share;
-    if (o.signalLastFired !== undefined) s.signal_last_fired = o.signalLastFired;
-    return s;
+    if (leftover) {
+      state.limits.orch_realm_weekly_share_cap = leftover.cap;
+      state.signals.orch_realm_weekly_share = leftover.share;
+    }
+    return runDecide(state, null, [], undefined, { now: NOW });
+  };
+
+  for (const leftover of [
+    { cap: 0.5, share: 0.9 },
+    { cap: 0.5, share: "0.9" },
+    { cap: "junk", share: { not: "a number" } },
+    { cap: null, share: null },
+  ]) {
+    test(`cap ${JSON.stringify(leftover.cap)} with share ${JSON.stringify(leftover.share)} plans exactly as a state without them`, () => {
+      const plan = planWith(leftover);
+      for (const slot of ["dev_orch", "sweep_orch"]) {
+        assert.ok(findAction(plan, (a) => a.type === "dispatch" && a.slot === slot), `${slot} must dispatch`);
+      }
+      assert.deepEqual(plan, planWith());
+    });
   }
-
-  test("no-op when the share knob is absent (default disabled — issue #4161 AC4, ADR-0021 D5)", () => {
-    const state = realmState({ share: 0.99 });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "absent orch_realm_weekly_share_cap = disabled — a 99% orch share must NOT suppress dev_orch",
-    );
-  });
-
-  test("no-op when the share knob is 0 (explicit disabled)", () => {
-    const state = realmState({ maxShare: 0, share: 0.99 });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "orch_realm_weekly_share_cap=0 = disabled — dev_orch must dispatch",
-    );
-  });
-
-  test("suppresses orch-scope dispatch when orch share >= max (issue #4161 AC3/AC5)", () => {
-    const state = realmState({ maxShare: 0.5, share: 0.9 });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      undefined,
-      "orch share 0.9 over the 0.5 ceiling must suppress dev_orch (orch-scope pipeline class)",
-    );
-    assert.ok(plan.debug?.orch_realm_share_skipped,
-      "plan.debug should record the share-guard skip for operator audit");
-    assert.ok(
-      plan.events?.some(
-        (e: any) => e.event === "dispatch_decision" && e.class === "dev_orch" && e.outcome === "budget",
-      ),
-      "the skip should surface as a budget-outcome dispatch_decision event",
-    );
-  });
-
-  test("boundary: share == max suppresses (>= semantics, mirroring the scout cost-cap)", () => {
-    const state = realmState({ maxShare: 0.5, share: 0.5 });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      undefined,
-      "share exactly at the ceiling counts as exceeded (>=), like scout_cost_cap_exceeded",
-    );
-  });
-
-  test("allows orch-scope dispatch when share below max", () => {
-    const state = realmState({ maxShare: 0.9, share: 0.5 });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "orch share 0.5 under the 0.9 ceiling must allow dev_orch",
-    );
-    assert.equal(plan.debug?.orch_realm_share_skipped, undefined,
-      "no skip stamp when the guard passes");
-  });
-
-  test("one-directional: target-scope dispatch is NEVER suppressed by an over-share orch realm (issue #4161 AC5)", () => {
-    const state = realmState({ maxShare: 0.5, share: 0.9 });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      undefined,
-      "orch-scope dev_orch suppressed by the over-share orch realm",
-    );
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_target"),
-      "target-scope dev_target must still dispatch — the guard suppresses orch only",
-    );
-  });
-
-  test("suppresses orch-scope SIGNAL classes too (sweep_orch) while target-scope sweep_target fires", () => {
-    // sweep_orch fires on needs_triage_orch; sweep_target on needs_triage_target
-    // (both 900s-cooldown signal classes). With the orch realm over share,
-    // sweep_orch must be skipped and sweep_target unaffected.
-    const state = realmState({
-      maxShare: 0.5,
-      share: 0.9,
-      signals: {
-        needs_triage_orch: true,
-        needs_triage_target: true,
-      },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "sweep_orch"),
-      undefined,
-      "orch-scope signal class sweep_orch must be suppressed by the share guard",
-    );
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "sweep_target"),
-      "target-scope signal class sweep_target must be unaffected",
-    );
-  });
-
-  test("fail-open: an unparseable signal value (the Turn Snapshot 'unavailable') leaves the guard disabled (issue #4161 AC1)", () => {
-    const state = realmState({ maxShare: 0.5, share: "unavailable" });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "'unavailable' share = unreadable meter = guard disabled — never suppress dispatch on it",
-    );
-  });
-
-  test("fail-open: an absent signal key leaves the guard disabled", () => {
-    const state = realmState({ maxShare: 0.5 });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "no orch_realm_weekly_share signal = guard disabled (legacy state shapes keep today's behaviour)",
-    );
-  });
-
-  test("string share parses — a signal event can carry the share as a string", () => {
-    const state = realmState({ maxShare: 0.5, share: "0.9" });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      undefined,
-      "a numeric-string share (a signal event value verbatim) must arm the guard",
-    );
-  });
-
-  test("misconfigured max_share > 1 disables the guard (fail-open)", () => {
-    const state = realmState({ maxShare: 1.5, share: 0.9 });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch"),
-      "a share ceiling above 100% is unparseable config — disabled, never a silent always-armed guard",
-    );
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1438,33 +1241,6 @@ describe("decide.py — architecture_orch signal class (issue #790, #959)", () =
       findAction(plan, (a) => a.type === "dispatch" && a.slot === "architecture_orch"),
       undefined,
       "saturated arch board → suppress backfill (anti-feedback-loop guard, checked before cooldown + stagger)",
-    );
-  });
-
-  test("architecture_orch is excluded by target-only scope (orch-scope by definition)", () => {
-    const state = ledgerState({
-      scope: "target-only",
-      signals: { orch_backfill_idle: true },
-      signal_last_fired: discoverCooling,
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "architecture_orch"),
-      undefined,
-      "target-only scope must exclude architecture_orch (INV-008)",
-    );
-  });
-
-  test("architecture_orch is allowed under orch-only scope", () => {
-    const state = ledgerState({
-      scope: "orch-only",
-      signals: { orch_backfill_idle: true },
-      signal_last_fired: discoverCooling,
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "architecture_orch"),
-      "orch-only must NOT exclude architecture_orch",
     );
   });
 
@@ -1785,23 +1561,6 @@ describe("decide.py — backfill starvation floor (issue #2428)", () => {
     );
   });
 
-  test("starvation floor NEVER bypasses scope exclusion", () => {
-    const state = ledgerState({
-      scope: "target-only",
-      signals: { orch_backfill_idle: true },
-      signal_last_fired: { architecture_orch: now - 25 * 60 * 60 } as any,
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(
-        plan,
-        (a: any) => a.type === "dispatch" && a.slot === "architecture_orch",
-      ),
-      undefined,
-      "target-only scope excludes architecture_orch before the floor is ever consulted",
-    );
-  });
-
   test("an UNSEEN backfill class (no signal_last_fired entry) is NOT force-dispatched (cold-start ≠ starvation)", () => {
     // On a fresh state every backfill class is unseen. Treating never-fired as
     // starved would force them ALL through every turn and defeat the stagger, so
@@ -1869,31 +1628,6 @@ describe("decide.py — cleanup_orch signal class (issue #960)", () => {
       findAction(plan, (a) => a.type === "dispatch" && a.slot === "cleanup_orch"),
       undefined,
       "saturated cleanup board → suppress backfill (anti-feedback-loop guard, checked before cooldown)",
-    );
-  });
-
-  test("cleanup_orch is excluded by target-only scope (orch-scope by definition)", () => {
-    const state = ledgerState({
-      scope: "target-only",
-      signals: { orch_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "cleanup_orch"),
-      undefined,
-      "target-only scope must exclude cleanup_orch (INV-008)",
-    );
-  });
-
-  test("cleanup_orch is allowed under orch-only scope", () => {
-    const state = ledgerState({
-      scope: "orch-only",
-      signals: { orch_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "cleanup_orch"),
-      "orch-only must NOT exclude cleanup_orch",
     );
   });
 
@@ -3053,21 +2787,6 @@ describe("decide.py — ISSUE #458 dev_orch / dev_target routing", () => {
     const researchOrch = findAction(plan, (a) => a.type === "dispatch" && a.slot === "research_orch");
     assert.equal(researchOrch, undefined);
   });
-
-  test("ISSUE-458: scope=orch-only does not break dev_orch's new signal-based trigger", () => {
-    // Belt-and-braces: the scope filter still passes dev_orch through under
-    // orch-only, and the new signal-based dispatch path works inside the
-    // restricted scope.
-    const state = ledgerState({
-      scope: "orch-only",
-      signals: { orch_work_available: true, target_board_work_available: true },
-    });
-    const plan = runDecide(state, null);
-    const devOrch = findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch");
-    const devTarget = findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_target");
-    assert.ok(devOrch, "dev_orch must still fire under orch-only scope");
-    assert.equal(devTarget, undefined, "dev_target is excluded by orch-only scope");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -3232,7 +2951,6 @@ describe("decide.py — worktreeBranch stamping (issue #527)", () => {
 //  - fires on wire_or_retire_target_available, dispatching hydra-wire-or-retire
 //  - is a NO-OP without the signal
 //  - respects the 24h cooldown (SIGNAL_COOLDOWNS["wire_or_retire_target"])
-//  - is target-scope: EXCLUDED under orch-only, ALLOWED under target-only + all
 //  - OMITS the model param (inherit parent per #1093 — judgment work; the
 //    Haiku-premature-exit failure mode is documented)
 //
@@ -3426,24 +3144,6 @@ describe("decide.py — wire_or_retire_target signal class (issue #2722)", () =>
     assert.ok(a, "past the 24h cooldown the resolver dispatches again");
     assert.equal(a.skill, "hydra-wire-or-retire");
   });
-
-  test("is EXCLUDED under orch-only scope (target-scope class)", () => {
-    const state = worState({ scope: "orch-only" });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "wire_or_retire_target"),
-      undefined,
-      "orch-only scope must exclude the target-scope wire_or_retire_target class",
-    );
-  });
-
-  test("is ALLOWED under target-only scope", () => {
-    const state = worState({ scope: "target-only" });
-    const plan = runDecide(state, null);
-    const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "wire_or_retire_target");
-    assert.ok(a, "target-only scope must allow the target-scope wire_or_retire_target class");
-    assert.equal(a.skill, "hydra-wire-or-retire");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -3468,7 +3168,6 @@ describe("decide.py — wire_or_retire_target signal class (issue #2722)", () =>
 //    ticket + ticket_type threaded into prompt_args
 //  - is a NO-OP without the signal, and when the signal is the literal `none`
 //  - respects the 1h cooldown (SIGNAL_COOLDOWNS["wayfinder_orch"])
-//  - is orch-scope: EXCLUDED under target-only, ALLOWED under orch-only + all
 //  - OMITS the model param (inherit parent per #1093 — authoring/judgment work)
 //  - defaults ticket_type to "research" when the Turn Snapshot didn't stamp one
 //
@@ -3591,24 +3290,6 @@ describe("decide.py — wayfinder_orch signal class (issue #3351)", () => {
     const plan = runDecide(state, null);
     const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "wayfinder_orch");
     assert.ok(a, "past the 1h cooldown wayfinder_orch dispatches again");
-    assert.equal(a.skill, "hydra-issue-research");
-  });
-
-  test("is EXCLUDED under target-only scope (orch-scope class)", () => {
-    const state = wfState({ scope: "target-only" });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "wayfinder_orch"),
-      undefined,
-      "target-only scope must exclude the orch-scope wayfinder_orch class",
-    );
-  });
-
-  test("is ALLOWED under orch-only scope", () => {
-    const state = wfState({ scope: "orch-only" });
-    const plan = runDecide(state, null);
-    const a = findAction(plan, (x) => x.type === "dispatch" && x.slot === "wayfinder_orch");
-    assert.ok(a, "orch-only scope must allow the orch-scope wayfinder_orch class");
     assert.equal(a.skill, "hydra-issue-research");
   });
 
@@ -3844,7 +3525,6 @@ function makeOrchGuardTmp(): OrchGuardTmp {
 }
 
 interface OrchGuardStateOverrides {
-  scope?: string;
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
   orch_triage_item_stamps?: Record<string, number>;
@@ -3860,7 +3540,6 @@ function orchGuardBaseState(o: OrchGuardStateOverrides = {}): any {
       wall_clock_max_sec: 28_800,
       idle_drain_turns: 5,
       context_compaction_turns: 0,
-      scope: o.scope ?? "all",
       subagent_max_tokens: 400_000,
       subagent_hard_max_tokens: 800_000,
     },
@@ -4129,19 +3808,6 @@ describe("decide.py — sweep_orch per-item verdict-stability guard (issue #3939
     const state = seedRelaunchedState(prior, ORCH_NOW - 1);
     state.signals = { needs_triage_orch: true, orch_needs_triage_items: "5649" };
     assert.ok(findSweepOrch(runOrchGuard(state).plan));
-  });
-
-  test("sweep_orch excluded under target-only scope (the guard never bypasses scope)", () => {
-    const state = orchGuardBaseState({
-      scope: "target-only",
-      signals: { needs_triage_orch: true, orch_needs_triage_items: "3921" },
-    });
-    const { plan } = runOrchGuard(state);
-    assert.equal(
-      findSweepOrch(plan),
-      undefined,
-      "target-only scope must exclude the orch sweep class regardless of eligibility",
-    );
   });
 });
 
@@ -4843,25 +4509,6 @@ describe("decide.py — research_target re-fire interval (issue #4611)", () => {
       "cooldown-first attribution, mirroring _select_for_signal");
   });
 
-  test("orch-only scope: an excluded research_target neither dispatches nor gets stamped", () => {
-    const t = makeTmp();
-    try {
-      const state = ledgerState({
-        scope: "orch-only",
-        signals: { target_board_research_due: true },
-      });
-      const plan = runDecide(state, null, [], t);
-      assert.equal(findAction(plan, isResearchTarget), undefined);
-      assert.notEqual(rtDecision(plan)?.outcome, "cooldown",
-        "scope exclusion runs before the re-fire interval gate (#4611 INV-8)");
-      const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
-      assert.equal(persisted.signal_last_fired.research_target, state.signal_last_fired.research_target,
-        "no stamp may be written for a scope-excluded research_target: the persisted value must equal the pre-turn seeded value");
-    } finally {
-      rmSync(t.dir, { recursive: true, force: true });
-    }
-  });
-
   test("#4611 INV-8: the re-fire interval never gates dev_target", () => {
     const state = ledgerState({
       signals: { target_board_work_available: true, target_board_research_due: true },
@@ -5260,23 +4907,6 @@ describe("decide.py — discover_target zero-yield back-off (issue #4999)", () =
       const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
       assert.equal(persisted.zero_yield_backoff.discover_target.streak, 0,
         "positive evidence zeroes the streak on the very turn it appears");
-    } finally {
-      rmSync(t.dir, { recursive: true, force: true });
-    }
-  });
-
-  test("#4999 INV-5: the reset runs before the scope skip — an orch-only scope still resets", () => {
-    const t = makeTmp();
-    try {
-      const state = ledgerState({
-        scope: "orch-only",
-        signals: { target_board_work_available: true },
-        zero_yield_backoff: zy(5, nowSec() - HOUR),
-      });
-      runDecide(state, null, [], t);
-      const persisted = JSON.parse(readFileSync(t.state, "utf-8"));
-      assert.equal(persisted.zero_yield_backoff.discover_target.streak, 0,
-        "the reset is independent of the cooldown/scope/burned/budget skips inside the loop");
     } finally {
       rmSync(t.dir, { recursive: true, force: true });
     }

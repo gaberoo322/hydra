@@ -60,7 +60,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -167,6 +166,7 @@
         ],
         "redis-keys": [
           "alerts",
+          "allocationUnmetered",
           "architectureLastRun",
           "attentionCalibrationDay",
           "attentionDismissals",
@@ -329,8 +329,6 @@
           "GET /api/builder-health",
           "POST /api/builder-health/scope-violation",
           "POST /api/builder-health/dispatch-pr",
-          "GET /api/capacity",
-          "POST /api/capacity/orchestrator-merge",
           "GET /api/cycle/status",
           "GET /api/cycle/history",
           "POST /api/cycle/register",
@@ -502,6 +500,7 @@
           "SentryWebhookPayloadSchema",
           "ServiceStripResponseSchema",
           "SlotEventsQuerySchema",
+          "SlotWaitSampleSchema",
           "StuckSignalSchema",
           "SubagentDispatchPostBodySchema",
           "SubagentFrictionBodySchema",
@@ -650,7 +649,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -999,7 +997,6 @@
       "adrs": [],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1117,8 +1114,6 @@
           "GET /api/builder-health",
           "POST /api/builder-health/scope-violation",
           "POST /api/builder-health/dispatch-pr",
-          "GET /api/capacity",
-          "POST /api/capacity/orchestrator-merge",
           "GET /api/explore/friction",
           "GET /api/explore/behavior",
           "GET /api/explore/lessons",
@@ -1160,8 +1155,8 @@
       "homes": [
         "/builder",
         "/now",
-        "/health",
         "/runs",
+        "/health",
         "/work",
         "/"
       ],
@@ -1188,7 +1183,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1353,7 +1347,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1373,46 +1366,16 @@
       ],
       "referenceDocs": [
         {
-          "path": "docs/target-swap-runbook.md",
-          "anchor": null
+          "path": "docs/reference.md",
+          "anchor": "target-identity"
         },
         {
-          "path": "docs/reference.md",
-          "anchor": "adr-0002-target-swap-issue-258--259"
+          "path": "docs/target-swap-runbook.md",
+          "anchor": null
         }
       ],
-      "slices": {
-        "routes": [
-          "GET /api/autopilot/board-state",
-          "GET /api/autopilot/work-queue",
-          "GET /api/autopilot/hitl-grill",
-          "POST /api/autopilot/board/promote",
-          "POST /api/autopilot/board/relabel",
-          "POST /api/autopilot/board/close",
-          "POST /api/autopilot/board/reopen",
-          "GET /api/design-concepts/snapshots",
-          "GET /api/design-concepts/exempt-log",
-          "POST /api/design-concepts/exempt-log",
-          "GET /api/design-concepts",
-          "GET /api/design-concepts/:anchorRef/approve-preconditions",
-          "GET /api/design-concepts/:anchorRef/resolve",
-          "GET /api/design-concepts/:anchorRef",
-          "POST /api/design-concepts",
-          "POST /api/design-concepts/:anchorRef/approve"
-        ],
-        "env-vars": [
-          "HYDRA_BETTING_URL",
-          "HYDRA_PROJECT_WORKSPACE",
-          "HYDRA_TARGET_GITHUB_REPO",
-          "HYDRA_TARGET_NAME",
-          "HYDRA_TARGET_WEB_URL",
-          "HYDRA_WORKSPACE"
-        ]
-      },
-      "homes": [
-        "/work",
-        "/builder"
-      ],
+      "slices": {},
+      "homes": [],
       "route": "/docs/area/src-target-config-ts",
       "source": {
         "path": "CONTEXT-MAP.md"
@@ -1545,7 +1508,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0004",
         "0005",
         "0006",
@@ -1614,7 +1576,6 @@
         "0020"
       ],
       "adrsCited": [
-        "0002",
         "0003",
         "0006",
         "0009",
@@ -1893,7 +1854,6 @@
           "HYDRA_AUTOPILOT_TOKEN_BUDGET",
           "HYDRA_AUTOPILOT_TRIGGER",
           "HYDRA_AUTOPILOT_UNATTENDED",
-          "HYDRA_CONFIG_PATH",
           "HYDRA_DISPATCH_REGISTER_MARKER_DIR",
           "HYDRA_GH_ISSUE_LIST_LIMIT",
           "HYDRA_GITHUB_REPO",
@@ -1914,7 +1874,6 @@
           "HYDRA_REDIS_HOST",
           "HYDRA_REDIS_PORT",
           "HYDRA_ROOT",
-          "HYDRA_TARGET_REPO",
           "REPO",
           "TMPDIR"
         ],
@@ -1965,7 +1924,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -2016,11 +1974,11 @@
       }
     },
     {
-      "slug": "config-direction",
-      "name": "config/direction/, config/orchestrator/",
+      "slug": "src-target-direction-ts",
+      "name": "src/target/direction.ts, config/orchestrator/",
       "table": "infra",
       "paths": [
-        "config/direction/",
+        "src/target/direction.ts",
         "config/orchestrator/"
       ],
       "retired": false,
@@ -2032,7 +1990,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0006",
@@ -2061,30 +2018,21 @@
       ],
       "slices": {
         "config": [
-          "file config/direction/architecture-review.md",
-          "file config/direction/liveness.yaml",
-          "file config/direction/outcomes.yaml",
-          "file config/direction/priorities.md",
-          "file config/direction/proposal-policy.md",
-          "file config/direction/tech-preferences.md",
-          "file config/direction/vision.md",
+          "file config/orchestrator/architecture-review.md",
           "file config/orchestrator/builder-health-baselines.json",
           "file config/orchestrator/digest-artifact/artifact.json",
           "file config/orchestrator/digest-artifact/index.html",
+          "file config/orchestrator/liveness.yaml",
           "file config/orchestrator/qa-rollout.json",
           "file config/orchestrator/vision.md"
         ],
         "corpus": [
-          "config/direction/architecture-review.md [living]",
-          "config/direction/priorities.md [living]",
-          "config/direction/proposal-policy.md [living]",
-          "config/direction/tech-preferences.md [living]",
-          "config/direction/vision.md [living]",
+          "config/orchestrator/architecture-review.md [living]",
           "config/orchestrator/vision.md [living]"
         ]
       },
       "homes": [],
-      "route": "/docs/area/config-direction",
+      "route": "/docs/area/src-target-direction-ts",
       "source": {
         "path": "CONTEXT-MAP.md"
       }

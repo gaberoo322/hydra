@@ -19,9 +19,8 @@ covers both boards (ADR-0031 unified the Target onto a GitHub-Issues board, exac
 like the Orchestrator's). Stalled PRs (§0.9) and the operator-attention tail
 (`ready-for-human`, `reframe`, stale-`blocked`) are walked for the Orchestrator
 **and** each Target board in one session (§0.9, §1.5). The Target
-enumeration is a **loop** over `target-config.ts` (`getTargetGithubRepo()`), so it is
-N-ready; today Hydra is a single swappable Target (ADR-0013), so the loop has one
-entry (`$TARGET_GH_REPO`, resolved through the target seam below). The `hitl-grill` park lane is **not** part of
+enumeration is a **loop** whose one entry is the Target this run was resolved for
+(`$TARGET_GH_REPO`, from the target seam below). The `hitl-grill` park lane is **not** part of
 this cockpit: a parked idea blocks no AFK work. `/hydra-hitl-grill` is its standalone drain.
 
 ## Buckets, in drain order
@@ -30,7 +29,7 @@ this cockpit: a parked idea blocks no AFK work. `/hydra-hitl-grill` is its stand
 2. **`ready-for-human`** (Orchestrator) — `gaberoo322/hydra` issues requiring operator decisions, including a `hydra-grill` gate-fail handoff (a `## hydra-grill handoff` comment on the anchor issue, ADR-0034 §8.1).
 3. **Stale-blocked** (Orchestrator) — `blocked` issues where no linked open issue justifies the block
 4. **Parked (cap-exhausted work)** (Orchestrator) — open `gaberoo322/hydra` issues carrying the `parked` human-hold label (ADR-0047 Decision 6): the lifecycle writer seam parked them in the same call that found a cap exceeded, and the autopilot skips every PR whose closing issue is parked. Only the operator un-parks. These are not stalled PRs — the PR is deliberately left open.
-5. **Per-Target operator-attention items** (§1.5) — for each configured Target board (`target-config.ts`), the Target's `ready-for-human`, `reframe` (a build that failed 2+ times, stamped by `hydra-target-qa`), and stale-`blocked` issues. Deliberately **not** `needs-triage` — that is `hydra-target-sweep`'s autonomous lane.
+5. **Per-Target operator-attention items** (§1.5) — for the resolved Target's board, the Target's `ready-for-human`, `reframe` (a build that failed 2+ times, stamped by `hydra-target-qa`), and stale-`blocked` issues. Deliberately **not** `needs-triage` — that is `hydra-target-sweep`'s autonomous lane.
 
 Stalled PRs drain first: a green-but-stuck PR is finished work that is not landing, and it is the cheapest thing on the board to unstick — usually one command — so clearing it first converts effort into merged work before the session spends judgment on undecided issues. `ready-for-human` and stale-blocked follow: these need real operator thought, and a stale-blocked row in particular is only worth walking after its blocker has been verified against the tracker rather than trusted from the label. Per-Target items drain after the Orchestrator buckets: the Orchestrator-self board is primary (it builds the machine that builds the Targets), and a Target `reframe`/`ready-for-human` blocks only that one Target build loop, not the whole AFK frontier. `hitl-grill` is deliberately absent: parked ideas are not attention items, and `/hydra-hitl-grill` drains that lane on its own schedule.
 
@@ -139,7 +138,7 @@ end-of-session phase) and surfaces the two failure modes:
 Gather across the Orchestrator and each Target repo:
 
 ```bash
-REVIEW_REPOS=("gaberoo322/hydra" "${HYDRA_TARGET_GITHUB_REPO:-$TARGET_GH_REPO}")
+REVIEW_REPOS=("gaberoo322/hydra" "$TARGET_GH_REPO")
 
 for RREPO in "${REVIEW_REPOS[@]}"; do
   echo "=== stalled PRs: $RREPO ==="
@@ -314,14 +313,11 @@ For each parked issue, read the LATEST `Hydra-Cap-Park:` machine line in its com
 ### 1.5. Gather (per Target board)
 
 Enumerate the configured Target repos and gather each board's operator-attention
-labels. The enumeration mirrors `target-config.ts` (`getTargetGithubRepo()` / the
-`HYDRA_TARGET_GITHUB_REPO` env, defaulting to the seam-resolved `$TARGET_GH_REPO`) as an **array**,
-so this is N-ready — today it resolves to one Target (ADR-0013 single swappable
-Target):
+labels. The repo is the seam-resolved `$TARGET_GH_REPO`, held in an **array**; run
+the section once per Target with the seam preamble's `--target` id when several are active:
 
 ```bash
-# N-ready: one line to update if/when target-config exposes multiple Targets.
-TARGET_REPOS=("${HYDRA_TARGET_GITHUB_REPO:-$TARGET_GH_REPO}")
+TARGET_REPOS=("$TARGET_GH_REPO")
 
 for TREPO in "${TARGET_REPOS[@]}"; do
   echo "=== target: $TREPO ==="

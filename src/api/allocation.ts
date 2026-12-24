@@ -2,14 +2,14 @@
  * Allocation routes (issue #6065, epic #6055, ADR-0048 Decisions 5 and 6).
  *
  *   GET  /api/allocation        the one allocation object (HTTP 200 in every degraded case)
- *   POST /api/allocation/turns  record the lines active this turn; the server stamps the turn time
+ *   POST /api/allocation/turns  record the lines active this turn and the slot-wait samples it closed; the server stamps the turn time
  *
  * Neither route computes anything: the object is `readAllocation`'s
  * (`src/allocation/snapshot.ts`), the Turn Snapshot carries the same body.
  */
 import { Router } from "express";
 import { readAllocation, type AllocationDeps } from "../allocation/snapshot.ts";
-import { recordActiveLines } from "../redis/allocation.ts";
+import { recordActiveLines, recordSlotWaits } from "../redis/allocation.ts";
 import { ActiveLinesBodySchema } from "../schemas/allocation-query.ts";
 import { isolateAggregator, schemaValidationError } from "./route-helpers.ts";
 
@@ -34,7 +34,9 @@ export function createAllocationRouter(options: AllocationRouterDeps = {}) {
     const turnMs = now();
     return isolateAggregator(res, "api/allocation/turns", async () => {
       const outcome = await recordActiveLines({ turnMs, lines: parsed.data.activeLines });
-      return { ok: true, turnMs, lines: parsed.data.activeLines, outcome };
+      const slotWaits = parsed.data.slotWaits ?? [];
+      const slotWaitsStored = await recordSlotWaits(turnMs, slotWaits);
+      return { ok: true, turnMs, lines: parsed.data.activeLines, outcome, slotWaitsStored };
     });
   });
 

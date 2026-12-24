@@ -192,10 +192,17 @@ def _norm_zero_yield_backoff(value, ctx):
     return out
 
 
+def _item_stamp_key(key):
+    """A stamp key is a decimal issue number (the unnamed legacy lane) or
+    `<targetId>#<issue>` (a named fleet, ADR-0048 D1, #6067)."""
+    target, sep, issue = key.rpartition("#")
+    return issue.isascii() and issue.isdigit() and (not sep or target != "")
+
+
 def _norm_item_stamps(value, ctx):
     """#5717: the per-item sweep triage stamp maps (issue number -> epoch of the
     last sweep fire). SHAPE only: keep entries whose key is a decimal-digit string
-    and whose value is an integral number with 0 < v <= now (bool rejected,
+    (or `<targetId>#<digits>`, #6067) and whose value is an integral number with 0 < v <= now (bool rejected,
     integral floats floored to int); drop the rest. No backoff-age filter -- the
     ledger never learns the lanes' backoffs; a stale stamp reads as eligible in
     sweep._triage_item_eligible and the next fire rebuilds the whole map."""
@@ -203,9 +210,19 @@ def _norm_item_stamps(value, ctx):
         return {}
     out = {}
     for k, v in value.items():
-        if isinstance(k, str) and k.isascii() and k.isdigit() and _integral(v) and 0 < v <= ctx["now"]:
+        if isinstance(k, str) and _item_stamp_key(k) and _integral(v) and 0 < v <= ctx["now"]:
             out[k] = int(v)
     return out
+
+
+def _norm_slot_wait(value, ctx):
+    """ADR-0048 D6 (#6068): the open slot-waits, Allocation line -> first-held epoch.
+    SHAPE only: keep entries with a non-empty string key and an integral epoch
+    with 0 < v <= now (bool rejected); drop the rest."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: int(v) for k, v in value.items()
+            if isinstance(k, str) and k and _integral(v) and 0 < v <= ctx["now"]}
 
 
 def _norm_signal_last_fired(value, ctx):
@@ -216,6 +233,12 @@ def _norm_signal_last_fired(value, ctx):
     for k in ctx["all_signal_keys"]:
         v = prior.get(k) if k in ctx["carry_classes"] else None
         out[k] = v if _is_number(v) else 0
+    # #6067: a carried `_target` class's per-Target stamp (`<class>@<targetId>`) survives
+    # a relaunch like its bare form.
+    for k, v in prior.items():
+        cls, target_id = taxonomy.split_slot_key(k) if isinstance(k, str) else (k, None)
+        if target_id is not None and cls in ctx["carry_classes"] and _is_number(v):
+            out[k] = v
     return out
 
 
@@ -256,13 +279,11 @@ LIMITS = [
     _row("idle_drain_turns", "int", REQUIRED, RESET),
     _row("context_compaction_turns", "int", REQUIRED, RESET),
     _row("quota_week_max_pts", "number", REQUIRED, RESET),
-    _row("scope", "str", REQUIRED, RESET),
     _row("subagent_max_tokens", "int", REQUIRED, RESET),
     _row("subagent_hard_max_tokens", "int", REQUIRED, RESET),
     _row("unattended", "bool", REQUIRED, RESET),
     _row("schema_version", "int", SCHEMA_VERSION, RESET),
     _row("daily_spend_cap_usd", "number", REQUIRED, RESET),
-    _row("orch_realm_weekly_share_cap", "number", None, RESET, seeded=False),
 ]
 
 # Declared top-level table, in the heredoc's key order. `seeded=False` rows are
@@ -311,6 +332,8 @@ FIELDS = [
     _row("orch_triage_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_stale_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_blocked_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
+    # Open slot-waits per Allocation line (ADR-0048 D6, #6068): a wait spans a relaunch.
+    _row("allocation_slot_wait", "object", {}, CARRY, decide_owned=True, normalize=_norm_slot_wait),
     # Written by other autopilot scripts after seed (not seeded here).
     _row("turn_snapshot", "object", {}, RESET, seeded=False),
     _row("slot_events", "array|object", [], RESET, seeded=False),

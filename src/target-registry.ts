@@ -111,7 +111,7 @@ function loadUncached(path: string): LoadTargetRegistryResult {
   try {
     raw = readFileSync(path, "utf8");
   } catch (err: any) {
-    /* intentional: folded into the result's `errors`; target-config logs the one-time load warning */
+    /* intentional: folded into the result's `errors`; the caller decides how to fail */
     return { ok: false, code: "registry-unreadable", errors: [`cannot read ${path}: ${err?.message ?? err}`] };
   }
   const parsed = parseConfigYaml(raw, { topKey: "targets" });

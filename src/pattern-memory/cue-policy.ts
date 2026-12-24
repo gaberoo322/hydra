@@ -12,15 +12,13 @@
  * (`decision.ts`'s `decideRecordActions`, the friction-dedup tests, the
  * dashboard aggregators) no longer pulls in `ghExec`/`ghJson` — and the
  * `src/github/*` import chain behind them — at module-load time. This mirrors
- * the capacity-floor / capacity-floor-classifier.ts precedent (issue #2211)
- * and the constants.ts leaf (issue #2117): pure logic in a zero-IO leaf,
+ * the constants.ts leaf (issue #2117): pure logic in a zero-IO leaf,
  * Redis-or-IO work in the caller.
  *
  * A leaf module: no Redis, no filesystem, no async, and — crucially — NO
  * import of `../github/*`. Import direction is one-way — `decision.ts`,
  * `agent-memory.ts`, and `escalation.ts` import from here; this module imports
- * from no pattern-memory sibling (it mirrors constants.ts and
- * capacity-floor-classifier.ts).
+ * from no pattern-memory sibling (it mirrors constants.ts).
  */
 
 // ---------------------------------------------------------------------------

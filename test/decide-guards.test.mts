@@ -98,7 +98,6 @@ const makeTmpDir = tmpDirTracker();
 const NOW = 10_000_000;
 
 interface StateOverrides {
-  scope?: string;
   signals?: Record<string, unknown>;
 }
 
@@ -106,7 +105,6 @@ interface StateOverrides {
 function qaStallState(o: StateOverrides = {}): any {
   return ledgerState({
     started_epoch: NOW - 1000,
-    scope: o.scope ?? "all",
     signals: o.signals ?? {},
   });
 }
@@ -207,19 +205,6 @@ describe("decide.py — qa_orch needs-qa head selection (issue #3829; per-run st
     const a = findQaOrch(plan);
     assert.ok(a, "the event-supplied new head 4200 makes the slot eligible");
     assert.match(JSON.stringify(a), /issue-4200/, "the event-overridden HEAD (first element) is what gets dispatched");
-  });
-
-  test("qa_orch excluded under target-only scope (the selector never bypasses scope)", () => {
-    const state = qaStallState({
-      scope: "target-only",
-      signals: { needs_qa_orch: true, needs_qa_numbers: "3841" },
-    });
-    const { plan } = runAtNow(state);
-    assert.equal(
-      findQaOrch(plan),
-      undefined,
-      "target-only scope must exclude qa_orch regardless of head eligibility",
-    );
   });
 
   test("design-concept invariant 3: qa_orch stays absent from ESCALATION_POLICY (a parked turn's plan carries no qa_orch action of any kind)", () => {
@@ -639,7 +624,6 @@ describe("decide.py — periodic session-restart terminate cause (issue #3787)",
 const FLOOR_SEC = 7 * 24 * 60 * 60;
 
 interface StateOverrides {
-  scope?: string;
   burned_classes?: string[];
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
@@ -650,7 +634,6 @@ interface StateOverrides {
 function discoverFloorState(o: StateOverrides = {}): any {
   const sixDaysAgo = Math.floor(Date.now() / 1000) - 6 * 24 * 60 * 60;
   return ledgerState({
-    scope: o.scope ?? "all",
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     // 6 days ago — inside the 1h cooldown AND inside the 7d floor: the
     // "recently ran, nothing due" default for the sibling classes below.
@@ -804,24 +787,6 @@ describe("decide.py — discover_orch staleness floor (issue #4114)", () => {
       findAction(plan, (x) => x.type === "dispatch" && x.slot === "cleanup_orch"),
       undefined,
       "cleanup_orch must stay idle-only in this change (deferred follow-up, not this PR)",
-    );
-  });
-
-  test("target-only scope still excludes the floor path (scope mask is the outer gate)", () => {
-    const now = Math.floor(Date.now() / 1000);
-    const state = discoverFloorState({
-      scope: "target-only",
-      signal_last_fired: {
-        discover_orch: 0, // never fired — floor met
-        architecture_orch: now - 22 * 24 * 60 * 60,
-        cleanup_orch: now - 22 * 24 * 60 * 60,
-      },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      discoverDispatch(plan),
-      undefined,
-      "target-only scope must exclude discover_orch even when the floor is met (INV-008)",
     );
   });
 

@@ -1,7 +1,6 @@
 /**
  * turn-snapshot/passthrough.ts — the HTTP-passthrough Turn Snapshot collectors
- * (ADR-0043 slice 5, #4933): health, direction drift, scout alerts, realm
- * share, usage eligibility, emergency brake, class stats, allocation, scheduler,
+ * (ADR-0043 slice 5, #4933): health, usage eligibility, emergency brake, class stats, allocation, scheduler,
  * recommendations and slot events.
  *
  * Each was a `collect-state.sh` function that read one or two data-plane
@@ -17,16 +16,6 @@
  * test/fixtures/turn-snapshot/passthrough/ pin them):
  *   - health: the `/health` `status` + `redis` fields, or a failed read;
  *     `failedServices` = lines matching "hydra" in the failed systemd user units.
- *   - direction drift (#1791): `true` when a readable live Target direction doc
- *     (`$HYDRA_TARGET_REPO/direction/{priorities,roadmap}.md`, else the Target
- *     workspace from src/target-config.ts) differs byte-wise from its readable
- *     committed copy under `${HYDRA_CONFIG_PATH:-$HOME/hydra/config}/direction`;
- *     a missing side never drifts. Read-only.
- *   - realm share (#4161): orch dispatch tokens over orch+target dispatch
- *     tokens from `/usage` `bySkillByModel`, folded through the taxonomy
- *     `scope` column of scripts/autopilot/classes.json ("both" and unknown
- *     skills count on neither side); degraded on any unreadable input or
- *     a non-positive denominator — fail-open, never suppresses dispatch.
  *   - usage eligibility / emergency brake (#744) / class stats (#2943): the
  *     body verbatim, or the documented fail-open literal.
  *   - allocation (#6065): `/allocation` body, validated against the strict response
@@ -35,7 +24,7 @@
  *     consecutive non-merges ({@link stallBand}: <5 ok / 5-7 alert / >=8 hard-stop).
  *   - recommendations: the count and the first action (sliced to 60).
  *
- * The last three plus direction drift have no decide.py reader; they land in
+ * The last three have no decide.py reader; they land in
  * the snapshot's `observability` section (the operator's per-turn record).
  *   - slot events (#509, #4510): `/autopilot/slot-events?last_id=<cursor>&count=<n>`,
  *     the cursor from HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID (default `0`,
@@ -46,8 +35,7 @@
  * catches an unexpected throw and returns that collector's full fallback value.
  */
 
-import { join } from "node:path";
-import { DEGRADE, degradeDetail, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
+import { DEGRADE, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { parseJsonRead } from "./github-port.ts";
 import { isSet } from "./json-values.ts";
 import { AllocationSnapshotSchema, type AllocationSnapshot } from "../../schemas/allocation-query.ts";
@@ -62,9 +50,6 @@ export const SLOT_EVENTS_FALLBACK = '{"events": [], "last_id": null}';
 
 /** Raw env the passthrough collectors read (values as `process.env` holds them). */
 export interface PassthroughEnv {
-  readonly HOME?: string;
-  readonly HYDRA_CONFIG_PATH?: string;
-  readonly HYDRA_TARGET_REPO?: string;
   readonly HYDRA_AUTOPILOT_SLOT_EVENTS_LAST_ID?: string;
   readonly HYDRA_AUTOPILOT_SLOT_EVENTS_COUNT?: string;
 }
@@ -74,10 +59,6 @@ export interface PassthroughDeps {
   readonly hydra: Pick<TurnSnapshotHydra, "get">;
   readonly host: TurnSnapshotHost;
   readonly env: PassthroughEnv;
-  /** Absolute path of the class taxonomy (scripts/autopilot/classes.json). */
-  readonly taxonomyPath: string;
-  /** The Target workspace when HYDRA_TARGET_REPO is unset (src/target-config.ts in production). */
-  readonly targetWorkspace: () => string;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,44 +118,6 @@ function foldHealth(p: Parsed): HealthValue["service"] {
 function foldFailedServices(read: { ok: boolean; stdout: string }): number {
   const lines = read.stdout === "" ? [] : read.stdout.replace(/\n$/, "").split("\n");
   return lines.filter((l) => l.includes("hydra")).length;
-}
-
-/** The #4161 realm fold. `taxonomy` is the decoded classes.json, or a failure reason. */
-function foldRealmShare(p: Parsed, taxonomy: Parsed): Classified<number> {
-  if ("reason" in p) return fail(p.reason);
-  const bsm = isDict(p.value) ? p.value.bySkillByModel : undefined;
-  if (!isDict(bsm)) return fail(DEGRADE.NO_BY_SKILL_BY_MODEL);
-  if ("reason" in taxonomy) return fail(degradeDetail(`taxonomy-${taxonomy.reason}`));
-  const doc = isSet(taxonomy.value) ? taxonomy.value : {};
-  if (!isDict(doc)) return fail(DEGRADE.TAXONOMY_SHAPE);
-  // Only a list's items can be class rows (an object's keys / a string's
-  // characters never are); any other `classes` value reads as no rows.
-  const rows: unknown[] = Array.isArray(doc.classes) ? doc.classes : [];
-  const skillScope = new Map<string, string>();
-  for (const row of rows) {
-    if (!isDict(row)) continue;
-    const { skill, scope } = row;
-    if (typeof skill === "string" && (scope === "orch" || scope === "target" || scope === "both")) skillScope.set(skill, scope);
-  }
-  let orch = 0;
-  let target = 0;
-  for (const [skill, entry] of Object.entries(bsm)) {
-    const realm = skillScope.get(skill);
-    if (realm !== "orch" && realm !== "target") continue;
-    if (!isDict(entry)) continue;
-    for (const fam of Object.values(entry)) {
-      if (!isDict(fam)) continue;
-      const raw = fam.total;
-      if (typeof raw !== "number") continue;
-      if (realm === "orch") orch += raw;
-      else target += raw;
-    }
-  }
-  const denom = orch + target;
-  if (!Number.isFinite(denom) || denom <= 0) return fail(DEGRADE.ZERO_DENOMINATOR);
-  const share = orch / denom;
-  if (!Number.isFinite(share) || share < 0 || share > 1) return fail(DEGRADE.SHARE_OUT_OF_RANGE);
-  return okv(share);
 }
 
 /** The `/allocation` body: the strict schema decides validity, the parsed value is carried unchanged. */
@@ -254,31 +197,6 @@ async function collectHealth(deps: PassthroughDeps): Promise<CollectorOutcome<He
   return outcome("health", { service, failedServices: foldFailedServices(units) }, degraded);
 }
 
-const DIRECTION_DOCS = ["priorities.md", "roadmap.md"] as const;
-
-export async function collectDirectionDrift(deps: PassthroughDeps): Promise<CollectorOutcome<boolean>> {
-  const targetDir = join(deps.env.HYDRA_TARGET_REPO || deps.targetWorkspace(), "direction");
-  const orchDir = join(deps.env.HYDRA_CONFIG_PATH || join(deps.env.HOME ?? "", "hydra", "config"), "direction");
-  let drift = false;
-  for (const doc of DIRECTION_DOCS) {
-    const [live, copy] = await Promise.all([deps.host.readFile(join(targetDir, doc)), deps.host.readFile(join(orchDir, doc))]);
-    if (live !== null && copy !== null && !live.equals(copy)) {
-      drift = true;
-      break;
-    }
-  }
-  return outcome("direction-drift", drift, []);
-}
-
-async function collectRealmShare(deps: PassthroughDeps): Promise<CollectorOutcome<Classified<number>>> {
-  const [read, taxonomyBytes] = await Promise.all([deps.hydra.get("/usage"), deps.host.readFile(deps.taxonomyPath)]);
-  let taxonomy: Parsed;
-  if (taxonomyBytes === null) taxonomy = { ok: false, reason: DEGRADE.UNREADABLE };
-  else taxonomy = parseBody(taxonomyBytes.toString("utf-8"));
-  const share = foldRealmShare(parseRead(read), taxonomy);
-  return outcome("realm-share", share, marker("orchRealmWeeklyShare", share));
-}
-
 async function collectBody(deps: PassthroughDeps, collector: string, path: string): Promise<CollectorOutcome<Classified<string>>> {
   const read = await deps.hydra.get(path);
   const body: Classified<string> = read.kind === "ok" ? okv(read.body) : fail(read.reason);
@@ -321,8 +239,6 @@ export async function collectSlotEvents(deps: PassthroughDeps): Promise<Collecto
 /** Each passthrough collector's typed value (the JSON Turn Snapshot is built from these, ADR-0043 slice 6). */
 export interface PassthroughValueMap {
   health: HealthValue;
-  "direction-drift": boolean;
-  "realm-share": Classified<number>;
   "usage-eligibility": Classified<string>;
   "emergency-brake": Classified<string>;
   "class-stats": Classified<string>;
@@ -352,8 +268,6 @@ const FAILED: Classified<never> = { ok: false, reason: DEGRADE.ALL_READS_FAILED 
 /** Collector name → collect + fallback value, in no particular order (the caller's order is the output order). */
 export const PASSTHROUGH_COLLECTORS: { readonly [K in PassthroughName]: PassthroughEntry<K> } = {
   health: entry<"health">(collectHealth, { service: FAILED, failedServices: 0 }),
-  "direction-drift": entry<"direction-drift">(collectDirectionDrift, false),
-  "realm-share": entry<"realm-share">(collectRealmShare, FAILED),
   "usage-eligibility": entry<"usage-eligibility">(collectUsageEligibility, FAILED),
   "emergency-brake": entry<"emergency-brake">(collectEmergencyBrake, FAILED),
   "class-stats": entry<"class-stats">(collectClassStats, FAILED),

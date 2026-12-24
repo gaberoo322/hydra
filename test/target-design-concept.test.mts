@@ -11,7 +11,7 @@
  * Pure tests — no Redis, no network, no spawn.
  */
 
-import { test, describe } from "node:test";
+import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +36,7 @@ import {
   BETTING_RISK_SURFACE,
   BETTING_APP_SUBDIR,
 } from "./_helpers/betting-risk-surface.mts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const makeTmpDir = tmpDirTracker();
 const TARGET_BUILD_PLAYBOOK = readFileSync(
@@ -348,6 +349,11 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
       const sb = createPlaybookSandbox(makeTmpDir);
       const wt = join(sb.dir, "wt");
       mkdirSync(wt);
+      const registry = join(sb.dir, "targets.yaml");
+      writeFileSync(
+        registry,
+        `targets:\n  - id: target-under-test\n    repo: example/target\n    workspace: ${wt}\n    baseBranch: main\n    webUrl: http://localhost:3400\n    ciRunner: runner-fixture\n    lifecycle: active\n`,
+      );
       const gate = opts.gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
       if (opts.gate === "empty") mkdirSync(gate);
       writeFileSync(join(sb.dir, "pages.json"), `${JSON.stringify(page1)}\n${JSON.stringify(page2)}\n`);
@@ -356,6 +362,8 @@ describe("selectOperatorDecision — content-marker selection (issue #4693)", ()
         ANCHOR_NUM: "119",
         ANCHOR_REF: "issue-119",
         TARGET_GH_REPO: "example/target",
+        TARGET_NAME: "target-under-test",
+        HYDRA_TARGET_REGISTRY_PATH: registry,
         HYDRA_GATE_DIR: gate,
         DC_CLI: null,
         OPERATOR_DECISION_JSON: null,
@@ -570,6 +578,13 @@ describe("isStaleAgainstDecision — retry-reuse staleness (issue #4693)", () =>
 });
 
 describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
+  let undoRegistry: () => void;
+  before(() => {
+    const workspace = fileURLToPath(new URL("./fixtures/target-manifest-fixture", import.meta.url));
+    undoRegistry = useTargetRegistry([{ id: "alpha", workspace }]);
+  });
+  after(() => undoRegistry());
+
   const noStdin = () => "";
   const decision: OperatorDecision = {
     url: "https://example/1#c",
@@ -692,9 +707,17 @@ describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
         const gateDir = gate === "mirror" ? mirrorGate(sb, wt) : join(sb.dir, "empty-gate");
         if (gate === "empty") mkdirSync(gateDir);
         sb.fake("docker");
+        // The fence passes --target to the CLI, which resolves the id through the registry.
+        const registry = join(sb.dir, "targets.yaml");
+        writeFileSync(
+          registry,
+          `targets:\n  - id: fixture\n    repo: owner/fixture\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:3400\n    ciRunner: runner-fixture\n    lifecycle: active\n`,
+        );
         const result = sb.run(fence, {
           HYDRA_GATE_DIR: gateDir,
           TARGET_WS: ws,
+          TARGET_NAME: "fixture",
+          HYDRA_TARGET_REGISTRY_PATH: registry,
           TARGET_MANIFEST_ROOT: ws,
           ANCHOR_REF: "issue-9001",
           EXPECTED_PATHS: expectedPaths,

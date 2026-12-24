@@ -30,7 +30,7 @@ The deterministic, read-only five-point check that gates a **Target**'s move fro
 A **Target** is Lean or Full, derived (never stored) from the **Target Manifest**'s risk-critical surface: a Full Target declares risk-critical paths and so gets the deepest QA, a Lean Target declares none.
 
 **Target Vision**:
-The prose document declaring what the target product is for and how it wins.
+The prose document declaring what the target product is for and how it wins. Lives in the target repo at `.hydra/direction/vision.md`.
 _Avoid_: vision (unqualified)
 
 **Orchestrator Vision**:
@@ -38,11 +38,11 @@ The prose document declaring what good autonomous building looks like and the tr
 _Avoid_: vision (unqualified)
 
 **Target Outcomes**:
-The structured config declaring the named metrics the orchestrator optimizes the target against. The contract between target vision prose and orchestrator behavior — if these metrics aren't moving, the prose is fiction.
+The structured config declaring the named metrics the orchestrator optimizes the target against. The contract between target vision prose and orchestrator behavior — if these metrics aren't moving, the prose is fiction. Lives in the target repo at `.hydra/direction/outcomes.yaml`, read fresh through the **Target Registry** with no orchestrator-side copy.
 _Avoid_: metrics, KPIs, success criteria
 
 **Target Manifest**:
-The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh after `getTargetWorkspace()` resolves, so there is no orchestrator-side mirror to drift (contrast the mirrored `config/direction/` docs, issue #1791). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
+The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh from the workspace the **Target Registry** names, so there is no orchestrator-side mirror to drift (the Target's direction docs are read the same way, from `<workspace>/.hydra/direction/`, ADR-0048 D2). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
 _Avoid_: config (unqualified), target config, settings
 
 **Risk-Critical Surface**:
@@ -50,7 +50,7 @@ The set of target file paths where a defect has outsized real-world consequence,
 _Avoid_: money-critical (betting-specific; an instance of this concept, not the concept), high-blast-radius (collides with Modification Tier), critical path (overloaded with scheduling)
 
 **Builder Health**:
-The capability of the orchestrator-as-builder, measured as a small, trended set of metrics (the **Builder-Health Scorecard**) that answers whether the 25% **Self-Improvement Share** investment is producing a measurably better builder. The builder-side counterpart to **Target Outcomes** — where Target Outcomes measure the product the orchestrator builds, Builder Health measures the orchestrator's own ability to build. Composed read-only from existing signal (capacity-floor, cycle metrics, lessons/friction trends) plus two new derivations (**Autonomy Rate**, time-to-merge); surfaced in the **Morning Brief** and dashboard. Grounded in ADR-0003 (the floor is an input with no output signal today) and the Orchestrator Vision mandate to surface builder health honestly.
+The capability of the orchestrator-as-builder, measured as a small, trended set of metrics (the **Builder-Health Scorecard**) that answers whether the investment made through the `orchestrator` **Allocation line** is producing a measurably better builder. The builder-side counterpart to **Target Outcomes** — where Target Outcomes measure the product the orchestrator builds, Builder Health measures the orchestrator's own ability to build. Composed read-only from existing signal (cycle metrics, lessons/friction trends) plus two new derivations (**Autonomy Rate**, time-to-merge); surfaced in the **Morning Brief** and dashboard. Grounded in ADR-0048 (the `orchestrator` line is an input, not an output signal) and the Orchestrator Vision mandate to surface builder health honestly.
 _Avoid_: orchestrator health (overloaded with the service-level liveness check at `/api/health`), self-improvement metrics (informal), velocity (too narrow)
 
 **Health Snapshot**:
@@ -64,10 +64,6 @@ _Avoid_: alert (a **Page** is the push message; a Health Diagnostic is the findi
 **Health Assessment**:
 The folded result of running every **Health Diagnostic** rule over a **Health Snapshot** — `{diagnostics, status, summary}`, where `status` is the worst-severity fold (`critical > unhealthy > degraded > healthy`) and `summary` is the human banner. Produced by `assessHealth()` in `src/health/diagnostics.ts` and projected verbatim onto the `/api/health/deep` response. Distinct from **Builder Health** (capability trend, not a point-in-time fault scan).
 _Avoid_: health report (the HTTP wire envelope is the report; this is the pure core that feeds it), health score (it is a status enum + diagnostics list, not a number)
-
-**Self-Improvement Share**:
-The share of recent non-idle cycles whose merged work was orchestrator-side rather than target-side, over a rolling window. The realised output signal for the 25% self-improvement floor (ADR-0003): the floor is the *input* budget, this share is the *observed* spend. Computed by `capacity-floor.ts` against `ORCHESTRATOR_FLOOR = 0.25`; the headline self-investment input to the **Builder-Health Scorecard**.
-_Avoid_: capacity split (the dashboard label, not the metric), self-improvement floor (the target, not the realised value), 25% floor (the threshold, not the measurement)
 
 **Autonomy Rate**:
 The headline **Builder Health** metric: the share of dispatches reaching a merged PR with zero **Operator-Required Intervention**, over a rolling window. A dispatch is *autonomous* iff its PR was merged by the auto-merge bot AND its issue/PR timeline never carried an `operator-approved` or `ready-for-human` label AND no human authored a review or commit on the branch — i.e. nothing on the closed escalation list (ADR-0005) was touched. An automated rebase is *not* intervention (it is autonomous self-healing). Derived from GitHub on read via the dispatch→PR link; no per-dispatch intervention flag is stored.
@@ -218,7 +214,7 @@ Retired (#5768). Former name for a **Cap Arm** that parked while the lifecycle s
 _Avoid_: a caller-side park (a script that writes `parked` itself; only the seam parks), "enforced cap" (every cap is enforced)
 
 **Roadmap Milestone** — **RETIRED** (#4479):
-A timeline grouping once kept in config/direction/roadmap.md, naming the **Epics** intended to ship in the same window. The roadmap file was deleted with the claw-street-bets target swap (#4479) and nothing replaced it. Retained here only so the term resolves when it appears in older issues and prose.
+A timeline grouping once kept in the roadmap direction doc, naming the **Epics** intended to ship in the same window. The roadmap file was deleted with the claw-street-bets target swap (#4479) and nothing replaced it. Retained here only so the term resolves when it appears in older issues and prose.
 _Avoid_: using this term for anything live, "milestone" (unqualified — GitHub also has a Milestone object; we don't use that), "sprint" (we don't sprint)
 
 **Focus Label**:

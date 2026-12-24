@@ -54,9 +54,8 @@ export const CycleRecordBodySchema = z
     // reap-time write omits it and the later PR-aware write enriches the
     // already-recorded cycle. recordCycle maps it onto the metrics hash, where
     // it is a NUMERIC field (aggregate.ts reduces `m.filesChanged || 0`,
-    // run-projections.ts reads `hash.filesChanged || null`). This is NOT the
-    // string[] path list the capacity-floor reactor consumes — it is a
-    // non-negative integer count. Accepts number|string for the same
+    // run-projections.ts reads `hash.filesChanged || null`). This is a
+    // non-negative integer count, not a path list. Accepts number|string for the same
     // loose-script-payload tolerance as the other count fields above; a genuine
     // zero-file cycle records 0 truthfully (distinguishable from never-written).
     filesChanged: z.union([z.number(), z.string()]).optional(),

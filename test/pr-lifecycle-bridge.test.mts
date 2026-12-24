@@ -9,6 +9,7 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
+import { useTargetRegistry, useTargetRegistryPath } from "./_helpers/target-registry.mts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/2";
 
@@ -21,7 +22,9 @@ const {
 } = await import("../src/autopilot/pr-lifecycle-snapshot.ts");
 
 // I/O + lifecycle surface stays in the bridge module.
+const { resolveGithubRepo } = await import("../src/github/repo-handle.ts");
 const {
+  defaultRepos,
   emitPrLifecycleEvent,
   startPrLifecycleBridge,
   SLOT_EVENTS_STREAM,
@@ -51,6 +54,25 @@ after(async () => {
     testRedis.disconnect();
   }
   closeRedisConnections();
+});
+
+describe("pr-lifecycle-bridge: defaultRepos", () => {
+  const reposUnder = (undo: () => void) => {
+    try {
+      return defaultRepos();
+    } finally {
+      undo();
+    }
+  };
+
+  test("watches the orchestrator plus every active Target's repo", () => {
+    const repos = reposUnder(useTargetRegistry([{ id: "alpha" }, { id: "old", lifecycle: "retired" }, { id: "beta" }]));
+    assert.deepEqual(repos, [resolveGithubRepo(), "acme/alpha", "acme/beta"]);
+  });
+
+  test("a registry that does not load leaves the orchestrator repo alone on the list", () => {
+    assert.deepEqual(reposUnder(useTargetRegistryPath("/nonexistent/targets.yaml")), [resolveGithubRepo()]);
+  });
 });
 
 // ---------------------------------------------------------------------------

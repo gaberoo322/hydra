@@ -16,6 +16,7 @@ import {
   type GhResponse,
 } from "../src/target/board-move.ts";
 import { parseMoveArgs, runMove } from "../scripts/target/target-board-move.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO = "acme/target";
 
@@ -71,22 +72,28 @@ function fake(opts: FakeOpts) {
 }
 
 describe("moveTargetBoardIssue", () => {
-  let savedTarget: string | undefined;
+  let undoRegistry: () => void;
   let savedOrch: string | undefined;
   beforeEach(() => {
-    savedTarget = process.env.HYDRA_TARGET_GITHUB_REPO;
     savedOrch = process.env.HYDRA_GITHUB_REPO;
-    process.env.HYDRA_TARGET_GITHUB_REPO = REPO;
+    undoRegistry = useTargetRegistry([{ id: "target", repo: REPO }]);
   });
   afterEach(() => {
-    for (const [k, v] of [["HYDRA_TARGET_GITHUB_REPO", savedTarget], ["HYDRA_GITHUB_REPO", savedOrch]] as const) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
+    undoRegistry();
+    if (savedOrch === undefined) delete process.env.HYDRA_GITHUB_REPO;
+    else process.env.HYDRA_GITHUB_REPO = savedOrch;
   });
 
-  test("refuses the Orchestrator repo before issuing any request", () => {
-    process.env.HYDRA_TARGET_GITHUB_REPO = resolveGithubRepo();
+  test("with no single active Target the move is refused before any request", (t) => {
+    t.after(useTargetRegistry([{ id: "alpha" }, { id: "beta" }]));
+    const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
+    const r = moveTargetBoardIssue({ issue: 7, to: "in-progress" }, adapter);
+    assert.deepEqual(r, { ok: false, issue: 7, code: "target-unresolved", written: false });
+    assert.equal(calls.length, 0);
+  });
+
+  test("refuses the Orchestrator repo before issuing any request", (t) => {
+    t.after(useTargetRegistry([{ id: "orch", repo: resolveGithubRepo() }]));
     const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
     const r = moveTargetBoardIssue({ issue: 7, to: "in-progress" }, adapter);
     assert.deepEqual(r, { ok: false, issue: 7, code: "orchestrator-repo-refused", written: false });
@@ -390,15 +397,11 @@ describe("moveTargetBoardIssue", () => {
 });
 
 describe("fromAny reframe (normalise path)", () => {
-  let savedTarget: string | undefined;
+  let undoRegistry: () => void;
   beforeEach(() => {
-    savedTarget = process.env.HYDRA_TARGET_GITHUB_REPO;
-    process.env.HYDRA_TARGET_GITHUB_REPO = REPO;
+    undoRegistry = useTargetRegistry([{ id: "target", repo: REPO }]);
   });
-  afterEach(() => {
-    if (savedTarget === undefined) delete process.env.HYDRA_TARGET_GITHUB_REPO;
-    else process.env.HYDRA_TARGET_GITHUB_REPO = savedTarget;
-  });
+  afterEach(() => undoRegistry());
 
   for (const labels of [
     ["in-progress", "ready-for-agent", "money-critical"],

@@ -43,6 +43,7 @@ export type HydraErrorCode =
   | "redis-seam"
   | "untouchable-path"
   | "gate-invariant"
+  | "target-unresolved" // no single active Target in the registry (TargetUnresolvedError, src/target-config.ts)
   // GitHub CLI Adapter (src/github/) result-object codes (issue #896).
   // These are NEVER thrown — the seam never throws (CLAUDE.md). They appear
   // only on the failure arm of the `{ ok:false; code; stderr }` result so
@@ -206,5 +207,20 @@ export class UntouchablePathError extends HydraError {
 export class GateInvariantError extends HydraError {
   constructor(message: string) {
     super("gate-invariant", message);
+  }
+}
+
+/**
+ * The Target Registry names no single current Target: it did not load, holds no
+ * `active` entry, or holds several. `registryCode` is the registry reader's own
+ * failure code (`src/target-registry.ts`), so a caller can tell the cases apart
+ * without reading the message.
+ */
+export class TargetUnresolvedError extends HydraError {
+  readonly registryCode: string;
+
+  constructor(message: string, registryCode: string) {
+    super("target-unresolved", message);
+    this.registryCode = registryCode;
   }
 }

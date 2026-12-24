@@ -55,6 +55,7 @@ import {
 import { listVersionProjects } from "../src/versions/project-list.ts";
 import type { VersionProject } from "../src/versions/project-list.ts";
 import type { gitExec as GitExecFn } from "../src/github/git.ts";
+import { useTargetRegistry, useTargetRegistryPath } from "./_helpers/target-registry.mts";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -853,14 +854,24 @@ describe("versions read — pure helpers (#3680)", () => {
 // ===========================================================================
 
 describe("versions — project roster and module boundary (#3680)", () => {
-  test("listVersionProjects yields one orch entry and one target entry", () => {
-    const projects = listVersionProjects();
-    assert.equal(projects.length, 2);
-    assert.deepEqual(projects.map((p) => p.scope), ["orch", "target"]);
-    for (const p of projects) {
-      assert.ok(p.root.startsWith("/"), "roots must be absolute paths");
-      assert.ok(p.name.length > 0);
+  const rosterUnder = (undo: () => void) => {
+    try {
+      return listVersionProjects().map((p) => [p.scope, p.name, p.root]);
+    } finally {
+      undo();
     }
+  };
+
+  test("listVersionProjects yields the orch entry, then every active Target's own checkout", () => {
+    const roster = rosterUnder(
+      useTargetRegistry([{ id: "alpha", workspace: "/srv/a" }, { id: "early", lifecycle: "onboarding" }, { id: "beta", workspace: "/srv/b" }]),
+    );
+    assert.equal(roster[0]?.[0], "orch");
+    assert.deepEqual(roster.slice(1), [["target", "alpha", "/srv/a"], ["target", "beta", "/srv/b"]]);
+  });
+
+  test("listVersionProjects keeps the orch entry alone when the registry does not load", () => {
+    assert.deepEqual(rosterUnder(useTargetRegistryPath("/nonexistent/targets.yaml")).map((r) => r[0]), ["orch"]);
   });
 
   test("src/versions/ never imports from scripts/ or node:child_process", () => {
