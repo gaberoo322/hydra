@@ -298,7 +298,7 @@ async function stepDirection(c: Ctx): Promise<StepResult> {
   const { flags, deps } = c;
   const dir = join(flags.workspace, DIRECTION_DIR);
   const parts: string[] = [];
-  let status: StepStatus = "satisfied";
+  let status = "satisfied" as StepStatus;
   const worsen = (s: StepStatus) => {
     const rank: Record<string, number> = { satisfied: 0, done: 1, planned: 2, pending: 3, failed: 4 };
     if (rank[s] > rank[status]) status = s;
@@ -549,7 +549,7 @@ async function stepRunner(c: Ctx): Promise<StepResult> {
   if (found) {
     if (!flags.apply) return ok("runner", "planned", `would restart ${unit} (runner '${flags.runnerName}' is ${found.status})`);
     const r = deps.systemd.restart(unit);
-    return r.ok ? ok("runner", "done", `restarted ${unit}`) : fail("runner", "runner-failed", `restart failed: ${r.detail}`);
+    return r.ok === false ? fail("runner", "runner-failed", `restart failed: ${r.detail}`) : ok("runner", "done", `restarted ${unit}`);
   }
   const dir = runnerDir(deps.home, flags.id);
   if (!flags.apply) return ok("runner", "planned", `would install and register '${flags.runnerName}' at ${dir}`);
@@ -757,7 +757,7 @@ async function stepRegistryPr(c: Ctx): Promise<StepResult> {
     `feat(target): register ${flags.id} as onboarding`,
     registryPrBody(`Registers Target \`${flags.id}\` (${flags.repo}) with lifecycle \`onboarding\`.`),
   );
-  return pr.ok ? ok("registry-pr", "done", `opened ${pr.url}`) : fail("registry-pr", "registry-pr-failed", pr.detail);
+  return pr.ok === false ? fail("registry-pr", "registry-pr-failed", pr.detail) : ok("registry-pr", "done", `opened ${pr.url}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -849,9 +849,9 @@ export async function promoteTarget(id: string, apply: boolean, deps: OnboardDep
     `feat(target): promote ${id} to active`,
     registryPrBody(`Promotes Target \`${id}\` from \`onboarding\` to \`active\`; the Readiness check passed.`),
   );
-  return pr.ok
-    ? { ok: true, status: "opened", report, detail: `opened ${pr.url}` }
-    : { ok: false, code: "registry-pr-failed", report, detail: pr.detail };
+  return pr.ok === false
+    ? { ok: false, code: "registry-pr-failed", report, detail: pr.detail }
+    : { ok: true, status: "opened", report, detail: `opened ${pr.url}` };
 }
 
 // ---------------------------------------------------------------------------
