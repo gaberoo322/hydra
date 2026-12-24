@@ -13,11 +13,15 @@
  */
 
 import { isEntrypoint as rawIsEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue, hasFlag } from "../lib/argv.ts";
 import { HydraError } from "../../src/errors.ts";
 import type { CapCount } from "../../src/lifecycle/caps.ts";
 import type { QaBounceInput, QaBounceResult } from "../../src/lifecycle/qa-bounce.ts";
 import { runQaVerdictPhase, type QaPhaseResult, type QaVerdictFetchers } from "../../src/qa/phases.ts";
 import { parseQaVerdictInput, type QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
+
+/** The flag readers live in the stdlib-only leaf; re-exported so every `./_lib.ts` importer is unchanged. */
+export { flagValue, hasFlag };
 
 export const DEFAULT_API_BASE = "http://localhost:4000";
 
@@ -66,16 +70,6 @@ export interface PlumbingPorts {
   phase<P extends QaVerdictPhase>(phase: P, input: unknown): Promise<QaPhaseResult<P>>;
 }
 
-/** Value of `--name <value>`, or undefined. */
-export function flagValue(argv: readonly string[], name: string): string | undefined {
-  const i = argv.indexOf(name);
-  return i === -1 || i === argv.length - 1 ? undefined : (argv[i + 1] as string);
-}
-
-export function hasFlag(argv: readonly string[], name: string): boolean {
-  return argv.includes(name);
-}
-
 /** A bad invocation: exit 2 with the engine's `schema-validation-failed` envelope. */
 export class UsageError extends HydraError {
   /** The zod issues of a malformed phase input, when the failure came from a schema. */
@@ -101,7 +95,7 @@ export function phaseRunner(fetchers: QaVerdictFetchers): PlumbingPorts["phase"]
   return async (phase, input) => {
     // The in-process path validates exactly as the CLI path does (one parse home).
     const parsed = parseQaVerdictInput(phase, input);
-    if ("issues" in parsed) {
+    if (parsed.ok === false) {
       throw new UsageError(`invalid '${phase}' phase input`, parsed.issues);
     }
     return runQaVerdictPhase(phase, parsed.data, fetchers);

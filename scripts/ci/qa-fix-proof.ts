@@ -19,6 +19,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -237,14 +238,9 @@ export function runChangedTestsMode(base: string, head: string): { lines: string
 
 
 if (isEntrypoint(import.meta.url)) {
-  const parseArg = (flag: string): string => {
-    const idx = process.argv.indexOf(flag);
-    if (idx === -1 || idx === process.argv.length - 1) return "";
-    return process.argv[idx + 1] as string;
-  };
-  const base = parseArg("--base");
-  const head = parseArg("--head");
-  const modeArg = parseArg("--mode");
+  const base = flagValue(process.argv, "--base") ?? "";
+  const head = flagValue(process.argv, "--head") ?? "";
+  const modeArg = flagValue(process.argv, "--mode") ?? "";
   if (base === "" || head === "" || (modeArg !== "" && modeArg !== "qa-fix" && modeArg !== "changed-tests")) {
     console.error("usage: qa-fix-proof.ts --base <sha> --head <sha> [--mode qa-fix|changed-tests]");
     process.exit(2);

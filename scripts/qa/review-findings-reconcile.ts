@@ -22,6 +22,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { parseReviewFindingsComment, reconcileReviewFindings } from "../../src/qa/review-findings-extract.ts";
 import type { ReviewFindingOrigin, StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
@@ -86,10 +87,7 @@ export async function harvestReviewFindingRows(
 
 
 if (isEntrypoint(import.meta.url)) {
-  const arg = (flag: string): string | null => {
-    const i = process.argv.indexOf(flag);
-    return i === -1 || i === process.argv.length - 1 ? null : (process.argv[i + 1] as string);
-  };
+  const arg = (flag: string): string | undefined => flagValue(process.argv, flag);
   const repo = arg("--repo") ?? resolveGithubRepo();
   const since = arg("--since") ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const dryRun = process.argv.includes("--dry-run");
@@ -102,7 +100,7 @@ if (isEntrypoint(import.meta.url)) {
   const { origin } = originArg;
   let code = 0;
   try {
-    if (pruneUnknownRule && arg("--repo-root") === null) {
+    if (pruneUnknownRule && arg("--repo-root") === undefined) {
       throw new Error("--prune-unknown-rules requires an explicit --repo-root matching --repo");
     }
     const seam = await import("../../src/redis/review-findings.ts");

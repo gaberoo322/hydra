@@ -48,8 +48,8 @@
  * ioredis/pino edge.
  */
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
-import type { QaVerdictPhase } from "../../src/schemas/qa-verdict-cli.ts";
 
 export {
   compareMergeDanger,
@@ -114,21 +114,18 @@ export type {
 if (isEntrypoint(import.meta.url)) {
   const code = await (async (): Promise<number> => {
     const { readFileSync } = await import("node:fs");
-    const { QA_VERDICT_PHASES, parseQaVerdictInput } = await import(
+    const { QA_VERDICT_PHASES, isQaVerdictPhase, parseQaVerdictInput } = await import(
       "../../src/schemas/qa-verdict-cli.ts"
     );
     const argv = process.argv.slice(2);
-    const flag = (name: string, fallback: string): string => {
-      const idx = argv.indexOf(name);
-      return idx === -1 || idx === argv.length - 1 ? fallback : (argv[idx + 1] as string);
-    };
+    const flag = (name: string, fallback: string): string => flagValue(argv, name) ?? fallback;
     const usage = (issues: unknown[]): number => {
       console.error(JSON.stringify({ code: "schema-validation-failed", issues }));
       return 2;
     };
 
     const phase = argv[0];
-    if (!phase || !(QA_VERDICT_PHASES as readonly string[]).includes(phase)) {
+    if (!phase || !isQaVerdictPhase(phase)) {
       return usage([
         {
           message: `usage: qa-verdict.ts <${QA_VERDICT_PHASES.join("|")}> [--input <path>|-] [--repo owner/name]`,
@@ -151,14 +148,14 @@ if (isEntrypoint(import.meta.url)) {
       console.error("[qa-verdict] input is not valid JSON:", err);
       return usage([{ message: "input is not valid JSON" }]);
     }
-    const parsed = parseQaVerdictInput(phase as QaVerdictPhase, json);
-    if ("issues" in parsed) return usage(parsed.issues);
+    const parsed = parseQaVerdictInput(phase, json);
+    if (parsed.ok === false) return usage(parsed.issues);
 
     try {
       const { createGhQaVerdictFetchers } = await import("../../src/qa/fetchers.ts");
       const { runQaVerdictPhase } = await import("../../src/qa/phases.ts");
       const fetchers = createGhQaVerdictFetchers(flag("--repo", resolveGithubRepo()));
-      const result = await runQaVerdictPhase(phase as QaVerdictPhase, parsed.data, fetchers);
+      const result = await runQaVerdictPhase(phase, parsed.data, fetchers);
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return 0;
     } catch (err) {

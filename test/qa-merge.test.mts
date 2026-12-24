@@ -13,6 +13,8 @@ import { dirname, join, resolve } from "node:path";
 import {
   buildMergeArgs,
   createGhQaMergeAdapter,
+  isQaMergeMode,
+  QA_MERGE_MODES,
   runQaMerge,
   type QaMergeAdapter,
   type QaMergeGuardFetcher,
@@ -75,6 +77,12 @@ describe("qa-merge effector (#5785)", () => {
     const r = runQaMerge(PR, { fetcher: fetcherFor(passBody(HEAD)), adapter });
     assert.equal(r.outcome, "armed");
     assert.deepEqual(mergeCalls, [["--squash", "--match-head-commit", HEAD, "--auto"]]);
+  });
+
+  test("isQaMergeMode accepts every declared mode and rejects an unknown one", () => {
+    for (const m of QA_MERGE_MODES) assert.equal(isQaMergeMode(m), true, m);
+    assert.equal(isQaMergeMode("squash"), false);
+    assert.equal(isQaMergeMode(""), false);
   });
 
   test("mode overrides policy but keeps the pin", () => {
