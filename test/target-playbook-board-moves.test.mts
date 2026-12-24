@@ -221,7 +221,7 @@ describe("Target playbooks write board state only through the board move command
     );
     const para = /\*\*needs-qa hand-off\.\*\*[^\n]*/.exec(text)?.[0] ?? "";
     assert.match(para, /needs-qa-move-refused:<code>/);
-    assert.match(para, /`code` field of the one JSON line `target-board-move\.ts` prints/);
+    assert.match(para, /exit status the fence above echoes/);
     assert.match(para, /never retry/);
     assert.match(text, /# non-zero = refused; report needs-qa-move-refused:<code>, never retry/);
   });
