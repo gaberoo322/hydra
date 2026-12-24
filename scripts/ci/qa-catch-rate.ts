@@ -86,6 +86,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   isFailVerdict,
@@ -386,14 +387,8 @@ export function computeCatchRate(
 if (isEntrypoint(import.meta.url)) {
   const { ghExecSync, isGhSyncFailure } = await import("../../src/github/exec.ts");
 
-  const parseArg = (flag: string, fallback: string): string => {
-    const idx = process.argv.indexOf(flag);
-    if (idx === -1 || idx === process.argv.length - 1) return fallback;
-    return process.argv[idx + 1] as string;
-  };
-
-  const repo = parseArg("--repo", resolveGithubRepo());
-  const limit = Number.parseInt(parseArg("--limit", "60"), 10) || 60;
+  const repo = flagValue(process.argv, "--repo") ?? resolveGithubRepo();
+  const limit = Number.parseInt((flagValue(process.argv, "--limit") ?? "60"), 10) || 60;
 
   type RawPr = {
     number: number;

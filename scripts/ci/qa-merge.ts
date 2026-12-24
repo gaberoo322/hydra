@@ -24,6 +24,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { ghExecSync, isGhFailure, isGhSyncFailure } from "../../src/github/exec.ts";
 import { isFullCommitSha } from "../../src/github/commit-sha.ts";
@@ -38,7 +39,13 @@ import {
 
 export type { QaMergeGuardFetcher };
 
-export type QaMergeMode = "auto" | "merge" | "arm";
+export const QA_MERGE_MODES = ["auto", "merge", "arm"] as const;
+export type QaMergeMode = (typeof QA_MERGE_MODES)[number];
+
+/** Narrows a CLI string to a {@link QaMergeMode}. */
+export function isQaMergeMode(value: string): value is QaMergeMode {
+  return (QA_MERGE_MODES as readonly string[]).includes(value);
+}
 
 export type QaMergeRefusalReason =
   | "guard-denied"
@@ -230,23 +237,18 @@ export function createGhQaMergeAdapter(repo: string): QaMergeAdapter {
 }
 
 if (isEntrypoint(import.meta.url)) {
-  const parseArg = (flag: string, fallback: string): string => {
-    const idx = process.argv.indexOf(flag);
-    if (idx === -1 || idx === process.argv.length - 1) return fallback;
-    return process.argv[idx + 1] as string;
-  };
-  const repo = parseArg("--repo", resolveGithubRepo());
-  const pr = Number.parseInt(parseArg("--pr", ""), 10);
-  const mode = parseArg("--mode", "auto");
-  const judgedRaw = parseArg("--judged-sha", "");
+  const repo = flagValue(process.argv, "--repo") ?? resolveGithubRepo();
+  const pr = Number.parseInt((flagValue(process.argv, "--pr") ?? ""), 10);
+  const mode = flagValue(process.argv, "--mode") ?? "auto";
+  const judgedRaw = flagValue(process.argv, "--judged-sha") ?? "";
   const hasJudged = process.argv.includes("--judged-sha");
   if (
     !Number.isInteger(pr) ||
     pr < 1 ||
-    !["auto", "merge", "arm"].includes(mode) ||
+    !isQaMergeMode(mode) ||
     (hasJudged && !isFullCommitSha(judgedRaw))
   ) {
-    console.error("usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode auto|merge|arm] [--judged-sha <40-hex>]");
+    console.error(`usage: qa-merge.ts --pr <N> [--repo owner/name] [--mode ${QA_MERGE_MODES.join("|")}] [--judged-sha <40-hex>]`);
     process.exit(2);
   }
   const result = runQaMerge(pr, {
@@ -254,7 +256,7 @@ if (isEntrypoint(import.meta.url)) {
     ...(hasJudged ? { judgedSha: judgedRaw } : {}),
     fetcher: createGhQaMergeGuardFetcher(repo),
     adapter: createGhQaMergeAdapter(repo),
-    mode: mode as QaMergeMode,
+    mode,
   });
   console.log(JSON.stringify(result));
   process.exit(result.outcome === "refused" ? 1 : 0);
