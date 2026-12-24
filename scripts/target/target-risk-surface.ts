@@ -30,6 +30,7 @@
  * closed. A synced-gate invocation inside a Target worktree passes
  * `TARGET_MANIFEST_ROOT` (the worktree root — the PARENT of the `web/` appDir).
  */
+import { resolve } from "node:path";
 import { loadManifest } from "../../src/target/manifest.ts";
 import type { RiskSurface } from "../../src/target/risk-critical.ts";
 import { lookupTarget, resolveCurrentTarget, type ResolvedTarget } from "../../src/target-registry.ts";
@@ -138,6 +139,19 @@ export function resolveCliTarget(
   const envRoot = opts.acceptEnvRoot === true ? process.env.TARGET_MANIFEST_ROOT?.trim() : undefined;
   if (envRoot) return { ok: true, selector: { root: envRoot }, workspace: envRoot };
   return current;
+}
+
+/**
+ * For a gate that accepts `TARGET_MANIFEST_ROOT` beside a named Target: refuse an env root that is not
+ * that Target's registry workspace. {@link resolveManifestRoot} lets the env root beat the id, so a
+ * root left over from another Target would read that Target's risk surface and skip a risk-critical
+ * change. Returns the error line naming both, or `null` when the env root is unset or matches. Never throws.
+ */
+export function envRootMismatchError(targetId: string, workspace: string): string | null {
+  const envRoot = process.env.TARGET_MANIFEST_ROOT?.trim();
+  if (!envRoot) return null;
+  if (resolve(envRoot) === resolve(workspace)) return null;
+  return `TARGET_MANIFEST_ROOT '${envRoot}' is not Target '${targetId}' workspace '${workspace}'; unset it or point it at that workspace`;
 }
 
 /**

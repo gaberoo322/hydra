@@ -861,6 +861,68 @@ describe("mutation-check CLI — the gate takes its floor from the manifest and 
   });
 });
 
+describe("mutation-check CLI — a named Target never reads another Target's manifest through TARGET_MANIFEST_ROOT", () => {
+  const makeTmpDir = tmpDirTracker();
+
+  function writeWorkspace(prefix: string, surface: string): string {
+    const root = makeTmpDir(prefix);
+    mkdirSync(join(root, ".hydra"));
+    writeFileSync(
+      join(root, ".hydra", "manifest.json"),
+      JSON.stringify({
+        version: 1,
+        verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" },
+        riskCritical: { surface: [surface], mutationKillFloor: 75 },
+      }),
+    );
+    return root;
+  }
+
+  /** Two registered Targets; run the gate for `alpha` with `pickEnvRoot`'s result exported as TARGET_MANIFEST_ROOT. */
+  function runForAlpha(pickEnvRoot: (alpha: string, beta: string) => string) {
+    const alpha = writeWorkspace("mutation-alpha-", "src/money/");
+    const beta = writeWorkspace("mutation-beta-", "src/other/");
+    const registryDir = makeTmpDir("mutation-registry-");
+    const registry = join(registryDir, "targets.yaml");
+    const entry = (id: string, ws: string, port: number) =>
+      `  - id: ${id}\n    repo: o/${id}\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:${port}\n    ciRunner: r-${id}\n    lifecycle: active\n`;
+    writeFileSync(registry, `targets:\n${entry("alpha", alpha, 3401)}${entry("beta", beta, 3402)}`);
+    const r = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts", "--target", "alpha"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CHANGED_FILES: "src/money/ledger.ts",
+          TARGET_MANIFEST_ROOT: pickEnvRoot(alpha, beta),
+          HYDRA_TARGET_REGISTRY_PATH: registry,
+          TARGET_MUTATION_KILL_FLOOR: "",
+          PR_BODY: "",
+        },
+        timeout: 60_000,
+      },
+    );
+    return { r, alpha, beta };
+  }
+
+  test("an env root for another Target exits 1 naming both roots", () => {
+    const { r, alpha, beta } = runForAlpha((_a, b) => b);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+    assert.equal(out.status, "error");
+    const msg: string = out.errors.join(" ");
+    assert.ok(msg.includes(beta) && msg.includes(alpha), msg);
+  });
+
+  test("the named Target's own workspace as the env root still runs the gate", () => {
+    const { r } = runForAlpha((a) => a);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
+  });
+});
+
 describe("manifestKillFloorError — integer percent 0..100 only", () => {
   test("integer percents 0, 60 and 100 are valid (sibling shape keeps its verdict)", () => {
     for (const ok of [0, 60, 100]) assert.equal(manifestKillFloorError(ok), null, String(ok));

@@ -103,7 +103,7 @@ import {
 } from "../../src/mutation.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
-import { parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
+import { envRootMismatchError, parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
 import {
   classifyTimedOut,
   isQuickFix,
@@ -337,6 +337,18 @@ async function main(): Promise<number> {
       JSON.stringify({ status: "error", reason: "target unresolved", errors }) + "\n",
     );
     process.stderr.write(`target-mutation-gate: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
+    return 1;
+  }
+  // A named Target never reads another Target's manifest through the env root (fail closed, not skipped).
+  const mismatch =
+    targetFlags.targetId === undefined || targetFlags.targetId === null
+      ? null
+      : envRootMismatchError(targetFlags.targetId, cliTarget.workspace);
+  if (mismatch !== null) {
+    process.stdout.write(
+      JSON.stringify({ status: "error", reason: "manifest root names another Target", errors: [mismatch] }) + "\n",
+    );
+    process.stderr.write(`target-mutation-gate: ${mismatch} (fail-closed)\n`);
     return 1;
   }
   // One manifest read per run (surface, appSubdir and kill floor share it).
