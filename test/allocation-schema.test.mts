@@ -93,9 +93,9 @@ describe("AllocationSchema", () => {
     const r = AllocationSchema.safeParse(input);
     assert.equal(r.success, false);
     assert.ok(
-      !r.success && r.error.issues.some((i) => i.code === "too_small" && i.path.join(".") === "lines.1.share"),
+      !r.success && r.error.issues.some((i) => i.code === "too_small" && i.path.join(".") === "lines.2.share"),
     );
-    assert.ok(!r.success && !r.error.issues.some((i) => i.code === "too_big" && i.path.join(".") === "lines.1.share"));
+    assert.ok(!r.success && !r.error.issues.some((i) => i.code === "too_big" && i.path.join(".") === "lines.2.share"));
   });
 
   test("a duplicate line name fails", () => {
