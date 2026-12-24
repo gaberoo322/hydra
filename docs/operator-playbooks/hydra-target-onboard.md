@@ -25,15 +25,10 @@ Ask for the Target's verify commands (install, test, typecheck, build, app subdi
 
 ## Run
 
-Bind `ID` and `REPO` to the Target id and `owner/name` the operator gave, and `FLAGS` to the flag list the grilling produced (the script's usage text names each flag). A non-zero exit means work remains; the script header defines the exit codes.
-
-```bash
-npx tsx scripts/target/onboard-target.ts --id "$ID" --repo "$REPO" $FLAGS            # dry run
-npx tsx scripts/target/onboard-target.ts --id "$ID" --repo "$REPO" $FLAGS --apply    # act, once the operator agrees with the plan
-```
-
-Every step is idempotent: re-run after clearing whatever the report names. Relay the script's printed report and the remaining operator steps to the operator verbatim.
+1. Dry run first: run the script with the operator's Target id and repo plus the flags its header and usage text name. The exit code's meaning is defined in the script header; read the printed plan.
+2. Re-run with the apply flag once the operator agrees with the plan. Every step is idempotent, so re-run after clearing whatever the report names.
+3. Relay the script's printed report and the remaining operator steps to the operator verbatim.
 
 ## Promote
 
-After the registry PR merges, run the same script with the promote mode (its header names the flag), binding `ID` as above. It opens the `active` PR only when the Readiness check passes; it prints any failing checks, and you relay them. The Target's allocation share is a T4 allocation PR the operator makes; never edit the allocation file.
+After the registry PR merges, run the same script in its promote mode (named in the header). It opens the `active` PR only when the Readiness check passes; it prints any failing checks, and you relay them. The Target's allocation share is a T4 allocation PR the operator makes; never edit the allocation file.
