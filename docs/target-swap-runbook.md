@@ -1,6 +1,6 @@
 # Changing what Hydra builds
 
-The single-Target swap (edit env vars, reset Redis, restart) is retired. One Hydra instance now builds every `active` Target in `config/fleet/targets.yaml`, so changing Target is an edit to that registry and to the Usage Allocation, not a swap ([ADR-0048](./adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)). Each edit is a PR; no service restart or Redis reset is part of it.
+The single-Target swap (edit env vars, reset Redis, restart) is retired. One Hydra instance now builds every `active` Target in `config/fleet/targets.yaml`, so changing Target is an edit to that registry and to the Usage Allocation, not a swap ([ADR-0048](./adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)). Each edit is a PR. A running service keeps the registry it read at start, so the edit takes effect when the merge deploys, because the deploy restarts the service. There is no restart to do by hand and no Redis reset.
 
 ## Start building a Target
 

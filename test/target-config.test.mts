@@ -4,39 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import {
-  getTargetCommitUrl,
-  getTargetGithubRepo,
-  getTargetName,
-  getTargetServiceName,
-  getTargetWebUrl,
-  getTargetWorkspace,
-  getTargetWorktreePrefix,
-  targetServiceNameFor,
-} from "../src/target-config.ts";
+import { getTargetWebUrl } from "../src/target-config.ts";
 import { TargetUnresolvedError } from "../src/errors.ts";
 import { RETIRED_TARGET_ENV, useTargetRegistry, useTargetRegistryPath, writeTargetRegistry } from "./_helpers/target-registry.mts";
-
-const GETTERS: Record<string, () => string> = {
-  getTargetName,
-  getTargetWorkspace,
-  getTargetServiceName,
-  getTargetWorktreePrefix,
-  getTargetGithubRepo,
-  getTargetWebUrl,
-  getTargetCommitUrl: () => getTargetCommitUrl("abc123"),
-};
-
-/** What every getter answers for the fixture Target `alpha`. */
-const ALPHA: Record<keyof typeof GETTERS, string> = {
-  getTargetName: "alpha",
-  getTargetWorkspace: "/srv/alpha",
-  getTargetServiceName: targetServiceNameFor("alpha"),
-  getTargetWorktreePrefix: "alpha-worktree",
-  getTargetGithubRepo: "acme/alpha",
-  getTargetWebUrl: "http://localhost:4100",
-  getTargetCommitUrl: "https://github.com/acme/alpha/commit/abc123",
-};
 
 let undo: () => void = () => {};
 let savedEnv: Record<string, string | undefined>;
@@ -56,18 +26,16 @@ afterEach(() => {
 });
 
 describe("target-config reads the Target Registry's single active entry", () => {
-  for (const [name, get] of Object.entries(GETTERS)) {
-    test(`${name} answers from the registry with no Target env var set`, () => {
-      undo = useTargetRegistry([{ id: "alpha" }, { id: "beta", lifecycle: "onboarding" }]);
-      assert.equal(get(), ALPHA[name]);
-    });
+  test("the web URL comes from the registry with no Target env var set", () => {
+    undo = useTargetRegistry([{ id: "alpha" }, { id: "beta", lifecycle: "onboarding" }]);
+    assert.equal(getTargetWebUrl(), "http://localhost:4100");
+  });
 
-    test(`${name} ignores every retired Target env var`, () => {
-      undo = useTargetRegistry([{ id: "alpha" }]);
-      Object.assign(process.env, RETIRED_TARGET_ENV);
-      assert.equal(get(), ALPHA[name]);
-    });
-  }
+  test("the web URL ignores every retired Target env var", () => {
+    undo = useTargetRegistry([{ id: "alpha" }]);
+    Object.assign(process.env, RETIRED_TARGET_ENV);
+    assert.equal(getTargetWebUrl(), "http://localhost:4100");
+  });
 
   test("a Target with no webUrl has an empty web URL, never one from the environment", () => {
     undo = useTargetRegistry([{ id: "alpha", webUrl: null }]);
@@ -84,16 +52,13 @@ describe("target-config names no Target when the registry has no single active e
     { why: "an invalid registry", code: "registry-invalid", use: () => useTargetRegistry([{ id: "alpha", lifecycle: "paused" }]) },
   ];
   for (const { why, code, use } of CASES) {
-    test(`${why}: every getter throws target-unresolved carrying ${code}, retired env vars set or not`, () => {
+    test(`${why}: the web URL throws target-unresolved carrying ${code}, retired env vars set or not`, () => {
       undo = use();
       Object.assign(process.env, RETIRED_TARGET_ENV);
-      for (const [name, get] of Object.entries(GETTERS)) {
-        assert.throws(
-          get,
-          (err: unknown) => err instanceof TargetUnresolvedError && err.code === "target-unresolved" && err.registryCode === code,
-          name,
-        );
-      }
+      assert.throws(
+        getTargetWebUrl,
+        (err: unknown) => err instanceof TargetUnresolvedError && err.code === "target-unresolved" && err.registryCode === code,
+      );
     });
   }
 });
@@ -103,8 +68,8 @@ const SCOPE = "HYDRA_AUTOPILOT_SCOPE";
 const RETIRED_NAMES = [...Object.keys(RETIRED_TARGET_ENV), "HYDRA_CONFIG_PATH", SCOPE];
 /** Everything that runs or is followed as instructions, plus the env template. Docs that record the retirement are not here. */
 const SHIPPED = ["src", "scripts", "bin", "dashboard/src", ".github", "docs/operator-playbooks", ".env.example"];
-/** The one place that names the scope variable: bootstrap's ignore-and-warn. */
-const SCOPE_TRIPWIRE = "scripts/autopilot/args-parse.sh";
+/** The two places that name the scope variable, both only to warn that it is ignored: the session log and the unit journal. */
+const SCOPE_TRIPWIRES = ["scripts/autopilot/args-parse.sh", "scripts/autopilot/pace-gate.sh"];
 
 /** `path: name` for every retired name in `text`, or for a mention of the retired env file. */
 function mentions(path: string, text: string): string[] {
@@ -123,9 +88,9 @@ describe("the retired Target env vars and autopilot scope knob (ADR-0048 D2)", (
 
   test("no shipped code, unit or playbook names one, except the scope warning", () => {
     const files = execFileSync("git", ["ls-files", "-z", ...SHIPPED], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
-    assert.ok(files.includes("src/target-config.ts") && files.includes(SCOPE_TRIPWIRE), "the scan reaches the shipped tree");
+    assert.ok(files.includes("src/target-config.ts") && SCOPE_TRIPWIRES.every((f) => files.includes(f)), "the scan reaches the shipped tree");
     const hits = files.filter((f) => existsSync(join(ROOT, f))).flatMap((f) => mentions(f, readFileSync(join(ROOT, f), "utf8")));
-    assert.deepEqual(hits, [`${SCOPE_TRIPWIRE}: ${SCOPE}`]);
+    assert.deepEqual(hits, SCOPE_TRIPWIRES.map((f) => `${f}: ${SCOPE}`));
   });
 
   test("the Target facts are identical with every retired variable set and with none set", () => {

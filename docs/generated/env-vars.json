@@ -784,6 +784,9 @@
       "readSites": [
         {
           "path": "scripts/autopilot/args-parse.sh"
+        },
+        {
+          "path": "scripts/autopilot/pace-gate.sh"
         }
       ],
       "inEnvExample": false,
@@ -2198,6 +2201,9 @@
       "name": "HYDRA_ROOT",
       "readSites": [
         {
+          "path": "scripts/autopilot/pace-gate.sh"
+        },
+        {
           "path": "scripts/autopilot/status.sh"
         },
         {
@@ -2251,7 +2257,7 @@
       ],
       "inEnvExample": false,
       "source": {
-        "path": "scripts/autopilot/status.sh"
+        "path": "scripts/autopilot/pace-gate.sh"
       }
     },
     {

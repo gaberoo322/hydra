@@ -26,8 +26,9 @@
 # --tokens= budget stays as a secondary bound.
 #
 # The autopilot scope knob (`--scope=` / HYDRA_AUTOPILOT_SCOPE) is retired
-# (ADR-0048 D2). Neither form filters anything; `_ap_warn_retired_scope` is the
-# only code that looks at them, so a leftover restriction is never silent.
+# (ADR-0048 D2). Neither form filters anything; `_ap_warn_retired_scope` only warns,
+# so a leftover restriction is never silent. A systemd run keeps this stderr in
+# the session transcript, so pace-gate.sh logs the same warning to the journal.
 #
 # Unknown args (including free-form trailing tokens such as
 # `focus=codex-cli-removal`) produce a `[autopilot] WARN: unknown arg <X>`
@@ -47,15 +48,13 @@
 # would risk surprising the caller if this file is sourced from a
 # context that hasn't opted in.
 
-# Warn when a leftover scope value asked for less than every class. `all` was the
-# old default and matches today's behaviour, so it needs no warning.
+# shellcheck source=scripts/autopilot/retired-scope-warning.sh
+source "$(dirname "${BASH_SOURCE[0]}")/retired-scope-warning.sh"
+
 _ap_warn_retired_scope() {
-  case "$2" in
-    ''|all) ;;
-    *)
-      echo "[autopilot] WARNING: $1=$2 is retired and IGNORED (ADR-0048): this run dispatches orchestrator work AND every active Target. To stop a Target, give it a 0% line in config/fleet/allocation.yaml, or pause it now: POST /api/autopilot/target-pause/<target-id> {\"paused\":true}. To favour Targets, lower the orchestrator line." >&2
-      ;;
-  esac
+  local text
+  text="$(retired_scope_warning "$1" "$2")"
+  if [[ -n "$text" ]]; then echo "[autopilot] $text" >&2; fi
 }
 
 _ap_warn_retired_scope HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}"
@@ -101,4 +100,4 @@ for _ap_arg in "$@"; do
 done
 
 unset _ap_arg
-unset -f _ap_warn_retired_scope
+unset -f _ap_warn_retired_scope retired_scope_warning

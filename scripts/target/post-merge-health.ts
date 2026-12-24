@@ -661,7 +661,7 @@ export function evaluateDelta(
 /**
  * Compose the `$context` argument handed to the hydra-target-incident skill. Pure +
  * deterministic so it can be asserted in tests. `targetName` (issue #4524) is
- * supplied by the caller from getTargetName() so the script carries no Target
+ * supplied by the caller from the Target Registry so the script carries no Target
  * name; `route` names which health route was actually sampled, so the Target
  * API line never hardcodes `/api/health/full`.
  */

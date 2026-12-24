@@ -8,8 +8,8 @@
  * slug, or domain vocabulary anywhere in `src/` silently breaks that swap model
  * and is therefore a **defect**, not a cosmetic nit.
  *
- * The swap seam is `src/target-config.ts` (`getTargetName()`,
- * `getTargetGithubRepo()`, `getTargetServiceName()`, …). Everything in `src/`
+ * The seam is the Target Registry reader, `src/target-registry.ts`
+ * (`lookupTarget(id)`, `resolveCurrentTarget()`). Everything in `src/`
  * that needs a target identifier must route through it. This check defends the
  * seam so coupling cannot drift back in unnoticed.
  *
@@ -501,7 +501,7 @@ function runSelfTest(): number {
   // 4. A target-agnostic line must NOT trip the gate.
   const clean = classify(
     "src/fake.ts",
-    "const repo = getTargetGithubRepo();\nconst name = getTargetName();\n",
+    "const repo = target.repo;\nconst name = target.id;\n",
   );
   if (clean.length !== 0) {
     failures.push(`clean target-agnostic code produced ${clean.length} false positives`);
@@ -582,8 +582,8 @@ function runSelfTest(): number {
  * comment-context key fails the verdict exactly like a fatal one.
  *
  * Seam routing for a new leak, by lane:
- *   src        route target identifiers through src/target-config.ts
- *              (getTargetName / getTargetGithubRepo / getTargetServiceName) and replace
+ *   src        read target identifiers from src/target-registry.ts
+ *              (lookupTarget / resolveCurrentTarget) and replace
  *              betting-domain literals with target-agnostic heuristics (ADR-0013, ADR-0002).
  *   playbooks  resolve the Target through `@include _fragments/target-seam-preamble.md`
  *              ($TARGET_NAME / $TARGET_GH_REPO / $TARGET_WS / $TARGET_SERVICE /

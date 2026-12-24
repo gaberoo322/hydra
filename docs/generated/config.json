@@ -55,7 +55,7 @@
       "path": "config/fleet/allocation.yaml",
       "section": null,
       "readBy": [
-        "scripts/autopilot/args-parse.sh",
+        "scripts/autopilot/retired-scope-warning.sh",
         "src/allocation.ts",
         "src/schemas/allocation.ts",
         "src/untouchable.ts"

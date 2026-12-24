@@ -26,7 +26,7 @@ export interface TargetPauseSnapshot {
 }
 
 export interface TargetPauseDeps {
-  /** The Target's id; absent for the transitional env-chain Target, which has no registry entry to pause. */
+  /** The Target's registry id. Absent when the caller names no Target: there is no pause to read, so the answer is not paused. */
   readonly targetId?: string;
   /** The pause read for {@link targetPausePath}. */
   readonly read: (path: string) => Promise<HydraRead>;

@@ -83,7 +83,7 @@ The Turn Snapshot carries it as `targets[<id>].paused`; a read that cannot be tr
 
 Every Target's name, repo, workspace, base branch, web URL and CI runner come from its entry in the Target Registry, `config/fleet/targets.yaml` (reader `src/target-registry.ts`, ADR-0048). No environment variable names a Target. A caller with a Target id uses `lookupTarget(id)`; a fleet scan uses `listActiveTargets()`.
 
-`src/target-config.ts` serves callers that name no Target. Its getters answer for the single `active` entry and throw `TargetUnresolvedError` (`err.code` `target-unresolved`, the registry's own code in `err.registryCode`) when there is none, when several are active, or when the registry does not load. Never default around that error: a guessed Target is another Target's repo.
+`src/target-config.ts` serves callers that name no Target. `getTargetWebUrl()` answers for the single `active` entry and throws `TargetUnresolvedError` (`err.code` `target-unresolved`, the registry's own code in `err.registryCode`) when there is none, when several are active, or when the registry does not load. Never default around that error: a guessed Target is another Target's service.
 
 `HYDRA_TARGET_REGISTRY_PATH` points the reader at another registry file; tests use it. `HYDRA_TARGET_NAME`, `HYDRA_PROJECT_WORKSPACE`, `HYDRA_TARGET_GITHUB_REPO`, `HYDRA_TARGET_WEB_URL`, `HYDRA_TARGET_REPO` and `HYDRA_CONFIG_PATH` are retired: nothing reads them, set or unset. The `TARGET_*` names a playbook uses are shell variables that the seam preamble exports for that run.
 

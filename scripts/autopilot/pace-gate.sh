@@ -269,6 +269,23 @@ read_last_tick_model() {
   return 0
 }
 
+# warn_retired_scope — tell the journal that a leftover scope restriction from a
+# host drop-in is ignored (ADR-0048 D2). The deploy installs this script as a lone
+# copy in ~/.local/bin, so the shared text is found next to it or in the checkout.
+# Best-effort: it always returns 0, so it can never stop a launch.
+warn_retired_scope() {
+  local dir text
+  for dir in "$(dirname "${BASH_SOURCE[0]}")" "${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot"; do
+    [[ -r "$dir/retired-scope-warning.sh" ]] || continue
+    if text="$(source "$dir/retired-scope-warning.sh" && retired_scope_warning HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}")"; then
+      if [[ -n "$text" ]]; then log "$text"; fi
+      return 0
+    fi
+  done
+  log "WARNING: retired-scope-warning.sh did not load — a leftover scope setting would go unreported (launch unaffected)"
+  return 0
+}
+
 if [[ "$MODE" == "exec" ]]; then
   log "exec-autopilot mode (unit ExecStart wrapper, issue #1089)"
 fi
@@ -430,6 +447,7 @@ fi
 
 if [[ "$MODE" == "exec" ]]; then
   log "eligible (reason=$ADMISSION_REASON) — exec'ing autopilot session"
+  warn_retired_scope
 
   # Issue #2955 — stamp the launch mechanism for the run-start trigger field.
   # Every systemd-mediated start (pace-gate timer AND Restart= relaunch) routes
