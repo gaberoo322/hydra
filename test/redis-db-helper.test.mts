@@ -1293,7 +1293,7 @@ describe("scripts/test/redis-db-launch.mjs — claimFallbackDb (issue #6202)", (
     const held = join(tmp, "hydra-test-redis-db-claims");
     mkdirSync(held, { recursive: true });
     for (const db of ALLOWED_DB_INDEXES) writeFileSync(join(held, `db-${db}.pid`), `${process.pid}\n`);
-    const env = { ...process.env, TMPDIR: tmp };
+    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp };
     delete env.REDIS_URL;
     const res = spawnSync(process.execPath, [launcher, "true"], {
       cwd: lockDir(),
