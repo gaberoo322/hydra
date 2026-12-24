@@ -1026,16 +1026,6 @@ describe("decide.py — escalation honours the whole admission verdict (#5479)",
     assert.deepEqual(blocked(plan).map((e: any) => e.block_reason), ["burned"]);
   });
 
-  test("a scope-excluded class is not escalated; block_reason=scope_excluded", () => {
-    const state = cascadeState({
-      scope: "target-only",
-      slotEvents: [stopEvent("dev_orch", "failure", "tSCOPE", "npm test failed")],
-    });
-    const plan = runAtFrozenNow(state);
-    assert.equal(devOrchDispatches(plan).length, 0);
-    assert.deepEqual(blocked(plan).map((e: any) => e.block_reason), ["scope_excluded"]);
-  });
-
   test("an occupied slot is not escalated into; block_reason=slot_busy", () => {
     const state = cascadeState({
       slotEvents: [stopEvent("dev_orch", "failure", "", "npm test failed")],
@@ -1347,14 +1337,6 @@ describe("decide.py — dispatch_decision per candidate class", () => {
     const decision = dispatchDecisionFor(plan, "dev_orch");
     assert.ok(decision);
     assert.equal(decision.outcome, "idle");
-  });
-
-  test("idle outcome on scope exclusion (target scope blocks orch classes)", () => {
-    const plan = runEventsDecide(eventsState({ scope: "target-only" }));
-    const decision = dispatchDecisionFor(plan, "dev_orch");
-    assert.ok(decision);
-    assert.equal(decision.outcome, "idle");
-    assert.match(decision.reason, /scope/i);
   });
 
   test("cooldown outcome when class is burned (soft-cap)", () => {

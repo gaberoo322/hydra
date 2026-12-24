@@ -209,19 +209,6 @@ describe("decide.py — qa_orch needs-qa head selection (issue #3829; per-run st
     assert.match(JSON.stringify(a), /issue-4200/, "the event-overridden HEAD (first element) is what gets dispatched");
   });
 
-  test("qa_orch excluded under target-only scope (the selector never bypasses scope)", () => {
-    const state = qaStallState({
-      scope: "target-only",
-      signals: { needs_qa_orch: true, needs_qa_numbers: "3841" },
-    });
-    const { plan } = runAtNow(state);
-    assert.equal(
-      findQaOrch(plan),
-      undefined,
-      "target-only scope must exclude qa_orch regardless of head eligibility",
-    );
-  });
-
   test("design-concept invariant 3: qa_orch stays absent from ESCALATION_POLICY (a parked turn's plan carries no qa_orch action of any kind)", () => {
     const state = qaStallState({
       signals: { needs_qa_orch: true, needs_qa_numbers: "3841", orch_parked_issues: [3841] },
@@ -804,24 +791,6 @@ describe("decide.py — discover_orch staleness floor (issue #4114)", () => {
       findAction(plan, (x) => x.type === "dispatch" && x.slot === "cleanup_orch"),
       undefined,
       "cleanup_orch must stay idle-only in this change (deferred follow-up, not this PR)",
-    );
-  });
-
-  test("target-only scope still excludes the floor path (scope mask is the outer gate)", () => {
-    const now = Math.floor(Date.now() / 1000);
-    const state = discoverFloorState({
-      scope: "target-only",
-      signal_last_fired: {
-        discover_orch: 0, // never fired — floor met
-        architecture_orch: now - 22 * 24 * 60 * 60,
-        cleanup_orch: now - 22 * 24 * 60 * 60,
-      },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      discoverDispatch(plan),
-      undefined,
-      "target-only scope must exclude discover_orch even when the floor is met (INV-008)",
     );
   });
 

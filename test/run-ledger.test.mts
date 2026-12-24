@@ -132,7 +132,7 @@ describe("run_ledger load/persist via the CLI", () => {
     withDir((dir) => {
       const path = seeded(dir);
       assert.equal(ledger(["get", path, "limits.schema_version"]).stdout.trim(), "2");
-      assert.equal(ledger(["get", path, "limits.scope"]).stdout.trim(), "all");
+      assert.equal(ledger(["get", path, "limits.subagent_max_tokens"]).stdout.trim(), "400000");
       assert.equal(ledger(["get", path, "nope"]).status, 1);
     });
   });
@@ -172,7 +172,7 @@ describe("run_ledger load/persist via the CLI", () => {
       const path = seeded(dir);
       const golden = JSON.parse(readFileSync(join(FIXTURES, "heredoc-custom.json"), "utf-8"));
       assert.equal(ledger(["seed", path, ...seedArgsFrom(golden)]).status, 0);
-      assert.equal(ledger(["get", path, "limits.scope"]).stdout.trim(), "orch-only");
+      assert.equal(ledger(["get", path, "limits.token_budget"]).stdout.trim(), String(golden.limits.token_budget));
       assert.deepEqual(readdirSync(dir), ["state.json"]);
     });
   });

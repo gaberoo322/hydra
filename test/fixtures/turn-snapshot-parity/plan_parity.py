@@ -22,7 +22,8 @@ replay mode.
 The golden Plans were recorded from the 6a expand PR's JSON path, then
 re-recorded for intentional decide.py changes (#5058 GLM signals folded into
 the resume pick, #5318 red-CI cap tracker retired, #5078 `qa-verdict` without
-`verdict_at_head` is stale).
+`verdict_at_head` is stale, #6074 the autopilot scope retired: `debug.scope` is
+gone and entries captured under a restricted scope plan the full fleet).
 
   python3 plan_parity.py [--dump <path>] [corpus.jsonl.gz]
       compare against the golden Plans; `--dump` writes each entry's

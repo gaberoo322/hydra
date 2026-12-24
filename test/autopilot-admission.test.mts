@@ -16,7 +16,6 @@ interface Case {
   shed?: string[];
   slots?: Record<string, unknown>;
   freed?: string[];
-  scope?: string;
   burned?: string[];
   share?: boolean;
   mothballed?: boolean;
@@ -48,7 +47,6 @@ v = admission.admit(
     shed_classes=set(c.get("shed", [])),
     slots=c.get("slots", {}),
     freed_slots=set(c.get("freed", [])),
-    scope=c.get("scope", "all"),
     burned_classes=set(c.get("burned", [])),
     orch_share_exceeded=(
         (lambda: (calls.append(1), c["share"])[1]) if c.get("lazy") else c.get("share", False)
@@ -69,7 +67,6 @@ const FAIL: Record<string, Case> = {
   usage_shed: { shed: ["dev_orch"] },
   line_mothballed: { mothballed: true },
   slot_busy: { slots: { dev_orch: "agent-1" } },
-  scope_excluded: { scope: "target-only" },
   burned: { burned: ["dev_orch"] },
   orch_realm_share_exceeded: { share: true },
   concurrency_cap: { capped: true },
