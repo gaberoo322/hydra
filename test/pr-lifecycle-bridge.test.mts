@@ -9,7 +9,6 @@
 import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import Redis from "ioredis";
-import { resolveGithubRepo } from "../src/github/repo-handle.ts";
 import { useTargetRegistry, useTargetRegistryPath } from "./_helpers/target-registry.mts";
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/2";
@@ -23,6 +22,7 @@ const {
 } = await import("../src/autopilot/pr-lifecycle-snapshot.ts");
 
 // I/O + lifecycle surface stays in the bridge module.
+const { resolveGithubRepo } = await import("../src/github/repo-handle.ts");
 const {
   defaultRepos,
   emitPrLifecycleEvent,

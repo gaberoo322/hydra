@@ -41,7 +41,6 @@
   "src/redis/alerts.ts": 2,
   "src/review-pickup.ts": 2,
   "src/schemas/qa-plumbing-cli.ts": 2,
-  "src/target-config.ts": 2,
   "src/target/board-move.ts": 2,
   "src/taxonomy/classes.ts": 2,
   "src/worktree-orphan.ts": 2

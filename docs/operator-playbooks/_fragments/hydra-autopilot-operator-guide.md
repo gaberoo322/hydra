@@ -70,11 +70,7 @@ Slash-args (`--tokens=`, `--max-sec=`, `--subagent-soft=`,
 `args-parse.sh` and override env vars. `--quota-week-max` is the opt-in
 quota-percent budget (see Quota-percent budget); unset means disabled.
 
-A run always covers the orchestrator and every active Target. To stop one
-Target, give it a 0% line in `config/fleet/allocation.yaml`, or pause it at once
-through its target-pause flag (`docs/reference.md`, "Target pause"). The
-retired `--scope=` arg and `HYDRA_AUTOPILOT_SCOPE` variable are ignored; bootstrap
-warns when one asks for a restriction.
+To stop one Target: `docs/target-swap-runbook.md`.
 
 ### Scheduling — the Pace Gate (ADR-0021)
 
