@@ -18,7 +18,7 @@
  *   target-pause          the per-Target operator pause flag (#6067)
  */
 
-import { InvariantViolationError } from "../../errors.ts";
+import { InvariantViolationError, TargetUnresolvedError } from "../../errors.ts";
 import { listActiveTargets, type ResolvedTarget } from "../../target-registry.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import type { TurnSnapshotGithub } from "./github-port.ts";
@@ -53,9 +53,9 @@ export interface TargetCliDeps {
   /** The `TurnSnapshotGithub` port built against the TARGET repo. */
   readonly github: TurnSnapshotGithub;
   readonly hydra: Pick<TurnSnapshotHydra, "get" | "targetBoardState">;
-  /** The registry Target's id (#6067): scopes the pause reads to it. Absent for the env-chain Target, which has no registry entry. */
+  /** The registry Target's id (#6067): scopes the pause reads to it. Absent only for a deps-less caller (tests). */
   readonly targetId?: string;
-  /** The Target workspace (`HYDRA_TARGET_REPO`, else the seam's workspace). */
+  /** The Target's registry workspace. */
   readonly workspace: () => string;
   /** The Target facts (print-target-facts.ts's `collectTargetFacts`). */
   readonly facts: () => unknown;
@@ -215,8 +215,8 @@ export async function runTargetCollectors(
 // ---------------------------------------------------------------------------
 
 /**
- * One Target the snapshot reads. `entry` is its registry row; `null` marks the
- * one transitional env-chain Target (#6074 retires it), keyed by the env name.
+ * One Target the snapshot reads. `entry` is its registry row; `null` appears only
+ * when the caller injects no fleet, for the one ambient Target its own deps read.
  */
 export interface FleetTarget {
   readonly id: string;
@@ -225,14 +225,16 @@ export interface FleetTarget {
 
 /**
  * The snapshot's fleet: exactly the registry entries whose lifecycle is `active`,
- * in registry-file order. A registry that loads with zero active entries, or
- * fails to load, falls back to the single env-chain Target (the same fallback
- * `resolveCliTarget` takes). Never empty, never throws.
+ * in registry-file order; empty when none is active, so no `_target` class has a
+ * lane. Throws {@link TargetUnresolvedError} when the registry does not load: the
+ * JSON run reports that as a degraded, empty fleet.
  */
-export function resolveFleet(envTargetName: () => string, registryPath?: string): FleetTarget[] {
+export function resolveFleet(registryPath?: string): FleetTarget[] {
   const listed = listActiveTargets(registryPath);
-  if (listed.ok && listed.targets.length > 0) return listed.targets.map((entry) => ({ id: entry.id, entry }));
-  return [{ id: envTargetName(), entry: null }];
+  if (listed.ok === false) {
+    throw new TargetUnresolvedError(`the Target Registry did not load (${listed.code}): ${listed.errors.join("; ")}`, listed.code);
+  }
+  return listed.targets.map((entry) => ({ id: entry.id, entry }));
 }
 
 /** Tag every stderr line with its Target, so a several-Target run's notes stay attributable. */

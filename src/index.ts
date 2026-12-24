@@ -9,12 +9,11 @@ import {
   attachMorningBriefTick,
 } from "./scheduler/heartbeat.ts";
 import { morningBriefScheduler } from "./operator-channel/index.ts";
-import { getTargetName, getTargetWorkspace } from "./target-config.ts";
 import { gitExec } from "./github/git.ts";
-import { isGhFailure, isGhOk } from "./github/exec.ts";
 import { isLivePid } from "./process-probe.ts";
 import { pruneFleetTargetWorktrees } from "./worktree-orphan.ts";
-import { listTargetRoots } from "./target-registry.ts";
+import { listActiveTargets, listTargetRoots } from "./target-registry.ts";
+import { cleanTargetCheckouts } from "./target/startup-cleanup.ts";
 import { statSync, readFileSync } from "node:fs";
 import { startConsumers } from "./notification-consumer.ts";
 import { slotEventsBridgeConsumer } from "./autopilot/slot-events-bridge.ts";
@@ -96,60 +95,22 @@ async function main() {
   }
 
   console.log("[Hydra] Starting orchestrator...");
-  console.log(`[Hydra] Target: ${getTargetName()} (workspace: ${getTargetWorkspace()})`);
 
-  // Startup cleanup: delete stale feature branches in the target project.
-  // Routes every `git` call through the GitHub CLI Adapter seam
-  // (src/github/git.ts::gitExec, issue #1960) — no raw node:child_process here.
-  // gitExec never throws; it returns a GhResult, so the prior best-effort
-  // `.catch()` swallows become explicit `if (!ok)` skips.
-  const PROJECT_WORKSPACE = getTargetWorkspace();
-  try {
-    const gitOpts = { cwd: PROJECT_WORKSPACE, timeout: 5000 };
-    // Best-effort: checkout may fail if already on main or in a dirty state.
-    // isGhFailure/isGhOk guards are required: tsconfig runs strict:false, so a
-    // plain `if (!result.ok)` does NOT narrow the GhResult union (see the note
-    // on these guards in src/github/exec.ts).
-    const checkout = await gitExec(["checkout", "main"], gitOpts);
-    if (isGhFailure(checkout)) {
-      console.error(`[Hydra] Startup cleanup: 'git checkout main' skipped (${checkout.code})`);
-    }
-    // Issue #2465 (recurrence of #2115): reclaim orphaned /dev/shm worktrees
-    // BEFORE the branch sweep — a registered worktree holding a feature branch
-    // makes `git branch -D` fail closed, so stale branches accumulate. The
-    // prune is best-effort and never-throwing; a fault here must not abort the
-    // branch sweep that follows.
-    try {
-      const reclaimed = await pruneFleetTargetWorktrees({
+  // Startup cleanup: reclaim orphan worktrees, then delete stale feature branches
+  // in every active Target's checkout. Never throws; an unloadable registry only logs.
+  await cleanTargetCheckouts({
+    gitExec,
+    listActive: () => listActiveTargets(),
+    pruneWorktrees: () =>
+      pruneFleetTargetWorktrees({
         gitExec,
         readFileSync,
         statSync,
         isLivePid,
         now: Date.now,
         listRoots: () => listTargetRoots(),
-      });
-      if (reclaimed > 0) console.log(`[Hydra] Startup cleanup: reclaimed ${reclaimed} orphan worktree(s) before stale-branch sweep`);
-    } catch (err: any) {
-      console.error(`[Hydra] Startup worktree prune failed: ${err.message}`);
-    }
-    const listed = await gitExec(["branch", "--list", "feature/*"], gitOpts);
-    if (isGhOk(listed)) {
-      // `git branch` marks the currently checked-out branch with a leading `+`
-      // (worktree) or `*` (HEAD); strip it before passing to `git branch -D`,
-      // else the delete fails with "branch '+ feature/...' not found".
-      const stale = listed.data.stdout.trim().split("\n").map(b => b.trim().replace(/^[+*]\s+/, "")).filter(Boolean);
-      for (const branch of stale) {
-        // Best-effort per-branch delete; a failure here is non-fatal.
-        const deleted = await gitExec(["branch", "-D", branch], gitOpts);
-        if (isGhFailure(deleted)) {
-          console.error(`[Hydra] Startup cleanup: 'git branch -D ${branch}' skipped (${deleted.code})`);
-        }
-      }
-      if (stale.length > 0) console.log(`[Hydra] Startup cleanup: deleted ${stale.length} stale feature branches`);
-    } else {
-      console.error(`[Hydra] Startup cleanup: 'git branch --list' failed (${listed.code}) — skipping stale-branch sweep`);
-    }
-  } catch (err: any) { console.error(`[Hydra] Startup branch cleanup failed: ${err.message}`); }
+      }),
+  });
 
   // Initialize event bus
   const eventBus = new EventBus();

@@ -305,7 +305,7 @@ function inPrContext(text: string, idx: number): boolean {
 export const TARGET_REPO_OPERANDS: ReadonlySet<string> = new Set([
   "TARGET_REPO", "$TARGET_REPO", "${TARGET_REPO}",
   "TARGET_GH_REPO", "$TARGET_GH_REPO", "${TARGET_GH_REPO}",
-  "targetRepo", "{target_repo}",
+  "targetRepo", "target_repo", "{target_repo}",
 ]);
 const REPO_FLAG_RE = /(?<![\w-])(?:--repo|-R)(?:["']?\s*,\s*|[ \t=]+)(?:"([^"]*)"|'([^']*)'|([^\s"',)\]]+))/g;
 

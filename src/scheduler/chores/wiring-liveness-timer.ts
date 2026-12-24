@@ -38,13 +38,12 @@ import { parseConfigYaml, type YamlValue } from "../../config-yaml.ts";
 import type { TimerVerdict } from "./wiring-liveness-types.ts";
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hydra");
-const CONFIG_PATH = process.env.HYDRA_CONFIG_PATH || resolve(HYDRA_ROOT, "config");
 
 /**
  * Default path to `config/orchestrator/liveness.yaml`. Module-private — tests point
  * the loader at a fixture via the injected `loadManifest`/`manifestPath` deps.
  */
-const DEFAULT_LIVENESS_FILE = join(CONFIG_PATH, "orchestrator", "liveness.yaml");
+const DEFAULT_LIVENESS_FILE = join(HYDRA_ROOT, "config", "orchestrator", "liveness.yaml");
 
 /** Epoch-microseconds → milliseconds (systemd reports timer times in micros). */
 const MICROS_PER_MS = 1000;

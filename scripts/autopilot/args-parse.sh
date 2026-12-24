@@ -6,10 +6,9 @@
 # This script reads "$@" and translates recognised flags into the
 # HYDRA_AUTOPILOT_* env vars consumed by bootstrap.sh. Args win over env
 # (explicit > implicit) so an operator can override a systemd-defined
-# scope for a one-off run.
+# budget for a one-off run.
 #
 # Supported flags (all `--key=value` form; equals required):
-#   --scope=<all|orch-only|target-only>     → HYDRA_AUTOPILOT_SCOPE
 #   --tokens=<N>                            → HYDRA_AUTOPILOT_TOKEN_BUDGET
 #   --token-budget=<N>                      (alias of --tokens)
 #   --max-sec=<N>                           → HYDRA_AUTOPILOT_MAX_SEC
@@ -25,6 +24,10 @@
 # baseline. They are OPT-IN — unset (or 0) disables the cap entirely, leaving
 # termination behaviour byte-identical to a pre-#3867 run. The existing
 # --tokens= budget stays as a secondary bound.
+#
+# The autopilot scope knob (`--scope=` / HYDRA_AUTOPILOT_SCOPE) is retired
+# (ADR-0048 D2). Neither form filters anything; `_ap_warn_retired_scope` is the
+# only code that looks at them, so a leftover restriction is never silent.
 #
 # Unknown args (including free-form trailing tokens such as
 # `focus=codex-cli-removal`) produce a `[autopilot] WARN: unknown arg <X>`
@@ -44,10 +47,23 @@
 # would risk surprising the caller if this file is sourced from a
 # context that hasn't opted in.
 
+# Warn when a leftover scope value asked for less than every class. `all` was the
+# old default and matches today's behaviour, so it needs no warning.
+_ap_warn_retired_scope() {
+  case "$2" in
+    ''|all) ;;
+    *)
+      echo "[autopilot] WARNING: $1=$2 is retired and IGNORED (ADR-0048): this run dispatches orchestrator work AND every active Target. To stop a Target, give it a 0% line in config/fleet/allocation.yaml, or pause it now: POST /api/autopilot/target-pause/<target-id> {\"paused\":true}. To favour Targets, lower the orchestrator line." >&2
+      ;;
+  esac
+}
+
+_ap_warn_retired_scope HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}"
+
 for _ap_arg in "$@"; do
   case "$_ap_arg" in
     --scope=*)
-      export HYDRA_AUTOPILOT_SCOPE="${_ap_arg#--scope=}"
+      _ap_warn_retired_scope --scope "${_ap_arg#--scope=}"
       ;;
     --tokens=*)
       export HYDRA_AUTOPILOT_TOKEN_BUDGET="${_ap_arg#--tokens=}"
@@ -85,3 +101,4 @@ for _ap_arg in "$@"; do
 done
 
 unset _ap_arg
+unset -f _ap_warn_retired_scope

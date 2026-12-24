@@ -1,5 +1,5 @@
 /**
- * versions/project-list — the env-derived roster of repositories the
+ * versions/project-list — the roster of repositories the
  * `GET /api/versions` read iterates (issue #3680, epic #3676 delta).
  *
  * WHAT THIS OWNS
@@ -12,27 +12,24 @@
  * SCOPE IS THE MACHINE IDENTITY
  *   Each row carries `scope: "orch" | "target"` — the canonical alphabet the
  *   rest of the system already speaks (`DesignConceptScope`, the `scope` column
- *   in `scripts/autopilot/classes.json`, `HYDRA_AUTOPILOT_SCOPE`). Consumers
- *   discriminate on `scope`, never on the human-facing `name`. That includes
- *   `read-versions.ts`: `scope` is what routes a TAGLESS entry to either the
+ *   in `scripts/autopilot/classes.json`). Consumers discriminate on
+ *   `scope`, never on the human-facing `name`. That includes `read-versions.ts`: `scope` is what routes a TAGLESS entry to either the
  *   orch "no releases yet" empty state or the Target's commit identity (#4172).
  *
- * ADR-0002 IS NOT WEAKENED
- *   This is built ON TOP OF the existing single-string helpers — `HYDRA_ROOT`
- *   for the Orchestrator, `getTargetWorkspace()` / `getTargetName()` for the
- *   Target. `src/target-config.ts` is deliberately NOT generalised into an
- *   N-target registry: ADR-0002 pins one Target per Orchestrator. "N-capable"
- *   here means the WIRE SHAPE is an array, not that a second Target is
- *   configurable.
+ * WHERE THE ROWS COME FROM
+ *   `HYDRA_ROOT` for the Orchestrator, then every active Target in the Target
+ *   Registry, in registry order. A registry that does not load yields the
+ *   Orchestrator row alone and is logged.
  *
- * Env is read at CALL time (not module load) so a test can point either root at
- * a fixture checkout without re-importing the module.
+ * Both are read at CALL time (not module load) so a test can point either root
+ * at a fixture checkout without re-importing the module.
  */
 
 import os from "node:os";
 import path from "node:path";
 
-import { getTargetName, getTargetWorkspace } from "../target-config.ts";
+import { logger } from "../logger.ts";
+import { listActiveTargets } from "../target-registry.ts";
 
 /**
  * The machine identity of a version stream. Mirrors the canonical scope
@@ -61,13 +58,16 @@ function orchestratorRoot(): string {
 }
 
 /**
- * The roster the versions read iterates: the Orchestrator itself, then the one
- * configured Target. Pure env projection — no I/O, no git, never throws.
+ * The roster the versions read iterates: the Orchestrator itself, then every
+ * active Target. No git, never throws.
  */
 export function listVersionProjects(): VersionProject[] {
   const root = orchestratorRoot();
-  return [
-    { name: path.basename(root), scope: "orch", root },
-    { name: getTargetName(), scope: "target", root: getTargetWorkspace() },
-  ];
+  const orch: VersionProject = { name: path.basename(root), scope: "orch", root };
+  const listed = listActiveTargets();
+  if (listed.ok === false) {
+    logger.error({ code: listed.code, errors: listed.errors }, "[versions] Target registry did not load; listing the Orchestrator only");
+    return [orch];
+  }
+  return [orch, ...listed.targets.map((t): VersionProject => ({ name: t.id, scope: "target", root: t.workspace }))];
 }

@@ -37,7 +37,7 @@
  *                          run of them reads concurrently
  *     target-board | target-scan-boards | target-risk-surface | target-experiment
  *                          the Target board family, against the Target
- *                          repo/workspace/manifest from src/target-config.ts
+ *                          repo/workspace/manifest from the Target Registry
  *   --target-lane-degraded 0|1   target-scan-boards run alone: the lane accumulator
  *   --orch-board-degraded V  arch-cleanup-boards run alone: `1` = an earlier orch
  *                          board read failed; default 0
@@ -90,7 +90,6 @@ import {
   type PassthroughDeps,
 } from "../../src/autopilot/turn-snapshot/passthrough.ts";
 import { createQaVerdictRunner, createTurnSnapshotHost } from "../../src/autopilot/turn-snapshot/host-port.ts";
-import { getTargetGithubRepo, getTargetName, getTargetWebUrl, getTargetWorkspace } from "../../src/target-config.ts";
 import {
   isTargetCollector,
   resolveFleet,
@@ -101,7 +100,8 @@ import {
   type TargetCliDeps,
   type TargetCliOutput,
 } from "../../src/autopilot/turn-snapshot/target-cli.ts";
-import { lookupTarget } from "../../src/target-registry.ts";
+import { InvariantViolationError } from "../../src/errors.ts";
+import { lookupTarget, type ResolvedTarget } from "../../src/target-registry.ts";
 import { collectTargetFacts } from "../target/print-target-facts.ts";
 import { parseTargetFlags, resolveCliTarget } from "../target/target-risk-surface.ts";
 import { isRemainingCollector, REMAINING_COLLECTORS, runRemainingCollectors } from "../../src/autopilot/turn-snapshot/remaining.ts";
@@ -116,11 +116,11 @@ import {
   type SnapshotDegraded,
   type TurnSnapshotValues,
 } from "../../src/autopilot/turn-snapshot/json-snapshot.ts";
-import { TARGET_BOARD_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-board.ts";
+import { TARGET_BOARD_COLLECTOR, targetBoardFallbackSnapshot } from "../../src/autopilot/turn-snapshot/target-board.ts";
 import { fetchExperimentStatus, TARGET_EXPERIMENT_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-experiment.ts";
 import { TARGET_PAUSE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-pause.ts";
 import { TARGET_RISK_SURFACE_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-risk-surface.ts";
-import { TARGET_SCAN_BOARDS_COLLECTOR } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
+import { TARGET_SCAN_BOARDS_COLLECTOR, targetScanFallbackSnapshot } from "../../src/autopilot/turn-snapshot/target-scan-boards.ts";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 
 export interface CliArgs {
@@ -231,7 +231,7 @@ export type CliDeps = Omit<PrGateDeps, "ghListLimit" | "github"> & {
   };
   /**
    * The Target-board family's deps (slice 4), built lazily — only a Target collector resolves the Target realm.
-   * Given the Target to read; `undefined` = the ambient env-chain Target (a deps-less caller).
+   * Given the Target to read; `undefined` only when the caller injects no fleet (a deps-less caller).
    */
   readonly target?: (target?: FleetTarget) => TargetCliDeps;
   /**
@@ -459,7 +459,15 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
   };
   // The fleet (ADR-0048 D1, #6066): each active Target runs its own collectors against its own deps. Without a
   // fleet dep there is one ambient Target and the document carries no `targets` field.
-  const members: readonly FleetTarget[] = deps.fleet === undefined ? [{ id: "", entry: null }] : deps.fleet();
+  let members: readonly FleetTarget[];
+  try {
+    members = deps.fleet === undefined ? [{ id: "", entry: null }] : deps.fleet();
+  } catch (err) {
+    /* intentional: fail closed on the Target side only. Reported as a stderr note and a degraded marker; no Target gets a lane. */
+    io.stderr(`turn-snapshot: no Target dispatched this turn: ${err instanceof Error ? err.message : String(err)}\n`);
+    degraded.push({ collector: "turn-snapshot", field: "targets", reason: DEGRADE.READ_FAILED });
+    members = [];
+  }
   const targetFactory = deps.target;
   const depsCache = new Map<FleetTarget, TargetCliDeps>();
   const targetDeps = (m: FleetTarget) =>
@@ -531,9 +539,10 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     io,
   );
   route(tss);
-  // The legacy flat projection reads the first member (the only one when the fleet has one Target).
-  const targetBoard = boardOf(0);
-  const ts = tss[0] as (typeof tss)[number];
+  // The legacy flat projection reads the first member (the only one when the fleet has one Target). An empty
+  // fleet projects each collector's fail-closed fallback.
+  const targetBoard = members.length > 0 ? boardOf(0) : targetBoardFallbackSnapshot();
+  const flat = tss[0]?.values;
   const fleetValues: FleetTargetValues[] = members.map((m, i) => ({
     id: m.id,
     targetBoard: boardOf(i),
@@ -564,9 +573,9 @@ async function runJsonSnapshot(args: CliArgs, deps: CliDeps, io: CliIo): Promise
     scout: rv.scout,
     archBoards: rv["arch-cleanup-boards"],
     hitlGrill: rv["hitl-grill"],
-    targetScan: ts.values.targetScan as NonNullable<typeof ts.values.targetScan>,
-    targetRiskSurface: ts.values.targetRiskSurface as NonNullable<typeof ts.values.targetRiskSurface>,
-    targetExperiment: ts.values.targetExperiment,
+    targetScan: flat?.targetScan ?? targetScanFallbackSnapshot(),
+    targetRiskSurface: flat?.targetRiskSurface ?? { manifest: { ok: false, reason: DEGRADE.READ_FAILED } },
+    targetExperiment: flat?.targetExperiment,
     retro: rv.retro,
     wayfinder: rv["wayfinder-frontier"],
     tickets: rv.tickets,
@@ -625,75 +634,53 @@ export function productionDeps(): CliDeps {
     remaining: {
       redis: createTurnSnapshotRedis(),
     },
-    target: (target) => productionTargetDeps({ hydra, target }),
-    fleet: () => resolveFleet(quietTargetName),
+    target: (target) => {
+      // Every production Target comes from the registry (`fleet` / `manualTarget`), so a missing entry is a wiring bug.
+      if (target?.entry == null) throw new InvariantViolationError("turn-snapshot: a Target collector ran without a registry Target");
+      return productionTargetDeps({ hydra, target: target.entry });
+    },
+    fleet: () => resolveFleet(),
     manualTarget: productionManualTarget,
   };
 }
 
 /**
- * Run a Target realm read with its console diagnostics muted (target-config's
- * one-time "env var unset" warnings, loadManifest's manifest errors): the strangled bash resolved these facts through
- * `print-target-facts.ts 2>/dev/null`, so the turn's stderr never carried
- * them (ADR-0043 D4 — same stderr-note set).
+ * Run a Target realm read with its console diagnostics muted: loadManifest
+ * (src/target/manifest.ts) reports a missing or malformed manifest via
+ * console.error, and the turn's stderr never carried that (ADR-0043 D4 — same
+ * stderr-note set). The outcome itself still renders as ok:false.
  */
-function quietTargetConfig<T>(read: () => T): T {
-  const warn = console.warn;
+function quietTargetRead<T>(read: () => T): T {
   const error = console.error;
-  console.warn = () => {};
-  // loadManifest (src/target/manifest.ts) reports a missing/malformed manifest
-  // via console.error; the outcome itself still renders as ok:false.
   console.error = () => {};
   try {
     return read();
   } finally {
-    console.warn = warn;
     console.error = error;
   }
 }
 
 /**
- * The Target realm (ADR-0002 / ADR-0026): the repo + workspace resolve
- * through src/target-config.ts (HYDRA_TARGET_REPO still overrides the
- * workspace), the manifest through
- * print-target-facts.ts's `collectTargetFacts` — imported, never shelled to.
- * The board-state read goes through the ONE unified hydra client.
+ * One registry Target's realm (ADR-0048 D1): every read comes from ITS entry —
+ * repo, workspace, board, manifest (print-target-facts.ts's `collectTargetFacts`,
+ * imported, never shelled to). The board-state read goes through the ONE unified
+ * hydra client.
  */
-export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: TurnSnapshotHydra; target?: FleetTarget } = {}): TargetCliDeps {
-  const entry = opts.target?.entry ?? null;
+export function productionTargetDeps(opts: { transport?: GhTransport; hydra?: TurnSnapshotHydra; target: ResolvedTarget }): TargetCliDeps {
+  const { target } = opts;
+  const { webUrl } = target;
   const baseHydra = opts.hydra ?? createTurnSnapshotHydra();
-  if (entry !== null) {
-    // A registry Target (ADR-0048 D1): every read comes from ITS entry, never the ambient env chain.
-    return {
-      github: createTurnSnapshotGithub({ repo: entry.repo, protectedBranch: REPO_DEFAULT_BRANCH, transport: opts.transport }),
-      // The healthy board-state read names the Target, so two active Targets never share one board.
-      hydra: { get: (path, o) => baseHydra.get(path, o), targetBoardState: () => baseHydra.targetBoardState(entry.id) },
-      targetId: entry.id,
-      workspace: () => entry.workspace,
-      facts: () => quietTargetConfig(() => collectTargetFacts({ targetId: entry.id })),
-      // No webUrl = no status read to make: the collector fails closed on the absent reader.
-      ...(entry.webUrl === undefined ? {} : { experimentStatus: () => fetchExperimentStatus(entry.webUrl as string) }),
-      now: () => Date.now(),
-    };
-  }
-  // The one transitional env-chain Target (#6074 retires it); HYDRA_TARGET_REPO overrides its workspace only.
   return {
-    github: createTurnSnapshotGithub({
-      repo: quietTargetConfig(getTargetGithubRepo),
-      protectedBranch: REPO_DEFAULT_BRANCH,
-      transport: opts.transport,
-    }),
-    hydra: baseHydra,
-    workspace: () => process.env.HYDRA_TARGET_REPO || quietTargetConfig(getTargetWorkspace),
-    facts: () => quietTargetConfig(() => collectTargetFacts({ envFallback: true })),
-    experimentStatus: () => fetchExperimentStatus(quietTargetConfig(getTargetWebUrl)),
+    github: createTurnSnapshotGithub({ repo: target.repo, protectedBranch: REPO_DEFAULT_BRANCH, transport: opts.transport }),
+    // The healthy board-state read names the Target, so two active Targets never share one board.
+    hydra: { get: (path, o) => baseHydra.get(path, o), targetBoardState: () => baseHydra.targetBoardState(target.id) },
+    targetId: target.id,
+    workspace: () => target.workspace,
+    facts: () => quietTargetRead(() => collectTargetFacts({ targetId: target.id })),
+    // No webUrl = no status read to make: the collector fails closed on the absent reader.
+    ...(webUrl === undefined ? {} : { experimentStatus: () => fetchExperimentStatus(webUrl) }),
     now: () => Date.now(),
   };
-}
-
-/** The env-chain Target's name with target-config's one-time unset warning muted (same stderr set as the other Target reads). */
-function quietTargetName(): string {
-  return quietTargetConfig(getTargetName);
 }
 
 /**
@@ -704,12 +691,9 @@ function productionManualTarget(id: string | undefined): { ok: true; target: Fle
   const flags = parseTargetFlags(id === undefined ? [] : ["--target", id]);
   const picked = resolveCliTarget({ targetId: flags.targetId ?? undefined });
   if (picked.ok === false) return { ok: false, errors: picked.errors };
-  if (picked.selector.targetId !== undefined) {
-    const found = lookupTarget(picked.selector.targetId);
-    if (found.ok === true) return { ok: true, target: { id: found.target.id, entry: found.target } };
-    return { ok: false, errors: found.errors };
-  }
-  return { ok: true, target: { id: quietTargetName(), entry: null } };
+  const found = lookupTarget(picked.selector.targetId ?? "");
+  if (found.ok === true) return { ok: true, target: { id: found.target.id, entry: found.target } };
+  return { ok: false, errors: found.errors };
 }
 
 if (isEntrypoint(import.meta.url)) {

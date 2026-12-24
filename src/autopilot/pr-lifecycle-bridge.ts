@@ -80,7 +80,7 @@
  */
 
 import { EventBus } from "../event-bus.ts";
-import { getTargetGithubRepo } from "../target-config.ts";
+import { listActiveTargets } from "../target-registry.ts";
 import { listOpenPrs, isIssueReadFailure, resolveGithubRepo } from "../github/issues.ts";
 import {
   prRowToSnapshot,
@@ -121,13 +121,20 @@ function getDefaultEventBus(): EventBus {
 }
 
 /**
- * Default repo list — the orchestrator's own repo plus the configured target,
- * resolved from `target-config.ts` (NOT hardcoded) so the bridge follows a
- * target swap (ADR-0013, ADR-0002). Computed at call-time because the target
- * env vars may be set after this module is imported.
+ * Default repo list — the orchestrator's own repo plus every active Target in the
+ * Target Registry. A registry that does not load leaves the orchestrator repo
+ * alone on the list and is logged; the bridge still starts.
  */
-function defaultRepos(): readonly string[] {
-  return [resolveGithubRepo(), getTargetGithubRepo()];
+export function defaultRepos(): readonly string[] {
+  const listed = listActiveTargets();
+  if (listed.ok === false) {
+    logger.error(
+      { code: listed.code, errors: listed.errors },
+      "[pr-lifecycle-bridge] Target registry did not load; watching the orchestrator repo only",
+    );
+    return [resolveGithubRepo()];
+  }
+  return [resolveGithubRepo(), ...listed.targets.map((t) => t.repo)];
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +187,7 @@ async function defaultGhFetcher(repo: string): Promise<PullRequestSnapshot[]> {
 export interface PrLifecycleBridgeOpts {
   /** Override poll interval (ms). Defaults to 60s. Tests pass tiny values. */
   pollIntervalMs?: number;
-  /** Override the repo list. Defaults to [orchestrator repo, configured target]. */
+  /** Override the repo list. Defaults to the orchestrator repo plus every active Target. */
   repos?: readonly string[];
   /** Inject a custom gh fetcher — tests stub this with a deterministic generator. */
   ghFetcher?: GhFetcher;

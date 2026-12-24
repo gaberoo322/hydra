@@ -229,14 +229,19 @@ export function extractNumericPath(body: unknown, jsonPath: string): number | un
 export function productionOutputReader(
   deps: ProductionOutputReaderDeps = {},
 ): OutputSourceReader {
-  const baseUrl = deps.baseUrl ?? getTargetWebUrl();
   const fetchImpl = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_OUTPUT_FETCH_TIMEOUT_MS;
   const appendObservation = deps.appendObservation ?? appendOutputObservation;
   const readSeries = deps.readSeries ?? readOutputSeries;
 
   return async (entry: OutputEntry): Promise<OutputSeriesResult> => {
-    const url = `${baseUrl}${entry.source}`;
+    let url: string;
+    try {
+      url = `${deps.baseUrl ?? getTargetWebUrl()}${entry.source}`;
+    } catch (err: any) {
+      /* intentional: folded into the UNREADABLE result, which the caller reports */
+      return { ok: false, reason: `Target unresolved: ${err?.message || String(err)}` };
+    }
 
     let response: Response;
     try {

@@ -18,7 +18,6 @@
  * the destructive consumer (the pruner) treats as fail-closed (ADR-0026
  * decision 7).
  */
-import { getTargetWorkspace } from "../target-config.ts";
 import { TARGET_WORKTREES_DIRNAME } from "../target-registry.ts";
 import { loadManifest, type LoadManifestResult } from "./manifest.ts";
 
@@ -44,7 +43,7 @@ export function targetWorktreeRoot(workspace: string, appSubdir: string): string
  * Never throws; `load` is injectable for tests.
  */
 export function resolveTargetWorktreeRoot(
-  workspace: string = getTargetWorkspace(),
+  workspace: string,
   load: (rootDir: string) => LoadManifestResult = loadManifest,
 ): TargetWorktreeRootResult {
   try {

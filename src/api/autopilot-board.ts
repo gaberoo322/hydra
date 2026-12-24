@@ -32,7 +32,7 @@
  * Scope (ADR-0031 Decision 3, issue #3434): an OPTIONAL `?scope=orch|target`
  * query param (default `orch`) selects which repo the same `deriveBoardState`
  * projects. `scope=target` injects the Target repo handle
- * (`getTargetGithubRepo()`) into BOTH `listOpenIssues` and the blocker
+ * (from the Target Registry) into BOTH `listOpenIssues` and the blocker
  * resolver; `deriveBoardState` and the degrade/never-throw contract are
  * identical for both scopes — no parallel Target board module is built (the
  * ideal seam count is one). The Target board-label VOCABULARY lives in one leaf
@@ -74,8 +74,7 @@ import {
   type SeamDeps,
 } from "../lifecycle/index.ts";
 import { fetchOpenBlockerNumbers } from "../github/blockers.ts";
-import { getTargetGithubRepo } from "../target-config.ts";
-import { lookupTarget } from "../target-registry.ts";
+import { lookupTarget, resolveCurrentTarget } from "../target-registry.ts";
 import {
   deriveBoardState,
   blockerExcludedIssueNumbers,
@@ -230,14 +229,14 @@ export function createAutopilotBoardRouter(deps: AutopilotBoardRouterDeps = {}) 
     // resolves the repo through the registry; a failed lookup answers 400 with
     // the lookup's code (discriminate on `code`, never the message).
     let repoOverride: string | undefined;
-    if (parsed.data.target !== undefined) {
-      const looked = lookupTarget(parsed.data.target);
+    // `scope=target` with no id means the single active Target, and is refused the
+    // same way when there is not exactly one.
+    if (parsed.data.target !== undefined || scope === "target") {
+      const looked = parsed.data.target !== undefined ? lookupTarget(parsed.data.target) : resolveCurrentTarget();
       if (looked.ok === false) {
         return res.status(400).json({ code: looked.code, errors: looked.errors });
       }
       repoOverride = looked.target.repo;
-    } else {
-      repoOverride = scope === "target" ? getTargetGithubRepo() : undefined;
     }
     const readOpenIssues = () =>
       (deps.readOpenIssues ?? defaultReadOpenIssues)(repoOverride);

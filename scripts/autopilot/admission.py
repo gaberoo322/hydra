@@ -8,31 +8,25 @@ table-testable function and each emitter keeps owning the reason text and the
 
 Gate order (the first failing gate is the verdict):
   usage hard stop, usage shed, Target paused, line mothballed, slot busy,
-  scope excluded, burned, orch-realm share, global concurrency cap.
+  burned, orch-realm share, global concurrency cap.
 
 Emitter-specific gates (cooldown, Target WIP, qa_target hold, wire_or_retire
 risk, zero-yield, selectors, stagger, skip-sets) are NOT here; they stay in
 their emitter. assert_invariants.py deliberately does NOT import this module
 (it is the independent check on the plan this module helps build).
 
-Stdlib + the taxonomy leaf only. Imports neither `decide` nor `decide_base`.
+Stdlib only. Imports neither `decide` nor `decide_base`.
 """
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Callable, Collection, Iterable, Mapping, NamedTuple
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import taxonomy  # noqa: E402
 
 GATE_USAGE_DISPATCH_BLOCKED = "usage_dispatch_blocked"
 GATE_USAGE_SHED = "usage_shed"
 GATE_TARGET_PAUSED = "target_paused"
 GATE_LINE_MOTHBALLED = "line_mothballed"
 GATE_SLOT_BUSY = "slot_busy"
-GATE_SCOPE_EXCLUDED = "scope_excluded"
 GATE_BURNED = "burned"
 GATE_ORCH_REALM_SHARE_EXCEEDED = "orch_realm_share_exceeded"
 GATE_CONCURRENCY_CAP = "concurrency_cap"
@@ -44,7 +38,6 @@ GATE_ORDER = (
     GATE_TARGET_PAUSED,
     GATE_LINE_MOTHBALLED,
     GATE_SLOT_BUSY,
-    GATE_SCOPE_EXCLUDED,
     GATE_BURNED,
     GATE_ORCH_REALM_SHARE_EXCEEDED,
     GATE_CONCURRENCY_CAP,
@@ -68,7 +61,6 @@ def admit(
     shed_classes: Collection[str],
     slots: Mapping[str, object],
     freed_slots: Collection[str],
-    scope: str,
     burned_classes: Collection[str],
     orch_share_exceeded: bool | Callable[[], bool],
     rows: Iterable[dict],
@@ -80,8 +72,8 @@ def admit(
 
     `slots` maps class -> occupant (None / absent == free). A class whose slot
     is occupied is refused unless it is in `freed_slots` (slots the plan is
-    already freeing). `rows` is the loaded taxonomy (scope source for both the
-    scope mask and the orch-only share gate). `orch_share_exceeded` is the
+    already freeing). `rows` is the loaded taxonomy (scope source for the
+    orch-only share gate). `orch_share_exceeded` is the
     orch-realm weekly-share verdict (a bool, or a zero-arg callable evaluated
     lazily -- only for an orch-scope class that passed every earlier gate); it
     applies only to classes whose taxonomy scope is `orch`. `target_paused` is
@@ -105,8 +97,6 @@ def admit(
         return Verdict(False, GATE_LINE_MOTHBALLED)
     if slots.get(cls) is not None and cls not in freed_slots:
         return Verdict(False, GATE_SLOT_BUSY)
-    if taxonomy.scope_excluded(scope, cls, rows):
-        return Verdict(False, GATE_SCOPE_EXCLUDED)
     if cls in burned_classes:
         return Verdict(False, GATE_BURNED)
     if any(r["name"] == cls and r["scope"] == "orch" for r in rows) and (
