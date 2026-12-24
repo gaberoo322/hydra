@@ -35,12 +35,14 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { COLLECTORS } from "../scripts/ops-collect.ts";
 import { createPlaybookSandbox, makeGitOrigin, mirrorGate, sandboxGit, soleBashFence } from "./_helpers/playbook-fence.mts";
 import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
+import { RETIRED_TARGET_ENV, writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
@@ -287,37 +289,30 @@ describe("scripts/branch-prune.sh — two-repo sweep (issue #542)", () => {
     assert.match(script, /^prune_repo\(\) \{/m);
   });
 
-  test("invokes prune_repo against both the orchestrator and the target", () => {
-    assert.match(script, /prune_repo "orchestrator" "\$REPO_ROOT"/);
-    assert.match(script, /prune_repo "target" "\$TARGET_REPO"/);
-  });
+  /** Run the script's Target listing (prunes nothing) under a registry. */
+  const listTargets = (registry: string) =>
+    spawnSync("bash", [join(REPO_ROOT, "scripts/branch-prune.sh"), "--list-targets"], {
+      encoding: "utf8",
+      env: { ...process.env, ...RETIRED_TARGET_ENV, HYDRA_TARGET_REGISTRY_PATH: registry },
+    });
 
-  test("target repo resolves via the HYDRA_TARGET_REPO override, else the target-config seam — never a hardcoded Target default (issue #4608)", () => {
-    // Pre-#4608 the script defaulted to `$HOME/hydra-betting` — the
-    // mothballed Target — so the daily timer GC'd the wrong repo after the
-    // CSB swap. The override stays (the systemd unit loads it from
-    // ~/.config/hydra/target.env; a CI environment points it at a fixture),
-    // but the fallback is the ONE seam (`scripts/target/print-target-facts.ts`,
-    // ADR-0002 / ADR-0013 Decision 4), never a restated default.
-    assert.match(script, /TARGET_REPO="\$\{HYDRA_TARGET_REPO:-\}"/);
-    assert.match(script, /scripts\/target\/print-target-facts\.ts/);
-    assert.match(script, /jq -r '\.workspace \/\/ empty'/);
-    const executable = script.split("\n").filter((line) => !/^\s*#/.test(line));
-    assert.ok(
-      !executable.some((line) => line.includes("hydra-betting")),
-      "no `hydra-betting` literal may remain on an executable line of branch-prune.sh",
+  test("the Target pass covers every non-retired registry Target, and no retired env var adds or replaces one", () => {
+    const r = listTargets(
+      writeTargetRegistry([
+        { id: "alpha", workspace: "/srv/a" },
+        { id: "early", workspace: "/srv/e", lifecycle: "onboarding" },
+        { id: "old", workspace: "/srv/o", lifecycle: "retired" },
+      ]),
     );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "alpha\t/srv/a\nearly\t/srv/e\n");
   });
 
-  test("an unresolved Target skips the target pass with a WARNING — never an abort (issue #4608)", () => {
-    // Pass 1 (orchestrator) has already run by the time the Target is
-    // resolved; an unresolved seam is a config defect worth surfacing, but
-    // the run must still exit per the existing soft/hard contract.
-    assert.match(script, /branch-prune: WARNING — target pass skipped/);
-    const block = script.match(/if \[ -n "\$TARGET_REPO" \]; then([\s\S]*?)\nfi/);
-    assert.ok(block, "expected an `if [ -n \"$TARGET_REPO\" ]` guard around the target pass");
-    assert.match(block![1], /prune_repo "target" "\$TARGET_REPO"/);
-    assert.doesNotMatch(block![1], /\bexit\b/, "the unresolved-Target branch must not exit");
+  test("a registry that does not load lists nothing and fails loudly", () => {
+    const r = listTargets("/nonexistent/targets.yaml");
+    assert.notEqual(r.status, 0);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /registry-unreadable/);
   });
 
   test("missing target repo is a silent no-op (no exit)", () => {
@@ -328,16 +323,8 @@ describe("scripts/branch-prune.sh — two-repo sweep (issue #542)", () => {
 });
 
 describe("issue #4608 — operator tooling resolves the Target through the seam, not the mothballed checkout", () => {
-  const unit = readRepoFile("scripts/systemd/hydra-branch-prune.service");
   const watchdog = readRepoFile("scripts/hydra-watchdog.sh");
   const doctor = readRepoFile("docs/operator-playbooks/hydra-doctor.md");
-
-  test("hydra-branch-prune.service loads ~/.config/hydra/target.env tolerantly (EnvironmentFile=-)", () => {
-    // The same drop-in the orchestrator / autopilot / pace-gate units load,
-    // so the daily timer sees the same Target identity. Leading dash =
-    // tolerant of a missing file (the script's seam fallback then applies).
-    assert.match(unit, /^EnvironmentFile=-%h\/\.config\/hydra\/target\.env$/m);
-  });
 
   test("watchdog liveness block emits no Target venue/credential probe and no Target-unit failed-state scan", () => {
     // The liveness block moved to TypeScript (issue #5096): the bash block is

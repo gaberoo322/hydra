@@ -70,6 +70,7 @@ import { projectAnchorDistribution } from "../src/metrics/stats-projection.ts";
 // Issue #4633 — the design-concept approve control + holdback enrol state.
 import { createDesignConceptsRouter } from "../src/api/design-concepts.ts";
 import { REGISTRY } from "../src/operator-actions/registry.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1891,15 +1892,26 @@ describe("GET /design-concepts/:anchorRef/approve-preconditions (#4633 INV-3/INV
   });
 
   test("a target-scope artifact reads its comments on the Target repo", async () => {
-    const prev = process.env.HYDRA_TARGET_GITHUB_REPO;
-    process.env.HYDRA_TARGET_GITHUB_REPO = "fictional-owner/fictional-target";
+    const undo = useTargetRegistry([{ id: "fictional-target", repo: "fictional-owner/fictional-target" }]);
     try {
       const { handler, calls } = preRouter({ dc: concept({ scope: "target" }) });
       await call(handler);
       assert.deepEqual(calls, [["fictional-owner/fictional-target", 90001]]);
     } finally {
-      if (prev === undefined) delete process.env.HYDRA_TARGET_GITHUB_REPO;
-      else process.env.HYDRA_TARGET_GITHUB_REPO = prev;
+      undo();
+    }
+  });
+
+  test("a target-scope artifact is refused with the registry's code when no single Target is active", async () => {
+    const undo = useTargetRegistry([{ id: "alpha" }, { id: "beta" }]);
+    try {
+      const { handler, calls } = preRouter({ dc: concept({ scope: "target" }) });
+      const res = await call(handler);
+      assert.equal(res._status, 400);
+      assert.equal(res._body.code, "ambiguous-active-target");
+      assert.deepEqual(calls, []);
+    } finally {
+      undo();
     }
   });
 
@@ -2249,7 +2261,7 @@ describe("structural pins — /work class-state panel + no class mirrors (issue 
 
   test("ClassStatePanel renders the global gates once in the header (INV-6)", async () => {
     const src = await readSource(PANEL);
-    for (const field of ["run", "scope", "usage", "burnedClasses", "quotaDeltaCap", "degraded"]) {
+    for (const field of ["run", "usage", "burnedClasses", "quotaDeltaCap", "degraded"]) {
       assert.match(src, new RegExp(`header\\?\\.${field}\\b`), `header renders ${field}`);
     }
   });

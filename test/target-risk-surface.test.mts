@@ -30,6 +30,7 @@ import {
   toRepoRelative,
 } from "../scripts/target/print-target-facts.ts";
 import { fileURLToPath } from "node:url";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 /** A well-formed betting-shaped manifest (mirrors hydra-betting's real one). */
 function validManifest() {
@@ -175,32 +176,23 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
     new URL("./fixtures/target-manifest-fixture/", import.meta.url),
   ).replace(/\/$/, "");
 
-  const ENV_KEYS = [
-    "HYDRA_TARGET_NAME",
-    "HYDRA_PROJECT_WORKSPACE",
-    "HYDRA_TARGET_GITHUB_REPO",
-    "HYDRA_TARGET_WEB_URL",
-    "TARGET_MANIFEST_ROOT",
-  ] as const;
-  let saved: Record<string, string | undefined>;
-
-  const restoreEnv = (): void => {
-    for (const k of ENV_KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  };
+  let undoRegistry: () => void = () => {};
+  let savedRoot: string | undefined;
   before(() => {
-    saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+    savedRoot = process.env.TARGET_MANIFEST_ROOT;
   });
-  beforeEach(restoreEnv);
-  after(restoreEnv);
+  const restore = (): void => {
+    undoRegistry();
+    undoRegistry = () => {};
+    if (savedRoot === undefined) delete process.env.TARGET_MANIFEST_ROOT;
+    else process.env.TARGET_MANIFEST_ROOT = savedRoot;
+  };
+  beforeEach(restore);
+  after(restore);
 
-  function setFixtureEnv(): void {
-    process.env.HYDRA_TARGET_NAME = "csb";
-    process.env.HYDRA_PROJECT_WORKSPACE = FIXTURE_ROOT;
-    process.env.HYDRA_TARGET_GITHUB_REPO = "gaberoo322/csb";
-    process.env.HYDRA_TARGET_WEB_URL = "http://localhost:4444";
+  /** Make `csb` the single active Target, its workspace the manifest fixture. */
+  function setFixtureTarget(): void {
+    undoRegistry = useTargetRegistry([{ id: "csb", repo: "gaberoo322/csb", workspace: FIXTURE_ROOT, webUrl: "http://localhost:4444" }]);
     process.env.TARGET_MANIFEST_ROOT = FIXTURE_ROOT;
   }
 
@@ -211,7 +203,7 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   });
 
   test("collectTargetFacts resolves identity + manifest surface from the fixture manifest", () => {
-    setFixtureEnv();
+    setFixtureTarget();
     const facts = collectTargetFacts(FIXTURE_ROOT);
     assert.equal(facts.name, "csb");
     assert.equal(facts.githubRepo, "gaberoo322/csb");
@@ -230,7 +222,7 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   });
 
   test("collectTargetFacts fails closed ({ok:false, errors}) on an unresolvable manifest root", () => {
-    setFixtureEnv();
+    setFixtureTarget();
     const facts = collectTargetFacts("/nonexistent/target-manifest-root");
     assert.equal(facts.manifest.ok, false);
     if (!facts.manifest.ok) {
@@ -239,7 +231,7 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   });
 
   test("renderShell emits every TARGET_* export plus a JSON-encoded risk surface", () => {
-    setFixtureEnv();
+    setFixtureTarget();
     const facts = collectTargetFacts(FIXTURE_ROOT);
     const rendered = renderShell(facts);
     assert.ok(rendered, "expected shell output for a resolved manifest");
@@ -257,7 +249,7 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   });
 
   test("the manifest's verify commands are facts: JSON carries them, --sh exports TARGET_VERIFY_* ('' lint when undeclared)", () => {
-    setFixtureEnv();
+    setFixtureTarget();
     const facts = collectTargetFacts(FIXTURE_ROOT);
     assert.equal(facts.manifest.ok, true);
     if (facts.manifest.ok) {
@@ -290,15 +282,14 @@ describe("print-target-facts — the playbook identity + risk-surface seam (issu
   });
 
   test("renderShell returns null (nothing exportable) when the manifest is unresolved — fail closed", () => {
-    setFixtureEnv();
+    setFixtureTarget();
     const facts = collectTargetFacts("/nonexistent/target-manifest-root");
     assert.equal(renderShell(facts), null);
   });
 
   test("shell-quoting is safe against an embedded single quote (POSIX-safe escaping)", () => {
-    setFixtureEnv();
-    process.env.HYDRA_TARGET_NAME = "csb's-fork";
-    const facts = collectTargetFacts(FIXTURE_ROOT);
+    setFixtureTarget();
+    const facts = { ...collectTargetFacts(FIXTURE_ROOT), name: "csb's-fork" };
     const rendered = renderShell(facts);
     assert.ok(rendered);
     // `csb's-fork` must round-trip through a POSIX shell unscathed.

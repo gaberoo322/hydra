@@ -175,8 +175,8 @@ describe("hydra-review playbook — Stalled PRs bucket (issue #3963)", () => {
     );
     assert.match(
       section,
-      /HYDRA_TARGET_GITHUB_REPO/,
-      "the gather must mirror §1.5's TARGET_REPOS enumeration so every configured Target repo is covered in the same step",
+      /REVIEW_REPOS=\([^)]*\$TARGET_GH_REPO/,
+      "the gather must cover the seam-resolved Target repo in the same step",
     );
   });
 

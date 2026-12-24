@@ -111,7 +111,7 @@ reap_stall._handle_dev_orch_stall(
 )
 reap_stall._handle_dev_orch_needs_qa_promotion("research_orch", "issue-1", None)
 reap_stall._handle_dev_target_stall(
-    {}, "research_orch", "hydra-research", "issue-1", "task-1", None, None,
+    {}, "research_orch", "hydra-research", "issue-1", "task-1", None, None, "acme/target",
 )
 print("NOOP_OK")
 `,
@@ -128,8 +128,7 @@ describe("scripts/autopilot/reap_ghrefs.py — repo precedence (#5898)", () => {
     const program =
       "import sys; sys.path.insert(0, sys.argv[1]); import reap_ghrefs; print(reap_ghrefs.REPO)";
     for (const repoEnv of REPO_ENV_CASES) {
-      // The Target repo override keeps the import from spawning the Target facts seam.
-      const env = { ...repoChildEnv(repoEnv), HYDRA_TARGET_GITHUB_REPO: "acme/target" };
+      const env = repoChildEnv(repoEnv);
       const r = spawnSync("python3", ["-B", "-c", program, SCRIPTS], { env, encoding: "utf-8" });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout.trim(), resolveAutopilotGhRepo(repoEnv), JSON.stringify(repoEnv));

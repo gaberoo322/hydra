@@ -37,6 +37,7 @@ import {
 } from "../scripts/ops-collect-logic.ts";
 import { COLLECTORS, helpText, listDirFiles, run, type Adapters } from "../scripts/ops-collect.ts";
 import { decideRedisBackup } from "../src/watchdog/redis-backup.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -997,7 +998,7 @@ describe("ops-collect CLI, spawned", () => {
   test("stderr is empty on a normal run and on an API-unreachable run, so a playbook can keep it visible", () => {
     // The Target identity is pinned to a valid manifest fixture so the env-dependent config and manifest warnings stay out of the property.
     const workspace = new URL("./fixtures/target-manifest-fixture/", import.meta.url).pathname;
-    const env = { ...process.env, HYDRA_API_URL: "http://127.0.0.1:1", HYDRA_PROJECT_WORKSPACE: workspace, HYDRA_TARGET_NAME: "acme", HYDRA_TARGET_GITHUB_REPO: "acme/acme" };
+    const env = { ...process.env, HYDRA_API_URL: "http://127.0.0.1:1", HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "acme", workspace }]) };
     const quiet = (args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", cli, ...args], { encoding: "utf8", env, timeout: 30000 });
     assert.equal(quiet(["--help"]).stderr, "");
     const down = quiet(["--collectors", "cycles,scheduler,today"]);

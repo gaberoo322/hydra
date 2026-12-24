@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildReframePlan } from "../scripts/target/target-reframe.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const SCRIPT = resolve(import.meta.dirname, "..", "scripts", "target", "target-reframe.ts");
 
@@ -47,7 +48,7 @@ function runCli(opts: { ghExit: number; hydraExit: number; anchor: string; hits:
       process.execPath,
       ["--no-warnings", "--experimental-strip-types", SCRIPT, "--repo", "o/t", "--anchor", opts.anchor,
         "--anchor-ref", "issue-431", "--reason", "why", "--hits-stdin"],
-      { input: opts.hits, encoding: "utf8", env: { ...process.env, HYDRA_TARGET_GITHUB_REPO: "o/t", PATH: `${bin}:${process.env.PATH}`, LOG_DIR: dir } },
+      { input: opts.hits, encoding: "utf8", env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "target", repo: "o/t" }]), PATH: `${bin}:${process.env.PATH}`, LOG_DIR: dir } },
     );
     const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
     return { status: res.status, stderr: res.stderr, gh: read("gh.log"), hydra: read("hydra.log") };
