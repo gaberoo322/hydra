@@ -199,7 +199,7 @@ run_node_modules_integrity() {
     IFS=':' read -r -a roots <<< "$HYDRA_WATCHDOG_NM_ROOTS"
   else
     # The orchestrator root always; the LIVE Target's best-effort through the
-    # target-config seam (#4608) — fail OPEN on Target coverage only.
+    # target seam (#4608) — fail OPEN on Target coverage only.
     roots=("$HOME/hydra/node_modules")
     local facts target_root
     facts="$(cd "$HOME/hydra" 2>/dev/null && npx tsx scripts/target/print-target-facts.ts 2>/dev/null || true)"

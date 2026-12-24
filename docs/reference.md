@@ -79,19 +79,15 @@ curl -s -X POST http://localhost:4000/api/autopilot/target-pause/<target id> \
 
 The Turn Snapshot carries it as `targets[<id>].paused`; a read that cannot be trusted is `paused: true` plus a degraded marker for that Target, and a corrupt stored record reads as paused. The `decide.py` normaliser reads an absent or non-boolean `paused` as true.
 
-## ADR-0002 target swap (issue #258 / #259)
+## Target identity
 
-The orchestrator builds one Target Project per instance. The operator switches targets by editing the env vars below and restarting the service. All path/name lookups route through `src/target-config.ts` rather than reading the env directly.
+Every Target's name, repo, workspace, base branch, web URL and CI runner come from its entry in the Target Registry, `config/fleet/targets.yaml` (reader `src/target-registry.ts`, ADR-0048). No environment variable names a Target. A caller with a Target id uses `lookupTarget(id)`; a fleet scan uses `listActiveTargets()`.
 
-| Var | Default | Effect |
-|---|---|---|
-| `HYDRA_PROJECT_WORKSPACE` | `<homedir>/<HYDRA_TARGET_NAME>` (with one-time warn) | Absolute path to the target workspace. Drives where `hydra-target-build` subagents run, where context-builder reads, where worktrees are rooted, etc. |
-| `HYDRA_TARGET_NAME` | `claw-street-bets` (with one-time warn) | Short slug used for the systemd unit name (`${name}-web.service`), the worktree directory prefix (`${name}-worktree`), and operator-instruction strings. |
-| `HYDRA_TARGET_GITHUB_REPO` | `gaberoo322/claw-street-bets` (with one-time warn) | GitHub repo identifier in `owner/repo` form. Read via `getTargetGithubRepo()` / `getTargetCommitUrl(sha)` wherever a Target commit link is rendered. |
-| `HYDRA_TARGET_WEB_URL` | the localhost soft default (no warn) | Base URL of the Target's web service, read via `getTargetWebUrl()`. `HYDRA_BETTING_URL` is its deprecated legacy alias (one-time warn). |
-| `HYDRA_WORKSPACE` | — | **Deprecated.** Legacy alias for `HYDRA_PROJECT_WORKSPACE`. `getTargetWorkspace()` falls back to it with a one-time deprecation warning. |
+`src/target-config.ts` serves callers that name no Target. Its getters answer for the single `active` entry and throw `TargetUnresolvedError` (`err.code` `target-unresolved`, the registry's own code in `err.registryCode`) when there is none, when several are active, or when the registry does not load. Never default around that error: a guessed Target is another Target's repo.
 
-`src/target-config.ts` exposes seven pure leaf-level helpers — `getTargetName()`, `getTargetWorkspace()`, `getTargetServiceName()`, `getTargetWorktreePrefix()`, `getTargetGithubRepo()`, `getTargetCommitUrl(sha)`, `getTargetWebUrl()` — that memoize their warnings so each fires at most once per process. Per ADR-0002, the helpers return a single string each; no multi-target abstraction.
+`HYDRA_TARGET_REGISTRY_PATH` points the reader at another registry file; tests use it. `HYDRA_TARGET_NAME`, `HYDRA_PROJECT_WORKSPACE`, `HYDRA_TARGET_GITHUB_REPO`, `HYDRA_TARGET_WEB_URL`, `HYDRA_TARGET_REPO` and `HYDRA_CONFIG_PATH` are retired: nothing reads them, set or unset. The `TARGET_*` names a playbook uses are shell variables that the seam preamble exports for that run.
+
+To start, stop or change a Target, see [`docs/target-swap-runbook.md`](./target-swap-runbook.md).
 
 ## Target worktree lifecycle (issue #2115 / #2465 / #3136 / #4177)
 

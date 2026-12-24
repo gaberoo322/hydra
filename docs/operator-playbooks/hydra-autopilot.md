@@ -168,9 +168,7 @@ below. Pipeline slots: `dev_orch` (implement), `qa_orch` (review),
 
 Pipeline slots: at most one subagent per slot in flight. Signal classes
 track only their last-fired timestamp under `signal_last_fired` — no
-slot semantics, just cooldowns. The scope filter (`limits.scope`) is an
-**exclusion mask** (`orch-only` / `target-only` / `all`); `health` is
-the only scope-agnostic class. See `decide.py:scope_excluded()`.
+slot semantics, just cooldowns.
 
 **Zero-yield back-off ladder (issue #4999).** A class whose trigger stays true
 while its dispatches yield nothing (`discover_target` on idle,

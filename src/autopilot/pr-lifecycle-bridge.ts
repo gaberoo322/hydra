@@ -17,9 +17,8 @@
  *
  * # What it does
  *
- * Polls `gh pr list --json` on a configurable interval for both repos
- * (the orchestrator's own repo and the configured target, resolved from
- * `target-config.ts`) and diffs the result against the last-seen snapshot
+ * Polls `gh pr list --json` on a configurable interval for the orchestrator's
+ * own repo and every active Target's repo (the Target Registry) and diffs the result against the last-seen snapshot
  * kept in process memory.
  * Each new state OR transition emits a single XADD onto
  * `hydra:autopilot:slot-events` so the existing `slot-events-bridge` can

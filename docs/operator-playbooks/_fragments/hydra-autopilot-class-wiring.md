@@ -53,8 +53,8 @@ prevent that gate-re-parsing round-trip:
   `readyForAgent`, `needsResearch`, `needsTriage` are 0.
 
 The per-class cooldown is the back-stop, honoured by the shared
-`signal_is_cooled` guard. The class's `scope` column is `orch` (it scans the
-orchestrator's own codebase), so a `target-only` run excludes it.
+`signal_is_cooled` guard. The class's `scope` column is `orch`: it scans the
+orchestrator's own codebase.
 
 ## Retrospective
 
@@ -72,7 +72,7 @@ improvement proposals (the skill's caps are in `hydra-retro.md`). Like
   signal loop, so a retro never preempts an active or pending pipeline dispatch.
   That ordering is the preemption guard, not a separate capacity gate.
 - **Scope:** `retro_orch` analyses the orchestrator's OWN autopilot runs, so its
-  `scope` is `orch` and a `target-only` run excludes it.
+  `scope` is `orch`.
 - **Signal seam:** the single gate is **`retro_run_available`**, true when a
   COMPLETED run exists to analyse (the Turn Snapshot `retro` collector counts
   non-`running` runs in the `/api/autopilot/runs` index). No `run_id` rides
@@ -107,8 +107,8 @@ GitHub issues. Like `architecture_orch` and `retro_orch` it is
   acceptance criterion is "remove X **AND** `npm test` / `tsc` still pass", so the
   deletion is self-checking and routes straight to `ready-for-agent`.
   `architecture_orch`'s softer deepening candidates land at `needs-triage`.
-- **Scope:** `scope` is `orch` (it scans the orchestrator's own `src/`), so a
-  `target-only` run excludes it. Its Target mirror is `cleanup_target`, with its
+- **Scope:** `scope` is `orch` (it scans the orchestrator's own `src/`).
+  Its Target mirror is `cleanup_target`, with its
   own `classes.json` row and `SIGNAL_LOOP_ORDER` entry.
 
 ## Design concept
@@ -129,10 +129,9 @@ per-anchor at PR time, in the `design-concept-reconcile` required check and the
   `self_heal.py`. A warn-only artifact does NOT retry: the operator handoff is
   filed and `dev_orch` proceeds.
 
-## Slots and scope
+## Slots
 
 At most one subagent per pipeline slot is in flight. Signal classes track only
 their last-fired timestamp under `signal_last_fired`, with cooldowns and no slot
-semantics. The scope filter (`limits.scope`) is an **exclusion mask**
-(`orch-only`, `target-only` or `all`), and `health` is the only scope-agnostic
-class. See `decide.py:scope_excluded()`.
+semantics. No run restricts itself to one side: the Usage Allocation
+(`config/fleet/allocation.yaml`) shares spend, and each Target has a pause flag.

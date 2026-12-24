@@ -270,7 +270,8 @@ export const TEST_GLM_DISABLED_FILE = "/nonexistent/hydra-test/glm-disabled";
 /**
  * The Target Registry is isolated the same way: a checked-in empty (valid)
  * registry, so no test resolves the real Target checkout through
- * config/fleet/targets.yaml and the env-redirecting tests keep their env chain.
+ * config/fleet/targets.yaml. A test that needs a current Target points the reader
+ * at its own fixture registry (test/_helpers/target-registry.mts).
  */
 export const TEST_TARGET_REGISTRY_PATH = fileURLToPath(
   new URL("../../test/fixtures/target-registry-empty.yaml", import.meta.url),

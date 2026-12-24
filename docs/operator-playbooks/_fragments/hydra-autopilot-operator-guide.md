@@ -63,14 +63,18 @@ Invoke `/hydra-autopilot` from an interactive Claude Code session, or headless f
 claude --dangerously-skip-permissions -p "/hydra-autopilot"
 # Short smoke:
 HYDRA_AUTOPILOT_TOKEN_BUDGET=100000 HYDRA_AUTOPILOT_MAX_SEC=600 claude --dangerously-skip-permissions -p "/hydra-autopilot"
-# Scope-restricted:
-HYDRA_AUTOPILOT_SCOPE=orch-only claude --dangerously-skip-permissions -p "/hydra-autopilot"
 ```
 
-Slash-args (`--scope=`, `--tokens=`, `--max-sec=`, `--subagent-soft=`,
+Slash-args (`--tokens=`, `--max-sec=`, `--subagent-soft=`,
 `--subagent-hard=`, `--unattended=`, `--quota-week-max=`) parse via
 `args-parse.sh` and override env vars. `--quota-week-max` is the opt-in
 quota-percent budget (see Quota-percent budget); unset means disabled.
+
+A run always covers the orchestrator and every active Target. To stop one
+Target, give it a 0% line in `config/fleet/allocation.yaml`, or pause it at once
+through its target-pause flag (`docs/reference.md`, "Target pause"). The
+retired `--scope=` arg and `HYDRA_AUTOPILOT_SCOPE` variable are ignored; bootstrap
+warns when one asks for a restriction.
 
 ### Scheduling — the Pace Gate (ADR-0021)
 

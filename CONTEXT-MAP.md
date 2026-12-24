@@ -27,7 +27,7 @@ Where the domain language lives. Read this to find the glossary entries and ADRs
 | `src/metrics/`, `src/aggregators/` | Cost | — | ADR-0016, ADR-0028, ADR-0039 | — |
 | `src/api/`, `src/api.ts` | — (see `docs/generated/routes.json`) | n/a | ADR-0011, ADR-0022, ADR-0024 | [API Endpoints](docs/reference.md#api-endpoints-port-4000-all-under-api) |
 | `src/logger.ts` | — | n/a | ADR-0027 | — |
-| `src/target-config.ts` | Target Manifest | n/a | ADR-0026, ADR-0048 | [Target swap runbook](docs/target-swap-runbook.md), [ADR-0002 target swap](docs/reference.md#adr-0002-target-swap-issue-258--259) |
+| `src/target-config.ts` | Target Manifest | n/a | ADR-0026, ADR-0048 | [Target identity](docs/reference.md#target-identity), [Changing what Hydra builds](docs/target-swap-runbook.md) |
 | ~~`src/knowledge-base/`~~ | ~~Knowledge Base, OpenViking Request Adapter~~ — **RETIRED**, directory deleted | n/a | ADR-0033 | — |
 | ~~`src/anchor-selection/`~~ | ~~Reframe Queue~~ — **RETIRED**, directory deleted; ~~Candidate Feed~~ retired with it (#3455) | n/a | ADR-0010, ADR-0036 | — |
 | `src/design-concept.ts`, `src/redis/design-concept.ts` | Design Concept | n/a | ADR-0008, ADR-0018 | — |

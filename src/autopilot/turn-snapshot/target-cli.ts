@@ -6,7 +6,7 @@
  * runs a consecutive run of Target collectors IN THE ORDER GIVEN, returns
  * their typed values, reports their notes, and owns their fail-open crash
  * arm. The Target deps are a lazily-built factory so a pr-gate-only
- * invocation never resolves the Target realm (src/target-config.ts) at all.
+ * invocation never resolves a Target at all.
  *
  *   target-board          counts / in-flight exclusion / WIP / needs-qa PR /
  *                         dev-resume pick; its `laneDegraded` feeds the

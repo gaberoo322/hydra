@@ -2,7 +2,7 @@
 
 Hydra is an **autonomous software development orchestrator**: a control plane that builds software continuously — selecting its own work, dispatching Claude Code subagents in isolated git worktrees, verifying with hard checks, and merging via PR — without a human in the per-change loop. The operator steers through vision documents, outcome metrics, and a narrow escalation channel, not per-PR review.
 
-Hydra is a **swappable single-target builder** ([ADR-0013](./docs/adr/0013-swappable-single-target-builder.md)): one instance points at exactly one target codebase and specializes into it. The current target is [claw-street-bets](https://github.com/gaberoo322/claw-street-bets) — the defaults live in `src/target-config.ts` and are overridable via `HYDRA_TARGET_NAME` / `HYDRA_TARGET_GITHUB_REPO` / `HYDRA_TARGET_WEB_URL`; the earlier target, hydra-betting, is mothballed. The durable asset is the builder itself — generality lives in the *swap*, never in the session.
+Hydra builds the **Targets** listed in its Target Registry, [`config/fleet/targets.yaml`](./config/fleet/targets.yaml) ([ADR-0048](./docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md)); each has its own repo, vision, outcomes and risk rules, and the Usage Allocation (`config/fleet/allocation.yaml`) shares subscription usage between them and the orchestrator itself. The active Target today is [claw-street-bets](https://github.com/gaberoo322/claw-street-bets); the earlier one, hydra-betting, is retired. The durable asset is the builder itself, so nothing Target-specific belongs in `src/`.
 
 > **Dashboard**: [admin.clawstreetbets.xyz](https://admin.clawstreetbets.xyz) — orchestrator dashboard (also at `http://localhost:4000`)
 
@@ -98,7 +98,7 @@ git clone https://github.com/gaberoo322/hydra.git
 cd hydra && npm install
 
 cp .env.example .env
-# Edit .env: set HYDRA_PROJECT_WORKSPACE to your target project path
+# Edit config/fleet/targets.yaml: one entry per Target (repo, workspace, base branch, web URL)
 
 docker compose up -d          # infrastructure
 npm start                     # orchestrator service (port 4000)
