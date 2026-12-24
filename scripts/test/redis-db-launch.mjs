@@ -117,11 +117,12 @@
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { compareCapture, fileCoverageDiff, testFilesFromArgs } from "./suite-count-check.mjs";
 import { buildPoolInvocations, parallelConcurrency, resolvePools, runPools } from "./test-pools.mjs";
@@ -218,6 +219,82 @@ export function deriveDbIndex(rootPath) {
   if (known !== null) return known;
   const digest = createHash("sha256").update(resolve(rootPath)).digest();
   return FALLBACK_DB_INDEXES[digest.readUInt32BE(0) % FALLBACK_DB_INDEXES.length];
+}
+
+/**
+ * Directory holding one claim file per fallback DB index (`db-<n>.pid`, body =
+ * the owning launcher's pid). Process-local to this host: every launcher runs
+ * as the same Unix user on the same machine, which is exactly the population
+ * that shares Redis DBs 12..15.
+ */
+export const DB_CLAIM_DIR = join(tmpdir(), "hydra-test-redis-db-claims");
+
+/** True when `pid` names a live process (EPERM means it exists, just not ours). */
+export function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function readClaimPid(file) {
+  try {
+    return Number.parseInt(readFileSync(file, "utf8").trim(), 10);
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    console.error(`[redis-db-launch] WARN: unreadable DB claim ${file}:`, err);
+    return NaN;
+  }
+}
+
+/**
+ * Try to take the claim on one fallback DB. Exclusive-create the claim file; on
+ * EEXIST the claim is stale (owner pid dead or body unparsable) it is replaced,
+ * otherwise the DB is held. The stale owner is re-read right before the delete
+ * so a rival that just reclaimed the same file is never unlinked.
+ */
+function tryClaimDb(db, ownerPid, lockDir, isAlive) {
+  const file = join(lockDir, `db-${db}.pid`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(file, `${ownerPid}\n`, { flag: "wx" });
+      return file;
+    } catch (err) {
+      if (err?.code !== "EEXIST") throw err;
+    }
+    const holder = readClaimPid(file);
+    if (holder !== null && isAlive(holder)) return null;
+    const recheck = readClaimPid(file);
+    if (recheck !== holder) return null;
+    rmSync(file, { force: true });
+  }
+  return null;
+}
+
+/**
+ * Claim a fallback DB no other live run holds (issue #6202). Starts at the
+ * root's stable preferred index (so a lone worktree keeps its DB) and walks the
+ * rest of the pool. Returns `{ db, release }`, or null when every fallback DB is
+ * held by a live run. A run that died without releasing leaves a claim whose
+ * pid is dead, which the next claimer replaces — no TTL needed.
+ */
+export function claimFallbackDb(
+  rootPath,
+  { lockDir = DB_CLAIM_DIR, ownerPid = process.pid, isAlive = pidIsAlive, pool = FALLBACK_DB_INDEXES } = {},
+) {
+  mkdirSync(lockDir, { recursive: true });
+  const start = Math.max(0, pool.indexOf(deriveDbIndex(rootPath)));
+  for (let offset = 0; offset < pool.length; offset++) {
+    const db = pool[(start + offset) % pool.length];
+    const file = tryClaimDb(db, ownerPid, lockDir, isAlive);
+    if (file !== null) {
+      return { db, release: () => rmSync(file, { force: true }) };
+    }
+  }
+  return null;
 }
 
 /**
@@ -815,7 +892,30 @@ let args = process.argv.slice(2);
 // --pools; `test:file` keeps the single-child behaviour byte-for-byte.
 const poolsMode = args[0] === "--pools";
 if (poolsMode) args = args.slice(1);
-const resolved = resolveRedisUrl(process.env, process.cwd());
+let resolved = resolveRedisUrl(process.env, process.cwd());
+
+// Issue #6202: a derived non-runner root claims a DB no other live run holds,
+// so more than four concurrent worktrees can never share (and FLUSHDB) one DB.
+// CI runner roots keep their fixed index; `--print-url` stays side-effect-free
+// and reports the preferred index without claiming it.
+if (
+  resolved.derived &&
+  args.length > 0 &&
+  args[0] !== "--print-url" &&
+  knownRunnerSlot(process.cwd()) === null
+) {
+  const claim = claimFallbackDb(process.cwd());
+  if (claim === null) {
+    console.error(
+      `[redis-db-launch] no free Redis DB: every fallback DB (${FALLBACK_DB_INDEXES.join(",")}) ` +
+        `is claimed by a live test run (claims in ${DB_CLAIM_DIR}). Wait for a run to finish, ` +
+        "or set REDIS_URL to a DB you own.",
+    );
+    process.exit(1);
+  }
+  process.on("exit", claim.release);
+  resolved = { ...resolved, db: claim.db, url: `redis://localhost:${REDIS_PORT}/${claim.db}` };
+}
 
 if (args[0] === "--print-url") {
   // Side-effect-free mode for the contract tests: no flush, no spawn.

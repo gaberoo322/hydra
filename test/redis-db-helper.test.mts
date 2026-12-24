@@ -19,7 +19,7 @@ process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1228,5 +1228,79 @@ describe("scripts/test/redis-db-launch.mjs — terminal VERDICT line (#5106)", (
     assert.ok(start > 0);
     const body = src.slice(start);
     assert.equal(body.includes("process.exit("), false);
+  });
+});
+
+describe("scripts/test/redis-db-launch.mjs — claimFallbackDb (issue #6202)", () => {
+  const scratch: string[] = [];
+  after(() => {
+    for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+  });
+  function lockDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "hydra-db-claims-"));
+    scratch.push(dir);
+    return dir;
+  }
+  const ROOT = "/home/gabe/hydra/.claude/worktrees/agent-x";
+
+  test("two live runs from different roots never share a DB", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const alive = () => true;
+    const a = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: alive });
+    const b = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: alive });
+    assert.ok(a && b);
+    assert.notEqual(a.db, b.db);
+  });
+
+  test("a lone run keeps the root's stable derived DB", async () => {
+    const { claimFallbackDb, deriveDbIndex } = await import("../scripts/test/redis-db-launch.mjs");
+    const claim = claimFallbackDb(ROOT, { lockDir: lockDir(), ownerPid: 101, isAlive: () => true });
+    assert.equal(claim?.db, deriveDbIndex(ROOT));
+  });
+
+  test("a crashed run's claim is replaced by the next claimer", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const dead = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: () => true });
+    const next = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: (pid: number) => pid !== 101 });
+    assert.equal(next?.db, dead?.db);
+  });
+
+  test("a released claim is free for the next run", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const first = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: () => true });
+    first?.release();
+    const second = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: () => true });
+    assert.equal(second?.db, first?.db);
+  });
+
+  test("returns null when every fallback DB is held by a live run", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const pool = [12, 13];
+    const opts = { lockDir: dir, isAlive: () => true, pool };
+    assert.ok(claimFallbackDb(ROOT, { ...opts, ownerPid: 101 }));
+    assert.ok(claimFallbackDb(ROOT, { ...opts, ownerPid: 102 }));
+    assert.equal(claimFallbackDb(ROOT, { ...opts, ownerPid: 103 }), null);
+  });
+
+  test("launcher exits non-zero with a clear message when no DB is free", async () => {
+    const { ALLOWED_DB_INDEXES } = await import("../scripts/test/redis-db-launch.mjs");
+    const launcher = fileURLToPath(new URL("../scripts/test/redis-db-launch.mjs", import.meta.url));
+    const tmp = lockDir();
+    const held = join(tmp, "hydra-test-redis-db-claims");
+    mkdirSync(held, { recursive: true });
+    for (const db of ALLOWED_DB_INDEXES) writeFileSync(join(held, `db-${db}.pid`), `${process.pid}\n`);
+    const env = { ...process.env, TMPDIR: tmp };
+    delete env.REDIS_URL;
+    const res = spawnSync(process.execPath, [launcher, "true"], {
+      cwd: lockDir(),
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /no free Redis DB/);
   });
 });
