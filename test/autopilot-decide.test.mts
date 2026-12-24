@@ -3671,7 +3671,6 @@ function makeOrchGuardTmp(): OrchGuardTmp {
 }
 
 interface OrchGuardStateOverrides {
-  scope?: string;
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
   orch_triage_item_stamps?: Record<string, number>;
@@ -3687,7 +3686,6 @@ function orchGuardBaseState(o: OrchGuardStateOverrides = {}): any {
       wall_clock_max_sec: 28_800,
       idle_drain_turns: 5,
       context_compaction_turns: 0,
-      scope: o.scope ?? "all",
       subagent_max_tokens: 400_000,
       subagent_hard_max_tokens: 800_000,
     },

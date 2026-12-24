@@ -1960,7 +1960,6 @@ describe("scripts/autopilot/reap.py", () => {
         token_budget: 2000000,
         wall_clock_max_sec: 28800,
         idle_drain_turns: 5,
-        scope: "all",
         subagent_max_tokens: 400000,
         subagent_hard_max_tokens: 800000,
       },

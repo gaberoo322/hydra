@@ -98,7 +98,7 @@ describe("run_ledger seed — golden vs the pre-change bootstrap heredoc", () =>
     const golden = JSON.parse(readFileSync(join(FIXTURES, "heredoc-default.json"), "utf-8"));
     withDir((dir) => {
       const path = join(dir, "state.json");
-      const args = seedArgsFrom(golden).filter((a) => !a.startsWith("scope="));
+      const args = seedArgsFrom(golden).filter((a) => !a.startsWith("token_budget="));
       const r = ledger(["seed", path, ...args]);
       assert.equal(r.status, 2);
       assert.deepEqual(readdirSync(dir), []);

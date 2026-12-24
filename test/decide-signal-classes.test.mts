@@ -32,7 +32,6 @@ import { DECIDE, ledgerState, runDecide, runDecideReadBack } from "./_helpers/de
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
 interface StateOverrides {
-  scope?: string;
   burned_classes?: string[];
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
@@ -41,7 +40,6 @@ interface StateOverrides {
 /** The Run Ledger seed with this file's typed options translated to flat ledger overrides. */
 function classState(o: StateOverrides = {}): any {
   return ledgerState({
-    ...(o.scope !== undefined ? { scope: o.scope } : {}),
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),
     signals: o.signals ?? {},

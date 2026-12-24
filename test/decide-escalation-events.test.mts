@@ -76,7 +76,6 @@ const STARTED_EPOCH = 1_700_000_000;
 const FROZEN_NOW = STARTED_EPOCH + 200;
 
 interface StateOverrides {
-  scope?: string;
   signals?: Record<string, unknown>;
   slotEvents?: any[];
   slots?: Record<string, unknown>;
@@ -90,7 +89,6 @@ function cascadeState(o: StateOverrides = {}): any {
     started_epoch: STARTED_EPOCH,
     turn: 3,
     run_id: "abcd1234-0000-0000-0000-000000000000",
-    scope: o.scope ?? "all",
     failure_log: o.failure_log ?? [],
     ...(o.slots !== undefined ? { slots: o.slots } : {}),
     signals: o.signals ?? {},
@@ -1147,7 +1145,6 @@ function eventsState(o: Partial<{
     turn: o.turn ?? 7,
     ...(o.started_epoch !== undefined ? { started_epoch: o.started_epoch } : {}),
     ...(o.cumulative_tokens !== undefined ? { cumulative_tokens: o.cumulative_tokens } : {}),
-    scope: o.scope ?? "all",
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     ...(o.slots !== undefined ? { slots: o.slots } : {}),
     ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),

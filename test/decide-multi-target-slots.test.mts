@@ -244,7 +244,7 @@ describe("reap.py completion addresses the slot by key", () => {
         ledgerState({
           run_id: RUN_ID,
           turn: 4,
-          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000, scope: "all" },
+          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000 },
           slots,
         }),
       ),
@@ -405,7 +405,7 @@ describe("Target pause is an admission gate (INV-15)", () => {
   const ADMIT =
     `import admission\n` +
     `def verdict(**over):\n` +
-    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), scope="all", burned_classes=set(), orch_share_exceeded=False, rows=[{"name": "dev_target", "scope": "target"}])\n` +
+    `    kw = dict(dispatch_blocked=False, shed_classes=set(), slots={}, freed_slots=set(), burned_classes=set(), orch_share_exceeded=False, rows=[{"name": "dev_target", "scope": "target"}])\n` +
     `    kw.update(over)\n` +
     `    return admission.admit("dev_target", **kw).gate\n`;
 
@@ -432,7 +432,7 @@ describe("Target pause is an admission gate (INV-15)", () => {
     const r = pyLoad(
       `decide = load("decide", "decide.py")\nimport admission\n` +
         `out = decide._RuleOutput()\n` +
-        `decide._record_admission_refusal(out, {"run_id": "abcdef01-2345", "turn": 1}, 1000, "dev_target", admission.GATE_TARGET_PAUSED, "all", burned_reason="x")\n` +
+        `decide._record_admission_refusal(out, {"run_id": "abcdef01-2345", "turn": 1}, 1000, "dev_target", admission.GATE_TARGET_PAUSED, burned_reason="x")\n` +
         `ev = out.events[-1]\n` +
         `print(json.dumps({"outcome": ev.get("outcome"), "in_set": ev.get("outcome") in decide.DISPATCH_DECISION_OUTCOMES, "debug": out.debug.get("target_paused")}))`,
     );

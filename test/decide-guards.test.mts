@@ -98,7 +98,6 @@ const makeTmpDir = tmpDirTracker();
 const NOW = 10_000_000;
 
 interface StateOverrides {
-  scope?: string;
   signals?: Record<string, unknown>;
 }
 
@@ -106,7 +105,6 @@ interface StateOverrides {
 function qaStallState(o: StateOverrides = {}): any {
   return ledgerState({
     started_epoch: NOW - 1000,
-    scope: o.scope ?? "all",
     signals: o.signals ?? {},
   });
 }
@@ -626,7 +624,6 @@ describe("decide.py — periodic session-restart terminate cause (issue #3787)",
 const FLOOR_SEC = 7 * 24 * 60 * 60;
 
 interface StateOverrides {
-  scope?: string;
   burned_classes?: string[];
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
@@ -637,7 +634,6 @@ interface StateOverrides {
 function discoverFloorState(o: StateOverrides = {}): any {
   const sixDaysAgo = Math.floor(Date.now() / 1000) - 6 * 24 * 60 * 60;
   return ledgerState({
-    scope: o.scope ?? "all",
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     // 6 days ago — inside the 1h cooldown AND inside the 7d floor: the
     // "recently ran, nothing due" default for the sibling classes below.

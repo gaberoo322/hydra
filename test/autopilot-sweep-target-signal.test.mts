@@ -44,7 +44,6 @@ const BACKOFF_SEC = 60;
 const NOW = 10_000_000;
 
 interface StateOverrides {
-  scope?: string;
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
   target_triage_item_stamps?: Record<string, number>;
@@ -56,7 +55,6 @@ function sweepState(o: StateOverrides = {}): any {
   const overrides: LedgerOverrides = {
     // started_epoch near `now` so the wall-clock termination check never trips.
     started_epoch: NOW - 1000,
-    scope: o.scope ?? "all",
     signals: o.signals ?? {},
   };
   if (o.signal_last_fired) overrides.signal_last_fired = o.signal_last_fired;
