@@ -56,6 +56,7 @@
       "section": null,
       "readBy": [
         "scripts/autopilot/retired-scope-warning.sh",
+        "scripts/target/onboard-target.ts",
         "src/allocation.ts",
         "src/schemas/allocation.ts",
         "src/untouchable.ts"
@@ -72,6 +73,7 @@
       "readBy": [
         "scripts/branch-prune.sh",
         "scripts/sync-target-gate.sh",
+        "scripts/target/onboard-target.ts",
         "scripts/target/post-merge-health.ts",
         "scripts/target/print-target-facts.ts",
         "scripts/test/redis-db-launch.mjs",
