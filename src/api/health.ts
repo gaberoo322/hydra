@@ -51,7 +51,6 @@ import type { ProbeInputs } from "../health/types.ts";
 import type { EmergencyBrakeState } from "../redis/emergency-brake.ts";
 import type { AutopilotPauseState } from "../redis/autopilot-pause.ts";
 
-
 /**
  * Injectable dependencies for {@link createHealthRouter} (issue #4008) — the
  * same factory-seam pattern as createTodayPageRouter. Every reader defaults to

@@ -77,7 +77,6 @@ import {
 import { readDisk, readMem, readServiceStatus, isProbeFailure } from "../host-probe/probe.ts";
 import { logger } from "../logger.ts";
 
-
 // ---- Wake-on-LAN recovery lives OUTSIDE the fan-out (issue #3626) ------------
 //
 // The embed-backend probe-failure WoL wake is recovery POLICY, not probe

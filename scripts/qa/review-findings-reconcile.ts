@@ -84,7 +84,6 @@ export async function harvestReviewFindingRows(
     .flatMap((c) => parseReviewFindingsComment(c.body, { at: c.created_at, source: "reconcile", origin, knownRules }));
 }
 
-
 if (isEntrypoint(import.meta.url)) {
   const arg = (flag: string): string | null => {
     const i = process.argv.indexOf(flag);

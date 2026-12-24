@@ -51,8 +51,6 @@ export type QaMergeRefusalReason =
   | "unknown-repo"
   | "judged-sha-required";
 
-
-
 export interface QaMergePrState {
   headSha: string;
   /** REST `mergeable_state` (clean, unstable, blocked, behind, dirty, draft, ...). */

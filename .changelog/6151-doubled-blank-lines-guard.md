@@ -1,0 +1,1 @@
+- chore: fail the test suite on a doubled blank line in src/ and scripts/ TypeScript (#6151)

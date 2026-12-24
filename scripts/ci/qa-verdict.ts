@@ -110,7 +110,6 @@ export type {
 // CLI (issue #5080) — runs only when this file is the entrypoint.
 // ---------------------------------------------------------------------------
 
-
 if (isEntrypoint(import.meta.url)) {
   const code = await (async (): Promise<number> => {
     const { readFileSync } = await import("node:fs");
