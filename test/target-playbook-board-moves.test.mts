@@ -163,7 +163,7 @@ describe("Target playbooks write board state only through the board move command
       mkdirSync(root);
       sb.fake("gh", `printf '%s' "$GH_PR_URL"`);
       sb.fake("npx", `exit ${opts.moveExit ?? 0}`);
-      const result = sb.run(`${bindClosesNum(opts.closesNum)}\necho "MOVE_RC=\${MOVE_RC:-}"\n`, {
+      const result = sb.run(`${bindClosesNum(opts.closesNum)}\n`, {
         TARGET_WT: o.clone,
         CYCLE_ID: "cycle-1",
         TARGET_GH_REPO: "example/target",
@@ -197,11 +197,11 @@ describe("Target playbooks write board state only through the board move command
       assert.deepEqual(moves, []);
     });
 
-    test("a refused move does not fail the block and its exit code is captured", () => {
+    test("a refused move does not fail the block and the fence itself reports its exit status", () => {
       const { result, moves } = runStep7({ closesNum: "123", moveExit: 3 });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(moves.length, 1, "the move was attempted");
-      assert.match(result.stdout, /MOVE_RC=3/);
+      assert.match(result.stdout, /^needs-qa-move-refused\b.*\b3\b/m);
     });
   });
 
@@ -221,6 +221,7 @@ describe("Target playbooks write board state only through the board move command
     );
     const para = /\*\*needs-qa hand-off\.\*\*[^\n]*/.exec(text)?.[0] ?? "";
     assert.match(para, /needs-qa-move-refused:<code>/);
+    assert.match(para, /`code` field of the one JSON line `target-board-move\.ts` prints/);
     assert.match(para, /never retry/);
     assert.match(text, /# non-zero = refused; report needs-qa-move-refused:<code>, never retry/);
   });
