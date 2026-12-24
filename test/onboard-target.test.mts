@@ -426,7 +426,7 @@ describe("onboardTarget", () => {
     assert.equal(world.writes.some((w) => w.startsWith(`gh:pr-create ${HYDRA_REPO}`)), false);
   });
 
-  test("the registry PR commits an onboarding entry for the Target into the worktree's registry", async () => {
+  test("the registry PR adds the entry as onboarding, from a temporary worktree, and validates", async () => {
     const deps = makeDeps();
     const baseGit = deps.git;
     let committed: string | null = null;
