@@ -532,34 +532,108 @@ function readTargets(command: string, args: string): string[] {
   return names;
 }
 
-/** unbound-fence-var: the reads a block never binds, each at its first read line. Binding is order-insensitive in the block. */
-function openUnboundFenceVar(fence: FenceView): FenceScan | null {
-  if (!SHELL_INFO.has(fence.info)) return null;
+/** The words of an assignment-only simple command: `VAR=v`, `VAR[i]=v`, `VAR+=v`. */
+const ASSIGN_WORD_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=/;
+/** Declaration builtins that may prefix an assignment-only command. */
+const DECLARE_BUILTINS = new Set(["local", "readonly", "declare", "typeset", "export"]);
+/** Command separators and grouping, so each simple command is looked at alone. */
+const COMMAND_SPLIT_RE = /&&|\|\||[;&|(){}`!]/;
+/** `$(( ... ))` and `(( ... ))`: bare identifiers inside are reads. */
+const ARITH_RE = /\(\(([^)]*)\)\)/g;
+
+/**
+ * The names a line's assignment-only simple commands bind, and the names it exports.
+ * `VAR=x cmd` (a prefix assignment) and `name=value` argument words are not assignments.
+ */
+function assignedNames(code: string): { assigned: string[]; exported: string[] } {
+  const assigned: string[] = [];
+  const exported: string[] = [];
+  for (const segment of code.split(COMMAND_SPLIT_RE)) {
+    const words = segment.trim().split(/\s+/).filter(Boolean);
+    while (words.length > 0 && /^(?:then|do|else|elif|if|while|until)$/.test(words[0])) words.shift();
+    const builtin = words.length > 0 && DECLARE_BUILTINS.has(words[0]) ? words.shift() : undefined;
+    let exports = builtin === "export";
+    while (builtin && words.length > 0 && /^-\w+$/.test(words[0])) {
+      if (words[0].includes("x")) exports = true;
+      words.shift();
+    }
+    if (words.length === 0) continue;
+    if (builtin) {
+      // `export V` and `declare -x V` name a variable without assigning it.
+      for (const w of words) {
+        const m = ASSIGN_WORD_RE.exec(w);
+        const bare = /^[A-Za-z_]\w*$/.test(w);
+        if (exports && (m || bare)) exported.push(m?.[1] ?? w);
+        else if (m) assigned.push(m[1]);
+      }
+    } else if (words.every((w) => ASSIGN_WORD_RE.test(w))) {
+      for (const w of words) assigned.push(ASSIGN_WORD_RE.exec(w)![1]);
+    }
+  }
+  return { assigned, exported };
+}
+
+/**
+ * The one per-block variable scan unbound-fence-var and dead-fence-var share: one shellStripper
+ * pass over the block, recording what binds, what reads, what is assigned and what is exported.
+ */
+function scanBlockVars() {
   const strip = shellStripper();
   const binds = new Set<string>();
   const reads = new Map<string, number>();
+  const expands = new Set<string>();
+  const assigns = new Map<string, number>();
+  const exported = new Set<string>();
   let colonCommand = false;
+  const feed = ({ text, line, historical, marker }: FenceLine): void => {
+    if (marker) return;
+    const { expanded, code } = strip(text.replace(BLOCKQUOTE_PREFIX_RE, ""));
+    for (const re of [ASSIGN_RE, FOR_RE]) for (const m of code.matchAll(re)) binds.add(m[1]);
+    for (const m of code.matchAll(READ_RE)) for (const name of readTargets(m[1], m[2])) binds.add(name);
+    colonCommand ||= /^\s*:\s/.test(code);
+    if (!historical) {
+      const found = assignedNames(code);
+      for (const name of found.assigned) if (!assigns.has(name)) assigns.set(name, line);
+      for (const name of found.exported) exported.add(name);
+      for (const m of expanded.matchAll(ARITH_RE)) for (const id of m[1].match(/[A-Za-z_]\w*/g) ?? []) expands.add(id);
+    }
+    for (const [, braced, op, close, bare] of expanded.matchAll(VAR_READ_RE)) {
+      const name = braced ?? bare;
+      if (!historical) expands.add(name);
+      // `${V:=w}` assigns V; `: "${V:?}"` declares V as the block's input.
+      if (op?.endsWith("=") || (colonCommand && op?.endsWith("?"))) binds.add(name);
+      // An operator supplies a value, tests set-ness or fails loudly; an empty `${V:-}` does none of these.
+      if (op && !(op.endsWith("-") && close)) continue;
+      // `$_` is the one special parameter spelled like a name.
+      if (!historical && name !== "_" && !reads.has(name)) reads.set(name, line);
+    }
+    if (!code.endsWith("\\")) colonCommand = false;
+  };
+  return { feed, binds, reads, expands, assigns, exported };
+}
+
+/** unbound-fence-var: the reads a block never binds, each at its first read line. Binding is order-insensitive in the block. */
+function openUnboundFenceVar(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  const scan = scanBlockVars();
   return {
-    line: ({ text, line, historical, marker }) => {
-      if (marker) return;
-      const { expanded, code } = strip(text.replace(BLOCKQUOTE_PREFIX_RE, ""));
-      for (const re of [ASSIGN_RE, FOR_RE]) for (const m of code.matchAll(re)) binds.add(m[1]);
-      for (const m of code.matchAll(READ_RE)) for (const name of readTargets(m[1], m[2])) binds.add(name);
-      colonCommand ||= /^\s*:\s/.test(code);
-      for (const [, braced, op, close, bare] of expanded.matchAll(VAR_READ_RE)) {
-        const name = braced ?? bare;
-        // `${V:=w}` assigns V; `: "${V:?}"` declares V as the block's input.
-        if (op?.endsWith("=") || (colonCommand && op?.endsWith("?"))) binds.add(name);
-        // An operator supplies a value, tests set-ness or fails loudly; an empty `${V:-}` does none of these.
-        if (op && !(op.endsWith("-") && close)) continue;
-        // `$_` is the one special parameter spelled like a name.
-        if (!historical && name !== "_" && !reads.has(name)) reads.set(name, line);
-      }
-      if (!code.endsWith("\\")) colonCommand = false;
-    },
+    line: scan.feed,
     close: () =>
-      Array.from(reads)
-        .filter(([name]) => !binds.has(name) && !fence.bound.has(name))
+      Array.from(scan.reads)
+        .filter(([name]) => !scan.binds.has(name) && !fence.bound.has(name))
+        .map(([name, line]) => ({ line, phrase: `$${name}` })),
+  };
+}
+
+/** dead-fence-var: the assignment-only commands whose variable no line of the block expands, each at its first assignment line. Exports are read by a child process. */
+function openDeadFenceVar(fence: FenceView): FenceScan | null {
+  if (!SHELL_INFO.has(fence.info)) return null;
+  const scan = scanBlockVars();
+  return {
+    line: scan.feed,
+    close: () =>
+      Array.from(scan.assigns)
+        .filter(([name]) => !scan.expands.has(name) && !scan.exported.has(name))
         .map(([name, line]) => ({ line, phrase: `$${name}` })),
   };
 }
@@ -579,6 +653,12 @@ export const FENCE_SHAPES = [
     shape: "unbound-fence-var",
     open: openUnboundFenceVar,
     help: "unbound-fence-var: bind the variable in the same fenced block, or declare it as the block's input with a leading `: \"${VAR:?set VAR to <what>}\"` line; shell variables do not survive between Bash calls.",
+  },
+  /** dead-fence-var: a variable a fenced shell block (bash, sh, zsh, shell) assigns in an assignment-only command (`V=x`, `cmd || V=$?`) and no line of that block expands; each Bash call is a fresh shell and only printed output reaches the reader, so the value is dropped. An exported name is read by a child process and exempt; a prefix assignment (`V=x cmd`), a `name=value` argument word and a `for` / `read` target are not assignments. One hit per variable per block. */
+  {
+    shape: "dead-fence-var",
+    open: openDeadFenceVar,
+    help: "dead-fence-var: print the value (`echo \"...$VAR...\"`) or drop the assignment; shell variables do not survive between Bash calls, so a variable the block never reads reaches nobody.",
   },
 ] as const satisfies readonly FenceEntry[];
 

@@ -96,6 +96,7 @@ const SHAPE_FIXTURES = {
   "step-cite": { hit: "Run Step 0.6 first.", miss: "Run the claim step first." },
   "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
   "unbound-fence-var": { hit: "```bash\necho \"$PR_NUM\"\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
+  "dead-fence-var": { hit: "```bash\nPR_NUM=1\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
   "unit-number": { hit: "Keep it at most 7 days.", miss: "Keep it for the retention window." },
   "two-hop-filing": {
@@ -694,6 +695,78 @@ describe("playbook-vocabulary-ratchet: the two-hop-filing shape", () => {
   test("a Historical: line contributes neither a create nor a hit", () => {
     assert.deepEqual(hop("Historical: `gh issue create` came first.\n`advance <N> needs-triage`"), []);
     assert.deepEqual(hop("`gh issue create`\nHistorical: `advance <N> needs-triage`"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the dead-fence-var shape", () => {
+  const dead = (...lines: string[]): string[] => hits(["```bash", ...lines, "```"].join("\n"), "dead-fence-var");
+
+  test("a variable assigned and never read is one hit at its first assignment, however often it is assigned", () => {
+    assert.deepEqual(dead("A=1", "A=2", "echo hi"), ["2 dead-fence-var $A"]);
+  });
+
+  test("a status captured by `|| VAR=$?` and never read is a hit", () => {
+    assert.deepEqual(dead("cmd || RC=$? # intentional: non-blocking"), ["2 dead-fence-var $RC"]);
+  });
+
+  test("assignment forms (+=, subscript, local, readonly, declare) are counted", () => {
+    assert.deepEqual(dead("A+=x", "B[0]=y", "local C=1", "readonly D=1", "declare E=1"), [
+      "2 dead-fence-var $A",
+      "3 dead-fence-var $B",
+      "4 dead-fence-var $C",
+      "5 dead-fence-var $D",
+      "6 dead-fence-var $E",
+    ]);
+  });
+
+  test("an assignment word that prefixes a command is not an assignment", () => {
+    assert.deepEqual(dead("IFS= read -r line", "ROUTES=x npm run docs", 'echo "$line"'), []);
+  });
+
+  test("a name=value argument word is not an assignment", () => {
+    assert.deepEqual(dead("gh api -f body=x --evidence pr=1"), []);
+  });
+
+  test("for, read and mapfile targets are not counted", () => {
+    assert.deepEqual(dead("for f in a b; do :; done", "read -r X Y", "mapfile -t ROWS < in"), []);
+  });
+
+  test("a read clears the hit whether it follows or precedes the assignment", () => {
+    assert.deepEqual(dead("A=1", 'echo "$A"'), []);
+    assert.deepEqual(dead('f() { echo "$A"; }', "A=1", "f"), []);
+  });
+
+  test("every expansion operator form is a read", () => {
+    assert.deepEqual(
+      dead("A=1", "B=1", "C=1", "D=1", "E=1", "F=1", 'echo "${A:-d}" "${B:?m}" "${C:+x}" "${#D}" "${E%x}" "${F[@]}"'),
+      [],
+    );
+  });
+
+  test("a read inside arithmetic expansion clears the hit", () => {
+    assert.deepEqual(dead("N=1", "echo $((N + 1))"), []);
+  });
+
+  test("a $V in single quotes, a comment or a quoted heredoc is not a read", () => {
+    assert.deepEqual(dead("A=1", "B=1", "C=1", "echo '$A'", "echo hi # $B", "cat <<'EOF'", "$C", "EOF"), [
+      "2 dead-fence-var $A",
+      "3 dead-fence-var $B",
+      "4 dead-fence-var $C",
+    ]);
+  });
+
+  test("an exported name is exempt, whether assigned in the export or exported after", () => {
+    assert.deepEqual(dead("export A=1", "B=2", "export B", "declare -x C=3"), []);
+  });
+
+  test("a variable bound for a later fence is a hit: a read in another block does not clear it", () => {
+    const text = ["```bash", "A=1", "```", "", "```bash", 'echo "$A"', "```"].join("\n");
+    assert.deepEqual(hits(text, "dead-fence-var"), ["2 dead-fence-var $A"]);
+  });
+
+  test("an assignment on a Historical line and one inside a non-shell fence are not counted", () => {
+    assert.deepEqual(dead("Historical: A=1"), []);
+    assert.deepEqual(hits("```text\nA=1\n```", "dead-fence-var"), []);
   });
 });
 
