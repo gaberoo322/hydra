@@ -313,13 +313,27 @@ def allocation_overhead_classes(rows: Iterable[dict]) -> frozenset[str]:
 SLOT_KEY_SEPARATOR = "@"
 
 
+def is_target_id(value: object) -> bool:
+    """Does `value` name a Target? True iff it is a non-empty str.
+
+    The ONE home of the "this dispatch names a Target" test. It does not validate
+    the slug format (SLUG_PATTERN, src/schemas/target-registry.ts owns that) and
+    reads no file; total over any object."""
+    return isinstance(value, str) and bool(value)
+
+
+def slot_class(key: str) -> str:
+    """The class part of a slot key or a bare class name: `split_slot_key(key)[0]`."""
+    return split_slot_key(key)[0]
+
+
 def slot_key(cls: str, target_id: str | None = None) -> str:
     """The key a per-(class, Target) record is addressed by.
 
     A named Target gives `<class>@<targetId>`; no Target (a non-target class, or
     the unnamed legacy lane) gives the bare class name. `@` cannot occur in a
     class name or a Target id (SLUG_PATTERN, src/schemas/target-registry.ts)."""
-    if isinstance(target_id, str) and target_id:
+    if is_target_id(target_id):
         return f"{cls}{SLOT_KEY_SEPARATOR}{target_id}"
     return cls
 
@@ -376,7 +390,7 @@ def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: 
     if isinstance(turn, str) and turn.strip().lstrip("-").isdigit():
         turn = int(turn)
     turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
-    suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
+    suffix = f"-{target_id}" if is_target_id(target_id) else ""
     return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
 
 
@@ -405,7 +419,7 @@ def find_dispatch_action(plan, key):
 def is_pipeline_class(cls: str, rows: Iterable[dict] | None = None) -> bool:
     """Does `cls` own a state.slots entry? Read off the taxonomy `kind`, never off
     whether the key happens to be present in state.slots (ADR-0048 D1)."""
-    return cls in pipeline_slots(rows if rows is not None else load_taxonomy())
+    return cls in pipeline_slots(rows if rows is not None else _cached_taxonomy())
 
 
 # ---------------------------------------------------------------------------

@@ -53,6 +53,31 @@ function cli(script: string, args: string[], actions: Record<string, unknown>[])
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", statePath, stateBefore };
 }
 
+/** Run `reap.py completion <args>` against `state` on disk; returns the slots it left and its stdout. */
+function reapCompletion(state: Record<string, unknown>, args: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "multi-target-reap-"));
+  dirs.push(dir);
+  const statePath = join(dir, "state.json");
+  const logPath = join(dir, "nightly.log");
+  writeFileSync(statePath, JSON.stringify(state));
+  const r = spawnSync("python3", [join(AUTOPILOT, "reap.py"), "completion", ...args], {
+    cwd: dir,
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      HYDRA_AUTOPILOT_STATE: statePath,
+      HYDRA_AUTOPILOT_LOG: logPath,
+      HYDRA_API_BASE: "http://127.0.0.1:1",
+      HYDRA_AUTOPILOT_REDIS_CLI: "true",
+      HYDRA_REAP_WORKTREE_GC: "0",
+      HYDRA_AUTOPILOT_GH_CLI: "false",
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const after = py(`import json\nprint(json.dumps(json.load(open(${JSON.stringify(statePath)}))))`) as { slots: Record<string, unknown> };
+  return { slots: after.slots, stdout: r.stdout ?? "" };
+}
+
 describe("slot key helper (taxonomy.py)", () => {
   test("compose and split round-trip a named Target and a bare class", () => {
     const out = py(`
@@ -233,39 +258,16 @@ describe("reap.py completion addresses the slot by key", () => {
     ...(target ? { target } : {}),
   });
 
-  const reap = (slots: Record<string, unknown>, args: string[]) => {
-    const dir = mkdtempSync(join(tmpdir(), "multi-target-reap-"));
-    dirs.push(dir);
-    const statePath = join(dir, "state.json");
-    const logPath = join(dir, "nightly.log");
-    writeFileSync(
-      statePath,
-      JSON.stringify(
-        ledgerState({
-          run_id: RUN_ID,
-          turn: 4,
-          limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000 },
-          slots,
-        }),
-      ),
+  const reap = (slots: Record<string, unknown>, args: string[]) =>
+    reapCompletion(
+      ledgerState({
+        run_id: RUN_ID,
+        turn: 4,
+        limits: { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000 },
+        slots,
+      }),
+      args,
     );
-    const r = spawnSync("python3", [join(AUTOPILOT, "reap.py"), "completion", ...args], {
-      cwd: dir,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        HYDRA_AUTOPILOT_STATE: statePath,
-        HYDRA_AUTOPILOT_LOG: logPath,
-        HYDRA_API_BASE: "http://127.0.0.1:1",
-        HYDRA_AUTOPILOT_REDIS_CLI: "true",
-        HYDRA_REAP_WORKTREE_GC: "0",
-        HYDRA_AUTOPILOT_GH_CLI: "false",
-      },
-    });
-    assert.equal(r.status, 0, r.stderr);
-    const after = py(`import json\nprint(json.dumps(json.load(open(${JSON.stringify(statePath)}))))`) as { slots: Record<string, unknown> };
-    return { slots: after.slots, stdout: r.stdout ?? "" };
-  };
 
   test("a slot key frees only that Target's slot and the run-log line names the Target", () => {
     const out = reap(
@@ -849,5 +851,118 @@ describe("assert_invariants addresses slots by key (INV-002, INV-003)", () => {
       CHECK + `st = {"burned_classes": ["dev_target@alpha"]}\n` + `print(json.dumps([verdict("check_inv003", [d("alpha")], st), verdict("check_inv003", [d("beta")], st)]))`,
     );
     assert.deepEqual(r, ["INV-003", null]);
+  });
+});
+
+describe("a real named-Target stamp is addressed alike by claim, admission and reap", () => {
+  const STAMP_TASK = "stampedTask1";
+  const LIMITS = { token_budget: 2_000_000, subagent_max_tokens: 400_000, subagent_hard_max_tokens: 800_000 };
+
+  /** The state after stamp-slot.py's `stamp` ran for a dev_target@alpha action; nothing hand-builds the slot. */
+  function stampedAlpha(): { state: Record<string, any>; key: string } {
+    const before = ledgerState({ run_id: RUN_ID, turn: 4, limits: LIMITS });
+    before.turn_snapshot = { targets: { alpha: {}, beta: {} } };
+    return py(`
+import importlib.util, json, taxonomy
+spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+state = json.loads(${JSON.stringify(JSON.stringify(before))})
+act = ${JSON.stringify(devTarget("alpha"))}
+m.stamp(state, {"actions": [act]}, "dev_target@alpha", "${STAMP_TASK}", "sonnet", 1000)
+print(json.dumps({"state": state, "key": taxonomy.slot_key("dev_target", "alpha")}))
+`) as { state: Record<string, any>; key: string };
+  }
+
+  test("claim treats the stamped Target's dispatch as target-scope for the key and for the bare class", () => {
+    const { state, key } = stampedAlpha();
+    const out = py(`
+import importlib.util, json
+spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+state = json.loads(${JSON.stringify(JSON.stringify(state))})
+act = ${JSON.stringify(devTarget("alpha"))}
+print(json.dumps([m.claim_skip_reason(state, act, "${key}"), m.claim_skip_reason(state, act, "dev_target")]))
+`) as string[];
+    assert.deepEqual(out, ["target-scope", "target-scope"]);
+  });
+
+  test("admission sees the stamped slot busy in its own Target's lane view and free in another's", () => {
+    const { state } = stampedAlpha();
+    const out = py(`
+import json, admission, decide_lanes, taxonomy
+state = json.loads(${JSON.stringify(JSON.stringify(state))})
+lanes = decide_lanes.Lanes(state, taxonomy.load_taxonomy())
+def verdict(target):
+    v = admission.admit("dev_target", dispatch_blocked=False, shed_classes=(), freed_slots=(), burned_classes=(),
+                        slots=lanes.for_target(target).state["slots"])
+    return [v.admitted, v.gate]
+print(json.dumps({"alpha": verdict("alpha"), "beta": verdict("beta"), "busy": admission.GATE_SLOT_BUSY}))
+`) as { alpha: [boolean, string | null]; beta: [boolean, string | null]; busy: string };
+    assert.deepEqual(out.alpha, [false, out.busy]);
+    assert.equal(out.beta[0], true);
+  });
+
+  test("reap frees exactly the key the stamp wrote and no other slot key", () => {
+    const { state, key } = stampedAlpha();
+    assert.notEqual(state.slots[key], null, "the stamp must have written the slot key");
+    const others = Object.entries(state.slots as Record<string, unknown>).filter(([k]) => k !== key);
+    const out = reapCompletion(state, [key, STAMP_TASK, "1000", "hydra-target-build"]);
+    assert.equal(out.slots[key], null);
+    assert.deepEqual(
+      Object.entries(out.slots).filter(([k]) => k !== key),
+      others,
+    );
+  });
+});
+
+describe("is_pipeline_class default rows come from the cached taxonomy", () => {
+  test("two default-rows calls load classes.json at most once and explicit rows bypass the cache", () => {
+    const out = py(`
+import json, taxonomy
+taxonomy._TAXONOMY_CACHE.clear()
+calls = []
+real = taxonomy.load_taxonomy
+def counting(*a, **k):
+    calls.append(1)
+    return real(*a, **k)
+taxonomy.load_taxonomy = counting
+taxonomy.is_pipeline_class("dev_orch"); taxonomy.is_pipeline_class("dev_orch")
+cached_loads = len(calls)
+explicit = taxonomy.is_pipeline_class("dev_orch", [])
+print(json.dumps({"cachedLoads": cached_loads, "explicit": explicit, "loadsAfterExplicit": len(calls)}))
+`) as { cachedLoads: number; explicit: boolean; loadsAfterExplicit: number };
+    assert.ok(out.cachedLoads <= 1, `load_taxonomy ran ${out.cachedLoads} times`);
+    assert.equal(out.explicit, false);
+    assert.equal(out.loadsAfterExplicit, out.cachedLoads);
+  });
+});
+
+describe("synthesize_dispatch_name turn token", () => {
+  for (const [label, literal] of [["a float", "7.0"], ["a bool", "True"], ["a +7 string", '"+7"']] as const) {
+    test(`${label} turn gives turn token t0`, () => {
+      const out = py(`
+import json, taxonomy as t
+print(json.dumps(t.synthesize_dispatch_name("${RUN_ID}", ${literal}, "dev_orch")))
+`) as string;
+      assert.equal(out, "worktree-agent-4dfd1dc9-t0-dev_orch");
+    });
+  }
+});
+
+describe("taxonomy slot-key helpers", () => {
+  test("slot_class returns the class part of a key and of a bare class", () => {
+    const out = py(`
+import json, taxonomy as t
+print(json.dumps([t.slot_class("dev_target@alpha"), t.slot_class("dev_orch")]))
+`) as string[];
+    assert.deepEqual(out, ["dev_target", "dev_orch"]);
+  });
+
+  test("is_target_id is true only for a non-empty string and never raises", () => {
+    const out = py(`
+import json, taxonomy as t
+print(json.dumps([t.is_target_id("alpha"), t.is_target_id(""), t.is_target_id(None), t.is_target_id(7), t.is_target_id(["a"])]))
+`) as boolean[];
+    assert.deepEqual(out, [true, false, false, false, false]);
   });
 });
