@@ -5136,7 +5136,7 @@ def _post_run_end_for_terminate(actions: list, state: dict) -> None:
                 # deterministic answer, not a transient fault.
                 return
             last_exc = exc
-        except (OSError, ValueError, http.client.HTTPException) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # intentional: retried, then the last error is logged below
             last_exc = exc
         if attempt < 3:
             time.sleep(float(attempt))
