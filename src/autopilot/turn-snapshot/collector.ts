@@ -50,20 +50,10 @@ export const DEGRADE = {
   FAIL_SAFE_ALL_OPEN: "fail-safe-all-open",
   /** A decoded payload is not the object shape the fold needs. */
   SHAPE: "shape",
-  /** `/usage` carries no `bySkillByModel`. */
-  NO_BY_SKILL_BY_MODEL: "no-bySkillByModel",
-  /** The decoded class taxonomy is not an object. */
-  TAXONOMY_SHAPE: "taxonomy-shape",
-  /** The realm-share denominator is zero / non-finite. */
-  ZERO_DENOMINATOR: "zero-denominator",
-  /** The computed realm share is outside [0, 1]. */
-  SHARE_OUT_OF_RANGE: "share-out-of-range",
   /** `/usage` carries no `orchestrator` block. */
   NO_ORCHESTRATOR: "no-orchestrator",
   /** The `orchestrator` block lacks `share` / `window`. */
   ORCHESTRATOR_SHAPE: "orchestrator-shape",
-  /** The realm share is not a number. */
-  SHARE_NOT_NUMERIC: "share-not-numeric",
   /** The emergency-brake non-merge count is neither a number nor a boolean. */
   NONMERGES_NOT_NUMERIC: "nonmerges-not-numeric",
   /** The first recommendation is not an object. */
@@ -72,8 +62,6 @@ export const DEGRADE = {
   ACTION_NOT_SLICEABLE: "action-not-sliceable",
   /** The `systemctl --failed` read failed. */
   SYSTEMCTL_FAILED: "systemctl-failed",
-  /** A host file could not be read. */
-  UNREADABLE: "unreadable",
   /** The hydra service answered with an empty body. */
   EMPTY_BODY: "empty-body",
   /** The hydra service answered with an HTML page, not JSON. */

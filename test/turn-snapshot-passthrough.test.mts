@@ -61,8 +61,6 @@ interface Golden {
   env: Record<string, string>;
   http: Record<string, GoldenHttp>;
   systemctl: { stdout: string; exitCode: number };
-  files: Record<string, string>;
-  taxonomy: string | null;
   /** `values`: `--format values` output, `{ <collector>: <typed value> }`. */
   expected: { values: Record<string, unknown>; stderrNotes: string[]; httpCalls: string[] };
 }
@@ -89,18 +87,11 @@ function goldenDeps(g: Golden, calls: string[]): PassthroughDeps {
   };
   const host: TurnSnapshotHost = {
     failedServiceUnits: async () => ({ ok: g.systemctl.exitCode === 0, stdout: g.systemctl.stdout }),
-    readFile: async (path) => {
-      if (path === `${ROOT}/autopilot/classes.json`) return g.taxonomy === null ? null : Buffer.from(g.taxonomy);
-      const rel = path.startsWith(`${ROOT}/`) ? path.slice(ROOT.length + 1) : null;
-      const content = rel === null ? undefined : g.files[rel];
-      return content === undefined ? null : Buffer.from(content);
-    },
   };
   return {
     hydra: createTurnSnapshotHydra({ baseUrl: BASE, transport }),
     host,
     env: { ...g.env },
-    taxonomyPath: `${ROOT}/autopilot/classes.json`,
   };
 }
 
@@ -117,7 +108,7 @@ const loadGolden = (f: string) => JSON.parse(readFileSync(join(GOLDEN_DIR, f), "
 
 describe("Turn Snapshot passthrough — golden files from the bash collectors (ADR-0043 D4)", () => {
   test("the golden corpus is present and covers every collector (guards a vacuous pass)", () => {
-    assert.ok(goldenFiles.length >= 80, `expected the captured corpus, found ${goldenFiles.length} files`);
+    assert.ok(goldenFiles.length >= 68, `expected the captured corpus, found ${goldenFiles.length} files`);
     const covered = new Set(goldenFiles.flatMap((f) => loadGolden(f).collectors));
     assert.deepEqual([...covered].sort(), Object.keys(PASSTHROUGH_COLLECTORS).sort());
   });
@@ -156,8 +147,8 @@ function slotDeps(env: PassthroughEnv, reply: (path: string) => { status: number
       return r;
     },
   });
-  const host: TurnSnapshotHost = { failedServiceUnits: async () => ({ ok: true, stdout: "" }), readFile: async () => null };
-  return { hydra, host, env, taxonomyPath: "/nonexistent" };
+  const host: TurnSnapshotHost = { failedServiceUnits: async () => ({ ok: true, stdout: "" }) };
+  return { hydra, host, env };
 }
 
 async function slotEventsValue(deps: PassthroughDeps): Promise<unknown> {
@@ -296,14 +287,13 @@ describe("Turn Snapshot passthrough — CLI and fail-open runner", () => {
 // ---------------------------------------------------------------------------
 
 describe("Turn Snapshot passthrough — a malformed payload degrades, never throws (#5084)", () => {
-  /** Every route answers `body`; the taxonomy reads `taxonomy`. */
-  function garbageDeps(body: string, taxonomy: string | null = body): PassthroughDeps {
+  /** Every route answers `body`. */
+  function garbageDeps(body: string): PassthroughDeps {
     const hydra = createTurnSnapshotHydra({ baseUrl: BASE, transport: async () => ({ status: 200, body }) });
     const host: TurnSnapshotHost = {
       failedServiceUnits: async () => ({ ok: true, stdout: "" }),
-      readFile: async (p) => (p === "/tax.json" && taxonomy !== null ? Buffer.from(taxonomy) : null),
     };
-    return { hydra, host, env: {}, taxonomyPath: "/tax.json" };
+    return { hydra, host, env: {} };
   }
   const MALFORMED_BODIES = [
     "not json",
@@ -331,8 +321,8 @@ describe("Turn Snapshot passthrough — a malformed payload degrades, never thro
   }
 
   test("an EMPTY list / object reads as unset, exactly as the folds always have", async () => {
-    const value = async (name: keyof typeof PASSTHROUGH_COLLECTORS, body: string, taxonomy?: string) =>
-      (await PASSTHROUGH_COLLECTORS[name].collect(garbageDeps(body, taxonomy))).value;
+    const value = async (name: keyof typeof PASSTHROUGH_COLLECTORS, body: string) =>
+      (await PASSTHROUGH_COLLECTORS[name].collect(garbageDeps(body))).value;
     assert.deepEqual(await value("recommendations", "{}"), { ok: true, value: { count: 0, firstAction: null } }, "an empty object is no recommendations, not a non-list");
     assert.deepEqual(await value("recommendations", "[]"), { ok: true, value: { count: 0, firstAction: null } });
     assert.deepEqual((await value("scheduler", '{"running": {}}')) as unknown, { codexRunning: { ok: true, value: false }, scheduler: { ok: true, value: { state: "?", nonMerges: 0 } } });

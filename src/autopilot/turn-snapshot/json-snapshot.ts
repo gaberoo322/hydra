@@ -76,7 +76,6 @@ export interface TurnSnapshotValues {
   readonly retro: RetroValue;
   readonly wayfinder: WayfinderValue;
   readonly tickets: Classified<string | null>;
-  readonly realmShare: Classified<number>;
   readonly usageEligibility: Classified<string>;
   readonly emergencyBrake: Classified<string>;
   readonly classStats: Classified<string>;
@@ -306,16 +305,6 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
   const board = v.archBoards.board.ok ? v.archBoards.board.value : BOARD_SIGNALS_SUPPRESSED;
   const hitl = v.hitlGrill.ok ? v.hitlGrill.value : { open: 0, saturated: true };
   const ticketsPick = v.tickets.ok ? v.tickets.value : null;
-  // `float(f"{share:.4f}")`: the double's exact value rounded to 4 places, an exact tie to EVEN. `toFixed`
-  // rounds a tie away from zero; a tie is exactly a share whose share·2^5 is an odd integer, and then an
-  // odd last digit steps down to its even neighbour (no borrow). A non-finite share reads NaN (repaired to null).
-  let share: number | null = null;
-  if (v.realmShare.ok) {
-    const x = v.realmShare.value;
-    const fixed = Number.isFinite(x) ? x.toFixed(4) : "NaN";
-    const tie = Number.isInteger(x * 2 ** 5) && Math.abs(x * 2 ** 5) % 2 === 1;
-    share = Number(tie && /[13579]$/.test(fixed) ? `${fixed.slice(0, -1)}${Number(fixed.slice(-1)) - 1}` : fixed);
-  }
   const experiment = v.targetExperiment ?? targetExperimentFallbackSnapshot();
   const fleet = opts.fleet;
   // Several active Targets and decide.py names no Target id yet: the flat Target signals fail closed (#6066 INV-3).
@@ -403,8 +392,6 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
     wayfinder_orch_inflight_global: v.wayfinder.inflightGlobal,
     tickets_available: ticketsPick !== null,
     tickets_orch_pending_spec: anchor("tickets", "tickets_orch_pending_spec", ticketsPick),
-
-    orch_realm_weekly_share: share,
   };
 
   // Blobs: the exact JSON text the service returned; absent when it does not parse.

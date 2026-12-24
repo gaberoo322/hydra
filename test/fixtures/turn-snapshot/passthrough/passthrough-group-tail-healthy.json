@@ -50,8 +50,6 @@
     "stdout": "",
     "exitCode": 0
   },
-  "files": {},
-  "taxonomy": "{\"classes\":[{\"skill\":\"hydra-dev\",\"scope\":\"orch\"},{\"skill\":\"hydra-target-build\",\"scope\":\"target\"},{\"skill\":\"hydra-doctor\",\"scope\":\"both\"},{\"skill\":\"weird\",\"scope\":\"elsewhere\"},\"not-a-dict\",{\"skill\":7,\"scope\":\"orch\"}]}",
   "expected": {
     "stderrNotes": [],
     "httpCalls": [

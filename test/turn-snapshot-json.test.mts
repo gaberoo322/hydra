@@ -927,7 +927,7 @@ describe("turn snapshot JSON: the CLI's --format json (#4934)", () => {
         now: () => NOW_MS,
         sleep: async () => {},
         env: {},
-        passthrough: { host: down(), env: {}, taxonomyPath: "/nonexistent/classes.json" },
+        passthrough: { host: down(), env: {} },
         remaining: { redis: down() },
         target: () => ({ github: down(), hydra: down(), workspace: () => "/nonexistent", facts: () => ({ ok: false, errors: ["down"] }), now: () => NOW_MS }),
       },

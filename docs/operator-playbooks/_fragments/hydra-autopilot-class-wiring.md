@@ -25,8 +25,7 @@ dispatched outcome goes through `recordCalendarDispatch`
 audit entry, the per-category cooldown stamp and the per-day counter that
 `/api/scout/stats` rolls up.
 
-The live budget split is the orch-realm weekly-share guard
-(`orch_realm_share_state`). The Turn Snapshot's `scout` collector writes the daily
+The budget split is the usage allocation (ADR-0048). The Turn Snapshot's `scout` collector writes the daily
 token mirror at `hydra:scout:spend:<YYYY-MM-DD>`.
 
 ## Architecture scan
