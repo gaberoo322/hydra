@@ -284,8 +284,8 @@ export function targetSignals(
   };
 }
 
-/** The legacy flat Target signals when several Targets are active: every key at its all-degraded value. */
-function ambiguousTargetSignals(): TargetSignals {
+/** The legacy flat Target signals when there is no one active Target to project: every key at its all-degraded value. */
+function degradedTargetSignals(): TargetSignals {
   return Object.fromEntries(TARGET_SIGNAL_KEYS.map((k) => [k, structuredClone(ALL_DEGRADED_SIGNALS[k])])) as TargetSignals;
 }
 
@@ -320,7 +320,7 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
   const fleet = opts.fleet;
   // Several active Targets and decide.py names no Target id yet: the flat Target signals fail closed (#6066 INV-3).
   const ambiguous = fleet !== undefined && fleet.length > 1;
-  const t: TargetSignals = ambiguous ? ambiguousTargetSignals() : targetSignals(v, experiment);
+  const t: TargetSignals = ambiguous || fleet?.length === 0 ? degradedTargetSignals() : targetSignals(v, experiment);
   const lastWalk = v.scout.lastWalkIso.ok ? (v.scout.lastWalkIso.value ?? "").replaceAll('"', "") : "";
 
   const signals: TurnSnapshotSignals = {

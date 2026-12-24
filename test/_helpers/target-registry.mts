@@ -7,7 +7,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { tmpDirTracker } from "./tmp-dir.mts";
-import { __resetTargetRegistryForTests, TARGET_REGISTRY_PATH_ENV } from "../../src/target-registry.ts";
+import { InvalidArgumentError } from "../../src/errors.ts";
+import { __resetTargetRegistryForTests, loadTargetRegistry, TARGET_REGISTRY_PATH_ENV, type ResolvedTarget } from "../../src/target-registry.ts";
 
 const makeTmpDir = tmpDirTracker();
 
@@ -40,6 +41,13 @@ export function writeTargetRegistry(targets: readonly FixtureTarget[], dir = mak
   const path = join(dir, "targets.yaml");
   writeFileSync(path, targetRegistryYaml(targets));
   return path;
+}
+
+/** The entry the real registry reader returns for one fixture Target. */
+export function fixtureTarget(target: FixtureTarget): ResolvedTarget {
+  const loaded = loadTargetRegistry(writeTargetRegistry([target]));
+  if (loaded.ok === false) throw new InvalidArgumentError(`bad fixture Target: ${loaded.errors.join("; ")}`);
+  return loaded.targets[0] as ResolvedTarget;
 }
 
 /** Point this process at the registry file `path`; returns the undo. */

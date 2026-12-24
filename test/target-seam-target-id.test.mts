@@ -4,6 +4,7 @@
  * export and the fail-closed manifest-root resolver. The CLI cases spawn the
  * real script against per-case temp registries (`HYDRA_TARGET_REGISTRY_PATH`).
  */
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -203,19 +204,13 @@ describe("the manifest-root seam fails closed without an ambient default", () =>
     assert.equal(loadRiskSurface({}).ok, false);
   });
 
-  test("resolveCliTarget() with a zero-active registry takes the transitional env fallback", () => {
-    const empty = join(ws, "empty.yaml");
-    writeFileSync(empty, "targets: []\n");
-    process.env[TARGET_REGISTRY_PATH_ENV] = empty;
+  test("resolveCliTarget() with a zero-active registry is refused, even with HYDRA_PROJECT_WORKSPACE at a valid Target", () => {
+    process.env[TARGET_REGISTRY_PATH_ENV] = writeTargetRegistry([{ id: "early", lifecycle: "onboarding" }]);
     process.env.HYDRA_PROJECT_WORKSPACE = ws;
     __resetTargetRegistryForTests();
     const cli = resolveCliTarget();
-    assert.equal(cli.ok, true);
-    if (cli.ok) {
-      assert.equal(cli.selector.envFallback, true);
-      assert.equal(cli.workspace, ws);
-      assert.equal(loadRiskSurface(cli.selector).ok, true);
-    }
+    assert.equal(cli.ok, false);
+    if (cli.ok === false) assert.equal(cli.code, "no-active-target");
   });
 });
 

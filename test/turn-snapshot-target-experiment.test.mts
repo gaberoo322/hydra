@@ -23,6 +23,7 @@ import { productionTargetDeps } from "../scripts/autopilot/turn-snapshot.ts";
 import { ExperimentStatusSchema } from "../src/schemas/target-experiment-status.ts";
 import { ALL_DEGRADED_SIGNALS } from "../src/schemas/turn-snapshot.ts";
 import { DEGRADE } from "../src/autopilot/turn-snapshot/collector.ts";
+import { fixtureTarget } from "./_helpers/target-registry.mts";
 
 const status = (over: Record<string, unknown> = {}): StatusResponse => ({
   status: 200,
@@ -162,6 +163,7 @@ describe("collectTargetExperiment - operator pause (#5936)", () => {
   test("the production wiring reads the pause through the hydra client", async () => {
     const paths: string[] = [];
     const target = productionTargetDeps({
+      target: fixtureTarget({ id: "alpha" }),
       transport: async () => ({ ok: false, stdout: "", stderr: "unused" }),
       hydra: {
         get: async (path) => {
@@ -174,7 +176,7 @@ describe("collectTargetExperiment - operator pause (#5936)", () => {
       },
     });
     const out = await runTargetCollectors(["target-experiment"], { ghListLimit: 100 }, () => target, { stderr: () => {} });
-    assert.deepEqual(paths, [EXPERIMENT_PAUSE_PATH]);
+    assert.deepEqual(paths, [`${EXPERIMENT_PAUSE_PATH}?target=alpha`]);
     assert.deepEqual(out.values.targetExperiment?.operatorPause, record);
   });
 });
@@ -266,6 +268,7 @@ describe("required contexts come from the Target's own default branch", () => {
     const calls: string[] = [];
     const redOnRequired = [{ ...red[0], name: "typecheck-and-test" }];
     const target = productionTargetDeps({
+      target: fixtureTarget({ id: "alpha" }),
       transport: async (args) => {
         const path = args[1] ?? "";
         calls.push(args.join(" "));
@@ -289,6 +292,7 @@ describe("required contexts come from the Target's own default branch", () => {
   test("an unreadable default branch fails closed without guessing a branch", async () => {
     const calls: string[] = [];
     const target = productionTargetDeps({
+      target: fixtureTarget({ id: "alpha" }),
       transport: async (args) => {
         calls.push(args.join(" "));
         return { ok: false, stdout: "", stderr: "boom" };
