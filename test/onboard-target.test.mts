@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { GhSyncResult } from "../src/github/exec.ts";
-import { loadTargetRegistryFromText, resolveEntry, type ResolvedTarget } from "../src/target-registry.ts";
+import { loadTargetRegistryFromText, type ResolvedTarget } from "../src/target-registry.ts";
 import { REQUIRED_CI_CHECK, requiredBoardLabels, type ReadinessReport } from "../scripts/target/readiness-check.ts";
 import {
   HYDRA_REPO,
@@ -60,6 +60,10 @@ interface World {
   runners: { name: string; status: string }[];
   autoMerge: boolean;
   protectedBranch: boolean;
+  /** HTTP status the protection read fails with; null = answers normally. */
+  protectionReadFails: number | null;
+  /** Contexts of an existing protection that lacks the required check; null = none. */
+  foreignContexts: string[] | null;
   registry: string;
   openPrs: Record<string, number>;
   writes: string[];
@@ -72,6 +76,8 @@ function freshWorld(): World {
     runners: [],
     autoMerge: false,
     protectedBranch: false,
+    protectionReadFails: null,
+    foreignContexts: null,
     registry: REGISTRY,
     openPrs: {},
     writes: [],
@@ -133,6 +139,10 @@ function makeDeps(): OnboardDeps {
       }
       if (args[0] === "api" && args[1] === "-X") {
         world.writes.push(`gh:${args[2]} ${args[3]}`);
+        if (args[2] === "POST" && args[3].endsWith("/required_status_checks/contexts")) {
+          world.protectedBranch = true;
+          return okRes();
+        }
         if (args[2] === "POST") return okRes(`${TOKEN}\n`);
         if (args[2] === "PATCH") world.autoMerge = true;
         if (args[2] === "PUT") world.protectedBranch = true;
@@ -144,12 +154,14 @@ function makeDeps(): OnboardDeps {
       }
       if (p === `repos/${REPO}`) return world.repoExists ? json({ allow_auto_merge: world.autoMerge, default_branch: "main" }) : failRes(404);
       if (p.includes("/protection")) {
+        if (world.protectionReadFails !== null) return failRes(world.protectionReadFails);
+        if (world.foreignContexts !== null && !world.protectedBranch) return json({ required_status_checks: { contexts: world.foreignContexts } });
         return world.protectedBranch ? json({ required_status_checks: { contexts: [REQUIRED_CI_CHECK] } }) : failRes(404);
       }
       if (p.includes("/actions/runners")) return json({ runners: world.runners });
       return failRes(404);
     },
-    git: (args, cwd) => {
+    git: (args) => {
       gitCalls.push(args);
       const sub = args[0] === "-C" ? args[2] : args[0];
       if (sub === "status") {
@@ -163,7 +175,6 @@ function makeDeps(): OnboardDeps {
         fs.mkdirSync(path.join(wt, "config", "fleet"), { recursive: true });
         fs.writeFileSync(path.join(wt, "config", "fleet", "targets.yaml"), world.registry);
       }
-      void cwd;
       return okRes();
     },
     fs: recordingFs(),
@@ -367,6 +378,16 @@ describe("onboardTarget", () => {
     assert.equal(world.writes.join("\n").includes(TOKEN), false);
   });
 
+  test("a runner install failure whose detail echoes the token is reported redacted", async () => {
+    const deps = makeDeps();
+    deps.runner = { install: (req) => ({ ok: false, detail: `config.sh rejected --token ${req.token}` }) };
+    const report = await onboardTarget(flagsFor(), deps);
+    const runner = status(report, "runner")!;
+    assert.equal(runner.code, "runner-failed");
+    assert.match(runner.detail, /rejected/);
+    assert.equal(JSON.stringify(report).includes(TOKEN), false);
+  });
+
   test("an online runner of the registered name is left untouched and an offline one is restarted", async () => {
     const ws = path.join(home, "widget");
     fs.mkdirSync(path.join(ws, ".git"), { recursive: true });
@@ -407,6 +428,58 @@ describe("onboardTarget", () => {
     assert.ok(added.ok);
   });
 
+  test("a protection read that fails with a non-404 status never pushes the scaffold to the base branch", async () => {
+    world.protectionReadFails = 500;
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    const land = status(report, LAND_STEP_ID)!;
+    assert.equal(land.code, "land-failed");
+    assert.equal(gitCalls.some((a) => a[0] === "push"), false);
+  });
+
+  test("a protection read that fails with a non-404 status makes no protection write", async () => {
+    world.protectionReadFails = 403;
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    assert.equal(status(report, "protection")!.code, "gh-failed");
+    assert.equal(world.writes.some((w) => w.startsWith("gh:PUT") || w.startsWith("gh:POST repos/acme/widget/branches")), false);
+  });
+
+  test("existing protection lacking the required check is extended through the contexts endpoint, never replaced", async () => {
+    world.foreignContexts = ["lint"];
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    assert.equal(status(report, "protection")!.status, "done");
+    assert.equal(world.writes.some((w) => w.startsWith("gh:PUT")), false);
+    const post = output.findIndex((o) => o.includes("-X POST") && o.includes("/required_status_checks/contexts"));
+    assert.ok(post >= 0);
+    assert.deepEqual(JSON.parse(output[post + 1]), [REQUIRED_CI_CHECK]);
+  });
+
+  test("an unprotected branch is protected with one full PUT", async () => {
+    await onboardTarget(flagsFor(), makeDeps());
+    assert.equal(world.writes.filter((w) => w.startsWith("gh:PUT")).length, 1);
+  });
+
+  test("a Target with a differently named workflow gets no second ci.yml", async () => {
+    const ws = path.join(home, "widget");
+    fs.mkdirSync(path.join(ws, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(ws, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(ws, ".github", "workflows", "build.yml"), "name: build\n");
+    const report = await onboardTarget(flagsFor(), makeDeps());
+    assert.equal(status(report, "ci-workflow")!.status, "satisfied");
+    assert.equal(fs.existsSync(path.join(ws, ".github", "workflows", "ci.yml")), false);
+  });
+
+  test("a clean re-run with the scaffold PR still open reports the land step pending", async () => {
+    world.protectedBranch = true;
+    world.openPrs["hydra-onboard-scaffold"] = 7;
+    const deps = makeDeps();
+    const dirtyGit = deps.git;
+    deps.git = (args, cwd) => (args[0] === "status" ? okRes("") : dirtyGit(args, cwd));
+    const report = await onboardTarget(flagsFor(), deps);
+    const land = status(report, LAND_STEP_ID)!;
+    assert.equal(land.status, "pending");
+    assert.match(land.detail, /#7/);
+  });
+
   test("the script never reads or writes the allocation file", async () => {
     await onboardTarget(flagsFor(), makeDeps());
     assert.equal([...output, ...world.writes, ...gitCalls.map((a) => a.join(" "))].some((s) => s.includes("allocation.yaml")), false);
@@ -444,6 +517,22 @@ describe("promoteTarget", () => {
 
   test("an id that is not an onboarding Target is refused", async () => {
     const out = await promoteTarget("existing", true, makeDeps());
+    assert.equal(out.ok === false && out.code, "not-onboarding");
+  });
+
+  test("a Readiness check that throws yields a typed failure instead of a throw", async () => {
+    world.registry = world.registry.replace("lifecycle: active", "lifecycle: onboarding");
+    const deps = makeDeps();
+    deps.readiness = async () => {
+      throw new Error("boom");
+    };
+    const out = await promoteTarget("existing", true, deps);
+    assert.equal(out.ok, false);
+    if (out.ok === false) assert.equal(out.code, "step-crashed");
+  });
+
+  test("a promote of an unknown id still reports not-onboarding, not a crash", async () => {
+    const out = await promoteTarget("nope", true, makeDeps());
     assert.equal(out.ok === false && out.code, "not-onboarding");
   });
 
@@ -495,6 +584,5 @@ describe("main", () => {
     assert.ok(p.ok);
     assert.equal(p.ok && p.flags.runnerName, "hydra-server-widget");
     assert.equal(p.ok && p.flags.workspace, "/h/widget");
-    void resolveEntry;
   });
 });

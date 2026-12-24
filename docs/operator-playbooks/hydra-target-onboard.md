@@ -25,10 +25,15 @@ Ask for the Target's verify commands (install, test, typecheck, build, app subdi
 
 ## Run
 
-1. Dry run: `npx tsx scripts/target/onboard-target.ts --id "$ID" --repo "$REPO" <flags>`. Non-zero exit means a step still has work to do; read the printed plan.
-2. Re-run with `--apply` once the operator agrees with the plan. Non-zero exit means a step failed or is pending (for example a scaffold PR on the Target repo awaiting merge); re-run after clearing it, because every step is idempotent.
-3. Relay the script's printed report and the remaining operator steps to the operator verbatim.
+Bind `ID` and `REPO` to the Target id and `owner/name` the operator gave, and `FLAGS` to the flag list the grilling produced (the script's usage text names each flag). A non-zero exit means work remains; the script header defines the exit codes.
+
+```bash
+npx tsx scripts/target/onboard-target.ts --id "$ID" --repo "$REPO" $FLAGS            # dry run
+npx tsx scripts/target/onboard-target.ts --id "$ID" --repo "$REPO" $FLAGS --apply    # act, once the operator agrees with the plan
+```
+
+Every step is idempotent: re-run after clearing whatever the report names. Relay the script's printed report and the remaining operator steps to the operator verbatim.
 
 ## Promote
 
-After the registry PR merges, run the same script with `--promote --id "$ID"`. It opens the `active` PR only when the Readiness check passes; a non-zero exit prints the failing checks, and you relay them. The Target's allocation share is a T4 allocation PR the operator makes; never edit the allocation file.
+After the registry PR merges, run the same script with the promote mode (its header names the flag), binding `ID` as above. It opens the `active` PR only when the Readiness check passes; it prints any failing checks, and you relay them. The Target's allocation share is a T4 allocation PR the operator makes; never edit the allocation file.

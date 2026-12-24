@@ -33,6 +33,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -53,6 +54,7 @@ import {
   checkReadiness,
   renderReport,
   requiredBoardLabels,
+  requiredCheckContexts,
   type ReadinessReport,
 } from "./readiness-check.ts";
 
@@ -109,7 +111,8 @@ export type OnboardFailureCode =
   | "registry-pr-failed"
   | "land-failed"
   | "not-onboarding"
-  | "readiness-failed";
+  | "readiness-failed"
+  | "step-crashed";
 
 export interface VerifyFlags {
   install?: string;
@@ -137,6 +140,8 @@ export interface OnboardFlags {
 /** The one filesystem transport; every scaffold write goes through it. */
 export interface OnboardFs {
   exists(path: string): boolean;
+  /** File names directly under a directory; empty when it is absent. */
+  list(path: string): string[];
   read(path: string): string | null;
   write(path: string, content: string): void;
   mkdirp(path: string): void;
@@ -203,6 +208,18 @@ function ghJson(gh: GhTransport, args: string[]): { ok: true; value: any } | { o
     /* intentional: folded into the failure result returned here */
     return { ok: false, detail: "gh-malformed-json", httpStatus: null };
   }
+}
+
+/**
+ * Read a branch's protection. Only an HTTP 404 means "unprotected"; any other
+ * failure (403, 5xx, rate limit) is "error" so callers never act on a guess.
+ */
+type ProtectionProbe = { kind: "unprotected" } | { kind: "protected"; value: any } | { kind: "error"; detail: string };
+
+function probeProtection(gh: GhTransport, repo: string, branch: string): ProtectionProbe {
+  const prot = ghJson(gh, ["api", `repos/${repo}/branches/${branch}/protection`]);
+  if (prot.ok) return { kind: "protected", value: prot.value };
+  return prot.httpStatus === 404 ? { kind: "unprotected" } : { kind: "error", detail: prot.detail };
 }
 
 // ---------------------------------------------------------------------------
@@ -387,7 +404,7 @@ const WORKFLOWS_REL = join(".github", "workflows");
 function hasWorkflow(c: Ctx): boolean {
   // The probe is the CI file itself: any *.yml/*.yaml under .github/workflows counts.
   const { fs } = c.deps;
-  return ["ci.yml", "ci.yaml", "test.yml", "test.yaml"].some((n) => fs.exists(join(c.flags.workspace, WORKFLOWS_REL, n)));
+  return fs.list(join(c.flags.workspace, WORKFLOWS_REL)).some((n) => /\.ya?ml$/.test(n));
 }
 
 /** The CI workflow text: one job named after the required check, running the manifest's verify commands. */
@@ -446,10 +463,16 @@ async function stepCiWorkflow(c: Ctx): Promise<StepResult> {
 async function landScaffold(c: Ctx): Promise<StepResult | null> {
   const { flags, deps } = c;
   const ws = flags.workspace;
+  const branch = "hydra-onboard-scaffold";
+  const open = ghJson(deps.gh, ["pr", "list", "--repo", flags.repo, "--head", branch, "--state", "open", "--json", "number"]);
+  if (open.ok && Array.isArray(open.value) && open.value.length > 0) {
+    return ok(LAND_STEP_ID, "pending", `scaffold PR #${open.value[0].number} is open on ${flags.repo}; merge it`);
+  }
   const status = deps.git(["status", "--porcelain", "--", ".hydra", ".github"], ws);
   if (isGhSyncFailure(status)) return fail(LAND_STEP_ID, "git-failed", "git status failed");
   if (status.data.trim() === "") return null;
-  const protectedNow = deps.gh(["api", `repos/${flags.repo}/branches/${flags.baseBranch}/protection`]);
+  const protection = probeProtection(deps.gh, flags.repo, flags.baseBranch);
+  if (protection.kind === "error") return fail(LAND_STEP_ID, "land-failed", `cannot tell whether ${flags.baseBranch} is protected: ${protection.detail}`);
   const hasHead = !isGhSyncFailure(deps.git(["rev-parse", "--verify", "-q", "HEAD"], ws));
   const gitSteps = (branch: string, createBranch: boolean): GitResult | null => {
     const steps: string[][] = [
@@ -464,15 +487,10 @@ async function landScaffold(c: Ctx): Promise<StepResult | null> {
     }
     return null;
   };
-  if (isGhSyncFailure(protectedNow)) {
+  if (protection.kind === "unprotected") {
     const failed = gitSteps(flags.baseBranch, false);
     if (failed) return fail(LAND_STEP_ID, "land-failed", `committing the scaffold to ${flags.baseBranch} failed: ${ghDetail(failed as any)}`);
     return ok(LAND_STEP_ID, "done", `committed the scaffold directly to ${flags.baseBranch}`);
-  }
-  const branch = "hydra-onboard-scaffold";
-  const open = ghJson(deps.gh, ["pr", "list", "--repo", flags.repo, "--head", branch, "--state", "open", "--json", "number"]);
-  if (open.ok && Array.isArray(open.value) && open.value.length > 0) {
-    return ok(LAND_STEP_ID, "pending", `scaffold PR #${open.value[0].number} is open on ${flags.repo}; merge it`);
   }
   const failed = gitSteps(branch, true);
   if (failed) return fail(LAND_STEP_ID, "land-failed", `pushing the scaffold branch failed: ${ghDetail(failed as any)}`);
@@ -574,15 +592,13 @@ async function stepProtection(c: Ctx): Promise<StepResult> {
   const repo = ghJson(deps.gh, ["api", `repos/${flags.repo}`]);
   if (repo.ok === false) return fail("protection", "gh-failed", `repo unreadable: ${repo.detail}`);
   const autoOn = repo.value?.allow_auto_merge === true;
-  const prot = ghJson(deps.gh, ["api", `repos/${flags.repo}/branches/${flags.baseBranch}/protection`]);
-  let protOn = false;
-  if (prot.ok) {
-    const rsc = prot.value?.required_status_checks;
-    const contexts: string[] = [
-      ...(Array.isArray(rsc?.contexts) ? rsc.contexts : []),
-      ...(Array.isArray(rsc?.checks) ? rsc.checks.map((x: any) => x?.context) : []),
-    ];
-    protOn = contexts.includes(REQUIRED_CI_CHECK);
+  const prot = probeProtection(deps.gh, flags.repo, flags.baseBranch);
+  if (prot.kind === "error") return fail("protection", "gh-failed", `branch protection unreadable: ${prot.detail}`);
+  const protOn = prot.kind === "protected" && requiredCheckContexts(prot.value).includes(REQUIRED_CI_CHECK);
+  // Existing protection is Target-owned: add only our check to it, never replace it.
+  const extend = prot.kind === "protected" && !protOn;
+  if (extend && !prot.value?.required_status_checks) {
+    return fail("protection", "protection-failed", `${flags.baseBranch} is protected without required status checks; add '${REQUIRED_CI_CHECK}' by hand`);
   }
   if (autoOn && protOn) return ok("protection", "satisfied", `auto-merge on, '${REQUIRED_CI_CHECK}' required on ${flags.baseBranch}`);
   if (!flags.apply) {
@@ -594,13 +610,16 @@ async function stepProtection(c: Ctx): Promise<StepResult> {
     if (isGhSyncFailure(r)) return fail("protection", "protection-failed", `enabling auto-merge failed: ${ghDetail(r)}`);
   }
   if (!protOn) {
-    const body = JSON.stringify({
-      required_status_checks: { strict: false, contexts: [REQUIRED_CI_CHECK] },
-      enforce_admins: false,
-      required_pull_request_reviews: null,
-      restrictions: null,
-    });
-    const r = deps.gh(["api", "-X", "PUT", `repos/${flags.repo}/branches/${flags.baseBranch}/protection`, "--input", "-"], { stdin: body });
+    const r = extend
+      ? deps.gh(["api", "-X", "POST", `repos/${flags.repo}/branches/${flags.baseBranch}/protection/required_status_checks/contexts`, "--input", "-"], { stdin: JSON.stringify([REQUIRED_CI_CHECK]) })
+      : deps.gh(["api", "-X", "PUT", `repos/${flags.repo}/branches/${flags.baseBranch}/protection`, "--input", "-"], {
+          stdin: JSON.stringify({
+            required_status_checks: { strict: false, contexts: [REQUIRED_CI_CHECK] },
+            enforce_admins: false,
+            required_pull_request_reviews: null,
+            restrictions: null,
+          }),
+        });
     if (isGhSyncFailure(r)) return fail("protection", "protection-failed", `branch protection failed: ${ghDetail(r)}`);
   }
   return ok("protection", "done", `auto-merge on, '${REQUIRED_CI_CHECK}' required on ${flags.baseBranch}`);
@@ -671,7 +690,13 @@ function openRegistryPr(
   const root = deps.hydraRoot;
   const fetched = deps.git(["-C", root, "fetch", "origin", HYDRA_BASE_BRANCH]);
   if (isGhSyncFailure(fetched)) return { ok: false, detail: "git fetch origin failed" };
-  const wt = deps.fs.mkdtemp(join(os.tmpdir(), "onboard-registry-"));
+  let wt: string;
+  try {
+    wt = deps.fs.mkdtemp(join(os.tmpdir(), "onboard-registry-"));
+  } catch (err: any) {
+    /* intentional: reported as the failed step's detail */
+    return { ok: false, detail: `cannot create a temporary worktree dir: ${err?.code ?? "error"}` };
+  }
   let result: { ok: true; url: string } | { ok: false; detail: string };
   try {
     const added = deps.git(["-C", root, "worktree", "add", "-f", "-B", branch, wt, `origin/${HYDRA_BASE_BRANCH}`]);
@@ -680,7 +705,12 @@ function openRegistryPr(
     const current = deps.fs.read(file);
     if (current === null) result = { ok: false, detail: "registry missing in the worktree" };
     else {
-      deps.fs.write(file, edit(current));
+      try {
+        deps.fs.write(file, edit(current));
+      } catch (err: any) {
+        /* intentional: reported as the failed step's detail */
+        return { ok: false, detail: `cannot write the registry file: ${err?.code ?? "error"}` };
+      }
       const steps: string[][] = [
         ["-C", wt, "add", "--", REGISTRY_REL_PATH],
         ["-C", wt, "commit", "-m", title],
@@ -785,7 +815,7 @@ export async function onboardTarget(flags: OnboardFlags, deps: OnboardDeps): Pro
       return await fn(c);
     } catch (err: any) {
       /* intentional: a step bug surfaces as a failed row, never a throw */
-      return fail(id, "gh-failed", `step crashed: ${err?.message ?? err}`);
+      return fail(id, "step-crashed", `step crashed: ${err?.message ?? err}`);
     }
   };
   const first = await guard("clone", stepClone);
@@ -828,6 +858,15 @@ export type PromoteOutcome =
 
 /** Open the onboarding -> active registry PR, only when the Readiness check passes. Never throws. */
 export async function promoteTarget(id: string, apply: boolean, deps: OnboardDeps): Promise<PromoteOutcome> {
+  try {
+    return await promoteTargetUnguarded(id, apply, deps);
+  } catch (err: any) {
+    /* intentional: a promote bug surfaces as a failed outcome, never a throw */
+    return { ok: false, code: "step-crashed", detail: `promote crashed: ${err?.message ?? err}` };
+  }
+}
+
+async function promoteTargetUnguarded(id: string, apply: boolean, deps: OnboardDeps): Promise<PromoteOutcome> {
   const master = readMasterRegistry(deps.gh);
   if (master.ok === false) return { ok: false, code: "registry-unreadable", detail: master.detail };
   const loaded = loadTargetRegistryFromText(master.text);
@@ -861,6 +900,14 @@ export async function promoteTarget(id: string, apply: boolean, deps: OnboardDep
 
 export const realFs: OnboardFs = {
   exists: (p) => existsSync(p),
+  list: (p) => {
+    try {
+      return readdirSync(p);
+    } catch {
+      /* intentional: an absent directory lists as empty */
+      return [];
+    }
+  },
   read: (p) => {
     try {
       return readFileSync(p, "utf8");
@@ -1033,14 +1080,19 @@ export async function main(
     }
     io.out(`${out.detail}\n`);
     io.out("Next: set the Target's share in a T4 allocation PR (operator-edited only).\n");
-    return out.status === "opened" || out.status === "planned" ? 0 : 1;
+    return out.status === "opened" ? 0 : 1;
   }
   const report = await onboardTarget(flags, deps);
   io.out(renderSteps(report.steps) + "\n");
   if (report.steps[0].status !== "failed") {
-    const resolved = resolveEntry(entryFromFlags(flags, deps.home));
-    const readiness = await deps.readiness(resolved);
-    io.out(`readiness (informational):\n${renderReport(readiness)}\n`);
+    try {
+      const resolved = resolveEntry(entryFromFlags(flags, deps.home));
+      const readiness = await deps.readiness(resolved);
+      io.out(`readiness (informational):\n${renderReport(readiness)}\n`);
+    } catch (err: any) {
+      /* intentional: the readiness block is informational; the crash is printed, the exit code stays the steps' */
+      io.out(`readiness (informational) crashed: ${err?.message ?? err}\n`);
+    }
   }
   if (report.ok) io.out(remainingOperatorSteps(flags.id).map((s, i) => `${i + 1}. ${s}`).join("\n") + "\n");
   return report.ok ? 0 : 1;
