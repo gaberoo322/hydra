@@ -87,6 +87,53 @@ describe("never-throw-scan scanSource", () => {
     assert.deepEqual(kinds(`async function f() { await g(); throw new Error("x"); }`), []);
   });
 
+  it("treats an await of a same-file helper that catches around its callback as guarded", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      [],
+    );
+  });
+
+  it("still reports an await of a same-shaped helper with no catch", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { return await fn(); } finally { cleanup(); } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("still reports a helper whose catch arm rethrows", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch (e) { throw e; } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("does not trust a helper name alone when the try never runs a callback parameter", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { log(); } catch { /* x */ } return await fn(); }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("honours a helper proven in another file but not a method of the same name", () => {
+    const src = `/** never throws */\nasync function f(o: any) { await guarded(1); await o.guarded(1); }`;
+    const r = scanSource("x.ts", src, new Set(["guarded"]));
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.ok ? r.findings.map((x) => x.text) : [], ["await o.guarded(1)"]);
+  });
+
   it("returns ok:false rather than throwing on a crash input", () => {
     const r = scanSource("x.ts", undefined as unknown as string);
     assert.equal(r.ok, false);
