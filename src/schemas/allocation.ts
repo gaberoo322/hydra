@@ -26,10 +26,13 @@ export const ORCHESTRATOR_MIN_SHARE = 10;
 /** The shares must sum to exactly this many percent. */
 export const ALLOCATION_SHARE_TOTAL = 100;
 
+/** One line's share may not exceed this many percent. */
+export const ALLOCATION_SHARE_MAX = 100;
+
 export const AllocationLineSchema = z
   .object({
     line: z.string().regex(SLUG_PATTERN, "line must be a lowercase slug"),
-    share: z.number().int("share must be an integer").min(0).max(ALLOCATION_SHARE_TOTAL),
+    share: z.number().int("share must be an integer").min(0).max(ALLOCATION_SHARE_MAX),
   })
   .strict();
 

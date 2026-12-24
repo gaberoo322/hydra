@@ -84,7 +84,7 @@ export const VERIFIER_CORE_PATHS: readonly string[] = Object.freeze([
  *
  * The six former-Tier-0 paths (`src/grounding.ts`, `src/cost/`, the three
  * watchdog scripts, `scripts/deploy.sh`) are no longer in the Verifier
- * Core — they classify as T3 (operator review default) per ADR-0015.
+ * Core — they classify as T3 (QA PASS -> auto-merge) per ADR-0015.
  */
 export function isVerifierCore(path: string): boolean {
   if (!path) return false;

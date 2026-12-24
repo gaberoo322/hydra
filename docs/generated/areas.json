@@ -405,6 +405,7 @@
         "schemas": [
           "ACTIVE_LINES_MAX",
           "ADMISSION_LINE_KEYS",
+          "ALLOCATION_SHARE_MAX",
           "ALLOCATION_SHARE_TOTAL",
           "ALL_DEGRADED_SIGNALS",
           "ActionSchema",
