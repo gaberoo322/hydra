@@ -67,7 +67,8 @@ export const VERIFIER_CORE_PATHS: readonly string[] = Object.freeze([
   "src/tier-classifier.ts",
   "src/untouchable.ts",
 
-  // Operator-set usage shares (allocation). T4 so a change to a share needs
+  // Operator-set usage shares (allocation). Listed for authority, not
+  // verification: it verifies nothing, but T4 means a change to a share needs
   // a Deep-QA PASS (still auto-mergeable, not operator-only).
   // Keep this a literal: this file stays import-free because
   // scripts/ci/live-gate.sh extracts it from the base ref on its own.
