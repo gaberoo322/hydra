@@ -218,7 +218,7 @@ type ProtectionProbe = { kind: "unprotected" } | { kind: "protected"; value: any
 
 function probeProtection(gh: GhTransport, repo: string, branch: string): ProtectionProbe {
   const prot = ghJson(gh, ["api", `repos/${repo}/branches/${branch}/protection`]);
-  if (prot.ok) return { kind: "protected", value: prot.value };
+  if (prot.ok === true) return { kind: "protected", value: prot.value };
   return prot.httpStatus === 404 ? { kind: "unprotected" } : { kind: "error", detail: prot.detail };
 }
 
