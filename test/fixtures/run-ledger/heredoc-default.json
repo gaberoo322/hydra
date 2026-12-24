@@ -58,5 +58,6 @@
   "target_triage_item_stamps": {},
   "orch_triage_item_stamps": {},
   "target_stale_item_stamps": {},
-  "target_blocked_item_stamps": {}
+  "target_blocked_item_stamps": {},
+  "allocation_slot_wait": {}
 }

@@ -78,6 +78,7 @@ const RUN_LEDGER_PY = join(REPO_ROOT, "scripts", "autopilot", "run_ledger.py");
 const TAXONOMY_PY = join(REPO_ROOT, "scripts", "autopilot", "taxonomy.py");
 const ADMISSION_PY = join(REPO_ROOT, "scripts", "autopilot", "admission.py");
 const DECIDE_LANES_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_lanes.py");
+const DECIDE_ALLOCATION_PY = join(REPO_ROOT, "scripts", "autopilot", "decide_allocation.py");
 const REAP_PY = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
 
 // The exact alphabet decide.py embedded before slice #1670 — order matters
@@ -545,6 +546,7 @@ function copyBrainInto(dir: string) {
   copyFileSync(ADMISSION_PY, join(dir, "admission.py"));
   // The per-Target decision lanes (#6067) — decide.py imports them.
   copyFileSync(DECIDE_LANES_PY, join(dir, "decide_lanes.py"));
+  copyFileSync(DECIDE_ALLOCATION_PY, join(dir, "decide_allocation.py"));
 }
 
 /** Import decide.py from `dir` (a tempdir copy) and return the spawn result. */

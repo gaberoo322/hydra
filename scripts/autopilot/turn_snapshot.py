@@ -388,6 +388,13 @@ def targets(state: Any) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def allocation(state: Any) -> Any:
+    """The `allocation` field as stored (`{ok, value}` or `{ok, reason}`; ADR-0048 D6), or
+    None when the snapshot carries none. ABSENT is a normal read, never an error, replay
+    mode included; `decide_allocation.read_allocation` judges the value."""
+    return snapshot(state).get("allocation")
+
+
 def usage_eligibility(state: dict) -> dict:
     """The usage-eligibility body as a dict ({} when absent or not an object) —
     render-dispatch.py / turn.sh's summary read it here."""

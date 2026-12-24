@@ -147,7 +147,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/merge/lock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/merge/unlock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/metrics/tokens": "scripts/autopilot/reap.py — token-metric ingestion",
-  "POST /api/allocation/turns": "per-turn active-line record; the autopilot decide step lands as the caller in #6068 (ADR-0048 Decision 5)",
+  "POST /api/allocation/turns": "per-turn active-line and slot-wait record, posted by scripts/autopilot/decide.py main() (ADR-0048 Decision 5)",
   "POST /api/otel/v1/logs": "Claude Code OTLP api_request log exporter (HYDRA_OTEL_INGEST_KEY-gated) — per-request usage ledger (#6058)",
   "POST /api/memory/:agent/pattern": "no playbook caller since #5493; retirement is ADR-0024 inventory work, a separate slice",
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",

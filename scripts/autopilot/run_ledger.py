@@ -215,6 +215,16 @@ def _norm_item_stamps(value, ctx):
     return out
 
 
+def _norm_slot_wait(value, ctx):
+    """ADR-0048 D6 (#6068): the open slot-waits, Allocation line -> first-held epoch.
+    SHAPE only: keep entries with a non-empty string key and an integral epoch
+    with 0 < v <= now (bool rejected); drop the rest."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: int(v) for k, v in value.items()
+            if isinstance(k, str) and k and _integral(v) and 0 < v <= ctx["now"]}
+
+
 def _norm_signal_last_fired(value, ctx):
     """#2575/#4909: every derived key present; a carried class keeps its prior
     numeric stamp else 0, every other key re-arms to 0."""
@@ -324,6 +334,8 @@ FIELDS = [
     _row("orch_triage_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_stale_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_blocked_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
+    # Open slot-waits per Allocation line (ADR-0048 D6, #6068): a wait spans a relaunch.
+    _row("allocation_slot_wait", "object", {}, CARRY, decide_owned=True, normalize=_norm_slot_wait),
     # Written by other autopilot scripts after seed (not seeded here).
     _row("turn_snapshot", "object", {}, RESET, seeded=False),
     _row("slot_events", "array|object", [], RESET, seeded=False),

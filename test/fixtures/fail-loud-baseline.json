@@ -220,7 +220,6 @@
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept (TypeError, ValueError): ts_epoch = 0": 2,
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept (TypeError, ValueError): used = 0": 2,
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept (ValueError, TypeError): started_epoch = None": 1,
-  "fail-loud-except-py\tscripts/autopilot/decide.py\texcept (urllib.error.URLError, OSError) as exc: last_exc = exc": 1,
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept Exception as exc: # noqa: BLE001 — diagnostic only print(f\"candidates_probe: failed ({exc})\")": 1,
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept TypeError: return None": 1,
   "fail-loud-except-py\tscripts/autopilot/decide.py\texcept ValueError: return None": 1,
