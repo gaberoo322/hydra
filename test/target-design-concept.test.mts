@@ -11,7 +11,7 @@
  * Pure tests — no Redis, no network, no spawn.
  */
 
-import { test, describe } from "node:test";
+import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +36,7 @@ import {
   BETTING_RISK_SURFACE,
   BETTING_APP_SUBDIR,
 } from "./_helpers/betting-risk-surface.mts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const makeTmpDir = tmpDirTracker();
 const TARGET_BUILD_PLAYBOOK = readFileSync(
@@ -577,6 +578,13 @@ describe("isStaleAgainstDecision — retry-reuse staleness (issue #4693)", () =>
 });
 
 describe("runCli — playbook subcommands (Steps 3.3 / 4.5)", () => {
+  let undoRegistry: () => void;
+  before(() => {
+    const workspace = fileURLToPath(new URL("./fixtures/target-manifest-fixture", import.meta.url));
+    undoRegistry = useTargetRegistry([{ id: "alpha", workspace }]);
+  });
+  after(() => undoRegistry());
+
   const noStdin = () => "";
   const decision: OperatorDecision = {
     url: "https://example/1#c",

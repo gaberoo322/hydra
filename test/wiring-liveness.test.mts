@@ -483,6 +483,7 @@ describe("wiring-liveness: runWiringLiveness (output integration)", () => {
     // failing fetch + a redis accessor that is NEVER touched on a failed read.
     let appended = 0;
     const reader = productionOutputReader({
+      baseUrl: "http://target.invalid",
       fetchImpl: async () => {
         throw new Error("ECONNREFUSED");
       },
