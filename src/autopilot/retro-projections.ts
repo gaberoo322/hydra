@@ -560,6 +560,10 @@ function enrichFromSlot(
  * exists for it and resets it back to `""` (undrillable) if not. This
  * projection only recovers the candidate; it does not read Redis.
  *
+ * Input order does not matter: turns are folded in ascending `turn_n` order
+ * (stable), so the earliest-turn row is canonical even when the
+ * caller passes the newest-first order the run record serves.
+ *
  * Pure over the already-fetched turns — `slots_snapshot` is already on each
  * turn member, so there is no Redis round-trip here.
  */
@@ -577,7 +581,12 @@ export function projectDispatches(turns: readonly JoinedTurn[]): RetroDispatch[]
   const registerIdentity = (key: string | null, d: RetroDispatch): void => {
     if (key && !byIdentity.has(key)) byIdentity.set(key, d);
   };
-  for (const turn of turns) {
+  // The fold is earliest-turn-canonical, so it must see turns ascending whatever
+  // order the caller passes (the run record serves them newest-first). Sort a
+  // COPY (input stays readonly); Array.prototype.sort is stable, so equal
+  // turn_n keep input order (turn_n is always an integer).
+  const ascending = [...turns].sort((x, y) => x.turn_n - y.turn_n);
+  for (const turn of ascending) {
     const turnN = turn.turn_n;
     const slotsSnapshot = turn.slots_snapshot ?? {};
 

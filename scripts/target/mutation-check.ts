@@ -26,7 +26,11 @@
  * money-critical filtering and the single-floor orchestration are written here.
  * The runner itself stays threshold-agnostic and repo-agnostic.
  *
+ * Flag: `--target <id>` names the Target (default: the single active one); `--allow-onboarding` admits an onboarding one.
+ *
  * Inputs (env):
+ *   TARGET_MANIFEST_ROOT          — manifest root; beside a resolved Target id it must be that
+ *                                   Target's registry workspace, else the gate exits 1.
  *   CHANGED_FILES                 — whitespace-separated (newline- and/or
  *                                   space-separated) list of files in the PR
  *                                   diff, repo-relative to the Target repo.
@@ -93,7 +97,7 @@
  * Exit codes:
  *   0 — pass (or skipped / neutral / warn no-signal / warn timed-out — non-blocking)
  *   2 — mutation gate failed (block merge)
- *   1 — usage / unexpected error
+ *   1 — usage / unexpected error / fail-closed refusal (unresolved Target, foreign manifest root)
  */
 
 import {
@@ -103,7 +107,7 @@ import {
 } from "../../src/mutation.ts";
 import { classifyRisk, type RiskSurface } from "../../src/target/risk-critical.ts";
 import { loadManifest } from "../../src/target/manifest.ts";
-import { parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
+import { envRootMismatchError, parseTargetFlags, resolveCliTarget, resolveManifestRoot } from "./target-risk-surface.ts";
 import {
   classifyTimedOut,
   isQuickFix,
@@ -324,8 +328,8 @@ async function main(): Promise<number> {
   // aborts the gate with an operator-facing error rather than silently
   // classifying every path as "safe" (which would skip mutation on a
   // money-critical diff — the exact silent-bypass the risk gate must never
-  // allow). The runner runs in the Target worktree; TARGET_MANIFEST_ROOT points
-  // at the worktree root (parent of the web/ appDir).
+  // allow). The runner runs in the Target worktree; the playbook sets TARGET_MANIFEST_ROOT
+  // to the Target's registry workspace, and any other root beside a resolved Target id is refused (exit 1).
   const targetFlags = parseTargetFlags(process.argv.slice(2));
   const cliTarget =
     targetFlags.targetId === null
@@ -337,6 +341,17 @@ async function main(): Promise<number> {
       JSON.stringify({ status: "error", reason: "target unresolved", errors }) + "\n",
     );
     process.stderr.write(`target-mutation-gate: cannot resolve the Target (fail-closed): ${errors.join("; ")}\n`);
+    return 1;
+  }
+  // A named Target never reads another Target's manifest through the env root (fail closed, not skipped).
+  // Keyed on the resolved selector, so the no-flag single-active-Target path is guarded too.
+  const resolvedId = cliTarget.selector.targetId;
+  const mismatch = resolvedId === undefined ? null : envRootMismatchError(resolvedId, cliTarget.workspace);
+  if (mismatch !== null) {
+    process.stdout.write(
+      JSON.stringify({ status: "error", reason: "manifest root names another Target", errors: [mismatch] }) + "\n",
+    );
+    process.stderr.write(`target-mutation-gate: ${mismatch} (fail-closed)\n`);
     return 1;
   }
   // One manifest read per run (surface, appSubdir and kill floor share it).

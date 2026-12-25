@@ -12,7 +12,6 @@ import {
   AllocationSchema,
   ORCHESTRATOR_LINE,
   ORCHESTRATOR_MIN_SHARE,
-  ALLOCATION_SHARE_MAX,
   ALLOCATION_SHARE_TOTAL,
 } from "../src/schemas/allocation.ts";
 import { ALLOCATION_FILE, checkAllocationConsistency, loadAllocation } from "../src/allocation.ts";
@@ -79,7 +78,7 @@ describe("AllocationSchema", () => {
   });
 
   test("a share above the maximum fails", () => {
-    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: ALLOCATION_SHARE_MAX + 1 }, { line: "csb", share: 0 }] });
+    const input = valid({ lines: [{ line: ORCHESTRATOR_LINE, share: ALLOCATION_SHARE_TOTAL + 1 }, { line: "csb", share: 0 }] });
     const r = AllocationSchema.safeParse(input);
     assert.equal(r.success, false);
     assert.ok(

@@ -80,11 +80,11 @@ PR_NUM="${PR_URL##*/}"
 CLOSES_NUM="<issue the PR body closes, or empty>"
 if [ -n "$PR_NUM" ] && [ -n "$CLOSES_NUM" ]; then
   # non-zero = refused; report needs-qa-move-refused:<code>, never retry
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || MOVE_RC=$? # intentional: non-blocking
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CLOSES_NUM" needs-qa || echo "needs-qa-move-refused:$?" # intentional: non-blocking
 fi
 ```
 
-**needs-qa hand-off.** Once the PR exists, the issue it closes moves `in-progress` -> `needs-qa`, which arms `qa_target`. This applies to anchor and partial-delivery child alike through the one invocation above; an empty `CLOSES_NUM` skips it silently. A non-zero exit from the move is final and non-blocking: continue the PR flow, report `needs-qa-move-refused:<code>` in the summary and friction report, and never retry, change the operand or write the label by hand. This adds no merge gate: 7b is unchanged, an unfenced green PR is still merged without waiting for QA and a fenced PR still stops for the operator.
+**needs-qa hand-off.** Once the PR exists, the issue it closes moves `in-progress` -> `needs-qa`, which arms `qa_target`. This applies to anchor and partial-delivery child alike; an empty `CLOSES_NUM` skips it silently. A non-zero exit from the move is final and non-blocking: continue the PR flow, report `needs-qa-move-refused:<code>` in the summary and friction report (`<code>` is the exit status the fence above echoes), and never retry, change the operand or write the label by hand. This adds no merge gate: 7b is unchanged, an unfenced green PR is still merged without waiting for QA and a fenced PR still stops for the operator.
 
 Do NOT arm GitHub-native auto-merge and do NOT merge on the happy path:
 the Target's own automerge workflow merges a green, unfenced PR. The build's job

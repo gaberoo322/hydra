@@ -25,7 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { copyFileSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, writeFileSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 
 import { getRedisConnection } from "../src/redis/connection.ts";
 import { decideAdmission } from "../src/cost/index.ts";
@@ -247,6 +247,69 @@ describe("pace-gate.sh transport: ctx echo (issue #5102)", () => {
       assert.match(srv.lastUrl(), /pidAlive=1/);
       assert.match(r.stdout, /skip reason=already-running-pid class=already-running/);
       assert.doesNotMatch(r.stdout, /would-start/);
+    } finally {
+      srv.close();
+    }
+  });
+
+  test("an installed copy holding only pace-gate.sh still detects a live prior pid", async () => {
+    const dir = makeTmpDir("pace-pid-installed-");
+    const script = join(dir, "hydra-pace-gate.sh");
+    copyFileSync(PACE_GATE, script);
+    const state = join(dir, "state.json");
+    writeFileSync(state, JSON.stringify({ pid: process.pid }));
+    const srv = await eligibilityServer(eligiblePayload());
+    try {
+      const r = await runPaceGate(
+        srv.url,
+        [],
+        { HYDRA_AUTOPILOT_STATE: state, HYDRA_ROOT: join(import.meta.dirname, "..") },
+        script,
+      );
+      assert.equal(r.status, 0);
+      assert.match(srv.lastUrl(), /pidAlive=1/);
+      assert.match(r.stdout, /skip reason=already-running-pid/);
+    } finally {
+      srv.close();
+    }
+  });
+
+  test("a run_ledger.py that cannot be found is logged and does not stop the launch", async () => {
+    const dir = makeTmpDir("pace-pid-noledger-");
+    const script = join(dir, "hydra-pace-gate.sh");
+    copyFileSync(PACE_GATE, script);
+    const state = join(dir, "state.json");
+    writeFileSync(state, JSON.stringify({ pid: process.pid }));
+    const srv = await eligibilityServer(eligiblePayload());
+    try {
+      const r = await runPaceGate(srv.url, [], { HYDRA_AUTOPILOT_STATE: state, HYDRA_ROOT: dir }, script);
+      assert.equal(r.status, 0);
+      assert.match(r.stdout, /WARNING: run_ledger\.py not found/);
+      assert.match(srv.lastUrl(), /pidAlive=0/);
+      assert.match(r.stdout, /would-start/);
+    } finally {
+      srv.close();
+    }
+  });
+
+  test("a run_ledger.py that fails to read the state is logged and does not stop the launch", async () => {
+    const dir = makeTmpDir("pace-pid-badledger-");
+    const script = join(dir, "hydra-pace-gate.sh");
+    copyFileSync(PACE_GATE, script);
+    const root = join(dir, "root");
+    const helperDir = join(root, "scripts", "autopilot");
+    mkdirSync(helperDir, { recursive: true });
+    writeFileSync(`${helperDir}/run_ledger.py`, "import sys\nsys.exit(1)\n");
+    const state = join(dir, "state.json");
+    writeFileSync(state, JSON.stringify({ pid: process.pid }));
+    const srv = await eligibilityServer(eligiblePayload());
+    try {
+      const r = await runPaceGate(srv.url, [], { HYDRA_AUTOPILOT_STATE: state, HYDRA_ROOT: root }, script);
+      assert.equal(r.status, 0);
+      assert.match(r.stdout, /WARNING: run_ledger\.py could not read the prior pid/);
+      assert.doesNotMatch(r.stdout, /run_ledger\.py not found/);
+      assert.match(srv.lastUrl(), /pidAlive=0/);
+      assert.match(r.stdout, /would-start/);
     } finally {
       srv.close();
     }

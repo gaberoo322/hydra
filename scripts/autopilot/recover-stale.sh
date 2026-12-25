@@ -30,6 +30,8 @@ REPO="${_autopilot_repo:-${_identity_repo:-gaberoo322/hydra}}"
 # next to it (issue #3852). Resolved to an absolute path so the predicate is
 # found regardless of how $0 was passed (relative invocation, worktree path).
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=../lib/ts-run.sh
+source "$SCRIPT_DIR/../lib/ts-run.sh"
 
 # Calendar guard (issue #838).
 #
@@ -184,12 +186,12 @@ fi
 # fallback to a direct label write.
 #
 # HYDRA_LIFECYCLE_BIN overrides the CLI (tests inject a stub; production leaves
-# it unset and runs the repo's lifecycle CLI through npx tsx from the repo root).
+# it unset and runs the repo's lifecycle CLI through node strip-types from the repo root).
 lifecycle() {
   if [ -n "${HYDRA_LIFECYCLE_BIN:-}" ]; then
     "$HYDRA_LIFECYCLE_BIN" "$@"
   else
-    (cd "$SCRIPT_DIR/../.." && npx tsx scripts/lifecycle.ts "$@")
+    (cd "$SCRIPT_DIR/../.." && "${HYDRA_TS_RUN[@]}" scripts/lifecycle.ts "$@")
   fi
 }
 
@@ -299,7 +301,7 @@ if [ "${#CANDIDATES[@]}" -gt 0 ]; then
     CLEARED_LINES=""
     CLEARED_RC=0
     if cd "$SCRIPT_DIR/../.." 2>"$CLEARED_ERR_FILE"; then
-      CLEARED_LINES=$(npx tsx scripts/autopilot/blockers-cleared.ts \
+      CLEARED_LINES=$("${HYDRA_TS_RUN[@]}" scripts/autopilot/blockers-cleared.ts \
         --repo "$REPO" "${CANDIDATES[@]}" 2>"$CLEARED_ERR_FILE") || CLEARED_RC=$?
     else
       CLEARED_RC=1

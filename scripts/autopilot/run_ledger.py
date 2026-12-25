@@ -379,6 +379,18 @@ SLOT_FIELDS = [
 ]
 _SLOT_FIELD_BY_NAME = {f["name"]: f for f in SLOT_FIELDS}
 
+# The `_source` value a successor run's bootstrap stamps on a slot it seeds from a
+# dispatch an ended run left in flight (deriveInflightSlotSeed). One home: callers
+# ask `is_inflight_seed`, they never spell the literal.
+INFLIGHT_SEED_SOURCE = "inflight-seed"
+
+
+def is_inflight_seed(slot) -> bool:
+    """True iff `slot` is a slot record seeded from a dispatch an ended run left in flight.
+
+    Never raises: None, a non-dict or a record without the marker is False."""
+    return isinstance(slot, dict) and slot.get("_source") == INFLIGHT_SEED_SOURCE
+
 # Keys decide() may mutate in-memory that main() must persist post-decide
 # (the former nine hand-listed snapshot/compare pairs, #5074). slot_events /
 # slot_history / failure_log are deliberately absent (#4213 INV-8); `turn` is

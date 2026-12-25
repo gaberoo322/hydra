@@ -308,6 +308,12 @@ export const redisKeys = {
   // fails safe to "not workless". Absent => launch normally.
   autopilotWorklessUntil: () => "hydra:autopilot:workless-until",
 
+  // Issue #6185: consecutive zero-dispatch idle exits. A plain counter owned by
+  // src/redis/workless-hint.ts (INCR + EXPIRE on each idle exit, DEL when a run
+  // dispatches). Drives the growing workless window; absent => streak of zero,
+  // so the next window is the base. Carries a TTL so it self-heals.
+  autopilotWorklessStreak: () => "hydra:autopilot:workless-streak",
+
   // Issue #4836: post-quota admission cooldown. Stamped by endRun when a run
   // ends term_reason=quota (the 5h meter lags the wave that just burned, so the
   // gate's next reading can still look healthy). Epoch-ms value; LAUNCHER-ONLY

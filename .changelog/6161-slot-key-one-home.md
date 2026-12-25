@@ -1,0 +1,1 @@
+- refactor: one home for the slot-key class part and Target-id test in the autopilot scripts, with a required-suite scan (#6161)

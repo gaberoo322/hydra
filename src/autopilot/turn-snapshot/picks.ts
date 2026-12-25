@@ -184,7 +184,6 @@ function labelNameList(row: unknown, orEmpty: boolean): unknown[] | Malformed {
   return names;
 }
 
-
 // ---------------------------------------------------------------------------
 // Pure classifiers
 // ---------------------------------------------------------------------------

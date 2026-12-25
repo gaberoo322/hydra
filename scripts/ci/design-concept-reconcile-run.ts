@@ -336,7 +336,6 @@ function report(result: ReconcileRunResult, mode: "ci" | "local"): number {
   return 1;
 }
 
-
 if (isEntrypoint(import.meta.url)) {
   const args = parseLocalArgs(process.argv.slice(2));
   if (args.kind === "error") {

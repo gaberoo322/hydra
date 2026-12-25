@@ -86,7 +86,8 @@ function expandHome(p: string): string {
   return p.startsWith("~/") ? `${os.homedir()}/${p.slice(2)}` : p;
 }
 
-function resolveEntry(entry: TargetEntry): ResolvedTarget {
+/** Resolve one validated entry (home expansion, default worktree root). The one home of that resolution. */
+export function resolveEntry(entry: TargetEntry): ResolvedTarget {
   const workspace = expandHome(entry.workspace).replace(/\/+$/, "");
   const resolved: ResolvedTarget = {
     id: entry.id,
@@ -106,14 +107,8 @@ function resolveEntry(entry: TargetEntry): ResolvedTarget {
 
 const cache = new Map<string, LoadTargetRegistryResult>();
 
-function loadUncached(path: string): LoadTargetRegistryResult {
-  let raw: string;
-  try {
-    raw = readFileSync(path, "utf8");
-  } catch (err: any) {
-    /* intentional: folded into the result's `errors`; the caller decides how to fail */
-    return { ok: false, code: "registry-unreadable", errors: [`cannot read ${path}: ${err?.message ?? err}`] };
-  }
+/** Parse and validate registry text (no filesystem). The one parse path behind the file loader. Never throws. */
+export function loadTargetRegistryFromText(raw: string): LoadTargetRegistryResult {
   const parsed = parseConfigYaml(raw, { topKey: "targets" });
   if (!parsed.ok) return { ok: false, code: "registry-unparseable", errors: parsed.errors };
   if (parsed.value.entries === undefined) {
@@ -128,6 +123,17 @@ function loadUncached(path: string): LoadTargetRegistryResult {
     };
   }
   return { ok: true, targets: checked.data.map(resolveEntry) };
+}
+
+function loadUncached(path: string): LoadTargetRegistryResult {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (err: any) {
+    /* intentional: folded into the result's `errors`; the caller decides how to fail */
+    return { ok: false, code: "registry-unreadable", errors: [`cannot read ${path}: ${err?.message ?? err}`] };
+  }
+  return loadTargetRegistryFromText(raw);
 }
 
 /** Load and validate the registry (memoized per path). Never throws. */

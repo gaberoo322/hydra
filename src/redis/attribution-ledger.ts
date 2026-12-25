@@ -254,7 +254,6 @@ export const redisAttributionLedger: AttributionLedger = {
   appendVoidMarker,
 };
 
-
 /**
  * Return the current ledger row count (LLEN) without fetching the rows.
  * Used by the health fan-out to probe ledger liveness (issue #3270).

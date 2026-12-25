@@ -53,7 +53,6 @@ import {
   type RawStreamEntry,
 } from "./event-bus-mechanics.ts";
 
-
 // ---------------------------------------------------------------------------
 // Consumer-group lifecycle — folded in from event-bus-lifecycle.ts (#2340).
 //

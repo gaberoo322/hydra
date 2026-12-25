@@ -6,8 +6,8 @@
  * verification machinery itself: the CI workflows, the deploy workflow,
  * the T4 deep-QA gate, the tier classifier, the tier-classify CLI wrapper,
  * and this protected-paths list. A change to one of these alters how every
- * other change is verified. The operator-set allocation file is the exception:
- * it is listed for authority rather than verification (see its entry below).
+ * other change is verified. The operator-set allocation file is the exception;
+ * its entry below says why it is listed.
  * Every entry carries the deepest verification (T4) and auto-merges once it
  * passes Deep-QA (ADR-0015); only an exhausted Deep-QA remediation loop
  * reaches the operator.
@@ -21,9 +21,7 @@
  * watchdog scripts, `scripts/deploy.sh`) now classify as T3. ADR-0020
  * (#847) later added a 6th self-referential file — the deep-qa-gate
  * workflow — bringing the list to 6. The operator-set usage allocation file
- * is the 7th entry: it verifies nothing, but is listed for authority: a
- * change to a share needs the deepest verification (Deep-QA PASS), though it
- * is still auto-mergeable and not operator-only.
+ * is the 7th entry.
  *
  * Matching rules (deliberately dumb and auditable — no globs):
  *   - Exact match: `path === entry`

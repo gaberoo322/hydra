@@ -32,15 +32,6 @@
       }
     },
     {
-      "name": "ALLOCATION_SHARE_MAX",
-      "file": "src/schemas/allocation.ts",
-      "importedBy": [],
-      "routes": [],
-      "source": {
-        "path": "src/schemas/allocation.ts"
-      }
-    },
-    {
       "name": "ALLOCATION_SHARE_TOTAL",
       "file": "src/schemas/allocation.ts",
       "importedBy": [],

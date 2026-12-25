@@ -1,0 +1,1 @@
+- feat: add a dead-fence-var playbook ratchet shape and make the Step 7 needs-qa hand-off print the refused move status (#6122)

@@ -38,7 +38,6 @@ export type ReadinessCheckId = (typeof READINESS_CHECK_IDS)[number];
 /** The required status check every Target's CI must expose; mirrors Hydra's own required `test` job. */
 export const REQUIRED_CI_CHECK = "test";
 
-
 export interface ReadinessCheckResult {
   id: ReadinessCheckId;
   ok: boolean;
@@ -161,17 +160,21 @@ function checkBoardLabels(t: ResolvedTarget, gh: GhTransport): ReadinessCheckRes
   return result("board-labels", missing.length ? [`missing labels: ${missing.join(", ")}`] : [], "board carries the full label set");
 }
 
+/** The required-status-check contexts a branch-protection payload lists (both API shapes). */
+export function requiredCheckContexts(protection: any): string[] {
+  const rsc = protection?.required_status_checks;
+  return [
+    ...(Array.isArray(rsc?.contexts) ? rsc.contexts : []),
+    ...(Array.isArray(rsc?.checks) ? rsc.checks.map((c: any) => c?.context) : []),
+  ];
+}
+
 function checkCi(t: ResolvedTarget, repo: JsonRead, gh: GhTransport): ReadinessCheckResult {
   const problems: string[] = [];
   const prot = ghJson(gh, ["api", `repos/${t.repo}/branches/${t.baseBranch}/protection`]);
   if (prot.ok === false) problems.push(`branch protection unreadable: ${prot.detail}`);
   else {
-    const rsc = prot.value?.required_status_checks;
-    const contexts: string[] = [
-      ...(Array.isArray(rsc?.contexts) ? rsc.contexts : []),
-      ...(Array.isArray(rsc?.checks) ? rsc.checks.map((c: any) => c?.context) : []),
-    ];
-    if (!contexts.includes(REQUIRED_CI_CHECK)) problems.push(`required checks lack '${REQUIRED_CI_CHECK}'`);
+    if (!requiredCheckContexts(prot.value).includes(REQUIRED_CI_CHECK)) problems.push(`required checks lack '${REQUIRED_CI_CHECK}'`);
   }
   if (repo.ok === false) problems.push(`auto-merge unreadable: ${repo.detail}`);
   else if (repo.value?.allow_auto_merge !== true) problems.push("auto-merge not enabled");
