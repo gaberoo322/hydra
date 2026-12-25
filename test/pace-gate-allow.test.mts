@@ -297,8 +297,9 @@ describe("pace-gate.sh transport: ctx echo (issue #5102)", () => {
     const script = join(dir, "hydra-pace-gate.sh");
     copyFileSync(PACE_GATE, script);
     const root = join(dir, "root");
-    mkdirSync(join(root, "scripts", "autopilot"), { recursive: true });
-    writeFileSync(join(root, "scripts", "autopilot", "run_ledger.py"), "import sys\nsys.exit(1)\n");
+    const helperDir = join(root, "scripts", "autopilot");
+    mkdirSync(helperDir, { recursive: true });
+    writeFileSync(`${helperDir}/run_ledger.py`, "import sys\nsys.exit(1)\n");
     const state = join(dir, "state.json");
     writeFileSync(state, JSON.stringify({ pid: process.pid }));
     const srv = await eligibilityServer(eligiblePayload());
