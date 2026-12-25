@@ -179,8 +179,10 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/ts-run.sh
+source "$REPO_ROOT/scripts/lib/ts-run.sh"
 
-command -v npx >/dev/null || { echo "branch-prune: npx required (uses tsx for the classifier)" >&2; exit 127; }
+command -v node >/dev/null || { echo "branch-prune: node required (runs the classifier under strip-types)" >&2; exit 127; }
 command -v jq  >/dev/null || { echo "branch-prune: jq required" >&2; exit 127; }
 
 # Aggregate counters across both passes. Hard failures bump TOTAL_HARD_ERRORS
@@ -195,7 +197,7 @@ TOTAL_SOFT_ERRORS=0
 # printing nothing, when the Target Registry does not load (its error is on stderr).
 list_target_workspaces() {
   local ROOTS_JSON
-  ROOTS_JSON=$(cd "$REPO_ROOT" && npx tsx scripts/target/print-target-roots.ts --json) || {
+  ROOTS_JSON=$(cd "$REPO_ROOT" && "${HYDRA_TS_RUN[@]}" scripts/target/print-target-roots.ts --json) || {
     printf 'branch-prune: print-target-roots: %s\n' "$ROOTS_JSON" >&2
     return 1
   }
@@ -469,7 +471,7 @@ prune_repo() {
         locks: $l, worktreeAges: $ag, worktreeDirty: $wd, branchAges: $ba, branchUpstreams: $bu,
         openPrHeads: $ph, mergedOrClosedPrHeads: $mc, minAgeSeconds: $mn, audit: $a}')
 
-    PLAN=$(printf '%s' "$INPUT_JSON" | npx -y tsx "$REPO_ROOT/scripts/ci/branch-prune-runner.ts")
+    PLAN=$(printf '%s' "$INPUT_JSON" | "${HYDRA_TS_RUN[@]}" "$REPO_ROOT/scripts/ci/branch-prune-runner.ts")
     if [ -z "$PLAN" ]; then
       echo "branch-prune: [$LABEL] classifier produced no output — aborting (no destructive ops)." >&2
       exit 4
@@ -655,7 +657,7 @@ if [ "$TOTAL_SOFT_ERRORS" -gt 0 ]; then
   # up (e.g. a worktree lock held by a dead PID will clear once the lock is
   # released, an `rm -rf` race resolves on the next pass, etc.). Exit 0 with a
   # WARNING so the systemd unit doesn't flap to `failed` for transient cleanup
-  # hiccups. Hard failures (worktree refusal, missing jq/npx, classifier
+  # hiccups. Hard failures (worktree refusal, missing jq/node, classifier
   # returning no output) are still non-zero via their own `exit` statements
   # above — only the per-branch error counter is downgraded here.
   #

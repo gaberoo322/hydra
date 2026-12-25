@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_ledger  # noqa: E402  (the ONE state-document parser/writer, #5075)
+from ts_runner import TS_RUNNER  # noqa: E402  (the ONE TypeScript spawn prefix)
 import taxonomy  # noqa: E402  (slot-key + dispatch-name helpers, ADR-0048 D1)
 from decide_base import dispatch_anchor, dispatch_attempt, dispatch_intent, dispatch_pr  # noqa: E402  (#5381 accessors)
 
@@ -175,7 +176,7 @@ def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: 
     Python passes raw facts; the TS `attributeDispatch` decides repo and Target."""
     slot = taxonomy.split_slot_key(slot)[0]
     argv = [
-        "npx", "tsx", "scripts/autopilot/record-dispatch-agent.ts",
+        *TS_RUNNER, "scripts/autopilot/record-dispatch-agent.ts",
         "--agent", task_id,
         "--dispatch", slot_branch(action, run_id, turn, slot),
         "--class", slot,
@@ -251,7 +252,7 @@ def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     turn = int(state.get("turn") or 0)
     branch = slot_branch(action, run_id, turn, slot)
     argv = [
-        "npx", "tsx", "scripts/lifecycle.ts", "dispatch", m.group(1),
+        *TS_RUNNER, "scripts/lifecycle.ts", "dispatch", m.group(1),
         "--dispatch", str(branch), "--class", slot, "--run", run_id,
         "--actor", "autopilot",
     ]

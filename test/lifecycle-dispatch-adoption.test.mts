@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, chmodSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { TS_RUNNER_ARGS, TS_RUNNER_BIN } from "./_helpers/ts-runner.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const AUTOPILOT = join(REPO_ROOT, "scripts", "autopilot");
@@ -72,13 +73,15 @@ function claim(slot: string, intent: unknown | null, canned = { rc: 0, out: '{"o
   return JSON.parse(lines[lines.length - 1]) as { rc: number; calls: string[][]; untouched: boolean };
 }
 
+const TS_RUNNER_ARGV = [TS_RUNNER_BIN, ...TS_RUNNER_ARGS];
+
 describe("stamp-slot claim mode", () => {
   test("pinned Fresh dev_orch runs lifecycle dispatch with the worktree branch as dispatch id", () => {
     const out = claim("dev_orch", { kind: "Fresh", anchor: "issue-77" });
     assert.equal(out.rc, 0);
     assert.deepEqual(out.calls, [
       [
-        "npx", "tsx", "scripts/lifecycle.ts", "dispatch", "77",
+        ...TS_RUNNER_ARGV, "scripts/lifecycle.ts", "dispatch", "77",
         "--dispatch", "worktree-agent-abcdef12-t3-dev_orch", "--class", "dev_orch",
         "--run", "abcdef12-0000", "--actor", "autopilot", "--purpose", "fresh",
       ],
@@ -275,17 +278,17 @@ print(json.dumps([a.dispatch_id, b.dispatch_id]))
 });
 
 describe("reap run_completion wires the claim release (INV-10/12)", () => {
-  function runReap(opts: { slot: Record<string, unknown> | null; prList: string; npxExit: number; npxOut: string }) {
+  function runReap(opts: { slot: Record<string, unknown> | null; prList: string; nodeExit: number; nodeOut: string }) {
     const dir = mkdtempSync(join(tmpdir(), "reap-claim-release-"));
     try {
-      const npxLog = join(dir, "npx.log");
+      const nodeLog = join(dir, "node.log");
       const bin = join(dir, "bin");
       const gh = join(dir, "gh.sh");
       writeFileSync(gh, `#!/usr/bin/env bash\nif [ "$1 $2" = "pr list" ]; then printf '%s' "$STUB_PR_LIST"; fi\nexit 0\n`);
       chmodSync(gh, 0o755);
       mkdirSync(bin);
-      writeFileSync(join(bin, "npx"), `#!/usr/bin/env bash\necho "$*" >> "${npxLog}"\nprintf '%s' "$NPX_OUT"\nexit ${opts.npxExit}\n`);
-      chmodSync(join(bin, "npx"), 0o755);
+      writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\necho "$*" >> "${nodeLog}"\nprintf '%s' "$NODE_OUT"\nexit ${opts.nodeExit}\n`);
+      chmodSync(join(bin, "node"), 0o755);
       const state = join(dir, "state.json");
       writeFileSync(state, JSON.stringify({
         started_epoch: Math.floor(Date.now() / 1000),
@@ -302,12 +305,12 @@ describe("reap run_completion wires the claim release (INV-10/12)", () => {
           HYDRA_AUTOPILOT_STATE: state, HYDRA_AUTOPILOT_LOG: join(dir, "run.log"),
           HYDRA_AUTOPILOT_REPO: "hydra-test/nonexistent-fixture", HYDRA_REAP_WORKTREE_GC: "0",
           HYDRA_AUTOPILOT_GH_CLI: gh, HYDRA_AUTOPILOT_REDIS_CLI: "true",
-          STUB_PR_LIST: opts.prList, NPX_OUT: opts.npxOut,
+          STUB_PR_LIST: opts.prList, NODE_OUT: opts.nodeOut,
         },
         encoding: "utf-8",
       });
       const log = existsSync(join(dir, "run.log")) ? readFileSync(join(dir, "run.log"), "utf-8") : "";
-      const calls = existsSync(npxLog) ? readFileSync(npxLog, "utf-8").trim().split("\n").filter((l) => l.includes("lifecycle.ts release")) : [];
+      const calls = existsSync(nodeLog) ? readFileSync(nodeLog, "utf-8").trim().split("\n").filter((l) => l.includes("lifecycle.ts release")) : [];
       return { status: r.status ?? -1, stderr: r.stderr ?? "", log, calls };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -317,7 +320,7 @@ describe("reap run_completion wires the claim release (INV-10/12)", () => {
 
   test("an occupied slot with a PR for the anchor releases by dispatch id with pr-opened, exit 0", () => {
     const r = runReap({
-      slot, npxExit: 0, npxOut: '{"ok":true,"prior":{"state":"in-progress"}}',
+      slot, nodeExit: 0, nodeOut: '{"ok":true,"prior":{"state":"in-progress"}}',
       prList: JSON.stringify([{ headRefName: "issue-4001-fix", body: "Closes #4001" }]),
     });
     assert.equal(r.status, 0, r.stderr);
@@ -327,20 +330,20 @@ describe("reap run_completion wires the claim release (INV-10/12)", () => {
   });
 
   test("no PR for the anchor releases with outcome no-pr", () => {
-    const r = runReap({ slot, npxExit: 0, npxOut: '{"ok":true,"prior":null}', prList: "[]" });
+    const r = runReap({ slot, nodeExit: 0, nodeOut: '{"ok":true,"prior":null}', prList: "[]" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.calls[0] ?? "", /--outcome no-pr/);
     assert.match(r.log, /result=ok:no-claim/);
   });
 
   test("a slot-less completion (already cleared) releases nothing", () => {
-    const r = runReap({ slot: null, npxExit: 0, npxOut: "{}", prList: "[]" });
+    const r = runReap({ slot: null, nodeExit: 0, nodeOut: "{}", prList: "[]" });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.calls, []);
   });
 
   test("a failing release CLI is logged and reap still exits 0", () => {
-    const r = runReap({ slot, npxExit: 1, npxOut: '{"ok":false,"code":"redis-failed"}', prList: "[]" });
+    const r = runReap({ slot, nodeExit: 1, nodeOut: '{"ok":false,"code":"redis-failed"}', prList: "[]" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.log, /claim_release .*result=redis-failed/);
   });

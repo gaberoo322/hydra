@@ -393,7 +393,8 @@ describe("stamp-slot dispatch-agent recorder", () => {
       `a = {'type':'dispatch','slot':'dev_orch','skill':'hydra-dev','worktreeBranch':'wb','intent':{'kind':'Fresh','anchor':'issue-7'}}\n` +
         `print(json.dumps(m.build_record_argv(a, 'abc123', 'dev_orch', 'run1', 3)))`,
     );
-    assert.deepEqual(JSON.parse(r.stdout).slice(3), [
+    const argv: string[] = JSON.parse(r.stdout);
+    assert.deepEqual(argv.slice(argv.indexOf("--agent")), [
       "--agent", "abc123", "--dispatch", "wb", "--class", "dev_orch", "--run", "run1", "--anchor", "issue-7",
     ]);
   });
