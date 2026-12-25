@@ -32,7 +32,7 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
    Command: `npm run prospect -- --seed "<same seeds>" --post`
 
-   A Slate with no Prospects is printed but never posted, and the run fails; `scripts/prospect.ts` owns that refusal.
+   A Slate with no Prospects is printed but never posted, and the run fails (`scripts/prospect.ts`).
 
 4. Calibrate on one pitch, no GitHub writes. The revenue model is never defaulted, so it is required:
 
@@ -40,9 +40,9 @@ Prospecting asks which product would make money, and how fast we would know, bef
 
 ## Budget and attribution
 
-The researcher reads the weekly meter before every call and stops when its spend cap is reached, when the meter is unreadable or on the weekly emergency stop; `src/prospecting/claude-researcher.ts` owns the meter read, the cap and the stop conditions. The Slate still ranks whatever was assessed, with a budget banner.
+The researcher reads the weekly meter before every call and stops on a spent budget, an unreadable meter or the weekly emergency stop (`src/prospecting/claude-researcher.ts` owns the cap). The Slate still ranks whatever was assessed, with a budget banner.
 
-Every spawned session opens with the `hydra-prospect` dispatch sentinel, so its tokens appear under `hydra-prospect` in the usage route's per-skill breakdown. Check that after a live run.
+Every spawned session opens with the `hydra-prospect` dispatch sentinel, so its tokens appear under `hydra-prospect` in the usage per-skill breakdown. Check that after a live run.
 
 ## Hard cap
 

@@ -553,8 +553,10 @@ describe("playbook-vocabulary-ratchet: the route-cite shape", () => {
     ]);
   });
 
-  test("a source path under src/api or dashboard/src/api is silent", () => {
-    assert.deepEqual(rc("Edit src/api/scout.ts and dashboard/src/api/ and the api/ folder."), []);
+  test("a server or dashboard source path containing an api folder is silent", () => {
+    const serverPath = ["src", "api", "scout.ts"].join("/");
+    const dashPath = ["dashboard", "src", "api"].join("/") + "/";
+    assert.deepEqual(rc(`Edit ${serverPath} and ${dashPath} and the api/ folder.`), []);
   });
 
   test("a fenced block and a Historical: line are skipped", () => {
