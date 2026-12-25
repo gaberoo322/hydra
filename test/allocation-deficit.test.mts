@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import express from "express";
 import type { AddressInfo } from "node:net";
 
-const { computeAllocation } = await import("../src/allocation/deficit.ts");
+const { computeAllocation, LEDGER_STALL_AFTER_MS } = await import("../src/allocation/deficit.ts");
+const { emitTickUnmeteredAlert, UNMETERED_ALERT_AFTER_MS } = await import("../src/scheduler/tick-unmetered-alert.ts");
 const { readAllocation } = await import("../src/allocation/snapshot.ts");
 const { ORCHESTRATOR_LINE } = await import("../src/allocation/ledger.ts");
 const { CLASS_STATS_MIN_SAMPLE, CLASS_STATS_WINDOW_MS } = await import("../src/autopilot/class-stats-math.ts");
@@ -153,7 +154,7 @@ describe("computeAllocation — expected share and deficit", () => {
     const open = aid(99);
     const recs = [
       ...peers.map((p) => record(p, ORCHESTRATOR_LINE, { stampedMs: NOW - 2 * DAY })),
-      record(open, ORCHESTRATOR_LINE, { stampedMs: NOW - 30 * 60 * 1000 }),
+      record(open, ORCHESTRATOR_LINE, { stampedMs: NOW - LEDGER_STALL_AFTER_MS / 2 }),
       record(CSB, "csb"),
     ];
     const events = peers.map((p) => event(p, 1000, NOW - 2 * DAY));
@@ -254,6 +255,87 @@ describe("computeAllocation — degraded inputs", () => {
       turns: [{ turnMs: NOW - DAY, lines: [ORCHESTRATOR_LINE, "csb"] }],
     });
     assert.equal(lineOf(snap, ORCHESTRATOR_LINE).expectedMicros, 0);
+  });
+});
+
+describe("computeAllocation — stalled ledger", () => {
+  const stallBase = {
+    nowMs: NOW,
+    allocation: file([[ORCHESTRATOR_LINE, 100]]),
+    registry: registry([]),
+    turns: [{ turnMs: NOW - DAY, lines: [ORCHESTRATOR_LINE] }],
+  };
+  const lastEventMs = NOW - 3 * 60 * 60 * 1000;
+  const events = () => [event(ORCH, 100, lastEventMs)];
+
+  test("a dispatch recorded after the newest usage event and a full grace period ago reads as ledger-stalled", () => {
+    const stalled = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: NOW - LEDGER_STALL_AFTER_MS });
+    const snap = computeAllocation({ ...stallBase, usage: usage(events(), [stalled], [ORCH]) });
+    assert.equal(snap.metered, false);
+    assert.equal(snap.unmeteredReason, "ledger-stalled");
+    assert.equal(snap.lastUsageMs, lastEventMs);
+    const orch = lineOf(snap, ORCHESTRATOR_LINE);
+    assert.deepEqual([orch.expectedMicros, orch.actualMicros, orch.deficitMicros, orch.inFlight], [0, 0, 0, 1]);
+    AllocationSnapshotSchema.parse(snap);
+  });
+
+  test("old usage with no newer dispatch stays metered", () => {
+    const older = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: lastEventMs - DAY });
+    const snap = computeAllocation({ ...stallBase, usage: usage(events(), [older]) });
+    assert.equal(snap.metered, true);
+    assert.equal(snap.unmeteredReason, null);
+  });
+
+  test("a dispatch newer than the newest event but inside the grace period stays metered", () => {
+    const fresh = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: NOW - LEDGER_STALL_AFTER_MS + 1 });
+    const snap = computeAllocation({ ...stallBase, usage: usage(events(), [fresh]) });
+    assert.equal(snap.metered, true);
+  });
+
+  test("a usage event newer than the dispatch restores metered", () => {
+    const stalled = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: NOW - 2 * 60 * 60 * 1000 });
+    const recovered = [...events(), event(ORCH, 100, NOW - 60 * 1000)];
+    const snap = computeAllocation({ ...stallBase, usage: usage(recovered, [stalled]) });
+    assert.equal(snap.metered, true);
+  });
+
+  test("an empty window with newer dispatches stays ledger-empty", () => {
+    const stalled = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: NOW - 2 * 60 * 60 * 1000 });
+    const snap = computeAllocation({ ...stallBase, usage: usage([], [stalled]) });
+    assert.equal(snap.unmeteredReason, "ledger-empty");
+  });
+
+  test("a stalled ledger whose window still holds events opens an episode and alerts once past the alert threshold", async () => {
+    const stalled = record(ORCH, ORCHESTRATOR_LINE, { stampedMs: NOW - LEDGER_STALL_AFTER_MS });
+    const published: any[] = [];
+    let episode: { sinceMs: number; alerted: boolean } | null = null;
+    let clock = NOW;
+    const readDeps = fakeDeps({
+      now: () => clock,
+      loadAllocation: () => file([[ORCHESTRATOR_LINE, 100]]),
+      loadRegistry: () => ({ ok: true as const, targets: [] }),
+      listOtelUsage: async () => events(),
+      listDispatchAgents: async () => [stalled],
+      listActiveLineTurns: async () => [{ turnMs: NOW - DAY, lines: [ORCHESTRATOR_LINE] }],
+    });
+    const tickDeps = {
+      now: () => clock,
+      readAllocation: () => readAllocation(readDeps),
+      episode: {
+        get: async () => episode,
+        open: async (sinceMs: number) => void (episode = { sinceMs, alerted: false }),
+        markAlerted: async () => void (episode!.alerted = true),
+        close: async () => void (episode = null),
+      },
+    };
+    const bus = { publish: async (_s: string, e: unknown) => void published.push(e) };
+    await emitTickUnmeteredAlert(bus, tickDeps);
+    assert.equal(episode !== null, true);
+    assert.equal(published.length, 0);
+    clock = NOW + UNMETERED_ALERT_AFTER_MS + 1;
+    await emitTickUnmeteredAlert(bus, tickDeps);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].payload.reason, "ledger-stalled");
   });
 });
 
