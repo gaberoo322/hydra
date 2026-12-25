@@ -617,6 +617,20 @@ describe("decide under the global concurrency cap", () => {
     });
   });
 
+  test("a cap refusal stamps allocation_held true for a held slot and false for a class with nothing to run", () => {
+    const plan = planAt(capState(withFree(1, { normalizedDeficit: 0.4 }), EVERY_LINE));
+    const heldFor = (cls: string) =>
+      plan.events.filter((e: any) => e.event === "dispatch_decision" && e.class === cls && /concurrency cap/.test(e.reason)).map((e: any) => e.allocation_held);
+    assert.deepEqual(heldFor("dev_orch"), ["true"]);
+    assert.deepEqual(heldFor("research_orch"), ["false"]);
+  });
+
+  test("a decision that is no allocation refusal carries no allocation_held key", () => {
+    const plan = planAt(capState(withFree(1, { normalizedDeficit: 0.4 }), EVERY_LINE));
+    const stamped = plan.events.filter((e: any) => "allocation_held" in e && !/concurrency cap|0% usage share/.test(e.reason));
+    assert.deepEqual(stamped, []);
+  });
+
   test("a class refused for its own reason keeps that reason at a full cap", () => {
     const plan = planAt(capState(withFree(0), EVERY_LINE, { burned_classes: ["research_orch"] }));
     assert.match(decisionsFor(plan, "research_orch")[0].reason, /burned/);
@@ -716,6 +730,14 @@ describe("decide and mothballed lines", () => {
       assert.match(refused?.reason ?? "", /0% usage share/);
       assert.deepEqual(plan.debug.allocation.activeLines, [ORCHESTRATOR_LINE, "beta"]);
     }
+  });
+});
+
+describe("decide stamps mothballed refusals as unheld", () => {
+  test("a 0% Target's refusal carries allocation_held false", () => {
+    const plan = planAt(capState(field([ORCH(), A({ setShare: 0 }), B()]), EVERY_LINE));
+    const refusals = plan.events.filter((e: any) => e.class === "dev_target" && /0% usage share/.test(e.reason));
+    assert.deepEqual(refusals.map((e: any) => e.allocation_held), ["false"]);
   });
 });
 

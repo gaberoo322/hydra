@@ -347,6 +347,35 @@ describe("class-state starvation streak (INV-8)", () => {
     assert.equal(row(res, "sweep_orch").starved, false);
   });
 
+  const cappedTurn = (n: number, held: boolean | undefined, cls = "sweep_orch"): ClassStateTurn =>
+    turn(n, NOW_S - n * 60, {
+      decisions: {
+        [cls]: { outcome: "budget", reason: "cap", ...(held === undefined ? {} : { allocation_held: held }) },
+      },
+      usage_allow: true,
+    });
+
+  test("a class held by the allocation cap for PROMOTION_THRESHOLD turns reads starved", () => {
+    const turns = Array.from({ length: PROMOTION_THRESHOLD }, (_, i) => cappedTurn(10 - i, true));
+    assert.equal(row(composeClassState(baselineInputs({ turns }), NOW_MS), "sweep_orch").starved, true);
+  });
+
+  test("a class with no work on cap-bound turns never reads starved", () => {
+    const turns = Array.from({ length: PROMOTION_THRESHOLD + 2 }, (_, i) => cappedTurn(10 - i, false));
+    assert.equal(row(composeClassState(baselineInputs({ turns }), NOW_MS), "sweep_orch").starved, false);
+  });
+
+  test("an unheld allocation refusal between held turns neither counts nor breaks the streak", () => {
+    const turns = [cappedTurn(10, true), cappedTurn(9, false), cappedTurn(8, true), cappedTurn(7, true)];
+    assert.equal(turns.length > PROMOTION_THRESHOLD - 1, true);
+    assert.equal(row(composeClassState(baselineInputs({ turns }), NOW_MS), "sweep_orch").starved, true);
+  });
+
+  test("a stored budget decision with no allocation_held counts as before", () => {
+    const turns = Array.from({ length: PROMOTION_THRESHOLD }, (_, i) => cappedTurn(10 - i, undefined));
+    assert.equal(row(composeClassState(baselineInputs({ turns }), NOW_MS), "sweep_orch").starved, true);
+  });
+
   test("stagger outcomes count like budget", () => {
     const stagger = (n: number): ClassStateTurn =>
       turn(n, NOW_S - n * 60, { decisions: { sweep_orch: { outcome: "stagger", reason: "backfill" } } });
@@ -809,6 +838,24 @@ describe("recordTurn persists + sanitises the observability fields (INV-2/INV-3)
     assert.equal("burned_classes" in member, false);
     assert.equal("usage_shed" in member, false);
     assert.equal("usage_allow" in member, false);
+  });
+
+  test("allocation_held persists as a boolean; a non-boolean value is dropped but the decision stays", async () => {
+    await recordTurn(
+      {
+        ...baseBody,
+        decisions: {
+          sweep_orch: { outcome: "budget", reason: "cap", allocation_held: false },
+          dev_orch: { outcome: "budget", reason: "cap", allocation_held: "true" },
+        },
+      } as never,
+      makeRunsDeps(),
+    );
+    const member = JSON.parse(captured[0].member) as Record<string, unknown>;
+    assert.deepEqual(member.decisions, {
+      sweep_orch: { outcome: "budget", reason: "cap", allocation_held: false },
+      dev_orch: { outcome: "budget", reason: "cap" },
+    });
   });
 
   test("non-object decisions and non-boolean usage_allow are dropped wholesale", async () => {
