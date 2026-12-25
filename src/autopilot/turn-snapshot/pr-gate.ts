@@ -331,7 +331,7 @@ export async function collectPrGate(deps: PrGateDeps): Promise<CollectorOutcome<
 
   return {
     collector: PR_GATE_COLLECTOR,
-    value: { inflight, openPrNumbers: payload.kind === "ok" && Array.isArray(payload.data) ? rowNumberSet(payload.data) : null, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
+    value: { inflight, openPrNumbers: payload.kind === "ok" && Array.isArray(payload.data) && payload.data.length < limit ? rowNumberSet(payload.data) : null, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
     degraded,
     notes,
   };

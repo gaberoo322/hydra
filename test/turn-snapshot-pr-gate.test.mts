@@ -2009,6 +2009,16 @@ describe("pr-gate — openPrNumbers, the Orchestrator open-PR set (issue #6170)"
     assert.equal(out.value.openPrNumbers, null);
   });
 
+  test("a saturated PR-list page yields null, never a partial set", async () => {
+    const out = await collectPrGate({ github: fakeGithub({ first: ok([row(4)]) }), now: () => NOW_MS, sleep: async () => {}, ghListLimit: 1 });
+    assert.equal(out.value.openPrNumbers, null);
+  });
+
+  test("a page one row under the limit is still a complete set", async () => {
+    const out = await collectPrGate({ github: fakeGithub({ first: ok([row(4)]) }), now: () => NOW_MS, sleep: async () => {}, ghListLimit: 2 });
+    assert.deepEqual(out.value.openPrNumbers, [4]);
+  });
+
   test("the fallback snapshot carries a null set", () => {
     assert.equal(prGateFallbackSnapshot("all-reads-failed").openPrNumbers, null);
   });
