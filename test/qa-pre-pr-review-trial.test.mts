@@ -341,25 +341,17 @@ describe("foldPrePrTrial", () => {
 
 describe("buildTrialReport", () => {
   test("a token read failure degrades tokens to unknown and still returns a report", async () => {
-    const origErr = console.error;
-    console.error = () => {};
-    try {
-      const r = await buildTrialReport(
-        {
-          listMergedPrs: async () => [{ number: 5, body: "Closes #5\n\nPre-PR-Review: arm=control ran=no" }],
-          verdictBodies: async () => [],
-          tokensByAnchor: async () => {
-            throw new Error("redis down");
-          },
-        },
-        10,
-      );
-      assert.deepEqual(r.degraded, ["tokens-unavailable"]);
-      assert.equal(r.buckets.control.mergedPrs, 1);
-      assert.equal(r.buckets.control.meanTokens, null);
-    } finally {
-      console.error = origErr;
-    }
+    const r = await buildTrialReport(
+      {
+        listMergedPrs: async () => [{ number: 5, body: "Closes #5\n\nPre-PR-Review: arm=control ran=no" }],
+        verdictBodies: async () => [],
+        tokensByAnchor: async () => null,
+      },
+      10,
+    );
+    assert.deepEqual(r.degraded, ["tokens-unavailable"]);
+    assert.equal(r.buckets.control.mergedPrs, 1);
+    assert.equal(r.buckets.control.meanTokens, null);
   });
 
   test("tokens are joined by the issue the PR closes", async () => {

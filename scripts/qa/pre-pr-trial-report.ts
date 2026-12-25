@@ -25,8 +25,8 @@ export interface TrialReportDeps {
   listMergedPrs(limit: number): Promise<MergedPrRow[]>;
   /** Every comment and review body on the PR. */
   verdictBodies(pr: number): Promise<string[]>;
-  /** Total tokens per anchor reference (`issue-N`); an absent key is unknown. Never throws. */
-  tokensByAnchor(): Promise<Map<string, number | null>>;
+  /** Total tokens per anchor reference (`issue-N`); an absent key is unknown, null means the read failed. Never throws. */
+  tokensByAnchor(): Promise<Map<string, number | null> | null>;
 }
 
 export interface TrialReportResult extends PrePrTrialReport {
@@ -38,13 +38,9 @@ export interface TrialReportResult extends PrePrTrialReport {
 export async function buildTrialReport(deps: TrialReportDeps, limit: number): Promise<TrialReportResult> {
   const degraded: string[] = [];
   const rows = await deps.listMergedPrs(limit);
-  let tokens = new Map<string, number | null>();
-  try {
-    tokens = await deps.tokensByAnchor();
-  } catch (err) {
-    console.error("[pre-pr-trial-report] WARN: token read failed — tokens unknown:", err);
-    degraded.push("tokens-unavailable");
-  }
+  const read = await deps.tokensByAnchor();
+  if (read === null) degraded.push("tokens-unavailable");
+  const tokens = read ?? new Map<string, number | null>();
   const inputs: TrialPrInput[] = [];
   for (const row of rows) {
     const issue = closingIssuesInBody(row.body)[0] ?? null;
@@ -89,7 +85,10 @@ if (isEntrypoint(import.meta.url)) {
       },
       async tokensByAnchor() {
         const res = await listDispatchOutcomes({ sinceMs: 0 });
-        if (res.ok === false) throw new Error(res.error);
+        if (res.ok === false) {
+          console.error("[pre-pr-trial-report] WARN: token read failed — tokens unknown:", res.error);
+          return null;
+        }
         // Per anchor: the sum of every class's figures; one null figure makes the anchor unknown, as does no dev_orch record.
         const sums = new Map<string, number | null>();
         const hasDev = new Set<string>();
