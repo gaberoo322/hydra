@@ -64,7 +64,7 @@ Every lifecycle state write in this sprint is one of the calls below, run by the
 |--------|------|
 | Birth of a sprint-created issue | `npx tsx scripts/lifecycle.ts file --title <t> --body-file <f> --actor epic-sprint` (lands `needs-triage`; `<N>` is the JSON line's `issue` field; contract: `_fragments/issue-first-state.md`) |
 | Sub-slice to be built in this sprint | `npx tsx scripts/lifecycle.ts advance <N> ready-for-agent --reason scoped --rationale "<epic> slice <i>" --actor epic-sprint` (needs a `## Files in scope` section in the body) |
-| Slice still `blocked`, built stacked on an unmerged sibling | `curl -s -X POST localhost:4000/api/autopilot/board/relabel -H 'content-type: application/json' -d '{"issue":<N>,"label":"ready-for-agent"}'` (the Step 1 plan approval is the authorisation), then dispatch |
+| Slice still `blocked`, built stacked on an unmerged sibling | Run the `dispatch` row below as is: the claim opens while the label stays `blocked`, and the build proceeds. Once the blocker has merged, `curl -s -X POST localhost:4000/api/autopilot/board/promote -H 'content-type: application/json' -d '{"issue":<N>,"confirm":true}'` moves it to `ready-for-agent`. `promote` refuses while a blocker is open, and `relabel` rejects `ready-for-agent`, so neither is a way to start the build |
 | Before launching the build agent | `npx tsx scripts/lifecycle.ts dispatch <N> --dispatch epic-sprint-<EPIC>-<N>-<unix ts> --class dev_orch --run epic-sprint-<EPIC> --purpose fresh` (`--purpose resume` from `needs-dev-resume`). Keep the dispatch id |
 | The PR whose body says `Closes #N` opens | `npx tsx scripts/lifecycle.ts advance <N> needs-qa --evidence pr=<PR> --actor epic-sprint`, then `npx tsx scripts/lifecycle.ts release <N> --dispatch <id> --outcome pr-opened --actor epic-sprint` |
 | Sprint abandons a slice | `npx tsx scripts/lifecycle.ts release <N> --dispatch <id> --outcome no-pr --actor epic-sprint`, then `advance <N> ready-for-agent --actor epic-sprint` |
@@ -73,6 +73,7 @@ Rules:
 - `--reason` takes an enum member from `src/lifecycle/reasons.ts` (`scoped`, `unblocked`, ...). Prose goes in `--rationale`, never in `--reason`.
 - One claim per slice, held across every PR of the slice and released once. Never re-queue to `ready-for-agent` between PRs of a slice: that is the `requeue` cap edge (limit 2) and would park a three-PR slice. A `Part of #N` PR fires no state write; only the closing PR moves the slice to `needs-qa`.
 - A dead build agent is replaced under the same claim, with no state write.
+- The reconciler closes a claim once it is older than `STALE_CLAIM_AGE_MS` (`src/lifecycle/reconcile.ts`), whether or not the build agent is still running. The issue label stays `in-progress`, so no state is lost, but the claim is no longer held. When a build outlasts that limit, run `claim-show <N>` before the `needs-qa` advance and, if the claim is gone, open a fresh one with `dispatch` (`--purpose resume`).
 - Never write `blocked` for build sequencing; merge order lives in the Step 1 plan.
 - A reviewer FAIL writes no state: the findings go back to the same build agent via `SendMessage`, and the issue stays where it is. Never bounce to `needs-dev-resume` and never post a synthetic `QA-Verdict:` trailer.
 - A non-zero exit is final. `claim-held` means another dispatch owns the slice: stop work on it and report. `parked:<arm>` means stop and show the operator. Any other refusal is logged with its JSON line and reported in Step 7.
@@ -154,7 +155,7 @@ The reason should be self-contained, for example:
 
 > In-session fast lane (operator-authorised, epic #E). Independent reviewer PASS at <sha>: <evidence>. Lows: <fixed / deferred to #F>.
 
-**Enrol the Outcome Holdback** exactly as the autopilot's `auto-merge` handler does: `curl -s -X POST localhost:4000/api/holdback/pending -H 'content-type: application/json' -d '{"prNumber":<N>,"tier":<T>,"cycleId":"epic-sprint-<EPIC>"}'`. The merge watcher enrols it when the PR lands. Without this call, sprint merges skip the regression watch that ADR-0015 requires.
+**Enrol the Outcome Holdback** exactly as the autopilot's `auto-merge` handler does: `curl -sf --retry 5 --retry-connrefused --retry-delay 10 -X POST localhost:4000/api/holdback/pending -H 'content-type: application/json' -d '{"prNumber":<N>,"tier":<T>,"cycleId":"epic-sprint-<EPIC>"}'`. The retry flags ride out the service restart that follows every merge deploy, and `-f` makes an HTTP error a non-zero exit. A non-zero exit, or a response without `ok` true, means the PR is not enrolled: report it in Step 7 rather than assuming. The merge watcher enrols it when the PR lands. Without this call, sprint merges skip the regression watch that ADR-0015 requires.
 
 Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIRTY`, a required check whose `gh pr checks --required --json bucket` is `fail` (`cancel` is rerun a few times first), or `autoMergeRequest` becoming null (a head-pinned arm drops when the head moves). `advisory-checks` is ambient red on master; read only the required checks.
 
