@@ -289,6 +289,7 @@ describe("projectDispatches", () => {
       { turn_n: 6, actions: [dispatchAction], slots_snapshot: { dev_orch: null } },
     ]);
     assert.equal(out.length, 2);
+    assert.deepEqual(out.map((r) => r.occupancyId).sort(), ["id:taskA", "id:taskB"]);
   });
 
   test("does not reorder or mutate the caller's turns array", () => {
@@ -298,6 +299,33 @@ describe("projectDispatches", () => {
     const before = joined.map((t) => t.turn_n);
     projectDispatches(joined);
     assert.deepEqual(joined.map((t) => t.turn_n), before);
+  });
+
+  test("outcome-less action newest-first still joins: one row at the dispatching turn with the occupancyId", () => {
+    const out = pd([
+      { turn_n: 7, actions: [], slots_snapshot: slotAt("a8e26dad6183e4a7b", BRANCH) },
+      { turn_n: 6, actions: [{ ...dispatchAction, outcome: null }], slots_snapshot: {} },
+    ]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].turn_n, 6);
+    assert.equal(out[0].cycleId, BRANCH);
+    assert.equal(out[0].occupancyId, "id:a8e26dad6183e4a7b");
+  });
+
+  test("a turn with a null turn_n folds after numbered turns", () => {
+    const out = projectDispatches([
+      { turn_n: null, actions: [], slots_snapshot: slotAt("taskN", "branch-n") },
+      { turn_n: 3, actions: [], slots_snapshot: slotAt("task3", "branch-3") },
+    ] as any);
+    assert.deepEqual(out.map((r) => r.occupancyId), ["id:task3", "id:taskN"]);
+  });
+
+  test("turns with equal turn_n fold in input order", () => {
+    const out = projectDispatches([
+      { turn_n: 4, actions: [], slots_snapshot: slotAt("first", "b-1") },
+      { turn_n: 4, actions: [], slots_snapshot: slotAt("second", "b-2") },
+    ] as any);
+    assert.deepEqual(out.map((r) => r.occupancyId), ["id:first", "id:second"]);
   });
 
   test("a different dispatch_id does not join (#5369)", () => {
@@ -1724,6 +1752,39 @@ describe("assembleRetroBundle — never-throw contract", () => {
     }));
     assert.equal(bundle.frictionPatterns.length, 0);
     assert.ok(bundle.errors.some((e) => e.source === "friction"));
+  });
+
+  test("newest-first run turns (the stored order) assemble one dispatch row with outcome and occupancyId", async () => {
+    const BR = "worktree-agent-ab2331d4-t6-dev_orch";
+    const bundle = await assembleRetroBundle("run-1", baseDeps({
+      readRun: async () =>
+        ({
+          ok: true,
+          run: { run_id: "run-1", status: "ended", term_reason: "budget", turns: 2, dispatches: 1 },
+          turns: [
+            {
+              turn_n: 7,
+              reasons: [],
+              actions: [],
+              slots_snapshot: {
+                dev_orch: { skill: "hydra-dev", anchor: "issue-1", task_id: "a8e26dad6183e4a7b", dispatch_id: BR },
+              },
+            },
+            {
+              turn_n: 6,
+              reasons: [],
+              actions: [
+                { type: "dispatch", skill: "hydra-dev", slot: "dev_orch", worktreeBranch: BR, outcome: { cycleId: BR, status: "completed" } },
+              ],
+              slots_snapshot: { dev_orch: null },
+            },
+          ],
+        }) as any,
+    }));
+    assert.equal(bundle.dispatches.length, 1);
+    assert.equal(bundle.dispatches[0].turn_n, 6);
+    assert.ok(bundle.dispatches[0].status);
+    assert.equal(bundle.dispatches[0].occupancyId, "id:a8e26dad6183e4a7b");
   });
 
   test("a not-found run is a clean empty bundle, not an error", async () => {
