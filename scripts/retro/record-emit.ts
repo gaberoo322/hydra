@@ -46,10 +46,14 @@ import {
   type FrictionCueTargetHit,
   type RetroSeenEntry,
 } from "../../src/redis/retro-seen.ts";
-import { ghExec, ghJson } from "../../src/github/gh.ts";
+import { ghExec } from "../../src/github/gh.ts";
 import { isGhFailure } from "../../src/github/exec.ts";
 import { DEFAULT_GITHUB_REPO } from "../../src/github/repo-handle.ts";
-import { HITL_GRILL_LABEL, isHitlGrillLaneFull } from "../../src/autopilot/turn-snapshot/board-saturation.ts";
+import { isHitlGrillLaneFull, readHitlGrillOpenCount } from "../../src/autopilot/turn-snapshot/board-saturation.ts";
+import { createTurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/github-port.ts";
+
+/** The gh list limit for the lane-count read (same order as the turn-snapshot collectors). */
+const HITL_GRILL_READ_LIMIT = 200;
 import { parseIssueNumber } from "../../src/lifecycle/file.ts";
 import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
 import { loadTargetRegistry, lookupTarget } from "../../src/target-registry.ts";
@@ -404,11 +408,7 @@ function productionPorts(): RecordEmitPorts {
       const issue = parseIssueNumber(res.data.stdout);
       return issue === null ? { ok: false, code: "gh-url-unparseable" } : { ok: true, issue };
     },
-    openHitlGrillCount: async () => {
-      const res = await ghJson<unknown[]>(["issue", "list", "--repo", DEFAULT_GITHUB_REPO, "--label", HITL_GRILL_LABEL, "--state", "open", "--limit", "200", "--json", "number"]);
-      if (isGhFailure(res)) return null;
-      return Array.isArray(res.data) ? res.data.length : null;
-    },
+    openHitlGrillCount: () => readHitlGrillOpenCount(createTurnSnapshotGithub({ repo: DEFAULT_GITHUB_REPO }), HITL_GRILL_READ_LIMIT),
     getTargetLedger: getFrictionCueTargetLedger,
     exampleLines,
     now: () => new Date().toISOString(),

@@ -281,6 +281,12 @@ function foldHitlGrill(read: GhJsonRead): Classified<HitlGrillValue> {
   return okv({ open, saturated: isHitlGrillLaneFull(open) });
 }
 
+/** The open `hitl-grill` count through the same read and fold as {@link collectHitlGrill}; null when the read degrades. */
+export async function readHitlGrillOpenCount(github: TurnSnapshotGithub, limit: number): Promise<number | null> {
+  const inbox = foldHitlGrill(await github.openIssuesWithLabel(HITL_GRILL_LABEL, limit));
+  return "reason" in inbox ? null : inbox.value.open;
+}
+
 export async function collectHitlGrill(deps: BoardSaturationDeps): Promise<CollectorOutcome<Classified<HitlGrillValue>>> {
   const inbox = foldHitlGrill(await deps.github.openIssuesWithLabel(HITL_GRILL_LABEL, deps.ghListLimit));
   return outcome("hitl-grill", inbox, marker("hitlGrill", inbox));

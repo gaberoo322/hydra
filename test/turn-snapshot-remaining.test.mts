@@ -54,6 +54,7 @@ import {
   collectScout,
   HITL_GRILL_INBOX_CAP,
   HITL_GRILL_LABEL,
+  readHitlGrillOpenCount,
 } from "../src/autopilot/turn-snapshot/board-saturation.ts";
 import {
   collectWayfinderFrontier,
@@ -336,6 +337,22 @@ describe("hitl-grill inbox saturation signals (issue #4391; ported from autopilo
 
   test("a healthy read over an EMPTY inbox prints 0 and is NOT saturated", async () => {
     assert.deepEqual(await hitl({ json: [] }), { hitl_grill_open: "0", hitl_grill_saturated: "false" });
+  });
+
+  describe("readHitlGrillOpenCount (the shared count read)", () => {
+    const portReturning = (read: GhJsonRead, seen: Array<[string, number]> = []) =>
+      ({ openIssuesWithLabel: async (label: string, limit: number) => { seen.push([label, limit]); return read; } }) as unknown as TurnSnapshotGithub;
+
+    test("returns the open count from the same label read the collector issues", async () => {
+      const seen: Array<[string, number]> = [];
+      assert.equal(await readHitlGrillOpenCount(portReturning({ kind: "ok", data: nums(7) }, seen), 55), 7);
+      assert.deepEqual(seen, [["hitl-grill", 55]]);
+    });
+
+    test("returns null (not 0) when the read is empty or unparseable", async () => {
+      assert.equal(await readHitlGrillOpenCount(portReturning({ kind: "empty" }), 100), null);
+      assert.equal(await readHitlGrillOpenCount(portReturning({ kind: "unparseable" }), 100), null);
+    });
   });
 
   test("the crash fallback carries the same suppressing defaults", () => {
