@@ -606,9 +606,15 @@ export async function collectPicks(deps: PicksDeps): Promise<CollectorOutcome<Pi
   // 6. active_dev_orch (#412).
   const activeDevOrch = countActiveDevOrch(await deps.github.listOpenPrHeads(), deps.now() / 1000);
 
+  // #6170 INV-8: R is a set the dev_orch back-off compares by value, so a partial
+  // set is never emitted. A page that fills the limit may be truncated; the length
+  // test runs on the RAW page, before dropTargetBacklog thins it.
+  const readyPageSaturated = rfa.kind === "ok" && Array.isArray(rfa.data) && rfa.data.length >= limit;
+  const readyNumbers = filtered === null || readyPageSaturated ? null : rowNumberSet(filtered);
+
   return {
     collector: PICKS_COLLECTOR,
-    value: { grillPick, devReadyPick, candidateExclusions, activeDevOrch, readyInflightExcluded, readyNumbers: filtered === null ? null : rowNumberSet(filtered), boardDegraded: filtered === null },
+    value: { grillPick, devReadyPick, candidateExclusions, activeDevOrch, readyInflightExcluded, readyNumbers, boardDegraded: filtered === null },
     degraded,
     notes,
   };

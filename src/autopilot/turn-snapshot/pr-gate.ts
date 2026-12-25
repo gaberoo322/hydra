@@ -329,9 +329,12 @@ export async function collectPrGate(deps: PrGateDeps): Promise<CollectorOutcome<
   // 6. #5253: the two-phase dirty arm's predicate - AT MOST one guard run, for the single dirty pick.
   const dirtyFixFailPr = await collectDirtyFixFailPr(classified.value.dirtyFix, deps.host, notes);
 
+  // #6170 INV-8: a page that fills the limit may be truncated, so P is null, never a partial set.
+  const openPrNumbers = payload.kind === "ok" && Array.isArray(payload.data) && payload.data.length < limit ? rowNumberSet(payload.data) : null;
+
   return {
     collector: PR_GATE_COLLECTOR,
-    value: { inflight, openPrNumbers: payload.kind === "ok" && Array.isArray(payload.data) && payload.data.length < limit ? rowNumberSet(payload.data) : null, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
+    value: { inflight, openPrNumbers, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
     degraded,
     notes,
   };

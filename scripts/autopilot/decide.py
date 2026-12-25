@@ -4582,7 +4582,7 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
             _signal_present(state, events, "needs_triage_target")
             or _signal_present(state, events, "target_board_work_available")
         )
-    if cls in ("dev_target", "dev_orch"):
+    if cls in _ZERO_YIELD_SET_SIGNALS:
         # #5957 INV-5 (dev_target), #6170 (dev_orch): SET CHANGE, fail closed —
         # evidence needs both sets readable, a stored fingerprint, and a differing
         # current one.
@@ -4598,7 +4598,7 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
 def _reset_zero_yield_streaks(
     state: dict, events: list[dict], classes: tuple[str, ...] = ZERO_YIELD_BACKOFF_CLASSES
 ) -> None:
-    """INV-5 reset (#4999) — zero every enrolled class's streak on positive evidence.
+    """INV-5 reset (#4999) — zero each streak of `classes` (default: every enrolled class) on positive evidence.
 
     Runs once per turn from the decide composer, before BOTH dispatch loops
     (#5957), so no cooldown / burned / budget skip can hide a reset turn. Only

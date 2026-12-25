@@ -1506,6 +1506,21 @@ describe("Turn Snapshot picks — a malformed payload degrades, never throws (#5
     assert.equal(o.value.activeDevOrch, 0);
   });
 
+  test("a saturated ready-for-agent page yields a null ready set, never a partial one, and does not flag the board degraded", async () => {
+    const rows = [41, 42].map((number) => ({ number, labels: [], title: "Real work", body: "", updatedAt: "2026-10-07T00:00:00Z" }));
+    const github = everyRead(ok([]), { listReadyForAgentIssues: async () => ok(rows) });
+    const o = await collectPicks({ github, hydra: fakeHydra(), now: () => NOW_MS, ghListLimit: 2, inflight: { union: [], branch: [], body: [] }, boardState: null });
+    assert.equal(o.value.readyNumbers, null);
+    assert.equal(o.value.boardDegraded, false);
+  });
+
+  test("a ready-for-agent page one row under the limit is still a complete ready set", async () => {
+    const rows = [41, 42].map((number) => ({ number, labels: [], title: "Real work", body: "", updatedAt: "2026-10-07T00:00:00Z" }));
+    const github = everyRead(ok([]), { listReadyForAgentIssues: async () => ok(rows) });
+    const o = await collectPicks({ github, hydra: fakeHydra(), now: () => NOW_MS, ghListLimit: 3, inflight: { union: [], branch: [], body: [] }, boardState: null });
+    assert.deepEqual(o.value.readyNumbers, [41, 42]);
+  });
+
   test("a design-concept body's `createdAt` reads 0 when it is an EMPTY list or object (never a fresh artifact)", async () => {
     for (const createdAt of [[], {}, 0, null]) {
       const github = everyRead(ok([]), { listReadyForAgentIssues: async () => ok([{ number: 41, labels: [], title: "Real work", body: "" }]) });

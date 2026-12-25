@@ -5664,13 +5664,19 @@ describe("decide.py — dev_orch zero-yield back-off (issue #6170)", () => {
   });
 
   test("streak 3 inside 4h with an unchanged R/P set holds the unpinned pick with a cooldown naming the back-off", () => {
-    const last = nowSec() - 2 * HOUR;
-    const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, last, FP) }), null);
-    assert.equal(findAction(plan, isDevOrch), undefined);
-    const ev = decision(plan);
-    assert.equal(ev.outcome, "cooldown");
-    assert.match(String(ev.reason), /zero-yield back-off \(#4999\): streak=3, \d+s remaining/);
-    assert.deepEqual(plan.debug.dev_orch_backoff, { streak: 3, last_fired: last, required_sec: 4 * HOUR });
+    const t = makeTmp();
+    try {
+      const last = nowSec() - 2 * HOUR;
+      const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, last, FP) }), null, [], t);
+      assert.equal(findAction(plan, isDevOrch), undefined);
+      const ev = decision(plan);
+      assert.equal(ev.outcome, "cooldown");
+      assert.match(String(ev.reason), /zero-yield back-off \(#4999\): streak=3, \d+s remaining/);
+      assert.deepEqual(plan.debug.dev_orch_backoff, { streak: 3, last_fired: last, required_sec: 4 * HOUR });
+      assert.deepEqual(persistedEntry(t), { streak: 3, last_fired: last, fingerprint: FP }, "a held turn leaves the ledger byte-identical");
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
   });
 
   test("streak 3 past 4h dispatches, annotates the reason with the new streak and persists streak=4", () => {
