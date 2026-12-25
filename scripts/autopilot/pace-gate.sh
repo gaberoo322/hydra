@@ -305,13 +305,35 @@ if [[ "$MODE" != "exec" && "${HYDRA_PACE_GATE_FORCE_SERVICE_INACTIVE:-0}" != "1"
   SERVICE_ACTIVE=1
 fi
 
+# find_sibling — resolve a helper that lives beside this script in the checkout.
+# The deploy installs this script as a lone copy in ~/.local/bin, so look next to
+# the script first, then in the checkout. Prints the path; returns 1 when absent.
+find_sibling() {
+  local dir
+  for dir in "$(dirname "${BASH_SOURCE[0]}")" "${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot"; do
+    if [[ -r "$dir/$1" ]]; then
+      printf '%s\n' "$dir/$1"
+      return 0
+    fi
+  done
+  return 1
+}
+
 PID_ALIVE=0
 if [[ -f "$STATE_PATH" ]] && command -v python3 >/dev/null 2>&1; then
   # Lenient prior-run read (run_ledger --prior, #5075): a corrupt or older-schema
-  # document degrades to pid 0 and can never block the pace gate.
-  PID=$(python3 "$(dirname "${BASH_SOURCE[0]}")/run_ledger.py" get "$STATE_PATH" pid --prior --default 0 2>/dev/null || echo "0")
-  if [[ -n "$PID" && "$PID" != "0" && "$PID" != "null" ]] && kill -0 "$PID" 2>/dev/null; then
-    PID_ALIVE=1
+  # document degrades to pid 0 and can never block the pace gate. A ledger helper
+  # that cannot be found or run is logged (#6201) — the launch is unaffected.
+  if LEDGER_PY="$(find_sibling run_ledger.py)"; then
+    if PID=$(python3 "$LEDGER_PY" get "$STATE_PATH" pid --prior --default 0 2>/dev/null); then
+      if [[ -n "$PID" && "$PID" != "0" && "$PID" != "null" ]] && kill -0 "$PID" 2>/dev/null; then
+        PID_ALIVE=1
+      fi
+    else
+      log "WARNING: run_ledger.py could not read the prior pid from $STATE_PATH — a running autopilot session would go undetected (launch unaffected)"
+    fi
+  else
+    log "WARNING: run_ledger.py not found beside the gate or in ${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot — a running autopilot session would go undetected (launch unaffected)"
   fi
 fi
 
