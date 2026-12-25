@@ -2269,7 +2269,7 @@ def run_reconcile_seeded(state_path: str) -> int:
         if not isinstance(slots, dict):
             return 0
         slot = slots.get("dev_orch")
-        if not isinstance(slot, dict) or slot.get("_source") != "inflight-seed":
+        if not isinstance(slot, dict) or not run_ledger.is_inflight_seed(slot):
             return 0
         task_id = str(slot.get("task_id") or "")
         anchor_ref = _read_anchor_deposit(task_id) or slot.get("anchor")
