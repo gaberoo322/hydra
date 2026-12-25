@@ -53,6 +53,10 @@ const SKILL_PRUNE_LABEL = "skill-prune";
 const SKILL_PRUNE_BOARD_SATURATION_CAP = 3;
 export const HITL_GRILL_LABEL = "hitl-grill";
 export const HITL_GRILL_INBOX_CAP = 10;
+/** True when `open` hitl-grill issues fill the lane (INCLUSIVE of the cap). */
+export function isHitlGrillLaneFull(open: number): boolean {
+  return open >= HITL_GRILL_INBOX_CAP;
+}
 const SCOUT_ENHANCEMENT_LABEL = "enhancement";
 /** The scout spend mirror's TTL: 7 days (issue #532). */
 const SCOUT_SPEND_TTL_SECONDS = 604_800;
@@ -274,7 +278,7 @@ function foldHitlGrill(read: GhJsonRead): Classified<HitlGrillValue> {
   if ("reason" in len) return fail(len.reason);
   if (!/^[0-9]+$/.test(len.value)) return fail(DEGRADE.NON_INTEGER_COUNT);
   const open = Number(len.value);
-  return okv({ open, saturated: open >= HITL_GRILL_INBOX_CAP });
+  return okv({ open, saturated: isHitlGrillLaneFull(open) });
 }
 
 export async function collectHitlGrill(deps: BoardSaturationDeps): Promise<CollectorOutcome<Classified<HitlGrillValue>>> {

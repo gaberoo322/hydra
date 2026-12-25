@@ -228,7 +228,7 @@ If `apply === false` (the default), PRINT the plan and STOP — no issues, no PR
 
 Under `--apply`:
 
-- For each `plan.issues[]`, write the body to a temp file and run the script, which creates the issue, writes the first state through the lifecycle seam, then records the cue. A refusal exits 1 with the cue unrecorded: log it and never fall back to a direct label write.
+- For each `plan.issues[]`, write the body to a temp file and run the script, which creates the issue, writes the first state through the lifecycle seam, then records the cue. A refusal exits 1 with the cue unrecorded: log it and never fall back to a direct label write. A refusal naming the `hitl-grill` lane (full, or count unreadable) means the lane is at its cap (`HITL_GRILL_INBOX_CAP` in `src/autopilot/turn-snapshot/board-saturation.ts`) or its count could not be read: record the finding in the artifact as held back, and it returns on a later run because the cue stays unrecorded. The same refusal applies to `--target` lessons and `promote`; a `--quirk` filing goes to the Target repo and is exempt.
 
       npx tsx scripts/retro/record-emit.ts issue --title "$TITLE" --body-file "$BODY_FILE" --cue "$CUE" --run-id "$RUN_ID"
 
