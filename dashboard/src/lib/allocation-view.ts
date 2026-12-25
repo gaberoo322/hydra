@@ -26,6 +26,7 @@ const REASON_TEXT: Record<NonNullable<AllocationSnapshot["unmeteredReason"]>, st
   "ledger-unreadable": "the usage ledger could not be read",
   "allocation-invalid": "the allocation file could not be read",
   "registry-unreadable": "the Target registry could not be read",
+  "ledger-stalled": "dispatches are running but no usage has reached the ledger since they started",
 };
 
 export interface AllocationRow {
