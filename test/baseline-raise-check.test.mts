@@ -1,8 +1,8 @@
 /**
  * test/baseline-raise-check.test.mts — unit test of the pure baseline-raise
- * guard (issue #5553). Synthetic base/head pairs only: the required `test` job
- * has no PR body and no origin/master, so the live reader is the advisory
- * workflow step, never this file. Polarity comes from the Ratchet registry
+ * guard (issue #5553) over synthetic base/head pairs, and of the CLI's `main()`
+ * over a temporary git repository. The required `test` job has no PR body and no
+ * origin/master, so this file never checks the live PR. Polarity comes from the Ratchet registry
  * (scripts/ci/ratchets.ts): a ceiling loosens by growing, a floor by shrinking.
  */
 import { test, describe } from "node:test";
@@ -20,6 +20,7 @@ import {
   parseBaselineRaiseLines,
   withRegistryPolarity,
 } from "../scripts/ci/baseline-raise-check.ts";
+import { findingKey, scanSource } from "../scripts/ci/never-throw-scan.ts";
 import { toRows } from "../scripts/ci/zizmor-ratchet.ts";
 import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts";
 import { duplicateRatchet } from "../scripts/ci/playbook-duplicate-ratchet.ts";
@@ -621,6 +622,18 @@ describe("author-side strict CLI (main) over a temporary git repository", () => 
     }
   });
 
+  test("strict: --body-file with no value is a usage error, never a fallback to env PR_BODY", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const env = { PR_BODY: `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason` };
+      const common = ["--base", "base", "--head", "HEAD", "--root", root];
+      assert.equal(exec([...common, "--strict", "--body-file"], env).code, 2);
+      assert.equal(exec([...common, "--body-file", "--strict"], env).code, 2);
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test("non-strict: an unresolvable --base still exits 0 with a could-not-run warning", () => {
     const root = repoWith(rows(1), rows(2));
     try {
@@ -630,5 +643,33 @@ describe("author-side strict CLI (main) over a temporary git repository", () => 
     } finally {
       cleanup(root);
     }
+  });
+});
+
+describe("never-throw baseline rows keyed on an argument-free subject (end to end)", () => {
+  const NT = "scripts/ci/never-throw-baseline.json";
+  const FILE = "scripts/x.ts";
+  const counts = (src: string): Record<string, number> => {
+    const r = scanSource(FILE, src);
+    assert.equal(r.ok, true);
+    const out: Record<string, number> = {};
+    if (r.ok) for (const f of r.findings) out[findingKey(FILE, f)] = (out[findingKey(FILE, f)] ?? 0) + 1;
+    return out;
+  };
+  const nt = (base: string, head: string) =>
+    evaluateBaselineRaise({ fixtures: [pair(counts(base), counts(head), NT, "ceiling")], changedFiles: [FILE], prBody: "" });
+
+  test("an edit confined to an argument list of a flagged await raises no finding", () => {
+    const base = "/** never throws */\nasync function main() { await run(1); }";
+    assert.equal(Object.keys(counts(base)).length, 1, "the fixture must carry a flagged await");
+    const r = nt(base, "/** never throws */\nasync function main() { await run(2, { retry: true }); }");
+    assert.equal(r.ok, true);
+    assert.equal(r.findings.length, 0);
+  });
+
+  test("an added unguarded await is one loosening finding", () => {
+    const r = nt("/** never throws */\nasync function main() { await run(1); }", "/** never throws */\nasync function main() { await run(1); await other(); }");
+    assert.equal(r.ok, false);
+    assert.equal(r.findings.length, 1);
   });
 });

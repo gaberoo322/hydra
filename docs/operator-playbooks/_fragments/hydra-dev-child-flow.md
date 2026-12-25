@@ -350,9 +350,8 @@ blanket writer's output. A raised row needs a PR-body `Baseline-raise:` line
   git fetch origin --quiet
   npx tsx scripts/ci/baseline-raise-check.ts --base origin/master --head HEAD --strict --body-file "$PR_BODY_FILE"
   ```
-  Exit `1`: a loosened row lacks a line; paste each printed line into the body
-  (re-run the dry-run) or revert the row. Exit `3`: nothing was checked; fix and
-  re-run, never read it as a pass.
+  Non-zero: do not open the PR. Paste each printed line into the body or revert
+  the row, then re-run; the script header defines the codes.
 
 ### Gate 3 — suite + test typecheck green, in the foreground
 

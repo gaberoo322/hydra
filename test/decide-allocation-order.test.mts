@@ -82,11 +82,11 @@ print(json.dumps([[a.usable, a.reason] for a in out]))`);
 });
 
 describe("free_slots", () => {
-  const free = (alloc: unknown, a: number, b: number, c: number) =>
+  const free = (alloc: unknown, a: number, b: number, c: number, carried = 0) =>
     py(`
 import json, decide_allocation as da
 alloc = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(alloc))}))
-print(json.dumps(da.free_slots(alloc, plan_reaped_in_flight=${a}, occupied_pipeline_slots=${b}, plan_redispatched=${c})))`);
+print(json.dumps(da.free_slots(alloc, plan_reaped_in_flight=${a}, occupied_pipeline_slots=${b}, carried_pipeline_slots=${carried}, plan_redispatched=${c})))`);
 
   test("a reaped non-overhead dispatch frees its slot for this turn", () => {
     assert.deepEqual(free(field([ORCH({ inFlight: 5 }), CSB({ inFlight: 3 })]), 2, 0, 0), [6, 2]);
@@ -107,6 +107,50 @@ print(json.dumps(da.free_slots(alloc, plan_reaped_in_flight=${a}, occupied_pipel
 
   test("a full cap leaves zero free and never goes negative", () => {
     assert.deepEqual(free(field([ORCH({ inFlight: 12 })]), 0, 0, 0), [12, 0]);
+  });
+
+  test("carried pipeline slots add to the live-run count instead of folding into its floor", () => {
+    // S=2 signal + P=1 live pipeline (snapshot sum 3), C=2 carried: 5 in flight, not max(3, 1+2).
+    assert.deepEqual(free(field([ORCH({ inFlight: 3 })]), 0, 1, 0, 2), [5, 3]);
+  });
+
+  test("a negative carried count clamps to zero", () => {
+    assert.deepEqual(free(field([ORCH({ inFlight: 3 })]), 0, 1, 0, -4), [3, 5]);
+  });
+});
+
+describe("in-flight count with carried slots", () => {
+  const slot = (task: string, source?: string) => ({ skill: "hydra-dev", task_id: task, started: "t", started_epoch: 1, ...(source ? { _source: source } : {}) });
+  /** `_allocation_free_slots` over a ledger, an allocation with `inFlight` live dispatches, and a Plan of `actions`. */
+  const inFlight = (slots: Record<string, unknown>, snapshotInFlight: number, actions: unknown[] = []) =>
+    py(`
+import json, decide, decide_allocation as da
+alloc = da.read_allocation(json.loads(${JSON.stringify(JSON.stringify(field([ORCH({ inFlight: snapshotInFlight })])))}))
+state = {"slots": json.loads(${JSON.stringify(JSON.stringify(slots))})}
+actions = json.loads(${JSON.stringify(JSON.stringify(actions))})
+reaped = {a["slot"] for a in actions if a["type"] == "reap"}
+print(json.dumps(decide._allocation_free_slots(alloc, state, actions, reaped)))`);
+  const carriedSlots = { dev_orch: slot("a", "inflight-seed"), qa_orch: slot("b", "inflight-seed"), research_orch: slot("c") };
+
+  test("carried pipeline slots add to the live count when signal dispatches fill the snapshot sum", () => {
+    assert.deepEqual(inFlight(carriedSlots, 3), [5, 3]);
+  });
+
+  test("reaping a carried slot lowers only the carried count", () => {
+    const reap = [{ type: "reap", slot: "qa_orch", task_id: "b" }];
+    assert.deepEqual(inFlight(carriedSlots, 3, reap), [4, 4]);
+  });
+
+  test("reaping a live pipeline slot still comes off the snapshot sum", () => {
+    const reap = [{ type: "reap", slot: "research_orch", task_id: "c" }];
+    assert.deepEqual(inFlight(carriedSlots, 3, reap), [4, 4]);
+  });
+
+  test("the inflight-seed predicate is false for a missing, malformed or unmarked record", () => {
+    const r = py(`
+import json, run_ledger as rl
+print(json.dumps([rl.is_inflight_seed(None), rl.is_inflight_seed("x"), rl.is_inflight_seed({}), rl.is_inflight_seed({"_source": "slot_events"}), rl.is_inflight_seed({"_source": "inflight-seed"})]))`);
+    assert.deepEqual(r, [false, false, false, false, true]);
   });
 });
 
@@ -313,7 +357,7 @@ describe("arbitrate — overhead bypass and unusable allocation", () => {
     const r = py(`
 import json, decide_allocation as da
 a = da.read_allocation({"ok": False, "reason": "degraded"})
-print(json.dumps(da.free_slots(a, plan_reaped_in_flight=0, occupied_pipeline_slots=0, plan_redispatched=0)))`);
+print(json.dumps(da.free_slots(a, plan_reaped_in_flight=0, occupied_pipeline_slots=0, carried_pipeline_slots=0, plan_redispatched=0)))`);
     assert.deepEqual(r, [0, null]);
   });
 
@@ -617,6 +661,20 @@ describe("decide under the global concurrency cap", () => {
     });
   });
 
+  test("a cap refusal stamps allocation_held true for a held slot and false for a class with nothing to run", () => {
+    const plan = planAt(capState(withFree(1, { normalizedDeficit: 0.4 }), EVERY_LINE));
+    const heldFor = (cls: string) =>
+      plan.events.filter((e: any) => e.event === "dispatch_decision" && e.class === cls && /concurrency cap/.test(e.reason)).map((e: any) => e.allocation_held);
+    assert.deepEqual(heldFor("dev_orch"), ["true"]);
+    assert.deepEqual(heldFor("research_orch"), ["false"]);
+  });
+
+  test("a decision that is no allocation refusal carries no allocation_held key", () => {
+    const plan = planAt(capState(withFree(1, { normalizedDeficit: 0.4 }), EVERY_LINE));
+    const stamped = plan.events.filter((e: any) => "allocation_held" in e && !/concurrency cap|0% usage share/.test(e.reason));
+    assert.deepEqual(stamped, []);
+  });
+
   test("a class refused for its own reason keeps that reason at a full cap", () => {
     const plan = planAt(capState(withFree(0), EVERY_LINE, { burned_classes: ["research_orch"] }));
     assert.match(decisionsFor(plan, "research_orch")[0].reason, /burned/);
@@ -716,6 +774,14 @@ describe("decide and mothballed lines", () => {
       assert.match(refused?.reason ?? "", /0% usage share/);
       assert.deepEqual(plan.debug.allocation.activeLines, [ORCHESTRATOR_LINE, "beta"]);
     }
+  });
+});
+
+describe("decide stamps mothballed refusals as unheld", () => {
+  test("a 0% Target's refusal carries allocation_held false", () => {
+    const plan = planAt(capState(field([ORCH(), A({ setShare: 0 }), B()]), EVERY_LINE));
+    const refusals = plan.events.filter((e: any) => e.class === "dev_target" && /0% usage share/.test(e.reason));
+    assert.deepEqual(refusals.map((e: any) => e.allocation_held), ["false"]);
   });
 });
 

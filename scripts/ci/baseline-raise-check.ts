@@ -280,7 +280,10 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
   const base = take("--base");
   const head = take("--head");
   const strict = argv.includes("--strict");
-  if (!base || !head) {
+  const bodyFile = take("--body-file");
+  // A valueless `--body-file` must not fall back to env PR_BODY: that checks a different body.
+  const bodyFileMissing = argv.includes("--body-file") && (!bodyFile || bodyFile.startsWith("--"));
+  if (!base || !head || bodyFileMissing) {
     console.error(
       "usage: baseline-raise-check.ts --base <sha> --head <sha> [--strict] [--body-file <path>]  (else env PR_BODY)",
     );
@@ -289,7 +292,6 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
   const root = resolve(take("--root") ?? ".");
   try {
     // `--body-file` wins over env PR_BODY; an unreadable file throws into the could-not-run branch.
-    const bodyFile = take("--body-file");
     const prBody = bodyFile !== undefined ? readFileSync(bodyFile, "utf8") : (env.PR_BODY ?? "");
     // Compare against the merge-base so a master that advanced after the PR
     // branched never shows up as a spurious raise (matches the `...` diff).

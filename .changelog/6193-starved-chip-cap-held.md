@@ -1,0 +1,1 @@
+- fix: idle classes no longer show as starved when the global concurrency cap binds (#6193)
