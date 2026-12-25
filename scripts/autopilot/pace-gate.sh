@@ -269,19 +269,31 @@ read_last_tick_model() {
   return 0
 }
 
+# find_sibling — resolve a helper that lives beside this script in the checkout.
+# The deploy installs this script as a lone copy in ~/.local/bin, so look next to
+# the script first, then in the checkout. Prints the path; returns 1 when absent.
+find_sibling() {
+  local dir
+  for dir in "$(dirname "${BASH_SOURCE[0]}")" "${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot"; do
+    if [[ -r "$dir/$1" ]]; then
+      printf '%s\n' "$dir/$1"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # warn_retired_scope — tell the journal that a leftover scope restriction from a
 # host drop-in is ignored (ADR-0048 D2). The deploy installs this script as a lone
 # copy in ~/.local/bin, so the shared text is found next to it or in the checkout.
 # Best-effort: it always returns 0, so it can never stop a launch.
 warn_retired_scope() {
-  local dir text
-  for dir in "$(dirname "${BASH_SOURCE[0]}")" "${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot"; do
-    [[ -r "$dir/retired-scope-warning.sh" ]] || continue
-    if text="$(source "$dir/retired-scope-warning.sh" && retired_scope_warning HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}")"; then
-      if [[ -n "$text" ]]; then log "$text"; fi
-      return 0
-    fi
-  done
+  local lib text
+  if lib="$(find_sibling retired-scope-warning.sh)" \
+    && text="$(source "$lib" && retired_scope_warning HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}")"; then
+    if [[ -n "$text" ]]; then log "$text"; fi
+    return 0
+  fi
   log "WARNING: retired-scope-warning.sh did not load — a leftover scope setting would go unreported (launch unaffected)"
   return 0
 }
@@ -304,20 +316,6 @@ if [[ "$MODE" != "exec" && "${HYDRA_PACE_GATE_FORCE_SERVICE_INACTIVE:-0}" != "1"
   && systemctl --user is-active --quiet "$SERVICE"; then
   SERVICE_ACTIVE=1
 fi
-
-# find_sibling — resolve a helper that lives beside this script in the checkout.
-# The deploy installs this script as a lone copy in ~/.local/bin, so look next to
-# the script first, then in the checkout. Prints the path; returns 1 when absent.
-find_sibling() {
-  local dir
-  for dir in "$(dirname "${BASH_SOURCE[0]}")" "${HYDRA_ROOT:-$HOME/hydra}/scripts/autopilot"; do
-    if [[ -r "$dir/$1" ]]; then
-      printf '%s\n' "$dir/$1"
-      return 0
-    fi
-  done
-  return 1
-}
 
 PID_ALIVE=0
 if [[ -f "$STATE_PATH" ]] && command -v python3 >/dev/null 2>&1; then
