@@ -971,7 +971,6 @@
         "CLAUDE.md",
         "CONTEXT-MAP.md",
         "CONTEXT.md",
-        "config/orchestrator/architecture-review.md",
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
         "docs/agents/domain.md",
         "docs/operator-playbooks/hydra-target-cleanup.md",
@@ -1288,6 +1287,7 @@
       "readWhen": "Touching hydra-qa depth/fan-out, reviewer commits, `CODING_STANDARDS.md`, the one-way-door detector, or the review-findings retro.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "config/orchestrator/architecture-review.md",
         "docs/operator-playbooks/hydra-qa.md",
         "docs/operator-playbooks/hydra-retro.md",
         "docs/operator-playbooks/hydra-target-qa.md"
@@ -1349,7 +1349,6 @@
         "CONTEXT-MAP.md",
         "CONTEXT.md",
         "README.md",
-        "config/orchestrator/architecture-review.md",
         "config/orchestrator/vision.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",
