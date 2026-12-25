@@ -181,6 +181,7 @@
           "autopilotRunsIndex",
           "autopilotSessionBlock",
           "autopilotTargetPause",
+          "autopilotWorklessStreak",
           "autopilotWorklessUntil",
           "backlogCounter",
           "backlogItems",

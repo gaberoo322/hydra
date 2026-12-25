@@ -49,6 +49,7 @@ import { getRunDispatchClasses } from "../src/autopilot/run-reads.ts";
 import {
   WORKLESS_BACKOFF_DEFAULT_SEC,
   WORKLESS_BACKOFF_POSTWORK_DEFAULT_SEC,
+  worklessWindowSec,
 } from "../src/redis/workless-hint.ts";
 // recordCycle (the cross-domain cycle-close coordinator) + UNCLASSIFIED_ANCHOR_TYPE
 // + the CycleCloseDeps bag moved to the sibling cycle-close Module (#2768). The
@@ -89,6 +90,10 @@ interface MemStore {
   worklessStamps: Array<{ worklessUntilMs: number; nowMs: number }>;
   /** Issue #4836: captures each stampPostQuotaHint call. */
   postQuotaStamps: Array<{ untilMs: number; nowMs: number }>;
+  /** Issue #6185: the injected zero-dispatch streak counter (absent = zero). */
+  worklessStreak: number;
+  /** Issue #6185: how many times endRun reset the streak. */
+  worklessStreakResets: number;
 }
 
 function newStore(): MemStore {
@@ -104,6 +109,8 @@ function newStore(): MemStore {
     outcomes: new Map(),
     worklessStamps: [],
     postQuotaStamps: [],
+    worklessStreak: 0,
+    worklessStreakResets: 0,
   };
 }
 
@@ -112,6 +119,8 @@ interface FixtureOpts {
   nowMs?: number;
   /** Liveness override. Defaults to "every pid is alive". */
   isPidAlive?: (pid: number) => boolean;
+  /** Issue #6185: overrides the streak increment (throw / null / garbage). */
+  bumpStreak?: () => Promise<number | null>;
 }
 
 const FIXED_NOW_MS = 1_750_000_000_000; // 2025-06-15T14:13:20.000Z, stable.
@@ -223,6 +232,17 @@ function makeDeps(store: MemStore, opts: FixtureOpts = {}): AutopilotRunsDeps & 
     async stampWorklessHint(worklessUntilMs, nowMsArg) {
       store.worklessStamps.push({ worklessUntilMs, nowMs: nowMsArg });
       return worklessUntilMs;
+    },
+    // Issue #6185: in-memory streak counter; `opts.bumpStreak` overrides the
+    // increment to simulate an unreadable streak.
+    async bumpWorklessStreak() {
+      if (opts.bumpStreak) return opts.bumpStreak();
+      store.worklessStreak += 1;
+      return store.worklessStreak;
+    },
+    async resetWorklessStreak() {
+      store.worklessStreakResets += 1;
+      store.worklessStreak = 0;
     },
     // Issue #4836: capture-only fake for the post-quota cooldown stamp.
     async stampPostQuotaHint(untilMs, nowMsArg) {
@@ -456,6 +476,110 @@ describe("endRun — injected deps (#2158)", () => {
 
     await endRun({ run_id: "run-budget", cause: "budget" } as any, deps);
     assert.equal(store.worklessStamps.length, 0);
+  });
+
+  // Issue #6185 — consecutive zero-dispatch idle exits grow the window.
+  async function idleZero(store: MemStore, deps: ReturnType<typeof makeDeps>, id: string) {
+    await startRun({ run_id: id, limits: {} } as any, deps);
+    await endRun({ run_id: id, cause: "idle" } as any, deps);
+  }
+  const stampedSec = (store: MemStore, i: number) =>
+    (store.worklessStamps[i].worklessUntilMs - FIXED_NOW_MS) / 1000;
+
+  test("consecutive zero-dispatch idle exits stamp a growing window up to the ceiling", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    for (let i = 0; i < 4; i++) await idleZero(store, deps, `run-grow-${i}`);
+    assert.equal(store.worklessStamps.length, 4);
+    for (let i = 0; i < 4; i++) {
+      assert.equal(stampedSec(store, i), worklessWindowSec(i), `exit #${i + 1}`);
+    }
+    assert.ok(stampedSec(store, 1) > stampedSec(store, 0), "second window grows");
+    assert.equal(stampedSec(store, 3), stampedSec(store, 2), "window stops at the ceiling");
+  });
+
+  test("a run that dispatched resets the streak, so the next empty idle exit stamps the base window", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    await idleZero(store, deps, "run-r0");
+    await idleZero(store, deps, "run-r1");
+    await startRun({ run_id: "run-r2", limits: {} } as any, deps);
+    store.runs.get("run-r2")!.dispatches = "2";
+    await endRun({ run_id: "run-r2", cause: "idle" } as any, deps);
+    assert.equal(store.worklessStreakResets, 1);
+    assert.equal(stampedSec(store, 2), WORKLESS_BACKOFF_POSTWORK_DEFAULT_SEC, "post-work window");
+    await idleZero(store, deps, "run-r3");
+    assert.equal(stampedSec(store, 3), WORKLESS_BACKOFF_DEFAULT_SEC, "streak restarted");
+  });
+
+  test("a dispatching run that ends non-idle still resets the streak and stamps nothing", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    await idleZero(store, deps, "run-nb0");
+    await startRun({ run_id: "run-nb1", limits: {} } as any, deps);
+    store.runs.get("run-nb1")!.dispatches = "3";
+    await endRun({ run_id: "run-nb1", cause: "budget" } as any, deps);
+    assert.equal(store.worklessStreak, 0);
+    assert.equal(store.worklessStamps.length, 1, "only the first idle exit stamped");
+  });
+
+  test("a non-idle zero-dispatch exit neither increments nor clears the streak", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    await idleZero(store, deps, "run-ni0");
+    await startRun({ run_id: "run-ni1", limits: {} } as any, deps);
+    await endRun({ run_id: "run-ni1", cause: "budget" } as any, deps);
+    assert.equal(store.worklessStreak, 1);
+    assert.equal(store.worklessStreakResets, 0);
+  });
+
+  test("an unparseable dispatches count leaves the streak untouched", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    await idleZero(store, deps, "run-gs0");
+    await startRun({ run_id: "run-gs1", limits: {} } as any, deps);
+    store.runs.get("run-gs1")!.dispatches = "not-a-number";
+    await endRun({ run_id: "run-gs1", cause: "idle" } as any, deps);
+    assert.equal(store.worklessStreak, 1);
+    assert.equal(store.worklessStreakResets, 0);
+  });
+
+  for (const [label, bump] of [
+    ["throws", async () => { throw new Error("redis down"); }],
+    ["returns null", async () => null],
+    ["returns a non-integer", async () => 1.5],
+    ["returns a non-positive count", async () => 0],
+  ] as Array<[string, () => Promise<number | null>]>) {
+    test(`an unreadable streak (increment ${label}) stamps the base window and still ends the run`, async () => {
+      const store = newStore();
+      const deps = makeDeps(store, { bumpStreak: bump });
+      await startRun({ run_id: "run-unread", limits: {} } as any, deps);
+      const r = await endRun({ run_id: "run-unread", cause: "idle" } as any, deps);
+      assert.equal((r as any).ok, true);
+      assert.equal(stampedSec(store, 0), WORKLESS_BACKOFF_DEFAULT_SEC);
+    });
+  }
+
+  test("a throwing streak reset never changes the run-end verdict", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    deps.resetWorklessStreak = async () => {
+      throw new Error("redis down");
+    };
+    await startRun({ run_id: "run-rst-boom", limits: {} } as any, deps);
+    store.runs.get("run-rst-boom")!.dispatches = "1";
+    const r = await endRun({ run_id: "run-rst-boom", cause: "idle" } as any, deps);
+    assert.equal((r as any).ok, true);
+    assert.equal(stampedSec(store, 0), WORKLESS_BACKOFF_POSTWORK_DEFAULT_SEC);
+  });
+
+  test("a deduped run-end re-POST does not count the streak a second time", async () => {
+    const store = newStore();
+    const deps = makeDeps(store);
+    await idleZero(store, deps, "run-dd");
+    await endRun({ run_id: "run-dd", cause: "idle" } as any, deps);
+    assert.equal(store.worklessStreak, 1);
+    assert.equal(store.worklessStamps.length, 1);
   });
 
   test("an unparseable dispatches count fails SAFE to had-work (no stamp)", async () => {
