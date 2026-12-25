@@ -90,6 +90,8 @@ export interface BuilderHealthBaselines {
   parentExceptionRate: BaselineEcho | null;
   firstPassQaYield: BaselineEcho | null;
   parkRatePerArm: BaselineEcho | null;
+  reviewRoundsPerMergedPr: BaselineEcho | null;
+  operatorRescuesPerMergedPr: BaselineEcho | null;
 }
 
 /** One Autopilot Run's raw inputs for the parent-exception fold. */
@@ -220,6 +222,27 @@ export function foldFirstPassQaYield(
   return { population, firstPass };
 }
 
+/**
+ * Review rounds over merged PRs: one entry per readable merged PR, `null` for a PR with no
+ * `QA-Verdict:` trailer. Unreviewed PRs are counted apart and never averaged in as 0 rounds.
+ */
+export function foldReviewRounds(
+  roundsPerPr: ReadonlyArray<number | null>,
+): { population: number; total: number; unreviewed: number } {
+  let population = 0;
+  let total = 0;
+  let unreviewed = 0;
+  for (const r of roundsPerPr) {
+    if (r === null) {
+      unreviewed += 1;
+      continue;
+    }
+    population += 1;
+    total += r;
+  }
+  return { population, total, unreviewed };
+}
+
 /** Per-arm park counts over one window of cap events (zero-filled over CAP_ARMS). */
 export function foldParkRate(
   events: readonly CapEventRecord[],
@@ -263,7 +286,13 @@ function asBaseline(v: unknown): BaselineEcho | null {
 export async function loadBuilderHealthBaselines(
   deps: Pick<LifecycleHealthDeps, "repoRoot" | "readFile"> = {},
 ): Promise<BuilderHealthBaselines> {
-  const none: BuilderHealthBaselines = { parentExceptionRate: null, firstPassQaYield: null, parkRatePerArm: null };
+  const none: BuilderHealthBaselines = {
+    parentExceptionRate: null,
+    firstPassQaYield: null,
+    parkRatePerArm: null,
+    reviewRoundsPerMergedPr: null,
+    operatorRescuesPerMergedPr: null,
+  };
   const read = deps.readFile ?? ((p: string) => fsReadFile(p, "utf8"));
   let doc: unknown;
   try {
@@ -281,6 +310,8 @@ export async function loadBuilderHealthBaselines(
     parentExceptionRate: asBaseline(d.parentExceptionRate?.baseline),
     firstPassQaYield: asBaseline(d.firstPassQaYield?.baseline),
     parkRatePerArm: asBaseline(d.parkRatePerArm?.baseline),
+    reviewRoundsPerMergedPr: asBaseline(d.reviewRoundsPerMergedPr?.baseline),
+    operatorRescuesPerMergedPr: asBaseline(d.operatorRescuesPerMergedPr?.baseline),
   };
 }
 

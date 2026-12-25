@@ -25,12 +25,13 @@
  * one new write) joined against GitHub on read:
  *
  *   - Autonomy Rate  — the headline metric (CONTEXT.md: **Autonomy Rate**).
- *                      A dispatch is autonomous iff its PR was merged by the
- *                      auto-merge bot AND its issue/PR timeline never carried
- *                      an `operator-approved` or `ready-for-human` label AND no
- *                      human authored a review or commit — i.e. nothing on the
- *                      closed escalation list (ADR-0005) was touched. An
- *                      automated rebase is NOT intervention.
+ *                      A merged PR is autonomous iff neither it nor an issue it
+ *                      closes carries a recorded rescue (**Operator Rescue**: a
+ *                      `QA-Override:` line, an unplanned release from a hold, or
+ *                      a `Hydra-Cap-Reset:` marker). Who merged, reviewed or
+ *                      committed is not read — agents and the operator share a
+ *                      login. The same walk yields review rounds and rescues per
+ *                      merged PR, reported with merge volume.
  *   - Time-to-merge  — dispatch-open -> merged latency, median + p90.
  *
  * Plus the scope-violation-rate from the one other new persisted signal
@@ -57,9 +58,13 @@
  */
 
 import { type GhPrView } from "./autonomy-classifier.ts";
+import type { DiscussionBodiesResult } from "../github/view-pr.ts";
+import type { ReadJournalResult } from "../redis/lifecycle-journal.ts";
 import {
   computeAutonomyRate,
   type AutonomyRateMetric,
+  type OperatorRescuesPerMergedPrMetric,
+  type ReviewRoundsPerMergedPrMetric,
   type TimeToMergeMetric,
 } from "./autonomy-rate.ts";
 import { getAggregateStats } from "../metrics/aggregate.ts";
@@ -145,6 +150,12 @@ export interface BuilderHealthScorecard {
   parentExceptionRate: ParentExceptionRateMetric | null;
   firstPassQaYield: FirstPassQaYieldMetric | null;
   parkRatePerArm: ParkRatePerArmMetric | null;
+  /**
+   * #6189: the two builder results that stand in for an outcome row, each a flat
+   * Metric|null slot reporting merge volume beside it. `null` = the whole fan-out failed.
+   */
+  reviewRoundsPerMergedPr: ReviewRoundsPerMergedPrMetric | null;
+  operatorRescuesPerMergedPr: OperatorRescuesPerMergedPrMetric | null;
 }
 
 export interface BuilderHealthDeps {
@@ -157,6 +168,10 @@ export interface BuilderHealthDeps {
   listPrLinksSince?: (sinceMs: number) => Promise<Array<Record<string, string>>>;
   /** Override the GitHub PR-view reader (one call per PR). Tests pass a stub. */
   fetchPrView?: (prNumber: number) => Promise<GhPrView | null>;
+  /** Overrides for the #6189 rescue-evidence readers (PR bodies, closing-issue comments, journal). */
+  readPrBodies?: (repo: string, prNumber: number) => Promise<DiscussionBodiesResult>;
+  readIssueBodies?: (repo: string, issue: number) => Promise<DiscussionBodiesResult>;
+  readJournal?: (repo: string, issue: number) => Promise<ReadJournalResult>;
   /** Override the aggregate-stats reader. */
   getAggregateStats?: typeof getAggregateStats;
   /** Override the metrics-trend reader. */
@@ -229,6 +244,8 @@ export async function getBuilderHealthScorecard(
     parentExceptionRate: settledOrNull(parentExceptionResult, "parent-exception-rate"),
     firstPassQaYield: settledOrNull(firstPassResult, "first-pass-qa-yield"),
     parkRatePerArm: settledOrNull(parkRateResult, "park-rate-per-arm"),
+    reviewRoundsPerMergedPr: settledOrNull(autonomyResult, "review-rounds")?.reviewRounds ?? null,
+    operatorRescuesPerMergedPr: settledOrNull(autonomyResult, "operator-rescues")?.operatorRescues ?? null,
   };
 }
 
