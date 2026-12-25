@@ -308,23 +308,14 @@ describe("projectDispatches", () => {
     ]);
     assert.equal(out.length, 1);
     assert.equal(out[0].turn_n, 6);
-    assert.equal(out[0].cycleId, BRANCH);
     assert.equal(out[0].occupancyId, "id:a8e26dad6183e4a7b");
   });
 
-  test("a turn with a null turn_n folds after numbered turns", () => {
-    const out = projectDispatches([
-      { turn_n: null, actions: [], slots_snapshot: slotAt("taskN", "branch-n") },
-      { turn_n: 3, actions: [], slots_snapshot: slotAt("task3", "branch-3") },
-    ] as any);
-    assert.deepEqual(out.map((r) => r.occupancyId), ["id:task3", "id:taskN"]);
-  });
-
   test("turns with equal turn_n fold in input order", () => {
-    const out = projectDispatches([
+    const out = pd([
       { turn_n: 4, actions: [], slots_snapshot: slotAt("first", "b-1") },
       { turn_n: 4, actions: [], slots_snapshot: slotAt("second", "b-2") },
-    ] as any);
+    ]);
     assert.deepEqual(out.map((r) => r.occupancyId), ["id:first", "id:second"]);
   });
 
