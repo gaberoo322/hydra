@@ -388,10 +388,6 @@ of the worktree-guard preamble exists: the default block's
 state of a self-isolated class, so carrying the default preamble, or worse both,
 is a guaranteed false-abort. Carry the variant instead.
 
-### Why a trial-arm `dev_orch` has its own variant
-
-The pre-PR review trial (ADR-0046 amendment) hands a `dev_orch` implementer one fresh reviewer over its committed diff before the PR opens. Only that single spawn, made with `run_in_background: false`, is allowed, for the same reason as the `qa_orch` fan-out: a blocking spawn cannot outlive the turn. The renderer reads the arm from `scripts/qa/packet.ts --pre-pr --arm-only` and swaps in the trial block for trial-arm dispatches that open a PR; control-arm, switch-off, forward-fix and unpinned dispatches keep the flat ban, so a dispatch carries exactly one forbidden-ending block.
-
 ### Why `qa_orch` has its own variant
 
 **`qa_orch` dispatches carry their OWN forbidden-ending preamble variant, a

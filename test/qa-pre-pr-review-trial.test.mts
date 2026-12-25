@@ -274,11 +274,11 @@ describe("foldPrePrTrial", () => {
     assert.deepEqual(report.buckets["trial-not-run"].prs, [3]);
   });
 
-  test("first-review pass rate counts only a round-1 trailer naming that PR", () => {
+  test("first-review pass rate counts only the first-round trailer naming that PR", () => {
     const report = foldPrePrTrial([
       pr(1, "Pre-PR-Review: arm=control ran=no", [trailer(1, 1, "PASS")], null),
       pr(2, "Pre-PR-Review: arm=control ran=no", [trailer(2, 1, "FAIL"), trailer(2, 2, "PASS")], null),
-      // another PR's round-1 PASS quoted in a comment must not count for PR 3
+      // a PASS trailer naming another PR must not count for PR 3
       pr(3, "Pre-PR-Review: arm=control ran=no", [trailer(99, 1, "PASS")], null),
     ]);
     const c = report.buckets.control;

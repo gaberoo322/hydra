@@ -723,7 +723,7 @@ survives a reap; nothing after it does.
 **`dev_orch` trial-arm dispatches carry a FOURTH, separately-headed variant
 (ADR-0046 pre-PR review trial) — REPLACING the flat-ban block above, never
 composed with it.** The renderer picks it only when the trial-arm script
-(`scripts/qa/packet.ts --pre-pr --arm-only`, the one home of the arm choice)
+(the arm-only form of the pre-PR packet mode in `scripts/qa/packet.ts`, the one home of the arm choice)
 names the `trial` arm for a pinned issue whose intent opens a PR; every other
 `dev_orch` dispatch keeps the flat ban above. It permits exactly one blocking
 reviewer spawn at the dev child flow's pre-PR review step:

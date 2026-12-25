@@ -551,7 +551,8 @@ def dev_orch_is_trial_arm(action: dict) -> bool:
     """True iff this dev_orch dispatch carries the one-blocking-reviewer block."""
     try:
         intent = db.dispatch_intent(action)
-    except ValueError:
+    except ValueError as exc:
+        print(f"render-dispatch: trial-arm: {exc}", file=sys.stderr)
         return False
     if intent is None or intent.kind not in TRIAL_ELIGIBLE_KINDS:
         return False

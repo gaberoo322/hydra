@@ -404,11 +404,12 @@ The arm lives in one script, never in this prose: run it once, with the PR body 
 mechanical gates already checked, and read the JSON it prints.
 
 ```bash
+: "${ISSUE_NUMBER:?set to the anchor issue number}" "${PR_BODY_FILE:?set to the checked body file}"
 node --experimental-strip-types scripts/qa/packet.ts --pre-pr --issue "$ISSUE_NUMBER" --body-file "$PR_BODY_FILE"
 ```
 
-It always exits 0 for a built or degraded packet (non-zero only on a usage error: skip the review and record nothing).
-Branch on `.arm`:
+A usage error is the only non-zero exit (skip the review and record nothing); a degraded or failed packet still
+succeeds with the arm and a named reason. Branch on `.arm`:
 
 - `off` — no review, no record line; the flow is unchanged.
 - `control` — no review; put `.recordLineNotRun` in the PR body as its own line.
