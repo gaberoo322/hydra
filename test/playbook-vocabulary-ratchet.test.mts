@@ -102,6 +102,8 @@ const SHAPE_FIXTURES = {
   "dead-fence-var": { hit: "```bash\nPR_NUM=1\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
   "unit-number": { hit: "Keep it at most 7 days.", miss: "Keep it for the retention window." },
+  "route-cite": { hit: "Read `/api/usage/eligibility` first.", miss: "Read the usage eligibility route's owner first." },
+  "exit-code": { hit: "The script exits 1 on failure.", miss: "A non-zero exit means the script failed." },
   "two-hop-filing": {
     hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
     miss: "File it with `npx tsx scripts/lifecycle.ts file`.",
@@ -536,6 +538,61 @@ describe("playbook-vocabulary-ratchet: the unit-number shape", () => {
 
   test("the ADR corpus does not count the shape", () => {
     assert.equal((ADR_SHAPES as readonly string[]).includes("unit-number"), false);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the route-cite shape", () => {
+  const rc = (text: string): string[] => hits(text, "route-cite");
+
+  test("a bare, backticked, verb-prefixed and host-prefixed route each hit once", () => {
+    assert.deepEqual(rc("Read /api/usage here, `/api/health`, GET /api/queue and localhost:4000/api/scheduler/status"), [
+      "1 route-cite /api/usage",
+      "1 route-cite /api/health",
+      "1 route-cite /api/queue",
+      "1 route-cite /api/scheduler/status",
+    ]);
+  });
+
+  test("a source path under src/api or dashboard/src/api is silent", () => {
+    assert.deepEqual(rc("Edit src/api/scout.ts and dashboard/src/api/ and the api/ folder."), []);
+  });
+
+  test("a fenced block and a Historical: line are skipped", () => {
+    assert.deepEqual(rc(["```bash", "curl /api/health", "```"].join("\n")), []);
+    assert.deepEqual(rc("Historical: /api/health"), []);
+  });
+
+  test("the ADR corpus does not count the shape", () => {
+    assert.equal((ADR_SHAPES as readonly string[]).includes("route-cite"), false);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the exit-code shape", () => {
+  const ec = (text: string): string[] => hits(text, "exit-code");
+
+  test("exit, exits, exited and exiting before a digit each hit, with code/status/of/is", () => {
+    assert.deepEqual(ec("It exits 1, exit 2, exited 3, exiting 4, exit code 5, exit status 6 and exit code of 7."), [
+      "1 exit-code exits 1",
+      "1 exit-code exit 2",
+      "1 exit-code exited 3",
+      "1 exit-code exiting 4",
+      "1 exit-code exit code 5",
+      "1 exit-code exit status 6",
+      "1 exit-code exit code of 7",
+    ]);
+  });
+
+  test("a non-zero exit means, exits non-zero, a bare exit code and a clean exit are silent", () => {
+    assert.deepEqual(ec("A non-zero exit means failure. It exits non-zero. Check the exit code. A clean exit."), []);
+  });
+
+  test("a fenced block and a Historical: line are skipped", () => {
+    assert.deepEqual(ec(["```bash", "exit 1", "```"].join("\n")), []);
+    assert.deepEqual(ec("Historical: exits 1"), []);
+  });
+
+  test("the ADR corpus does not count the shape", () => {
+    assert.equal((ADR_SHAPES as readonly string[]).includes("exit-code"), false);
   });
 });
 
