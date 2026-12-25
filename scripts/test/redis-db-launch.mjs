@@ -118,11 +118,10 @@
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, linkSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { compareCapture, fileCoverageDiff, testFilesFromArgs } from "./suite-count-check.mjs";
 import { buildPoolInvocations, parallelConcurrency, resolvePools, runPools } from "./test-pools.mjs";
@@ -223,11 +222,19 @@ export function deriveDbIndex(rootPath) {
 
 /**
  * Directory holding one claim file per fallback DB index (`db-<n>.pid`, body =
- * the owning launcher's pid). Process-local to this host: every launcher runs
- * as the same Unix user on the same machine, which is exactly the population
- * that shares Redis DBs 12..15.
+ * the owning launcher's pid). A FIXED host-wide path, not `os.tmpdir()`: runs
+ * with different `$TMPDIR` (sandboxed agents) must still see each other's
+ * claims. Every launcher runs as the same Unix user on the same machine, which
+ * is exactly the population that shares Redis DBs 12..15. Tests override it via
+ * HYDRA_TEST_REDIS_CLAIM_DIR (see `claimDirFromEnv`).
  */
-export const DB_CLAIM_DIR = join(tmpdir(), "hydra-test-redis-db-claims");
+export const DB_CLAIM_DIR = "/tmp/hydra-test-redis-db-claims";
+
+/** The claim dir for this process: the env override, else the host-wide default. */
+export function claimDirFromEnv(env = process.env) {
+  const override = env.HYDRA_TEST_REDIS_CLAIM_DIR;
+  return override && override.length > 0 ? override : DB_CLAIM_DIR;
+}
 
 /** True when `pid` names a live process (EPERM means it exists, just not ours). */
 export function pidIsAlive(pid) {
@@ -236,42 +243,84 @@ export function pidIsAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return err?.code === "EPERM";
+    // ESRCH = no such process (dead). EPERM = exists under another user (live).
+    // Anything else is unexpected: log it and treat the pid as dead.
+    if (err?.code === "EPERM") return true;
+    if (err?.code !== "ESRCH") {
+      console.error(`[redis-db-launch] WARN: kill(${pid}, 0) failed unexpectedly:`, err);
+    }
+    return false;
   }
 }
 
+/** Sentinel for an unreadable / unparsable claim body: never equals a live pid. */
+const GARBAGE_HOLDER = -1;
+
 function readClaimPid(file) {
   try {
-    return Number.parseInt(readFileSync(file, "utf8").trim(), 10);
+    const pid = Number.parseInt(readFileSync(file, "utf8").trim(), 10);
+    return Number.isInteger(pid) ? pid : GARBAGE_HOLDER;
   } catch (err) {
     if (err?.code === "ENOENT") return null;
     console.error(`[redis-db-launch] WARN: unreadable DB claim ${file}:`, err);
-    return NaN;
+    return GARBAGE_HOLDER;
+  }
+}
+
+/** A takeover lock older than this is a crashed claimer's leftover. */
+const TAKEOVER_LOCK_STALE_MS = 10_000;
+
+/** Atomically publish `ownerPid` at `file` (content visible before the name exists). */
+function publishClaim(file, ownerPid) {
+  const tmp = `${file}.${ownerPid}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${ownerPid}\n`);
+  try {
+    linkSync(tmp, file); // atomic, fails EEXIST if a claim exists
+    return true;
+  } catch (err) {
+    if (err?.code === "EEXIST") return false;
+    throw err;
+  } finally {
+    rmSync(tmp, { force: true });
   }
 }
 
 /**
- * Try to take the claim on one fallback DB. Exclusive-create the claim file; on
- * EEXIST the claim is stale (owner pid dead or body unparsable) it is replaced,
- * otherwise the DB is held. The stale owner is re-read right before the delete
- * so a rival that just reclaimed the same file is never unlinked.
+ * Try to take the claim on one fallback DB. The claim is published atomically
+ * (temp file + hard link), so a claim is never visible with an empty body. On
+ * EEXIST the holder is inspected: live => the DB is held. Stale (owner dead or
+ * body unparsable) => the takeover runs under a per-DB mkdir lock so two
+ * claimers can never both delete-and-recreate; a claimer that loses the lock
+ * treats the DB as held and moves on.
  */
 function tryClaimDb(db, ownerPid, lockDir, isAlive) {
   const file = join(lockDir, `db-${db}.pid`);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  if (publishClaim(file, ownerPid)) return file;
+  const holder = readClaimPid(file);
+  if (holder === null) return publishClaim(file, ownerPid) ? file : null;
+  if (holder !== GARBAGE_HOLDER && isAlive(holder)) return null;
+
+  const lock = `${file}.lock`;
+  try {
+    mkdirSync(lock);
+  } catch (err) {
+    if (err?.code !== "EEXIST") throw err;
     try {
-      writeFileSync(file, `${ownerPid}\n`, { flag: "wx" });
-      return file;
-    } catch (err) {
-      if (err?.code !== "EEXIST") throw err;
+      if (Date.now() - statSync(lock).mtimeMs > TAKEOVER_LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+    } catch (statErr) {
+      // intentional: the lock vanished between EEXIST and stat — its holder finished; skip this DB.
+      if (statErr?.code !== "ENOENT") throw statErr;
     }
-    const holder = readClaimPid(file);
-    if (holder !== null && isAlive(holder)) return null;
-    const recheck = readClaimPid(file);
-    if (recheck !== holder) return null;
-    rmSync(file, { force: true });
+    return null;
   }
-  return null;
+  try {
+    const current = readClaimPid(file);
+    if (current !== null && current !== GARBAGE_HOLDER && isAlive(current)) return null;
+    rmSync(file, { force: true });
+    return publishClaim(file, ownerPid) ? file : null;
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -283,7 +332,7 @@ function tryClaimDb(db, ownerPid, lockDir, isAlive) {
  */
 export function claimFallbackDb(
   rootPath,
-  { lockDir = DB_CLAIM_DIR, ownerPid = process.pid, isAlive = pidIsAlive, pool = FALLBACK_DB_INDEXES } = {},
+  { lockDir = claimDirFromEnv(), ownerPid = process.pid, isAlive = pidIsAlive, pool = FALLBACK_DB_INDEXES } = {},
 ) {
   mkdirSync(lockDir, { recursive: true });
   const start = Math.max(0, pool.indexOf(deriveDbIndex(rootPath)));
@@ -908,7 +957,7 @@ if (
   if (claim === null) {
     console.error(
       `[redis-db-launch] no free Redis DB: every fallback DB (${FALLBACK_DB_INDEXES.join(",")}) ` +
-        `is claimed by a live test run (claims in ${DB_CLAIM_DIR}). Wait for a run to finish, ` +
+        `is claimed by a live test run (claims in ${claimDirFromEnv()}). Wait for a run to finish, ` +
         "or set REDIS_URL to a DB you own.",
     );
     process.exit(1);
