@@ -78,26 +78,6 @@ def _dirty_forward_fix_signal(
     return _issue_pr_branch_signal(state, events, "orch_dirty_forward_fix")
 
 
-def dev_orch_pin_present(state: dict, events: list[dict]) -> bool:
-    """Does a resume or forward-fix pin make this turn's `dev_orch` pick a pinned one (#6170)?
-
-    The zero-yield back-off holds only the UNPINNED fresh pick, so its idle
-    predicate asks this before the selector runs. Mirrors the selector's pin
-    arms and their parked belt (#5319): the queued stall record, the no-PR
-    durable pin, the dirty forward-fix and the durable resume pick. Pure."""
-    resume_pending = state.get("dev_resume_pending") if isinstance(state, dict) else None
-    if isinstance(resume_pending, list) and resume_pending:
-        return True
-    nopr_anchor = _orch_anchor_signal(state, "orch_dev_resume_nopr_anchor")
-    if nopr_anchor is not None and not _is_parked_anchor(state, events, nopr_anchor):
-        return True
-    dirty_fix = _dirty_forward_fix_signal(state, events)
-    if dirty_fix is not None and not _is_parked_anchor(state, events, dirty_fix[0]):
-        return True
-    resume_pick = _dev_resume_pick_signal(state, events)
-    return resume_pick is not None and not _is_parked_anchor(state, events, resume_pick[0])
-
-
 def _select_slot_dev_orch(
     cls: str,
     state: dict,
@@ -413,16 +393,9 @@ def _select_slot_dev_orch(
                 f"concept (per-anchor gate, #3711)"
             ),
         )
-    # Issue #6170: the ONLY zero-yield increment for dev_orch, on the unpinned
-    # Fresh return — resumes, forward-fixes, the grill-clear pin, suppressed
-    # turns and selector-None turns never reach it. The stamp carries the
-    # current R/P fingerprint (the same one-home helper dev_target uses).
-    entry = _zero_yield_entry(state, cls)
-    _stamp_zero_yield(state, cls, now, fingerprint=_zero_yield_set_fingerprint(state, events, cls))
-    reason = "orch board has ready-for-agent issues"
-    if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
-        reason += f" (zero-yield back-off rung elapsed, streak={entry['streak'] + 1})"
-    return make_dispatch(cls, "hydra-dev", intent=Fresh(), reason=reason)
+    return make_dispatch(
+        cls, "hydra-dev", intent=Fresh(), reason="orch board has ready-for-agent issues"
+    )
 
 
 def _select_slot_dev_target(

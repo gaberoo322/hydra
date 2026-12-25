@@ -5730,6 +5730,37 @@ describe("decide.py — dev_orch zero-yield back-off (issue #6170)", () => {
     }
   });
 
+  test("a Fresh dispatch pinned to the grill-clear anchor is held like the bare pick", () => {
+    const signals = { ...idle, orch_pending_grill_anchor: "issue-6200", orch_dev_ready_anchor: "issue-6068" };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(3, nowSec() - HOUR, FP) }), null);
+    assert.equal(findAction(plan, isDevOrch), undefined);
+    assert.equal(plan.debug.dev_orch_backoff.streak, 3);
+  });
+
+  test("a Fresh dispatch on an unreadable set below the first rung is emitted without stamping the ladder", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, orch_open_pr_numbers: null };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(1, last, FP) }), null, [], t);
+      assert.ok(findAction(plan, isDevOrch), "below the first rung the gate lets it through");
+      assert.deepEqual(persistedEntry(t), { streak: 1, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a turn where the selector finds no Fresh work leaves the ladder untouched", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      runDecide(ledgerState({ signals: { ...idle, orch_work_available: false }, zero_yield_backoff: zy(2, last, FP) }), null, [], t);
+      assert.deepEqual(persistedEntry(t), { streak: 2, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
   test("a durable resume pin dispatches inside the 24h rung and never stamps the ladder", () => {
     const t = makeTmp();
     try {

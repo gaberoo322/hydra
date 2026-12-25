@@ -318,6 +318,7 @@ from decide_base import (
     INTENT_KINDS_BY_SLOT,
     _INTENT_REGISTRY,
     ZERO_YIELD_BACKOFF_LADDER,
+    Fresh,
     _anchor_issue_number,
     _is_parked_anchor,
     _parked_prs,
@@ -325,9 +326,9 @@ from decide_base import (
     _needs_qa_target_pr_head,
     _needs_qa_target_pr_ref,
     _normalize_target_risk_surface,
-    _orch_anchor_signal,
     _orch_board_read_degraded,
     _signal_present,
+    _stamp_zero_yield,
     _target_dev_resume_pick_signal,
     _zero_yield_entry,
     _zero_yield_fingerprint,
@@ -348,7 +349,6 @@ from decide_selectors.cleanup import (
 from decide_selectors.design_concept import _select_slot_design_concept_orch
 from decide_selectors.design_qa import _select_signal_design_qa_target
 from decide_selectors.dev import (
-    dev_orch_pin_present,
     _select_slot_dev_orch,
     _select_slot_dev_target,
 )
@@ -717,8 +717,10 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 # literal branch when the signals are identical (both ride target_backfill_idle).
 # #5957 enrolled dev_target: its idle predicate is "work available, no resume
 # pin" and its reset is a SET CHANGE (R/P fingerprint), not a board signal.
-# #6170 enrolled dev_orch: its idle predicate is "work available, no pin of any
-# kind" and its reset is the same SET CHANGE over the Orchestrator R/P sets.
+# #6170 enrolled dev_orch, the first non-`_target` member: it is gated AFTER the
+# selector and only on a `Fresh` action (every resume / forward-fix intent
+# bypasses), stamped at emit by the pipeline rule, and reset by the same SET
+# CHANGE over the Orchestrator R/P sets once per turn against the real state.
 ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target", "dev_orch")
 
 # Wall-clock heartbeat: even with no signal, wake every 15 min to re-poll.
@@ -3341,10 +3343,10 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
-        # Zero-yield back-off (issues #5957, #6170): a PRE-selector gate for dev_target and dev_orch,
+        # Zero-yield back-off (issue #5957): a PRE-selector gate for dev_target,
         # after admission, the #4611 re-fire check and the WIP guard above, and
         # before the selector. The same shared helper the signal loop uses.
-        if cls in ("dev_target", "dev_orch") and _apply_zero_yield_gate(out, state, events, now, cls):
+        if cls == "dev_target" and _apply_zero_yield_gate(out, state, events, now, cls):
             continue
         # qa_target builder-in-flight hold (issue #4653 + the #4795 resume
         # arm) — checked BEFORE the selector, mirroring the #4475
@@ -3398,9 +3400,25 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
+        # Zero-yield back-off (issue #6170): a POST-selector gate for dev_orch, on a
+        # `Fresh` action only (the bare pick and the grill-clear pin alike). Every
+        # resume / forward-fix intent bypasses it, so no pin predicate is restated
+        # here (STD-DESIGN-NO-REIMPLEMENT); a held action is dropped, never emitted.
+        zy_fresh = cls == "dev_orch" and isinstance(dispatch_intent(action), Fresh)
+        if zy_fresh and _apply_zero_yield_gate(out, state, events, now, cls):
+            continue
         if lane.target_id is not None:
             action["targetId"] = lane.target_id  # #6067 INV-2: named-Target dispatches only
+        if zy_fresh:
+            _annotate_zero_yield_fire(action, state, cls)
         out.emit(action, reason=f"dispatch:{cls}")
+        # Issue #6170 (INV-5, INV-7): the ONLY zero-yield increment for dev_orch, 1:1
+        # with the emitted `Fresh` dispatch. An unreadable R/P read stamps nothing:
+        # the ladder neither advances nor loses its stored fingerprint.
+        if zy_fresh:
+            fingerprint = _zero_yield_set_fingerprint(state, events, cls)
+            if fingerprint is not None:
+                _stamp_zero_yield(state, cls, now, fingerprint=fingerprint)
         # Issue #4611 — plan-time stamp for a class carrying a re-fire
         # interval. Every gate that could drop the action has passed here, so
         # the stamp corresponds 1:1 to an emitted dispatch (the #1666
@@ -3437,6 +3455,15 @@ def _rule_pipeline_dispatch(
 
     out.debug["best_score"] = best_score
     return out
+
+
+def _annotate_zero_yield_fire(action: dict, state: dict, cls: str) -> None:
+    """Name the rung in a fire's reason once the ladder has climbed (#5957, #6170).
+
+    Read BEFORE the stamp, so the streak printed is the one this fire makes."""
+    streak = _zero_yield_entry(state, cls)["streak"]
+    if streak >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
+        action["reason"] = f"{action.get('reason') or 'dispatched'} (zero-yield back-off rung elapsed, streak={streak + 1})"
 
 
 def _apply_zero_yield_gate(
@@ -4136,11 +4163,17 @@ def decide(
     #      persists a changed zero_yield_backoff via the snapshot/compare writeback.
     zy_lanes = decide_lanes.Lanes(state, CLASS_TAXONOMY)
     if zy_lanes.named:
-        # #6067 INV-5: every enrolled class is a `_target` class, so a named fleet
-        # resets each Target's own streaks against that Target's own evidence.
+        # #6067 INV-5: a named fleet resets each Target's own `_target` streaks
+        # against that Target's own evidence. #6170 INV-11: a non-`_target` class
+        # (dev_orch) resets once, against the real state, even on an empty fleet
+        # where there is no lane to carry it.
+        target_zy = tuple(c for c in ZERO_YIELD_BACKOFF_CLASSES if c in zy_lanes.tcls)
         for lane in zy_lanes.each_target():
-            _reset_zero_yield_streaks(lane.state, events)
+            _reset_zero_yield_streaks(lane.state, events, target_zy)
             lane.commit()
+        _reset_zero_yield_streaks(
+            state, events, tuple(c for c in ZERO_YIELD_BACKOFF_CLASSES if c not in zy_lanes.tcls)
+        )
     else:
         _reset_zero_yield_streaks(state, events)
 
@@ -4517,13 +4550,9 @@ def _zy_idle_signal_present(state: dict, events: list[dict], cls: str) -> bool:
             and _target_dev_resume_pick_signal(state, events) is None
         )
     if cls == "dev_orch":
-        # #6170: only the unpinned fresh pick is held — never a resume or
-        # forward-fix pin, nor a grill-gated board (the selector yields or pins).
-        return (
-            _signal_present(state, events, "orch_work_available")
-            and _orch_anchor_signal(state, "orch_pending_grill_anchor") is None
-            and not dev_orch_pin_present(state, events)
-        )
+        # #6170: the gate runs AFTER the selector and only on a `Fresh` action, so
+        # the idle signal is just the board signal every Fresh pick already needs.
+        return _signal_present(state, events, "orch_work_available")
     return False
 
 
@@ -4553,7 +4582,9 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
     return False
 
 
-def _reset_zero_yield_streaks(state: dict, events: list[dict]) -> None:
+def _reset_zero_yield_streaks(
+    state: dict, events: list[dict], classes: tuple[str, ...] = ZERO_YIELD_BACKOFF_CLASSES
+) -> None:
     """INV-5 reset (#4999) — zero every enrolled class's streak on positive evidence.
 
     Runs once per turn from the decide composer, before BOTH dispatch loops
@@ -4563,7 +4594,7 @@ def _reset_zero_yield_streaks(state: dict, events: list[dict]) -> None:
     container = state.get("zero_yield_backoff")
     if not isinstance(container, dict):
         return
-    for cls in ZERO_YIELD_BACKOFF_CLASSES:
+    for cls in classes:
         entry = container.get(cls)
         if not isinstance(entry, dict) or not entry.get("streak"):
             continue

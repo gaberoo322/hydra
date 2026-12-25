@@ -1039,7 +1039,8 @@ def _stamp_zero_yield(state: dict, cls: str, now: int, fingerprint: str | None =
     The same sanctioned in-selector state mutation as `_stamp_triage_items`
     (#3729) / `_research_force_stamp` (#1666); main() persists a changed
     `zero_yield_backoff` via the snapshot-before/compare-after writeback.
-    Called ONLY from the selector, on the exact line it returns a dispatch —
+    Called ONLY at a class's one increment site — the selector's dispatch return
+    for the `_target` classes, the pipeline rule's emit for dev_orch (#6170) —
     nothing else increments.
 
     Known, accepted semantics: this is a PLAN-time stamp (the #3729 pattern),
