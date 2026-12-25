@@ -701,7 +701,7 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 }
 
 # Issue #4999 — the enrolment list (INV-9): a future enrolment
-# (cleanup_target / research_target, when evidence demands it) is a new entry
+# is a new entry
 # plus one literal read branch in each of _zy_idle_signal_present /
 # _zy_positive_evidence_present, not a rewrite of the gate/reset logic. The
 # idle and reset signal names live ONLY in those two helpers as string
@@ -715,7 +715,11 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 # literal branch when the signals are identical (both ride target_backfill_idle).
 # #5957 enrolled dev_target: its idle predicate is "work available, no resume
 # pin" and its reset is a SET CHANGE (R/P fingerprint), not a board signal.
-ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target")
+# #6163 enrolled research_target: idle is its board-empty trigger and ONLY ready
+# work resets it (needs-triage issues may sit on a wound-down Target forever).
+ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = (
+    "discover_target", "cleanup_target", "dev_target", "research_target",
+)
 
 # Wall-clock heartbeat: even with no signal, wake every 15 min to re-poll.
 WALL_CLOCK_HEARTBEAT_SEC = 900
@@ -3337,10 +3341,10 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
-        # Zero-yield back-off (issue #5957): a PRE-selector gate for dev_target,
+        # Zero-yield back-off (issues #5957, #6163): a PRE-selector gate for every pipeline class (a no-op for an unenrolled one),
         # after admission, the #4611 re-fire check and the WIP guard above, and
         # before the selector. The same shared helper the signal loop uses.
-        if cls == "dev_target" and _apply_zero_yield_gate(out, state, events, now, cls):
+        if _apply_zero_yield_gate(out, state, events, now, cls):
             continue
         # qa_target builder-in-flight hold (issue #4653 + the #4795 resume
         # arm) — checked BEFORE the selector, mirroring the #4475
@@ -4512,6 +4516,8 @@ def _zy_idle_signal_present(state: dict, events: list[dict], cls: str) -> bool:
             _signal_present(state, events, "target_board_work_available")
             and _target_dev_resume_pick_signal(state, events) is None
         )
+    if cls == "research_target":
+        return _signal_present(state, events, "target_board_research_due")
     return False
 
 
@@ -4537,6 +4543,9 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
         stored = _zero_yield_fingerprint(state, cls)
         current = _target_set_fingerprint(state, events)
         return stored is not None and current is not None and current != stored
+    if cls == "research_target":
+        # #6163 INV-3: ready work only — needs_triage_target does NOT reset it.
+        return _signal_present(state, events, "target_board_work_available")
     return False
 
 
