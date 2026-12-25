@@ -185,10 +185,9 @@ and survives relaunches via the Run Ledger carry-forward. Suppressed turns surfa
 Ns remaining`) plus `plan.debug.<class>_backoff`. `discover_target`
 and `cleanup_target` (#5051; same idle signal and reset set, the 1h cooldown
 still ANDs with the ladder) are enrolled, as are `dev_target` and `dev_orch`:
-idle means work available with no resume or forward-fix pin (a pinned dispatch
-never stamps), only an unpinned fresh dispatch increments, and the reset is a
-SET CHANGE — in the class's own ready lane or open PRs; an unreadable set
-HOLDS the ladder. `decide.py` is authoritative
+idle means work available with no resume pin, only a fresh
+dispatch increments, and the reset is a SET CHANGE in the class's ready lane
+or open PRs; an unreadable set HOLDS the ladder. `decide.py` is authoritative
 for the predicates and the enrolled classes. `research_target` is not enrolled:
 its 6h re-fire is within budget.
 
