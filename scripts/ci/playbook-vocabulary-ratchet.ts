@@ -335,12 +335,40 @@ interface FenceView {
   bound: ReadonlySet<string>;
 }
 
-/** One line inside an open fence; `historical` marks a `Historical:` line, `marker` a non-closing inner fence marker. */
+/**
+ * One line inside an open fence as a fence scan reads it: the shared shell view of the line, never its raw
+ * text (so a shape cannot match a comment or a quoted string by reading around the view). `historical` marks a
+ * `Historical:` line, `marker` a non-closing inner fence marker (its `code` and `expanded` are empty).
+ */
 interface FenceLine {
-  text: string;
   line: number;
   historical: boolean;
   marker: boolean;
+  /** The line outside any comment, string or heredoc body (a shell fence); the blockquote-stripped line in any other fence. */
+  code: string;
+  /** The line as the shell expands it: comments and single-quoted text dropped, double-quoted text kept (a shell fence). */
+  expanded: string;
+}
+
+/** One fenced shell block as the shared view saw it: the opener line and every line of the fence, markers included. */
+interface ShellFence {
+  line: number;
+  lines: readonly FenceLine[];
+}
+
+/**
+ * The one place a fence's raw lines become scan text. A shell fence (SHELL_INFO) drives one `shellStripper`
+ * across its lines, the blockquote prefix removed once; any other fence passes its blockquote-stripped text through,
+ * since no shape reads it as shell. Every walker over fenced lines opens its fence here.
+ */
+function openFenceView(info: string): (raw: string, line: number, historical: boolean, marker: boolean) => FenceLine {
+  const strip = SHELL_INFO.has(info) ? shellStripper() : null;
+  return (raw, line, historical, marker) => {
+    if (marker) return { line, historical, marker, code: "", expanded: "" };
+    const text = raw.replace(BLOCKQUOTE_PREFIX_RE, "");
+    const { code, expanded } = strip ? strip(text) : { code: text, expanded: text };
+    return { line, historical, marker, code, expanded };
+  };
 }
 
 /** Per-fence state of one fence entry: fed every line of the fence, then asked for its hits when the fence closes. */
@@ -356,6 +384,8 @@ interface FenceScan {
 interface FenceEntry {
   shape: string;
   open: (fence: FenceView) => FenceScan | null;
+  /** True when the scan reads the shared shell view of a fenced shell block (SHELL_VIEW_SHAPES lists these). */
+  shellView?: true;
   help?: string;
 }
 
@@ -371,17 +401,17 @@ function openShellLines(fence: FenceView): FenceScan | null {
   };
 }
 
-/** mktemp-no-trap: a `mktemp` call in a fenced shell block with no `trap` word anywhere in the block. */
+/** mktemp-no-trap: a `mktemp` call in a fenced shell block with no `trap` word anywhere in the block; both words are read outside comments, strings and heredoc bodies. */
 function openMktempNoTrap(fence: FenceView): FenceScan | null {
   if (!SHELL_INFO.has(fence.info)) return null;
   const mktemps: ScanHit[] = [];
   let trap = false;
   return {
-    line: ({ text, line, historical, marker }) => {
+    line: ({ code, line, historical, marker }) => {
       if (marker) return;
-      if (TRAP_RE.test(text)) trap = true;
+      if (TRAP_RE.test(code)) trap = true;
       if (historical) return;
-      for (const m of text.matchAll(MKTEMP_RE)) mktemps.push({ line, phrase: m[0] });
+      for (const m of code.matchAll(MKTEMP_RE)) mktemps.push({ line, phrase: m[0] });
     },
     close: () => (trap ? [] : mktemps),
   };
@@ -574,20 +604,18 @@ function assignedNames(code: string): { assigned: string[]; exported: string[] }
 }
 
 /**
- * The one per-block variable scan unbound-fence-var and dead-fence-var share: one shellStripper
- * pass over the block, recording what binds, what reads, what is assigned and what is exported.
+ * The one per-block variable scan unbound-fence-var and dead-fence-var share: one pass over
+ * the block's shared shell view, recording what binds, what reads, what is assigned and what is exported.
  */
 function scanBlockVars() {
-  const strip = shellStripper();
   const binds = new Set<string>();
   const reads = new Map<string, number>();
   const expands = new Set<string>();
   const assigns = new Map<string, number>();
   const exported = new Set<string>();
   let colonCommand = false;
-  const feed = ({ text, line, historical, marker }: FenceLine): void => {
+  const feed = ({ code, expanded, line, historical, marker }: FenceLine): void => {
     if (marker) return;
-    const { expanded, code } = strip(text.replace(BLOCKQUOTE_PREFIX_RE, ""));
     for (const re of [ASSIGN_RE, FOR_RE]) for (const m of code.matchAll(re)) binds.add(m[1]);
     for (const m of code.matchAll(READ_RE)) for (const name of readTargets(m[1], m[2])) binds.add(name);
     colonCommand ||= /^\s*:\s/.test(code);
@@ -642,22 +670,25 @@ function openDeadFenceVar(fence: FenceView): FenceScan | null {
 export const FENCE_SHAPES = [
   /** shell-lines: the lines inside fenced shell blocks (bash, sh, zsh, shell), one hit per block carrying its line count. The `Historical:` exemption does not apply: this shape counts a whole fenced block, not a line. */
   { shape: "shell-lines", open: openShellLines },
-  /** mktemp-no-trap: a `mktemp` call inside a fenced shell block (bash, sh, zsh, shell) with no `trap` word anywhere in the block: a trailing `rm -f` is skipped by an early `|| exit`, so only a `trap ... EXIT` cleans up on every path. One hit per `mktemp` call. */
+  /** mktemp-no-trap: a `mktemp` call inside a fenced shell block (bash, sh, zsh, shell) with no `trap` word anywhere in the block; a comment or a quoted string is not read, so a `trap` or `mktemp` named there neither discharges nor counts: a trailing `rm -f` is skipped by an early `|| exit`, so only a `trap ... EXIT` cleans up on every path. One hit per `mktemp` call. */
   {
     shape: "mktemp-no-trap",
     open: openMktempNoTrap,
+    shellView: true,
     help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
   },
   /** unbound-fence-var: a variable a fenced shell block (bash, sh, zsh, shell) reads and no command in that block binds; each Bash call is a fresh shell, so the value is silently empty. HOME, HYDRA_ROOT, the Target seam's exports and the file's frontmatter arguments are bound everywhere; single-quoted text, comments and quoted heredocs are not read. One hit per variable per block. */
   {
     shape: "unbound-fence-var",
     open: openUnboundFenceVar,
+    shellView: true,
     help: "unbound-fence-var: bind the variable in the same fenced block, or declare it as the block's input with a leading `: \"${VAR:?set VAR to <what>}\"` line; shell variables do not survive between Bash calls.",
   },
   /** dead-fence-var: a variable a fenced shell block (bash, sh, zsh, shell) assigns in an assignment-only command (`V=x`, `cmd || V=$?`) and no line of that block expands; each Bash call is a fresh shell and only printed output reaches the reader, so the value is dropped. An exported name is read by a child process and exempt; a prefix assignment (`V=x cmd`), a `name=value` argument word and a `for` / `read` target are not assignments. One hit per variable per block. */
   {
     shape: "dead-fence-var",
     open: openDeadFenceVar,
+    shellView: true,
     help: "dead-fence-var: print the value (`echo \"...$VAR...\"`) or drop the assignment; shell variables do not survive between Bash calls, so a variable the block never reads reaches nobody.",
   },
 ] as const satisfies readonly FenceEntry[];
@@ -665,7 +696,10 @@ export const FENCE_SHAPES = [
 /** One banned shape decided from a whole file, called once per findHits after the line walk. */
 interface FileEntry {
   shape: string;
-  scan: (file: string, text: string) => ScanHit[];
+  /** `shellFences` is the shared shell view of every fenced shell block of the file; a shape reading shell text reads it from there. */
+  scan: (file: string, text: string, shellFences: readonly ShellFence[]) => ScanHit[];
+  /** True when the scan reads the shared shell view of a fenced shell block (SHELL_VIEW_SHAPES lists these). */
+  shellView?: true;
   help?: string;
 }
 
@@ -675,15 +709,19 @@ interface BlockLine {
   text: string;
 }
 
-/** The text's blocks: blank-line-delimited prose paragraphs and whole fenced blocks. A `Historical:` line is left out of its block. */
+/** The text's raw blocks: blank-line-delimited prose paragraphs and whole non-shell fenced blocks. A `Historical:` line is left out of its block; a fenced shell block is left to the shared shell view. */
 function textBlocks(text: string): BlockLine[][] {
   const blocks: BlockLine[][] = [[]];
   let fence: OpenFence | null = null;
+  let shell = false;
   text.split("\n").forEach((line, i) => {
     const step = fenceStep(line, fence);
     if (step.kind === "open" || step.kind === "close") {
       fence = step.kind === "open" ? step.fence : null;
+      shell = step.kind === "open" && SHELL_INFO.has(step.info);
       blocks.push([]);
+    } else if (shell) {
+      // intentional: a shell fence's lines reach two-hop-filing through the shared shell view, not as raw text
     } else if (!fence && BLANK_LINE_RE.test(line)) {
       blocks.push([]);
     } else if (!HISTORICAL_EXEMPT_RE.test(line)) {
@@ -693,19 +731,38 @@ function textBlocks(text: string): BlockLine[][] {
   return blocks;
 }
 
-/** The command that starts at `from`: the rest of its line plus its backslash-continuation lines. */
-function commandText(text: string, from: number): string {
-  const lines = text.slice(from).split("\n");
-  let last = 0;
-  while (last < lines.length - 1 && /\\\s*$/.test(lines[last])) last++;
-  return lines.slice(0, last + 1).join("\n");
+/**
+ * The logical lines of a block: a line ending in a backslash continues onto the next, the backslash dropped and the
+ * pieces joined by one space. A logical line carries its first physical line. The one continuation join of this module.
+ */
+function joinContinuations(lines: readonly BlockLine[]): BlockLine[] {
+  const out: BlockLine[] = [];
+  let pending: BlockLine | null = null;
+  for (const { line, text } of lines) {
+    const piece = text.replace(/\\\s*$/, "");
+    if (pending) pending.text += ` ${piece}`;
+    else pending = { line, text: piece };
+    if (piece !== text) continue;
+    out.push(pending);
+    pending = null;
+  }
+  if (pending) out.push(pending);
+  return out;
 }
 
-/** One hit per first-state advance that follows a non-Target `gh issue create` in the same block. */
+/** The blocks two-hop-filing pairs within, as logical lines: each raw prose or non-shell block, and each fenced shell block read through the shared view (comments and single-quoted text dropped). */
+function twoHopBlocks(text: string, shellFences: readonly ShellFence[]): BlockLine[][] {
+  const shell = shellFences.map((f) =>
+    f.lines.filter((l) => !l.marker && !l.historical).map((l) => ({ line: l.line, text: l.expanded })),
+  );
+  return [...textBlocks(text), ...shell].map(joinContinuations);
+}
+
+/** One hit per first-state advance that follows a non-Target `gh issue create` in the same block of logical lines. */
 function twoHopHits(block: readonly BlockLine[]): ScanHit[] {
   const text = block.map((l) => l.text).join("\n");
   const create = Array.from(text.matchAll(ISSUE_CREATE_RE)).find(
-    (m) => !commandText(text, m.index + m[0].length).includes("TARGET_GH_REPO"),
+    (m) => !text.slice(m.index + m[0].length).split("\n", 1)[0].includes("TARGET_GH_REPO"),
   );
   if (!create) return [];
   return Array.from(text.matchAll(FIRST_STATE_ADVANCE_RE))
@@ -735,10 +792,11 @@ export const FILE_SHAPES = [
         .map((v) => ({ line: v.line, phrase: v.token })),
     help: "target-vocab: a Target's own domain vocabulary belongs in the Target's docs; point at them through the seam (`$TARGET_CAP_*`) instead of copying the term.",
   },
-  /** two-hop-filing: an Orchestrator Work Item filed by hand: a `gh issue create` followed, in the same paragraph or fenced block, by an `advance <issue> needs-triage`. A create addressed to the Target (outside the lifecycle seam) and a create with no first-state write (not a Work Item) are not hits. */
+  /** two-hop-filing: an Orchestrator Work Item filed by hand: a `gh issue create` followed, in the same paragraph or fenced block, by an `advance <issue> needs-triage`. A backslash-wrapped command is one command, and in a fenced shell block a commented-out or single-quoted create or advance is not read; a hit is reported at the first physical line of its command. A create addressed to the Target (outside the lifecycle seam) and a create with no first-state write (not a Work Item) are not hits. */
   {
     shape: "two-hop-filing",
-    scan: (_file, text) => textBlocks(text).flatMap(twoHopHits),
+    scan: (_file, text, shellFences) => twoHopBlocks(text, shellFences).flatMap(twoHopHits),
+    shellView: true,
     help: "two-hop-filing: file with one `npx tsx scripts/lifecycle.ts file` call (add --lane/--reason/--rationale for a lane other than needs-triage); docs/operator-playbooks/_fragments/issue-first-state.md holds the filing contract.",
   },
 ] as const satisfies readonly FileEntry[];
@@ -747,18 +805,39 @@ export const FILE_SHAPES = [
 export type Shape = (typeof LINE_SHAPES)[number]["shape"] | (typeof FENCE_SHAPES)[number]["shape"] | (typeof FILE_SHAPES)[number]["shape"];
 export const SHAPES: readonly Shape[] = [...LINE_SHAPES, ...FENCE_SHAPES, ...FILE_SHAPES].map((e) => e.shape);
 
+/** The shapes that read the shared shell view of a fenced shell block, derived from the `shellView` flag on the entry tables. */
+export const SHELL_VIEW_SHAPES: readonly Shape[] = [...FENCE_SHAPES, ...FILE_SHAPES]
+  .filter((e): e is typeof e & { shellView: true } => "shellView" in e && e.shellView === true)
+  .map((e) => e.shape);
+
 /** Every banned-shape hit in one playbook, in line order. The scanner owns fence structure and the Historical: exemption for line shapes; it names no shape. */
 export function findHits(file: string, text: string, avoidTerms: readonly string[]): Hit[] {
   const hits: Hit[] = [];
   const ctx: MatchContext = { avoid: avoidRegex(avoidTerms) };
   const bound: ReadonlySet<string> = new Set([...AMBIENT_VARS, ...frontmatterArguments(text)]);
-  let fence: (OpenFence & { scans: { shape: Shape; scan: FenceScan }[] }) | null = null;
+  const shellFences: ShellFence[] = [];
+  let fence:
+    | (OpenFence & {
+        scans: { shape: Shape; scan: FenceScan }[];
+        view: ReturnType<typeof openFenceView>;
+        info: string;
+        opener: number;
+        lines: FenceLine[];
+      })
+    | null = null;
   const closeFence = (): void => {
     if (!fence) return;
     for (const { shape, scan } of fence.scans) {
       for (const h of scan.close()) hits.push({ shape, ...h });
     }
+    if (SHELL_INFO.has(fence.info)) shellFences.push({ line: fence.opener, lines: fence.lines });
     fence = null;
+  };
+  const feedFence = (raw: string, lineNo: number, historical: boolean, marker: boolean): void => {
+    if (!fence) return;
+    const view = fence.view(raw, lineNo, historical, marker);
+    fence.lines.push(view);
+    for (const { scan } of fence.scans) scan.line(view);
   };
   text.split("\n").forEach((line, i) => {
     const lineNo = i + 1;
@@ -766,7 +845,7 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
     const step = fenceStep(line, fence);
     if (step.kind === "close") return closeFence();
     if (step.kind === "inner") {
-      for (const { scan } of fence?.scans ?? []) scan.line({ text: line, line: lineNo, historical, marker: true });
+      feedFence(line, lineNo, historical, true);
       return;
     }
     if (step.kind === "open") {
@@ -776,12 +855,10 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
         const scan = entry.open(view);
         if (scan) scans.push({ shape: entry.shape, scan });
       }
-      fence = { ...step.fence, scans };
+      fence = { ...step.fence, scans, view: openFenceView(step.info), info: step.info, opener: lineNo, lines: [] };
       return;
     }
-    if (fence) {
-      for (const { scan } of fence.scans) scan.line({ text: line, line: lineNo, historical, marker: false });
-    }
+    feedFence(line, lineNo, historical, false);
     if (historical) return;
     for (const entry of LINE_SHAPES) {
       if (entry.where === "prose" && fence) continue;
@@ -790,7 +867,7 @@ export function findHits(file: string, text: string, avoidTerms: readonly string
   });
   closeFence(); // an unclosed fence runs to the end of the file
   for (const entry of FILE_SHAPES) {
-    for (const h of entry.scan(file, text)) hits.push({ shape: entry.shape, ...h });
+    for (const h of entry.scan(file, text, shellFences)) hits.push({ shape: entry.shape, ...h });
   }
   return hits.sort((a, b) => a.line - b.line || SHAPES.indexOf(a.shape) - SHAPES.indexOf(b.shape));
 }
@@ -930,38 +1007,37 @@ export interface BareCall {
 /** Shell-runner words: a unit naming a CLI without one of these is prose about the file, not a call. */
 const RUNNER_RE = /(?<![\w-])(?:tsx|node)(?![\w-])/;
 
-/** The units a playbook can invoke from: each fenced logical line (backslash continuations joined) and each inline code span. */
+/** The units a playbook can invoke from: each fenced logical line (read through the shared view, backslash continuations joined) and each inline code span. */
 function invocationUnits(text: string): Array<{ line: number; unit: string }> {
   const units: Array<{ line: number; unit: string }> = [];
   let open: OpenFence | null = null;
-  let pending: { line: number; unit: string } | null = null;
+  let view: ReturnType<typeof openFenceView> | null = null;
+  let body: BlockLine[] = [];
+  const flush = (): void => {
+    for (const { line, text: unit } of joinContinuations(body)) units.push({ line, unit });
+    body = [];
+  };
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const step = fenceStep(lines[i], open);
     if (step.kind === "open") {
       open = step.fence;
+      view = openFenceView(step.info);
       continue;
     }
     if (step.kind === "close") {
       open = null;
-      if (pending) units.push(pending);
-      pending = null;
+      flush();
       continue;
     }
     if (step.kind === "inner") continue;
-    if (open) {
-      const body = lines[i];
-      const joined: { line: number; unit: string } = pending ?? { line: i + 1, unit: "" };
-      joined.unit += `${joined.unit ? " " : ""}${body.replace(/\\\s*$/, "")}`;
-      if (/\\\s*$/.test(body)) pending = joined;
-      else {
-        units.push(joined);
-        pending = null;
-      }
+    if (open && view) {
+      body.push({ line: i + 1, text: view(lines[i], i + 1, false, false).expanded });
       continue;
     }
     for (const m of lines[i].matchAll(/`([^`]+)`/g)) units.push({ line: i + 1, unit: m[1] });
   }
+  flush(); // an unclosed fence runs to the end of the file
   return units;
 }
 
