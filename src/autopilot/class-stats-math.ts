@@ -49,7 +49,7 @@
 
 import type { DispatchOutcomeRecord } from "../redis/dispatch-outcomes.ts";
 import type { AttributionEstimate } from "../outcome-attribution/index.ts";
-import { bucketCycleStatus } from "./cycle-status.ts";
+import { bucketDispatchOutcome } from "./cycle-status.ts";
 import { DISPATCH_CLASSES } from "../taxonomy/classes.ts";
 // ---------------------------------------------------------------------------
 // Tunables (named constants, not magic literals — mirrors the estimator's
@@ -162,6 +162,18 @@ const PRODUCER_CLASS_NAMES: ReadonlySet<string> = new Set(
   DISPATCH_CLASSES.filter((r) => PRODUCER_COST_CLASSES.has(r.costClass)).map(
     (r) => r.name,
   ),
+);
+
+/**
+ * Dev classes whose taxonomy scope is `target`. `cycle-merge-reconcile` skips
+ * Target rows, so no Target dispatch record is ever upgraded to `merged`: their
+ * merged count is "no evidence", never a measured zero. The scope comes from the
+ * taxonomy row, not a class-name pattern.
+ */
+const TARGET_DEV_CLASS_NAMES: ReadonlySet<string> = new Set(
+  DISPATCH_CLASSES.filter(
+    (r) => r.learningAgent === "executor" && r.scope === "target",
+  ).map((r) => r.name),
 );
 
 /** Classify a class name into its yield-metric role. Unknown → `other`. */
@@ -412,7 +424,9 @@ export function computeClassScoreboard(
       byClass.set(rec.className, acc);
     }
     acc.dispatches += 1;
-    if (bucketCycleStatus(rec.outcome) === "merged") acc.merged += 1;
+    // The confirmed-merge predicate, never `bucketCycleStatus`: it maps every
+    // `completed` dispatch to `merged`, so a no-PR hand-off would count as a merge.
+    if (bucketDispatchOutcome(rec.outcome) === "merged") acc.merged += 1;
   }
 
   // One row per dispatch class, in taxonomy order (a class with zero in-window
@@ -422,6 +436,23 @@ export function computeClassScoreboard(
     const role = classRole(name);
     const acc = byClass.get(name) ?? { dispatches: 0, merged: 0 };
     const dispatches = acc.dispatches;
+
+    if (TARGET_DEV_CLASS_NAMES.has(name)) {
+      // Target dev classes: merges are never recorded, so report no evidence
+      // (null) at every sample size rather than a fabricated zero merge rate.
+      return {
+        className: name,
+        role,
+        dispatches,
+        mergedCount: null,
+        mergeRate: null,
+        costUsdMicros: costFor(name),
+        costUsdMicrosPerMerge: null,
+        beta: null,
+        betaSuspect: null,
+        verdict: "insufficient-sample",
+      };
+    }
 
     if (dispatches < minSample) {
       // Below the floor → no verdict, regardless of role (null-vs-zero).

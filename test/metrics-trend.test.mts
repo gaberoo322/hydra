@@ -99,12 +99,15 @@ describe("merge readers route through countsAsMerge (issue #4747)", () => {
   });
 
   it("cost-efficiency / cost-per-merged-pr handlers exclude QA rows from mergedPrCount (AC3)", async () => {
+    const at = new Date("2026-06-15T12:00:00.000Z");
     const mixed = [
-      { anchorType: "qa-review", tasksMerged: 1, status: "merged" },
-      { anchorType: "work-queue", tasksMerged: 1, status: "merged" },
+      { anchorType: "qa-review", tasksMerged: 1, status: "merged", recordedAt: "2026-06-14T10:00:00.000Z" },
+      { anchorType: "work-queue", tasksMerged: 1, status: "merged", recordedAt: "2026-06-14T09:00:00.000Z" },
+      { anchorType: "work-queue", tasksMerged: 0, status: "failed", recordedAt: "2026-06-12T09:00:00.000Z" },
     ];
     const seen: Record<string, number> = {};
     const router = createMetricsCostRouter({
+      now: () => at,
       getMetricsTrend: async () => mixed as any,
       getCostPerMergedPr: async (n: number) => {
         seen.perMergedPr = n;

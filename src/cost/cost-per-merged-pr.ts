@@ -45,6 +45,67 @@ export interface CostPerMergedPrResult {
 }
 
 /**
+ * The UTC calendar day (`YYYY-MM-DD`) of an ISO `recordedAt` value, or `null`
+ * when it is missing or unparseable. A row with no usable day never counts toward
+ * a windowed merge total.
+ */
+export function utcDayOf(recordedAt: unknown): string | null {
+  if (typeof recordedAt !== "string" || recordedAt.trim() === "") return null;
+  const ms = Date.parse(recordedAt);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** The window the token half and the merge half are both computed over. */
+export interface CostWindowPlan {
+  /** The `days` the caller asked for. */
+  requestedDays: number;
+  /** Whole UTC days actually covered: the trailing days the merge feed fully covers. */
+  coveredDays: number;
+  /** The covered UTC days (`YYYY-MM-DD`), newest first. */
+  dates: string[];
+  /** `"merge-feed"` when the feed's depth cut the window short, else `null`. */
+  windowLimitedBy: "merge-feed" | null;
+}
+
+/**
+ * Pure: cut the requested trailing window down to the days the merge feed fully
+ * covers, so the token total and the merged-PR count always span the same whole
+ * UTC days (never a 30-day token sum over a 7-day merge feed).
+ *
+ * A day is fully covered when it is later than the UTC day of the OLDEST feed
+ * row: the oldest row's own day may be only partly present (the feed is a capped
+ * read of rows that also expire), so it is dropped. With no usable `recordedAt`,
+ * or an oldest row dated today, no day is covered. Never throws.
+ *
+ * @param recordedAts The feed rows' `recordedAt` values, in any order.
+ */
+export function planCostWindow(
+  recordedAts: readonly unknown[],
+  requestedDays: number,
+  now: Date = new Date(),
+): CostWindowPlan {
+  const requested =
+    Number.isFinite(requestedDays) && requestedDays > 0 ? Math.floor(requestedDays) : 1;
+  const days = recordedAts.map(utcDayOf).filter((d): d is string => d !== null);
+  const oldest = days.length > 0 ? days.reduce((a, b) => (a < b ? a : b)) : null;
+  const dates: string[] = [];
+  if (oldest !== null) {
+    for (let i = 0; i < requested; i++) {
+      const day = dateStringDaysAgo(i, now);
+      if (day <= oldest) break;
+      dates.push(day);
+    }
+  }
+  return {
+    requestedDays: requested,
+    coveredDays: dates.length,
+    dates,
+    windowLimitedBy: dates.length < requested ? "merge-feed" : null,
+  };
+}
+
+/**
  * Pure projection: derive the cost-per-merged-PR ratio from an already-summed
  * token total and an already-counted merged-PR count.
  *
