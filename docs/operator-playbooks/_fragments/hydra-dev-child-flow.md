@@ -344,14 +344,14 @@ blanket writer's output. A raised row needs a PR-body `Baseline-raise:` line
 - Any other ratchet baseline (word counts, skill size): edit only your files'
   rows by hand; run no unscoped writer.
 - Commit the edited `test/fixtures/*-baseline.json` rows in the SAME PR.
-- Then, with the baseline edits committed, run the strict check on Gate 1's body file:
+- Then, with the baseline edits committed, run the strict check on the reconcile dry-run's body file:
   ```bash
-  : "${PR_BODY_FILE:?the body file Gate 1 checks}"
+  : "${PR_BODY_FILE:?the body file the reconcile dry-run checks}"
   git fetch origin --quiet
   npx tsx scripts/ci/baseline-raise-check.ts --base origin/master --head HEAD --strict --body-file "$PR_BODY_FILE"
   ```
   Exit `1`: a loosened row lacks a line; paste each printed line into the body
-  (re-run Gate 1) or revert the row. Exit `3`: nothing was checked; fix and
+  (re-run the dry-run) or revert the row. Exit `3`: nothing was checked; fix and
   re-run, never read it as a pass.
 
 ### Gate 3 — suite + test typecheck green, in the foreground
