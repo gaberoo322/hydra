@@ -856,6 +856,7 @@ def _fire_reflection_record(
     *,
     task_id: str | None = None,
     task_title: str | None = None,
+    repo: str | None = None,
 ) -> None:
     """Best-effort POST to /api/autopilot/reflection-record (issue #1119).
 
@@ -893,6 +894,10 @@ def _fire_reflection_record(
         payload["taskTitle"] = task_title
     if task_id:
         payload["cycleId"] = task_id
+    if repo:
+        # Target dispatch: key the reflection under the Target's repo. An absent
+        # `repo` means the Orchestrator at the HTTP edge (ADR-0048 Decision 9).
+        payload["repo"] = repo
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{HYDRA_API_BASE}/api/autopilot/reflection-record",
@@ -1314,6 +1319,9 @@ def _find_failure_log_entry(state: dict, task_id: str) -> dict | None:
     return None
 
 
+_REPO_UNRESOLVED = object()  # sentinel: "no repo resolved yet" (None means resolved-and-absent)
+
+
 def _fire_reflection_for_completion(
     state: dict,
     anchor_ref: str | None,
@@ -1322,6 +1330,9 @@ def _fire_reflection_for_completion(
     *,
     task_title: str | None = None,
     pr_exists: bool | None = None,
+    cls: str = "",
+    target_id: str | None = None,
+    target_repo: object = _REPO_UNRESOLVED,
 ) -> None:
     """Fire a per-anchor failure reflection from the reap-completion path (issue #1820).
 
@@ -1421,12 +1432,30 @@ def _fire_reflection_for_completion(
         # rate/limit-shaped terminal).
         cue = "token budget hard limit exceeded — dispatch abandoned"
     pattern = _classify_failure_pattern(cue)
+    repo: str | None = None
+    if cls.endswith("_target"):
+        # Target dispatch: the reflection is keyed under the Target's repo, never
+        # the Orchestrator's. Reuse the repo run_completion already resolved
+        # (a None result is not retried); resolve only now that a fire is certain.
+        resolved = (
+            resolve_target_repo(target_id) if target_repo is _REPO_UNRESOLVED else target_repo
+        )
+        if not isinstance(resolved, str) or not resolved:
+            msg = (
+                f"reflection_record_skipped anchor={anchor_ref} target={target_id or '(current)'} "
+                f"cause=target-repo-unresolved — no reflection written under the Orchestrator repo"
+            )
+            print(f"[autopilot] reap: {msg}", file=sys.stderr)
+            _append_log(msg)
+            return
+        repo = resolved
     _fire_reflection_record(
         anchor_ref,
         pattern,
         cue,
         task_id=task_id,
         task_title=task_title,
+        repo=repo,
     )
 
 
@@ -2161,6 +2190,8 @@ def run_completion(cls: str, task_id: str, total_tokens: int, skill: str | None,
     _fire_reflection_for_completion(
         s, snap.anchor_ref, task_id, soft_cap_hit,
         task_title=skill, pr_exists=pr_exists,
+        cls=cls, target_id=target_id,
+        target_repo=target_repo if cls == "dev_target" and snap.anchor_ref else _REPO_UNRESOLVED,
     )
 
     # Issue #3866: a dev_orch completion that opened no PR is a STALL, not a
@@ -2269,7 +2300,7 @@ def run_reconcile_seeded(state_path: str) -> int:
         if not isinstance(slots, dict):
             return 0
         slot = slots.get("dev_orch")
-        if not isinstance(slot, dict) or slot.get("_source") != "inflight-seed":
+        if not isinstance(slot, dict) or not run_ledger.is_inflight_seed(slot):
             return 0
         task_id = str(slot.get("task_id") or "")
         anchor_ref = _read_anchor_deposit(task_id) or slot.get("anchor")

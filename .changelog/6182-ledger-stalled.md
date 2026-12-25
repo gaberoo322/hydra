@@ -1,0 +1,1 @@
+- fix: report a usage ledger that stopped filling while dispatches run as unmetered ("ledger-stalled") instead of waiting a week (#6182)

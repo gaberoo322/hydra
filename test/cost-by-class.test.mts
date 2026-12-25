@@ -37,6 +37,7 @@ const {
   getRollingCostByClass,
   COST_CLASS_ORDER,
   projectCostPerMergedPr,
+  planCostWindow,
   sumTokensOverWindow,
   getCostPerMergedPr,
   DEFAULT_COST_PER_MERGED_PR_WINDOW_DAYS,
@@ -708,5 +709,41 @@ describe("getClassCostEfficiency (transcript-sourced, issue #2971 + #3752)", () 
     });
     assert.equal(r.qa.tokens, 8000);
     assert.equal(r.qa.tokensPerMergedPr, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planCostWindow — one window for the token half and the merge half
+// ---------------------------------------------------------------------------
+
+describe("planCostWindow", () => {
+  const NOW = new Date("2026-06-15T12:00:00.000Z");
+
+  test("a 30-day request against a feed whose oldest row is 7 days old covers only the 7 days after it", () => {
+    const oldest = `${dateStringDaysAgo(7, NOW)}T08:00:00.000Z`;
+    const plan = planCostWindow([`${dateStringDaysAgo(1, NOW)}T08:00:00.000Z`, oldest], 30, NOW);
+    assert.equal(plan.requestedDays, 30);
+    assert.equal(plan.coveredDays, 7);
+    assert.equal(plan.dates[0], dateStringDaysAgo(0, NOW));
+    assert.equal(plan.dates[6], dateStringDaysAgo(6, NOW));
+    assert.equal(plan.windowLimitedBy, "merge-feed");
+  });
+
+  test("a feed older than the request leaves the window untouched and unlimited", () => {
+    const plan = planCostWindow([`${dateStringDaysAgo(40, NOW)}T00:00:00.000Z`], 30, NOW);
+    assert.equal(plan.coveredDays, 30);
+    assert.equal(plan.windowLimitedBy, null);
+  });
+
+  test("an oldest row dated today covers no day", () => {
+    const plan = planCostWindow([`${dateStringDaysAgo(0, NOW)}T01:00:00.000Z`], 30, NOW);
+    assert.deepEqual(plan.dates, []);
+    assert.equal(plan.windowLimitedBy, "merge-feed");
+  });
+
+  test("rows with a missing or unparseable recordedAt cover no day", () => {
+    const plan = planCostWindow([undefined, null, "not-a-date", ""], 30, NOW);
+    assert.equal(plan.coveredDays, 0);
+    assert.equal(plan.windowLimitedBy, "merge-feed");
   });
 });

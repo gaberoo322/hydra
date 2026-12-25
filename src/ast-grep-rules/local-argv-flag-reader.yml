@@ -1,0 +1,33 @@
+# ast-grep rule — a locally declared argv flag reader (issue #6162, STD-DESIGN-NO-REIMPLEMENT).
+#
+# `--flag value` reading has ONE home, `flagValue` in `scripts/lib/argv.ts`. A closure that
+# indexes argv by its own parameter (`argv.indexOf(flag)`) is a hand copy of that reader. A
+# one-off literal lookup (`argv.indexOf("--max")`) is a different shape and is not matched.
+#
+# Known ambient hits, deliberately left: `scripts/ops-collect.ts` (its own `flagValue`),
+# `scripts/ci/baseline-raise-check.ts`, and the `value` closure in `parseOriginArg`
+# (`scripts/qa/review-findings-reconcile.ts`); the last two treat a `--`-prefixed next token
+# as absent, a different contract.
+#
+# Enforcement: ADVISORY (advisory-checks.yml whole-repo scan), never in ci.yml.
+#   npx tsx scripts/ast-search.ts --rule local-argv-flag-reader --text
+# Rule tests: src/ast-grep-rule-tests/local-argv-flag-reader-test.yml
+
+id: local-argv-flag-reader
+language: TypeScript
+severity: warning
+message: >-
+  A locally declared argv flag reader. Import `flagValue` from `scripts/lib/argv.ts`
+  and read the flag as `flagValue(argv, name) ?? fallback`.
+files:
+  - "scripts/**/*.ts"
+  - "src/**/*.ts"
+ignores:
+  - "scripts/lib/argv.ts"
+rule:
+  pattern: $ARGV.indexOf($FLAG)
+constraints:
+  ARGV:
+    regex: '^(process\.argv|argv)$'
+  FLAG:
+    kind: identifier

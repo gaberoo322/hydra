@@ -112,7 +112,6 @@ import { logger } from "../logger.ts";
 // leaf (issue #3484); the projection leaf is the sole consumer of it now.
 // ---------------------------------------------------------------------------
 
-
 /** `--json` field set this projection needs — the canonical set plus `updatedAt`. */
 const BOARD_ISSUE_FIELDS = `${ISSUE_JSON_FIELDS},updatedAt`;
 

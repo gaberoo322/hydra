@@ -25,6 +25,13 @@ import type { ApiRequestRow } from "../schemas/otel.ts";
 import type { TargetLifecycle } from "../target-registry.ts";
 import { ORCHESTRATOR_LINE, OVERHEAD_REASONS, attributeEvents, chargeUsage, type AllocationCharges } from "./ledger.ts";
 
+/**
+ * How long a dispatch recorded after the newest usage event may go with no usage event
+ * arriving before the ledger reads as stalled (issue #6182). An ingest-latency bound, not
+ * operator policy: a dispatch is recorded just before its first request is exported.
+ */
+export const LEDGER_STALL_AFTER_MS = 30 * 60 * 1000;
+
 export type UsageRead =
   | {
       ok: true;
@@ -97,6 +104,14 @@ export function computeAllocation(input: ComputeAllocationInput): AllocationSnap
   if (!registry.ok) unmeteredReason = "registry-unreadable";
   else if (!usage.ok) unmeteredReason = "ledger-unreadable";
   else if (usage.events.length === 0) unmeteredReason = "ledger-empty";
+  else if (lastUsageMs !== null) {
+    // Silence alone is never a stall: only a dispatch newer than the newest event, a full grace
+    // period old, is evidence that usage should have arrived.
+    const newest = lastUsageMs;
+    if (usage.records.some((r) => r.stampedMs > newest && nowMs - r.stampedMs >= LEDGER_STALL_AFTER_MS)) {
+      unmeteredReason = "ledger-stalled";
+    }
+  }
 
   const expected = new Map<string, number>();
   const deficit = new Map<string, number>();

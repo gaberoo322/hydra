@@ -5633,3 +5633,122 @@ describe("decide.py — dev_target zero-yield back-off (issue #5957)", () => {
     assert.equal(plan.debug.dev_target_backoff, undefined);
   });
 });
+
+// ---------------------------------------------------------------------------
+// research_target zero-yield back-off (issue #6163) — enrolled in the #4999 ladder.
+// Idle = the board-empty trigger; reset = ready work only (never needs-triage).
+// ---------------------------------------------------------------------------
+describe("decide.py — research_target zero-yield back-off (issue #6163)", () => {
+  const isResearchTarget = (a: any) => a.type === "dispatch" && a.slot === "research_target";
+  const decision = (plan: any) =>
+    (plan.events ?? []).filter((e: any) => e.event === "dispatch_decision" && e.class === "research_target").at(-1);
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const HOUR = 3600;
+  const due = { target_board_research_due: true };
+  const zy = (streak: number, lastFired: number) => ({ research_target: { streak, last_fired: lastFired } });
+  // The #4611 re-fire interval has elapsed (stamp well beyond it).
+  const refired = () => ({ research_target: nowSec() - 48 * HOUR }) as any;
+
+  test("a first fire stamps streak 1", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({ signals: due, signal_last_fired: refired() }), null, [], t);
+      assert.ok(findAction(plan, isResearchTarget), "streak 0 dispatches");
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.research_target.streak, 1);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 3 with the re-fire interval elapsed but the rung not elapsed is suppressed and leaves the entry unchanged", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - 2 * HOUR;
+      const plan = runDecide(
+        ledgerState({ signals: due, signal_last_fired: refired(), zero_yield_backoff: zy(3, last) }), null, [], t,
+      );
+      assert.equal(findAction(plan, isResearchTarget), undefined);
+      const ev = decision(plan);
+      assert.equal(ev.outcome, "cooldown");
+      assert.match(String(ev.reason), /zero-yield back-off \(#4999\): streak=3, \d+s remaining/);
+      assert.equal(plan.debug.research_target_backoff.streak, 3);
+      assert.deepEqual(
+        JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.research_target,
+        { streak: 3, last_fired: last },
+      );
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 3 with the rung elapsed dispatches, annotates the streak and increments", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(
+        ledgerState({ signals: due, signal_last_fired: refired(), zero_yield_backoff: zy(3, nowSec() - 5 * HOUR) }),
+        null, [], t,
+      );
+      const d = findAction(plan, isResearchTarget);
+      assert.ok(d);
+      assert.match(String(d.reason), /zero-yield back-off rung elapsed, streak=4/);
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.research_target.streak, 4);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an elapsed rung never shortens the re-fire interval: the #4611 gate still suppresses", () => {
+    const plan = runDecide(ledgerState({
+      signals: due,
+      signal_last_fired: { research_target: nowSec() - HOUR } as any,
+      zero_yield_backoff: zy(3, nowSec() - 5 * HOUR),
+    }), null);
+    assert.equal(findAction(plan, isResearchTarget), undefined);
+    assert.match(String(decision(plan).reason), /re-fire interval active/);
+  });
+
+  test("ready work on the Target board resets the streak", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({
+        signals: { ...due, target_board_work_available: true },
+        signal_last_fired: refired(),
+        zero_yield_backoff: zy(5, nowSec() - HOUR),
+      }), null, [], t);
+      assert.ok(findAction(plan, isResearchTarget), "reset streak dispatches inside the rung window");
+      assert.equal(JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.research_target.streak, 1,
+        "reset to 0 then the dispatch stamps 1");
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an open needs-triage issue does not reset the streak", () => {
+    const plan = runDecide(ledgerState({
+      signals: { ...due, needs_triage_target: true },
+      signal_last_fired: refired(),
+      zero_yield_backoff: zy(5, nowSec() - HOUR),
+    }), null);
+    assert.equal(findAction(plan, isResearchTarget), undefined);
+    assert.equal(plan.debug.research_target_backoff.streak, 5);
+  });
+
+  test("a degraded board read holds the entry byte-identical", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const plan = runDecide(ledgerState({
+        signals: { target_board_research_due: false, target_board_work_available: false },
+        signal_last_fired: refired(),
+        zero_yield_backoff: zy(5, last),
+      }), null, [], t);
+      assert.equal(findAction(plan, isResearchTarget), undefined);
+      assert.deepEqual(
+        JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.research_target,
+        { streak: 5, last_fired: last },
+      );
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+});

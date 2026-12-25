@@ -16,10 +16,16 @@
 
 process.env.REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379/1";
 
+import { mkdtempSync as __mk } from "node:fs";
+import { tmpdir as __td } from "node:os";
+import { join as __jn } from "node:path";
+// Launchers spawned below inherit a private claim dir, so they never contend
+// with real concurrent suite runs for the shared fallback pool.
+process.env.HYDRA_TEST_REDIS_CLAIM_DIR = __mk(__jn(__td(), "hydra-db-claims-suite-"));
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -862,6 +868,16 @@ describe("scripts/test/redis-db-launch.mjs — hermeticChildEnv (GLM off-switch 
     const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
     assert.equal(hermeticChildEnv({ HYDRA_GLM_DISABLED_FILE: "/x" }).HYDRA_GLM_DISABLED_FILE, "/x");
   });
+
+  test("turns reap.py's worktree GC off when unset", async () => {
+    const { hermeticChildEnv, TEST_REAP_WORKTREE_GC } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(hermeticChildEnv({ FOO: "bar" }).HYDRA_REAP_WORKTREE_GC, TEST_REAP_WORKTREE_GC);
+  });
+
+  test("a caller-set HYDRA_REAP_WORKTREE_GC is kept verbatim", async () => {
+    const { hermeticChildEnv } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(hermeticChildEnv({ HYDRA_REAP_WORKTREE_GC: "1" }).HYDRA_REAP_WORKTREE_GC, "1");
+  });
 });
 
 // Issue #5062: no test may hand a live Redis selector one of the launcher's
@@ -1228,5 +1244,123 @@ describe("scripts/test/redis-db-launch.mjs — terminal VERDICT line (#5106)", (
     assert.ok(start > 0);
     const body = src.slice(start);
     assert.equal(body.includes("process.exit("), false);
+  });
+});
+
+describe("scripts/test/redis-db-launch.mjs — claimFallbackDb (issue #6202)", () => {
+  const scratch: string[] = [];
+  after(() => {
+    for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+  });
+  function lockDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "hydra-db-claims-"));
+    scratch.push(dir);
+    return dir;
+  }
+  const ROOT = "/home/gabe/hydra/.claude/worktrees/agent-x";
+
+  test("two live runs from different roots never share a DB", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const alive = () => true;
+    const a = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: alive });
+    const b = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: alive });
+    assert.ok(a && b);
+    assert.notEqual(a.db, b.db);
+  });
+
+  test("a lone run keeps the root's stable derived DB", async () => {
+    const { claimFallbackDb, deriveDbIndex } = await import("../scripts/test/redis-db-launch.mjs");
+    const claim = claimFallbackDb(ROOT, { lockDir: lockDir(), ownerPid: 101, isAlive: () => true });
+    assert.equal(claim?.db, deriveDbIndex(ROOT));
+  });
+
+  test("a crashed run's claim is replaced by the next claimer", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const dead = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: () => true });
+    const next = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: (pid: number) => pid !== 101 });
+    assert.equal(next?.db, dead?.db);
+  });
+
+  test("a released claim is free for the next run", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const first = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 101, isAlive: () => true });
+    first?.release();
+    const second = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: () => true });
+    assert.equal(second?.db, first?.db);
+  });
+
+  test("returns null when every fallback DB is held by a live run", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    const pool = [12, 13];
+    const opts = { lockDir: dir, isAlive: () => true, pool };
+    assert.ok(claimFallbackDb(ROOT, { ...opts, ownerPid: 101 }));
+    assert.ok(claimFallbackDb(ROOT, { ...opts, ownerPid: 102 }));
+    assert.equal(claimFallbackDb(ROOT, { ...opts, ownerPid: 103 }), null);
+  });
+
+  test("claim dir is a fixed host-wide path unless the env override is set", async () => {
+    const { claimDirFromEnv, DB_CLAIM_DIR } = await import("../scripts/test/redis-db-launch.mjs");
+    assert.equal(claimDirFromEnv({}), DB_CLAIM_DIR);
+    assert.equal(claimDirFromEnv({ HYDRA_TEST_REDIS_CLAIM_DIR: "/x/y" }), "/x/y");
+  });
+
+  test("an empty or garbage claim body is reclaimed instead of blocking the DB forever", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    for (const body of ["", "not-a-pid\n"]) {
+      const dir = lockDir();
+      const pool = [12];
+      writeFileSync(join(dir, "db-12.pid"), body);
+      const claim = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: () => true, pool });
+      assert.equal(claim?.db, 12, `body ${JSON.stringify(body)} must be reclaimed`);
+      assert.equal(readFileSync(join(dir, "db-12.pid"), "utf8").trim(), "102");
+    }
+  });
+
+  test("a live claim with a parsable pid is never reclaimed", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    writeFileSync(join(dir, "db-12.pid"), "101\n");
+    const claim = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: () => true, pool: [12] });
+    assert.equal(claim, null);
+    assert.equal(readFileSync(join(dir, "db-12.pid"), "utf8").trim(), "101");
+  });
+
+  test("a stale takeover already in progress by a rival leaves the DB to the rival", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    writeFileSync(join(dir, "db-12.pid"), "101\n");
+    mkdirSync(join(dir, "db-12.pid.lock")); // the rival holds the takeover lock
+    const claim = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: () => false, pool: [12] });
+    assert.equal(claim, null);
+    assert.equal(readFileSync(join(dir, "db-12.pid"), "utf8").trim(), "101");
+  });
+
+  test("a stale claim is replaced and the takeover lock is released", async () => {
+    const { claimFallbackDb } = await import("../scripts/test/redis-db-launch.mjs");
+    const dir = lockDir();
+    writeFileSync(join(dir, "db-12.pid"), "101\n");
+    const claim = claimFallbackDb(ROOT, { lockDir: dir, ownerPid: 102, isAlive: (p: number) => p !== 101, pool: [12] });
+    assert.equal(claim?.db, 12);
+    assert.equal(existsSync(join(dir, "db-12.pid.lock")), false);
+  });
+
+  test("launcher exits non-zero with a clear message when no DB is free", async () => {
+    const { ALLOWED_DB_INDEXES } = await import("../scripts/test/redis-db-launch.mjs");
+    const launcher = fileURLToPath(new URL("../scripts/test/redis-db-launch.mjs", import.meta.url));
+    const held = lockDir();
+    for (const db of ALLOWED_DB_INDEXES) writeFileSync(join(held, `db-${db}.pid`), `${process.pid}\n`);
+    const env: NodeJS.ProcessEnv = { ...process.env, HYDRA_TEST_REDIS_CLAIM_DIR: held };
+    delete env.REDIS_URL;
+    const res = spawnSync(process.execPath, [launcher, "true"], {
+      cwd: lockDir(),
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /no free Redis DB/);
   });
 });

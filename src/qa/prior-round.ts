@@ -155,7 +155,6 @@ export function decideReReviewContext(input: {
   };
 }
 
-
 // ---------------------------------------------------------------------------
 // Phase head (issue #5079, INV-3): the ONE composed entry the prior-round step
 // binds to. The git facts (is the prior sha an ancestor of HEAD; files changed

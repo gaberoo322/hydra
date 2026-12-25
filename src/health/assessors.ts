@@ -39,7 +39,6 @@ import type { HealthDiagnostic, ServiceProbeMap } from "./types.ts";
 import type { ReflectionHealthReport } from "../metrics/reflection-health.ts";
 import type { OutcomeVerdict } from "../scheduler/chores/wiring-liveness-outcomes.ts";
 
-
 // ---------------------------------------------------------------------------
 // assessReflectionHealth (issue #2492)
 //

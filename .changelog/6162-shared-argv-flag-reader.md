@@ -1,0 +1,1 @@
+- refactor: the QA CLIs share one argv flag reader and typed mode/phase guards, with an advisory lint for new local copies (#6162)

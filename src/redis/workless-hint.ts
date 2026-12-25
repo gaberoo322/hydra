@@ -100,6 +100,52 @@ export function worklessBackoffSec(env: NodeJS.ProcessEnv = process.env): number
 }
 
 /**
+ * Default ceiling (issue #6185) for the growing zero-dispatch window: 2 hours.
+ * The hourly producer classes (discover, architecture, cleanup) keep a 3600 s
+ * cooldown, so a 2-hour ceiling lets them slip by at most one extra cooldown.
+ * Overridable via `HYDRA_WORKLESS_BACKOFF_CEILING_SEC`.
+ */
+export const WORKLESS_BACKOFF_CEILING_DEFAULT_SEC = 2 * 60 * 60;
+
+/**
+ * Largest doubling exponent {@link worklessWindowSec} applies. Doubling past
+ * this can only exceed any sane ceiling, and the clamp keeps the product finite.
+ */
+const WORKLESS_MAX_DOUBLINGS = 16;
+
+/**
+ * Resolve the ceiling for the growing zero-dispatch window in seconds. Reads
+ * `HYDRA_WORKLESS_BACKOFF_CEILING_SEC`, failing safe to
+ * {@link WORKLESS_BACKOFF_CEILING_DEFAULT_SEC} on a missing / non-positive /
+ * unparseable value.
+ */
+export function worklessBackoffCeilingSec(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.HYDRA_WORKLESS_BACKOFF_CEILING_SEC;
+  if (raw === undefined) return WORKLESS_BACKOFF_CEILING_DEFAULT_SEC;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return WORKLESS_BACKOFF_CEILING_DEFAULT_SEC;
+  return Math.floor(n);
+}
+
+/**
+ * Pure window arithmetic (issue #6185): the seconds to back off after a
+ * zero-dispatch idle exit that follows `priorStreak` consecutive such exits.
+ * `min(base * 2^priorStreak, ceiling)`, never shorter than the base — a ceiling
+ * below the base behaves as the base. A non-finite or negative `priorStreak`
+ * yields the base window (fail toward the shorter wait). No Redis access.
+ */
+export function worklessWindowSec(
+  priorStreak: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const base = worklessBackoffSec(env);
+  if (!Number.isFinite(priorStreak) || priorStreak <= 0) return base;
+  const doublings = Math.min(Math.floor(priorStreak), WORKLESS_MAX_DOUBLINGS);
+  const ceiling = Math.max(worklessBackoffCeilingSec(env), base);
+  return Math.min(base * 2 ** doublings, ceiling);
+}
+
+/**
  * Resolve the configured POST-WORK backoff window in seconds (issue #3867 slice 2).
  * Reads `HYDRA_WORKLESS_BACKOFF_POSTWORK_SEC` and falls back to
  * {@link WORKLESS_BACKOFF_POSTWORK_DEFAULT_SEC} for a missing / non-positive /
@@ -176,4 +222,28 @@ export async function setWorklessUntil(
 export async function clearWorklessUntil(): Promise<void> {
   const r = getRedisConnection();
   await r.del(redisKeys.autopilotWorklessUntil());
+}
+
+/**
+ * Record one more consecutive zero-dispatch idle exit (issue #6185): INCR the
+ * streak counter and refresh its TTL to twice the resolved ceiling, so it
+ * outlives the window just stamped and a stale streak self-heals to zero.
+ * Returns the new count, or `null` when Redis returned something that is not a
+ * positive integer. Throws on a Redis error; the caller owns the catch.
+ */
+export async function bumpWorklessStreak(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number | null> {
+  const r = getRedisConnection();
+  const key = redisKeys.autopilotWorklessStreak();
+  const count = await r.incr(key);
+  if (!Number.isInteger(count) || count < 1) return null;
+  await r.expire(key, worklessBackoffCeilingSec(env) * 2);
+  return count;
+}
+
+/** Clear the zero-dispatch streak (a run dispatched). Idempotent. */
+export async function resetWorklessStreak(): Promise<void> {
+  const r = getRedisConnection();
+  await r.del(redisKeys.autopilotWorklessStreak());
 }

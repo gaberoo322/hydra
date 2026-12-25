@@ -38,7 +38,7 @@ export const ActiveLinesBodySchema = z
 
 export type ActiveLinesBody = z.infer<typeof ActiveLinesBodySchema>;
 
-export const UNMETERED_REASONS = ["ledger-empty", "ledger-unreadable", "allocation-invalid", "registry-unreadable"] as const;
+export const UNMETERED_REASONS = ["ledger-empty", "ledger-unreadable", "allocation-invalid", "registry-unreadable", "ledger-stalled"] as const;
 export type UnmeteredReason = (typeof UNMETERED_REASONS)[number];
 
 const Micros = z.number().int().nonnegative();

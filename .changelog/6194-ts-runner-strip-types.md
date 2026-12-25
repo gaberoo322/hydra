@@ -1,0 +1,1 @@
+- perf: spawn TypeScript helpers with node strip-types instead of npx tsx on the autopilot and test hot paths (#6194)

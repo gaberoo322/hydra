@@ -33,6 +33,7 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
+import { flagValue } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { ghExecSync, isGhFailure, isGhSyncFailure, type GhResult } from "../../src/github/exec.ts";
 import {
@@ -273,9 +274,8 @@ export function runQaMergeGuard(
 }
 
 // ---------------------------------------------------------------------------
-// CLI — REST `gh api` only.
+// gh seam helpers — REST `gh api` only.
 // ---------------------------------------------------------------------------
-
 
 /** Result of {@link ghApiLines}: the parsed rows, or the seam's failure code. Never throws. */
 export type GhApiLinesResult = GhResult<unknown[]>;
@@ -358,15 +358,13 @@ export function createGhQaMergeGuardFetcher(repo: string): QaMergeGuardFetcher {
   };
 }
 
-if (isEntrypoint(import.meta.url)) {
-  const parseArg = (flag: string, fallback: string): string => {
-    const idx = process.argv.indexOf(flag);
-    if (idx === -1 || idx === process.argv.length - 1) return fallback;
-    return process.argv[idx + 1] as string;
-  };
+// ---------------------------------------------------------------------------
+// CLI entry
+// ---------------------------------------------------------------------------
 
-  const repo = parseArg("--repo", resolveGithubRepo());
-  const pr = Number.parseInt(parseArg("--pr", ""), 10);
+if (isEntrypoint(import.meta.url)) {
+  const repo = flagValue(process.argv, "--repo") ?? resolveGithubRepo();
+  const pr = Number.parseInt((flagValue(process.argv, "--pr") ?? ""), 10);
   if (!Number.isInteger(pr) || pr < 1) {
     console.error("usage: qa-merge-guard.ts --pr <N> [--repo owner/name]");
     process.exit(2);

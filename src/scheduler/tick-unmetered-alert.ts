@@ -11,6 +11,10 @@
  * it names recent usage, not the moment metering stopped. An outage older than
  * this record is therefore dated from the first tick that saw it.
  *
+ * A stalled ledger (dispatches recorded after the newest usage event, with no usage since;
+ * `LEDGER_STALL_AFTER_MS` in `src/allocation/deficit.ts`) is one more unmetered reason, so it
+ * opens and alerts through this same episode instead of waiting for the window to empty.
+ *
  * Advisory only: it pauses and dispatches nothing. Never throws.
  */
 import { readAllocation } from "../allocation/snapshot.ts";

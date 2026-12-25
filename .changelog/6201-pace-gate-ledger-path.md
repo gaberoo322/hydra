@@ -1,0 +1,1 @@
+- fix: the pace gate finds run_ledger.py when installed as a lone copy, so it detects a running autopilot session (#6201)

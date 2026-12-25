@@ -38,7 +38,6 @@ export type ReadinessCheckId = (typeof READINESS_CHECK_IDS)[number];
 /** The required status check every Target's CI must expose; mirrors Hydra's own required `test` job. */
 export const REQUIRED_CI_CHECK = "test";
 
-
 export interface ReadinessCheckResult {
   id: ReadinessCheckId;
   ok: boolean;

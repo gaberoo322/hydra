@@ -35,6 +35,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ts_runner import TS_RUNNER  # noqa: E402  (the ONE TypeScript spawn prefix)
+
 # Issue #3866: argv prefix for `gh` calls made by the dev_orch no-PR-stall
 # check below. Mirrors the HYDRA_AUTOPILOT_REDIS_CLI override pattern for
 # redis_cli — tests inject a stub `gh` recorder here instead of shelling out
@@ -64,7 +67,7 @@ def resolve_target_repo(target_id: str | None) -> str | None:
     None when the registry cannot answer, logged on stderr. Callers MUST NOT call
     gh then: an empty `--repo` makes gh fall back to the cwd's own repo.
     """
-    argv = ["npx", "tsx", "scripts/target/print-target-facts.ts"]
+    argv = [*TS_RUNNER, "scripts/target/print-target-facts.ts"]
     if target_id:
         argv += ["--target", target_id]
     try:
@@ -401,7 +404,7 @@ def _lifecycle_argv(*args: str) -> list[str]:
     prefix = (
         LIFECYCLE_CLI_OVERRIDE.split()
         if LIFECYCLE_CLI_OVERRIDE
-        else ["npx", "tsx", "scripts/lifecycle.ts"]
+        else [*TS_RUNNER, "scripts/lifecycle.ts"]
     )
     return [*prefix, *args]
 

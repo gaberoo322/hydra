@@ -45,7 +45,8 @@ export type FindingKind = "unguarded-await" | "unguarded-throw" | "unguarded-cal
 export interface Finding {
   kind: FindingKind;
   fnName: string;
-  text: string;
+  /** Argument-free reduction of the flagged node (see `reduceSubject`). */
+  subject: string;
 }
 
 type ScanSourceResult =
@@ -56,8 +57,29 @@ export type ScanTrackedResult =
   | { ok: true; keys: string[] }
   | { ok: false; error: string };
 
-function norm(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+/**
+ * Argument-free, whitespace-free name of an expression, used as the baseline-row subject so an
+ * edit inside an argument list never re-keys a row. Identifier -> its text; `a.b` -> `<a>.b`;
+ * a call -> `<callee>()` inside a chain and bare `<callee>` at the outermost node; `new X(..)`
+ * -> `new.<X>`; `a[i]` -> `<a>[]`; parens, `!`, `as` and `satisfies` are unwrapped; anything
+ * else -> `<expr>`. Total: never throws on any node shape.
+ */
+export function reduceSubject(e: ts.Node, inChain = false): string {
+  if (ts.isIdentifier(e)) return e.text;
+  if (e.kind === ts.SyntaxKind.ThisKeyword) return "this";
+  if (
+    ts.isParenthesizedExpression(e) ||
+    ts.isNonNullExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isSatisfiesExpression(e)
+  ) {
+    return reduceSubject(e.expression, inChain);
+  }
+  if (ts.isPropertyAccessExpression(e)) return `${reduceSubject(e.expression, true)}.${e.name.text}`;
+  if (ts.isCallExpression(e)) return reduceSubject(e.expression, true) + (inChain ? "()" : "");
+  if (ts.isNewExpression(e)) return `new.${reduceSubject(e.expression, true)}`;
+  if (ts.isElementAccessExpression(e)) return `${reduceSubject(e.expression, true)}[]`;
+  return "<expr>";
 }
 
 function isFnLike(n: ts.Node): boolean {
@@ -186,11 +208,11 @@ function walkBody(
     }
     if (!guarded) {
       if (ts.isAwaitExpression(n) && !isCatchAwait(n) && !isCatchingHelperAwait(n, helpers)) {
-        out.push({ kind: "unguarded-await", fnName, text: norm(n.getText()) });
+        out.push({ kind: "unguarded-await", fnName, subject: reduceSubject(n.expression) });
       } else if (ts.isThrowStatement(n)) {
-        out.push({ kind: "unguarded-throw", fnName, text: norm(n.getText()) });
+        out.push({ kind: "unguarded-throw", fnName, subject: reduceSubject(n.expression) });
       } else if (ts.isCallExpression(n) && RISKY_CALLS.has(calleeName(n))) {
-        out.push({ kind: "unguarded-call", fnName, text: norm(n.getText()) });
+        out.push({ kind: "unguarded-call", fnName, subject: reduceSubject(n) });
       }
     }
     ts.forEachChild(n, (c) => visit(c, guarded));
@@ -376,9 +398,9 @@ export function scanSource(file: string, source: string, treeWide: ReadonlySet<s
   }
 }
 
-/** Baseline key: kind, file, fnName, normalised text — never a line number. */
+/** Baseline key: kind, file, fnName, argument-free subject — never a line number or argument text. */
 export function findingKey(file: string, f: Finding): string {
-  return [f.kind, file, f.fnName, f.text].join("\t");
+  return [f.kind, file, f.fnName, f.subject].join("\t");
 }
 
 /**

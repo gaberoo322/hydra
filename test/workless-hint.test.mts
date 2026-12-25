@@ -41,6 +41,11 @@ import {
   WORKLESS_BACKOFF_DEFAULT_SEC,
   WORKLESS_BACKOFF_POSTWORK_DEFAULT_SEC,
   WORKLESS_TTL_BUFFER_SEC,
+  WORKLESS_BACKOFF_CEILING_DEFAULT_SEC,
+  worklessBackoffCeilingSec,
+  worklessWindowSec,
+  bumpWorklessStreak,
+  resetWorklessStreak,
 } from "../src/redis/workless-hint.ts";
 import { overlayWorklessEligibility, projectEligibility } from "../src/cost/eligibility.ts";
 import type { UsageSnapshot } from "../src/cost/index.ts";
@@ -291,5 +296,58 @@ describe("GET /api/usage/eligibility folds the workless hint (issue #2956)", () 
       eligibilityDeps({ readWorklessUntil: async () => null }),
     );
     assert.equal(v.reasons.worklessUntil, null);
+  });
+});
+
+describe("workless window arithmetic (issue #6185)", () => {
+  const base = WORKLESS_BACKOFF_DEFAULT_SEC;
+
+  test("the window doubles from the base per prior streak and stops at the ceiling", () => {
+    assert.equal(worklessWindowSec(0, {}), base);
+    assert.equal(worklessWindowSec(1, {}), Math.min(base * 2, WORKLESS_BACKOFF_CEILING_DEFAULT_SEC));
+    assert.equal(worklessWindowSec(2, {}), WORKLESS_BACKOFF_CEILING_DEFAULT_SEC);
+    assert.equal(worklessWindowSec(500, {}), WORKLESS_BACKOFF_CEILING_DEFAULT_SEC);
+  });
+
+  test("a garbage prior streak yields the base window", () => {
+    for (const bad of [NaN, -3, Infinity, -Infinity]) {
+      assert.equal(worklessWindowSec(bad, {}), base, String(bad));
+    }
+  });
+
+  test("a ceiling below the base behaves as the base", () => {
+    assert.equal(worklessWindowSec(3, { HYDRA_WORKLESS_BACKOFF_CEILING_SEC: "60" }), base);
+  });
+
+  test("the ceiling resolver reads its env var and fails safe to the default", () => {
+    assert.equal(worklessBackoffCeilingSec({ HYDRA_WORKLESS_BACKOFF_CEILING_SEC: "5000" }), 5000);
+    for (const bad of ["0", "-1", "abc", ""]) {
+      assert.equal(
+        worklessBackoffCeilingSec({ HYDRA_WORKLESS_BACKOFF_CEILING_SEC: bad }),
+        WORKLESS_BACKOFF_CEILING_DEFAULT_SEC,
+        bad,
+      );
+    }
+    assert.equal(worklessBackoffCeilingSec({}), WORKLESS_BACKOFF_CEILING_DEFAULT_SEC);
+  });
+});
+
+describe("workless streak Redis accessor (issue #6185)", () => {
+  const cleanStreak = () => redis.del(redisKeys.autopilotWorklessStreak());
+  beforeEach(cleanStreak);
+  after(cleanStreak);
+
+  test("bump counts consecutive exits from one and reset clears them", async () => {
+    assert.equal(await bumpWorklessStreak(), 1);
+    assert.equal(await bumpWorklessStreak(), 2);
+    await resetWorklessStreak();
+    assert.equal(await bumpWorklessStreak(), 1);
+  });
+
+  test("bump refreshes a TTL of twice the ceiling so a stale streak self-heals", async () => {
+    await bumpWorklessStreak({});
+    const ttl = await redis.ttl(redisKeys.autopilotWorklessStreak());
+    assert.ok(ttl > 0 && ttl <= WORKLESS_BACKOFF_CEILING_DEFAULT_SEC * 2, `ttl ${ttl}`);
+    assert.ok(ttl > WORKLESS_BACKOFF_CEILING_DEFAULT_SEC, `ttl ${ttl} outlives the ceiling`);
   });
 });

@@ -224,6 +224,8 @@ export {
 export {
   DEFAULT_COST_PER_MERGED_PR_WINDOW_DAYS,
   projectCostPerMergedPr,
+  planCostWindow,
+  utcDayOf,
   sumTokensOverWindow,
   getCostPerMergedPr,
 } from "./cost-per-merged-pr.ts";

@@ -16,6 +16,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { isQaVerdictPhase, QA_VERDICT_PHASES } from "../src/schemas/qa-verdict-cli.ts";
 import { runQaVerdictPhase, type QaVerdictFetchers } from "../src/qa/phases.ts";
 import { renderQaVerdictErrorLine, renderQaVerdictTrailer } from "../src/qa/verdict-trailer.ts";
 import { renderCiSummary } from "../src/qa/admission.ts";
@@ -601,5 +602,13 @@ describe("qa-verdict CLI (spawned)", () => {
     for (const name of ["hasFreshDeepQaPass", "buildCheckStates", "classifyVerdict", "buildQaVerdictTrailer", "decideReviewerFanout"]) {
       assert.equal(typeof (facade as Record<string, unknown>)[name], "function", name);
     }
+  });
+});
+
+describe("isQaVerdictPhase", () => {
+  test("accepts every declared phase and rejects an unknown one", () => {
+    for (const p of QA_VERDICT_PHASES) assert.equal(isQaVerdictPhase(p), true, p);
+    assert.equal(isQaVerdictPhase("not-a-phase"), false);
+    assert.equal(isQaVerdictPhase(""), false);
   });
 });
