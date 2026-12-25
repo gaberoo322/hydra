@@ -268,6 +268,38 @@ describe("projectDispatches", () => {
     assert.equal(out.length, 2);
   });
 
+  test("turns passed newest-first project the same rows as ascending input", () => {
+    const asc = [
+      { turn_n: 6, actions: [dispatchAction], slots_snapshot: { dev_orch: null } },
+      { turn_n: 7, actions: [], slots_snapshot: slotAt("a8e26dad6183e4a7b", BRANCH) },
+    ];
+    const desc = [...asc].reverse();
+    const out = pd(desc);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].turn_n, 6);
+    assert.equal(out[0].status, "completed");
+    assert.equal(out[0].occupancyId, "id:a8e26dad6183e4a7b");
+    assert.deepEqual(out, pd(asc));
+  });
+
+  test("distinct-occupancy rule holds for newest-first input", () => {
+    const out = pd([
+      { turn_n: 8, actions: [], slots_snapshot: slotAt("taskB", BRANCH) },
+      { turn_n: 7, actions: [], slots_snapshot: slotAt("taskA", BRANCH) },
+      { turn_n: 6, actions: [dispatchAction], slots_snapshot: { dev_orch: null } },
+    ]);
+    assert.equal(out.length, 2);
+  });
+
+  test("does not reorder or mutate the caller's turns array", () => {
+    const joined = [8, 7, 6].flatMap(
+      (n) => joinedTurnFromWire({ turn_n: n, actions: [], slots_snapshot: {} }) ?? [],
+    );
+    const before = joined.map((t) => t.turn_n);
+    projectDispatches(joined);
+    assert.deepEqual(joined.map((t) => t.turn_n), before);
+  });
+
   test("a different dispatch_id does not join (#5369)", () => {
     const out = pd([
       { turn_n: 6, actions: [dispatchAction], slots_snapshot: { dev_orch: null } },
