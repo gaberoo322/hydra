@@ -1,6 +1,6 @@
 # ADR-0034: The Orchestrator dashboard is a five-page cockpit organised by operator journey
 
-Status: superseded in part by ADR-0049 (its pages and its parity rule; the route catalogue and the REST API stay)
+Status: superseded-in-part by ADR-0049
 Date: 2026-08-12
 Deciders: Operator + Hydra (wayfinder map #3977 — eight decision tickets resolved 2026-08-12, transcribed here)
 Related: #3977 (the map), #3980 (journeys), #3978 (competitor survey, PR #3986), #3979 (coverage audit, PR #3996), #3981 (work ranking, PR #3998), #3982 (kill list), #3983 (write-actions + auth), #3985 (trust contract), #3987 (attention-ranking), #3984 (this inventory), #4000 (the auth exposure this design depends on), #4416 (operator guidance layer map → §8, §9; tickets #4417–#4425, #4444, #4445), #3997 (`/cycle/history` — the worked trust example), PRD #615 (dashboard v2, superseded), ADR-0004 (tiers — `dashboard/` is T2)

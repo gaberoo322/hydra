@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (supersedes ADR-0034 in part: its pages and its parity rule)
 ---
 
 # ADR-0049: The dashboard is frozen now and removed in slices, kept views first replaced by artifacts
@@ -33,23 +33,27 @@ behaviour is unchanged. Do not delete dashboard code, routes or the parity pins 
 
 Superseded:
 
-- The five-journey page set and the page contracts (its sections 1 to 3), the `/docs` page as a
-  rendered view (section 10's page, not its generated catalogue), and the dashboard-render rules that
-  hang off them (the trust contract, ambient-threshold rules and confirmation tiers apply to a UI
-  that is no longer being built).
-- The parity rule (section 9): the requirement that an API route have a dashboard home or an explicit
-  machine-facing entry. See Decision 3 for what replaces it until the rule is deleted.
+- **ADR-0034 sections 1 to 7**: the five-journey page set, the page contracts, what dies, the
+  threshold and trust rules, auth as a precondition and the action-confirmation tiers. They govern a
+  UI that is no longer being built.
+- **Section 9, the parity contract, as a requirement on new work**: that a route have a dashboard
+  home or an explicit machine-facing entry. Decision 3 says what replaces it until the pins are
+  deleted.
+- **Section 8's dashboard rendering** only (the six-bucket feed as a page, the registry's
+  `in-dashboard` controls). Its data stays, below.
 
 Kept:
 
-- **The generated route catalogue** (`docs/generated/routes.json`) and its drift guard
-  (ADR-0034 section 10, ADR-0024). It is the canonical API surface record.
+- **Section 10's generated route catalogue** (`docs/generated/routes.json`, built by the
+  `docs:inventories` pipeline) and its drift guard (ADR-0024). It is the canonical API surface record.
+  The rendered `/docs` page goes with the dashboard; the files it renders stay.
 - **The REST API.** Skills, scripts, the autopilot, `bin/hydra` and the Turn Snapshot call it,
   including the board routes `/hydra-hitl-grill` uses. Only a route whose sole caller is the
   dashboard is a removal candidate, and only in the slice that removes its dashboard.
-- **The operator-action registry and the attention composer** as data. Their `terminal-skill`
-  recommendations feed `hydra-review` and the Operator Channel brief. Only the `in-dashboard` action
-  kind is frozen (no new entries).
+- **Section 8's operator-action registry and attention composer** as data. `hydra-review` and the
+  Operator Channel read them (`src/operator-channel/channel.ts`,
+  `docs/operator-playbooks/hydra-review.md`). Only the `in-dashboard` action kind is frozen (no new
+  entries).
 
 ### Decision 3: What a new route does about the parity pins until they are removed
 
@@ -64,14 +68,20 @@ Kept:
 
 ### Decision 4: Slice order
 
-1. **Artifacts** for the views the operator chooses to keep (the keep list comes from the inventory).
-2. **The parity rule and the dashboard-only routes**: delete the parity pins, the registry's
-   `in-dashboard` kind, and every route listed as dashboard-only in the inventory, one deletion per
-   route family, each re-checking for a caller the inventory's method could not see.
-3. **`dashboard/` itself**: the directory, the static-file serving and SPA fallback in `src/api.ts`,
-   the dashboard build and its step in `scripts/deploy.sh`, the `dashboard-build` CI job, the
+Four slices, in this order. Only the first is delivered by this ADR's PR; no later slice is filed
+here.
+
+1. **This slice**: this ADR, the freeze, and the inventory in
+   [`docs/research/dashboard-removal-inventory.md`](../research/dashboard-removal-inventory.md).
+2. **Artifacts** for the views the operator keeps (the keep list comes from the inventory; a
+   follow-up `hitl-grill` issue carries the proposed one).
+3. **The parity rule and the dashboard-only routes**: delete the parity rungs and their pins, the
+   registry's `in-dashboard` kind, and the routes the inventory lists as dashboard-only, one route
+   family per deletion, each re-checking for a caller the inventory's method could not see.
+4. **`dashboard/` itself**: the directory, the static-file serving and SPA fallback in `src/api.ts`,
+   the dashboard build and its step in `scripts/deploy.sh`, the `dashboard-build` CI job, and the
    dashboard entries in the tier classifier and `CONTEXT-MAP.md`. This slice edits Verifier Core
-   workflow files, so it is **T4** and needs the deep-QA pass.
+   workflow files, so it is **T4** and needs the deep-QA pass. It goes last.
 
 A slice never starts before the previous slice's artifacts are live: removing a view whose question
 has no replacement is a regression, not a cleanup.
