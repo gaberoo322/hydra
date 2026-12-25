@@ -14,15 +14,18 @@
  * polarity (a fixture, or an external without one) is skipped.
  *
  * Split of duties: `evaluateBaselineRaise` is pure and never throws (unit
- * tested over synthetic base/head pairs). It has two live readers, which do
+ * tested over synthetic base/head pairs). It has three live readers, which do
  * their own git reads: the QA packet (`scripts/qa/packet.ts`, which prints
- * `formatPacketVerdict` into the standards packet) and the CLI below (git show
- * + the PR body from env), which exits 0 on every path except
- * usage (2), unless `--strict` is passed (exit 1 on findings). Wired as an
- * advisory step in advisory-checks.yml — never ci.yml (Verifier Core).
+ * `formatPacketVerdict` into the standards packet), the advisory CLI step in
+ * advisory-checks.yml (never ci.yml, Verifier Core) and the author-side
+ * pre-PR gate (the dev child-flow's Gate 2, `--strict --body-file`). The CLI
+ * reads git + the PR body (`--body-file <path>`, else env `PR_BODY`). Without
+ * `--strict` it exits 0 on every path except usage (2); with `--strict` it
+ * exits 1 on unmatched rows (printing the packet's paste-ready block) and 3
+ * when its inputs could not be read, never 0 on that path.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffBaselineJson, loosening, type BaselineJsonRow, type RatchetPolarity } from "./ratchet.ts";
@@ -278,11 +281,16 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
   const head = take("--head");
   const strict = argv.includes("--strict");
   if (!base || !head) {
-    console.error("usage: baseline-raise-check.ts --base <sha> --head <sha> [--strict]  (env PR_BODY)");
+    console.error(
+      "usage: baseline-raise-check.ts --base <sha> --head <sha> [--strict] [--body-file <path>]  (else env PR_BODY)",
+    );
     return 2;
   }
   const root = resolve(take("--root") ?? ".");
   try {
+    // `--body-file` wins over env PR_BODY; an unreadable file throws into the could-not-run branch.
+    const bodyFile = take("--body-file");
+    const prBody = bodyFile !== undefined ? readFileSync(bodyFile, "utf8") : (env.PR_BODY ?? "");
     // Compare against the merge-base so a master that advanced after the PR
     // branched never shows up as a spurious raise (matches the `...` diff).
     let mergeBase = base;
@@ -300,7 +308,7 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
     const fixtures = buildFixturePairs(listBaselineFixtures(root), mergeBase, head, (sha, path) =>
       gitShow(root, sha, path),
     ).map(withRegistryPolarity);
-    const result = evaluateBaselineRaise({ fixtures, changedFiles, prBody: env.PR_BODY ?? "" });
+    const result = evaluateBaselineRaise({ fixtures, changedFiles, prBody });
     for (const f of result.findings) {
       console.log(`::warning title=baseline-raise::${f.fixture} ${f.key} ${f.kind} ${f.from}->${f.to}`);
     }
@@ -308,10 +316,20 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): number {
     for (const b of result.blanket) console.log(`::warning title=baseline-raise::blanket clearance for ${b}`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, formatSummary(result));
     console.log(JSON.stringify(result));
-    return strict && !result.ok ? 1 : 0;
+    if (strict && !result.ok) {
+      console.log(formatPacketVerdict(result));
+      return 1;
+    }
+    return 0;
   } catch (err) {
-    /* intentional: advisory contract (INV-7) — surface a ::warning:: and exit 0, never fail the PR */
-    console.log(`::warning title=baseline-raise::check could not run: ${err instanceof Error ? err.message : String(err)}`);
+    const reason = err instanceof Error ? err.message : String(err);
+    if (strict) {
+      // Strict must never read "could not check" as a pass: exit 3, distinct from findings (1) and usage (2).
+      console.error(`[baseline-raise] check could not run: ${reason}`);
+      return 3;
+    }
+    /* intentional: advisory contract — surface a ::warning:: and exit 0, never fail the PR */
+    console.log(`::warning title=baseline-raise::check could not run: ${reason}`);
     return 0;
   }
 }

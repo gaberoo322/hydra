@@ -123,7 +123,7 @@ Run these numbered steps.
 9b. **MANDATORY — run the pre-PR mechanical gate BEFORE `gh pr create`**
    Write the PR body to a file first, then run all four checks
    under "Pre-PR mechanical gate" below — reconcile dry-run against that body
-   file, baseline row edits, foreground `npm test` + `npm run typecheck:test`,
+   file, baseline row edits plus the strict Baseline-raise check, foreground `npm test` + `npm run typecheck:test`,
    and the `Merge danger:` field check (Gate 4).
    Do NOT open the PR while any of them is red; open it with
    `gh pr create --body-file <that same file>` so the checked body is the
@@ -326,8 +326,8 @@ npx tsx scripts/ci/design-concept-reconcile-run.ts \
 
 The rule is `STD-BASELINE-EDIT-ROWS` in `CODING_STANDARDS.md`: move only the rows
 for files your PR changes, lower a row for a file you shrank, and never commit a
-blanket writer's output. A raised row needs a PR-body line
-`Baseline-raise: <fixture-path> <row-key> — <reason>`.
+blanket writer's output. A raised row needs a PR-body `Baseline-raise:` line;
+the strict check below prints the paste-ready line for each row that lacks one.
 
 - Added, removed, or renamed a `test/*.test.mts` file? There is no suite-count
   manifest to edit: per-file expected counts are scanned from the test source at
@@ -344,6 +344,18 @@ blanket writer's output. A raised row needs a PR-body line
 - Any other ratchet baseline (word counts, skill size): edit only your files'
   rows by hand; run no unscoped writer.
 - Commit the edited `test/fixtures/*-baseline.json` rows in the SAME PR.
+- Then run the strict Baseline-raise check against the same body file as Gate 1,
+  after the baseline edits are committed (it compares `origin/master` with the
+  committed `HEAD`):
+  ```bash
+  : "${PR_BODY_FILE:?the body file Gate 1 checks}"
+  git fetch origin --quiet
+  npx tsx scripts/ci/baseline-raise-check.ts --base origin/master --head HEAD --strict --body-file "$PR_BODY_FILE"
+  ```
+  Exit `1`: a loosened row has no matching line; the printed block names each
+  one with its paste-ready line, so add it to the body file (and re-run Gate 1)
+  or revert the row. Exit `3`: the check could not read its inputs, so nothing
+  was checked; fix the ref or the body file and re-run, never read it as a pass.
 
 ### Gate 3 — suite + test typecheck green, in the foreground
 
