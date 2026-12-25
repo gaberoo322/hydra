@@ -30,7 +30,6 @@ process.env.HYDRA_ESCALATION_DISABLED = "1"; // never spawn real gh during tests
 
 let tempConfigRoot: string;
 let originalRegistryPath: string | undefined;
-let originalConfigPath: string | undefined;
 let redis: any;
 
 let resetRegistry: () => void = () => {};
@@ -81,8 +80,6 @@ describe("subagent friction capture (issue #512)", () => {
         `# Feedback for ${agent}\n\nInitial content.\n`,
       );
     }
-    originalConfigPath = process.env.HYDRA_CONFIG_PATH;
-    process.env.HYDRA_CONFIG_PATH = tempConfigRoot;
 
     // A registry with exactly one ACTIVE Target (alpha), one onboarding (beta) and
     // one retired (gamma), so a Target skill that names no id resolves to alpha.
@@ -113,8 +110,6 @@ describe("subagent friction capture (issue #512)", () => {
     if (originalRegistryPath === undefined) delete process.env.HYDRA_TARGET_REGISTRY_PATH;
     else process.env.HYDRA_TARGET_REGISTRY_PATH = originalRegistryPath;
     resetRegistry();
-    if (originalConfigPath === undefined) delete process.env.HYDRA_CONFIG_PATH;
-    else process.env.HYDRA_CONFIG_PATH = originalConfigPath;
     await rm(tempConfigRoot, { recursive: true, force: true });
   });
 

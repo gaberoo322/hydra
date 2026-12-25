@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { guardOperatorSurface, type SurfaceRead } from "../scripts/target/experiment-surface-guard.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const SCRIPT = resolve(import.meta.dirname, "..", "scripts/target/experiment-surface-guard.ts");
 const made: string[] = [];
@@ -101,7 +102,7 @@ describe("guardOperatorSurface", () => {
 describe("experiment-surface-guard CLI", () => {
   const run = (workspace: string, ...args: string[]) =>
     spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, ...args], {
-      env: { ...gitEnv, HYDRA_PROJECT_WORKSPACE: workspace, HYDRA_TARGET_REGISTRY_PATH: process.env.HYDRA_TARGET_REGISTRY_PATH },
+      env: { ...gitEnv, HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "alpha", workspace }]) },
       encoding: "utf8",
     });
   const workspaceWithSurface = () => {

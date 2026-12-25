@@ -10,6 +10,7 @@ import type { RetroSeenEntry } from "../src/redis/retro-seen.ts";
 import { fromTargetLabel } from "../src/board-labels.ts";
 import { PROMOTION_THRESHOLD } from "../src/pattern-memory/constants.ts";
 import { promoteSeenCue } from "../src/pattern-memory/cross-target-promotion.ts";
+import { HITL_GRILL_INBOX_CAP } from "../src/autopilot/turn-snapshot/board-saturation.ts";
 import { fileWorkItem, type AdvanceResult, type FileWorkItemDeps } from "../src/lifecycle/index.ts";
 
 const OK_ADVANCE = { ok: true, issue: 77, from: null, to: "needs-triage", observed: { state: "needs-triage", labels: [] } } as unknown as AdvanceResult;
@@ -63,6 +64,9 @@ function fakePorts(
     async fileTargetIssue(repo) {
       calls.push(`target-issue:${repo}`);
       return { ok: true, issue: 31 };
+    },
+    async openHitlGrillCount() {
+      return 0;
     },
     async getTargetLedger() {
       return [];
@@ -300,6 +304,59 @@ describe("retro record-emit", () => {
       const bad = await runRecordEmit(["targets"], fakePorts({ activeTargets: () => null }).ports);
       assert.equal(bad.code, 1);
       assert.equal(bad.result.code, "registry-unreadable");
+    });
+  });
+
+  describe("hitl-grill lane cap", () => {
+    const TWO = [
+      { targetId: "alpha", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
+      { targetId: "beta", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
+    ];
+
+    test("issue at the cap creates nothing, records no cue and exits 1 with hitl-grill-lane-full", async () => {
+      const { ports, calls, recorded } = fakePorts({ openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP });
+      const out = await runRecordEmit(ISSUE_ARGV, ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "hitl-grill-lane-full");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("issue one under the cap files as usual", async () => {
+      const { ports, calls } = fakePorts({ openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP - 1 });
+      const out = await runRecordEmit(ISSUE_ARGV, ports);
+      assert.equal(out.code, 0);
+      assert.deepEqual(calls, ["gh", "advance", "record"]);
+    });
+
+    test("an unreadable count (null or thrown) refuses with hitl-grill-count-unreadable and records no cue", async () => {
+      for (const openHitlGrillCount of [async () => null, async (): Promise<number | null> => { throw new Error("boom"); }]) {
+        const { ports, calls, recorded } = fakePorts({ openHitlGrillCount });
+        const out = await runRecordEmit(ISSUE_ARGV, ports);
+        assert.equal(out.code, 1);
+        assert.equal(out.result.code, "hitl-grill-count-unreadable");
+        assert.deepEqual(calls, []);
+        assert.deepEqual(recorded, []);
+      }
+    });
+
+    test("promote at the cap files nothing on the Hydra repo", async () => {
+      const { ports, calls, recorded } = fakePorts({
+        openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP,
+        getTargetLedger: async () => TWO,
+      });
+      const out = await runRecordEmit(["promote", "--run-id", "run-1"], ports);
+      assert.equal(out.code, 1);
+      assert.equal(out.result.code, "hitl-grill-lane-full");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(recorded, []);
+    });
+
+    test("issue --target --quirk still files on the Target repo at the cap", async () => {
+      const { ports, calls } = fakePorts({ openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP });
+      const out = await runRecordEmit([...ISSUE_ARGV, "--target", "alpha", "--quirk"], ports);
+      assert.equal(out.code, 0);
+      assert.deepEqual(calls, ["target-issue:acme/alpha", "record"]);
     });
   });
 

@@ -180,8 +180,6 @@ const SignalsSchema = z
     wayfinder_orch_inflight_global: z.number().int().nonnegative(),
     tickets_available: z.boolean(),
     tickets_orch_pending_spec: IssueNumber.nullable(),
-    // budget (#4161) — null is the kv `unavailable`
-    orch_realm_weekly_share: z.number().min(0).max(1).nullable(),
   })
   .strict();
 
@@ -298,7 +296,6 @@ export const ALL_DEGRADED_SIGNALS: TurnSnapshotSignals = Object.freeze({
   wayfinder_orch_inflight_global: 0,
   tickets_available: false,
   tickets_orch_pending_spec: null,
-  orch_realm_weekly_share: null,
 });
 
 /** The data-plane bodies decide.py normalises itself. Absent = unparseable this turn (previous state value kept). */

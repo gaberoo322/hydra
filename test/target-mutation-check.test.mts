@@ -17,12 +17,17 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpDirTracker } from "./_helpers/tmp-dir.mts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   filterMoneyCriticalCandidates as filterRaw,
   classifyNoSignal,
   buildScopedTestCommand,
+  resolveTargetKillFloor,
+  manifestKillFloorError,
 } from "../scripts/target/mutation-check.ts";
 // Issue #4346: classifyTimedOut + parseChangedFiles moved to the shared leaf
 // imported by both gates — retarget these imports, assertions unchanged.
@@ -757,5 +762,202 @@ describe("parseChangedFiles → filterMoneyCriticalCandidates — space-separate
       "src/lib/providers/draftkings.ts",
       "src/lib/bet-math/edge.ts",
     ]);
+  });
+});
+
+describe("resolveTargetKillFloor — env override > manifest (issue #6060)", () => {
+  const KEY = "TARGET_MUTATION_KILL_FLOOR";
+  const MANIFEST_FLOOR = 75;
+  const ENV_FLOOR = MANIFEST_FLOOR + 5;
+
+  /** Run `body` with the env var set (or unset), restoring the caller's value after. */
+  function withEnv<T>(value: string | undefined, body: () => T): T {
+    const prior = process.env[KEY];
+    if (value === undefined) delete process.env[KEY];
+    else process.env[KEY] = value;
+    try {
+      return body();
+    } finally {
+      if (prior === undefined) delete process.env[KEY];
+      else process.env[KEY] = prior;
+    }
+  }
+
+  test("a manifest floor with no env override is the floor", () => {
+    assert.equal(withEnv(undefined, () => resolveTargetKillFloor(MANIFEST_FLOOR)), MANIFEST_FLOOR);
+  });
+
+  test("a valid env override beats the manifest floor", () => {
+    assert.equal(withEnv(String(ENV_FLOOR), () => resolveTargetKillFloor(MANIFEST_FLOOR)), ENV_FLOOR);
+  });
+
+  test("an invalid env value falls back to the manifest floor", () => {
+    assert.equal(withEnv("not-a-number", () => resolveTargetKillFloor(MANIFEST_FLOOR)), MANIFEST_FLOOR);
+  });
+});
+
+describe("mutation-check CLI — the gate takes its floor from the manifest and fails closed without a valid one", () => {
+  const makeTmpDir = tmpDirTracker();
+
+  /** Run the gate over a manifest declaring `mutationKillFloor` (undefined omits the key), with `envFloor` as the override. */
+  function runGate(mutationKillFloor: number | undefined, envFloor = "") {
+    const root = makeTmpDir("mutation-floor-");
+    mkdirSync(join(root, ".hydra"));
+    writeFileSync(
+      join(root, ".hydra", "manifest.json"),
+      JSON.stringify({
+        version: 1,
+        verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" },
+        riskCritical: { surface: ["src/money/"], mutationKillFloor },
+      }),
+    );
+    return spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts"],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: { ...process.env, CHANGED_FILES: "src/money/ledger.ts", TARGET_MANIFEST_ROOT: root, TARGET_MUTATION_KILL_FLOOR: envFloor, PR_BODY: "" },
+        timeout: 60_000,
+      },
+    );
+  }
+
+  test("the manifest's floor is the floor the run uses", () => {
+    const r = runGate(75);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
+  });
+
+  test("an env override beats the manifest's floor in the run", () => {
+    const r = runGate(75, "80");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=80%/);
+  });
+
+  test("a manifest that omits the floor exits 1 naming the missing field, even with an env override set", () => {
+    for (const envFloor of ["", "80"]) {
+      const r = runGate(undefined, envFloor);
+      assert.equal(r.status, 1, r.stderr);
+      const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+      assert.equal(out.status, "error");
+      assert.ok(out.errors.some((e: string) => e.includes("mutationKillFloor")), r.stdout);
+      assert.match(r.stderr, /mutationKillFloor/);
+    }
+  });
+
+  test("a 0.6 fraction exits 1 with status error", () => {
+    const r = runGate(0.6);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+    assert.equal(out.status, "error");
+    assert.ok(out.errors.some((e: string) => e.includes("mutationKillFloor")), r.stdout);
+  });
+
+  test("a 101 floor also exits 1 with status error", () => {
+    const r = runGate(101);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(JSON.parse(r.stdout.trim().split("\n")[0]).status, "error");
+  });
+});
+
+describe("mutation-check CLI — a named Target never reads another Target's manifest through TARGET_MANIFEST_ROOT", () => {
+  const makeTmpDir = tmpDirTracker();
+
+  function writeWorkspace(prefix: string, surface: string): string {
+    const root = makeTmpDir(prefix);
+    mkdirSync(join(root, ".hydra"));
+    writeFileSync(
+      join(root, ".hydra", "manifest.json"),
+      JSON.stringify({
+        version: 1,
+        verify: { install: "i", test: "t", typecheck: "c", build: "b", appSubdir: "" },
+        riskCritical: { surface: [surface], mutationKillFloor: 75 },
+      }),
+    );
+    return root;
+  }
+
+  /** Two registered Targets; run the gate for `alpha` with `pickEnvRoot`'s result exported as TARGET_MANIFEST_ROOT. */
+  function runForAlpha(
+    pickEnvRoot: (alpha: string, beta: string) => string,
+    targetArgs: string[] = ["--target", "alpha"],
+    betaRetired = false,
+  ) {
+    const alpha = writeWorkspace("mutation-alpha-", "src/money/");
+    const beta = writeWorkspace("mutation-beta-", "src/other/");
+    const registryDir = makeTmpDir("mutation-registry-");
+    const registry = join(registryDir, "targets.yaml");
+    const entry = (id: string, ws: string, port: number, lifecycle = "active") =>
+      `  - id: ${id}\n    repo: o/${id}\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:${port}\n    ciRunner: r-${id}\n    lifecycle: ${lifecycle}\n`;
+    writeFileSync(registry, `targets:\n${entry("alpha", alpha, 3401)}${entry("beta", beta, 3402, betaRetired ? "retired" : "active")}`);
+    const r = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts", ...targetArgs],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CHANGED_FILES: "src/money/ledger.ts",
+          TARGET_MANIFEST_ROOT: pickEnvRoot(alpha, beta),
+          HYDRA_TARGET_REGISTRY_PATH: registry,
+          TARGET_MUTATION_KILL_FLOOR: "",
+          PR_BODY: "",
+        },
+        timeout: 60_000,
+      },
+    );
+    return { r, alpha, beta };
+  }
+
+  test("an env root for another Target exits 1 naming both roots", () => {
+    const { r, alpha, beta } = runForAlpha((_a, b) => b);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n")[0]);
+    assert.equal(out.status, "error");
+    const msg: string = out.errors.join(" ");
+    assert.ok(msg.includes(beta) && msg.includes(alpha), msg);
+  });
+
+  test("with no --target, a foreign env root beside the single active Target exits 1", () => {
+    // Only alpha is active here: beta is registered retired, so no-flag resolution names alpha.
+    const { r, beta } = runForAlpha((_a, b) => b, [], true);
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(JSON.parse(r.stdout.trim().split("\n")[0]).errors.join(" ").includes(beta));
+  });
+
+  test("with no --target, the single active Target's own workspace as the env root still runs", () => {
+    const { r } = runForAlpha((a) => a, [], true);
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test("the same workspace spelled with a trailing slash and a .. segment is not a mismatch", () => {
+    const { r } = runForAlpha((a) => join(a, "sub", "..") + "/");
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test("an unset env root with --target resolves from the registry workspace", () => {
+    const { r } = runForAlpha(() => "");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
+  });
+
+  test("the named Target's own workspace as the env root still runs the gate", () => {
+    const { r } = runForAlpha((a) => a);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
+  });
+});
+
+describe("manifestKillFloorError — integer percent 0..100 only", () => {
+  test("integer percents 0, 60 and 100 are valid (sibling shape keeps its verdict)", () => {
+    for (const ok of [0, 60, 100]) assert.equal(manifestKillFloorError(ok), null, String(ok));
+  });
+
+  test("a fraction or an out-of-range floor is refused naming mutationKillFloor", () => {
+    for (const bad of [0.6, -1, 101]) {
+      assert.match(manifestKillFloorError(bad) ?? "", /mutationKillFloor/, String(bad));
+    }
   });
 });

@@ -65,6 +65,7 @@ const {
   LINE_SHAPES,
   FENCE_SHAPES,
   FILE_SHAPES,
+  SHELL_VIEW_SHAPES,
   AMBIENT_VARS,
   targetFlagClis,
   findBareTargetCalls,
@@ -81,6 +82,8 @@ const AVOID = ["Untouchable Core", "selectAnchor"];
 interface ShapeFixture {
   hit: string;
   miss: string;
+  /** A fenced bash hit and miss, for a shape whose main fixture is prose; absent when the main pair is already fenced. */
+  fenced?: { hit: string; miss: string };
 }
 const SHAPE_FIXTURES = {
   status: { hit: "It currently runs hourly.", miss: "It runs hourly." },
@@ -96,11 +99,18 @@ const SHAPE_FIXTURES = {
   "step-cite": { hit: "Run Step 0.6 first.", miss: "Run the claim step first." },
   "mktemp-no-trap": { hit: "```bash\nA=$(mktemp)\n```", miss: "```bash\nA=$(mktemp)\ntrap 'rm -f \"$A\"' EXIT\n```" },
   "unbound-fence-var": { hit: "```bash\necho \"$PR_NUM\"\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
+  "dead-fence-var": { hit: "```bash\nPR_NUM=1\n```", miss: "```bash\nPR_NUM=1\necho \"$PR_NUM\"\n```" },
   "count-before-const": { hit: "Read the six EMIT_CAP files.", miss: "Read the EMIT_CAP files." },
   "unit-number": { hit: "Keep it at most 7 days.", miss: "Keep it for the retention window." },
+  "route-cite": { hit: "Read `/api/usage/eligibility` first.", miss: "Read the usage eligibility route's owner first." },
+  "exit-code": { hit: "The script exits 1 on failure.", miss: "A non-zero exit means the script failed." },
   "two-hop-filing": {
     hit: "File it with `gh issue create`, then `advance <N> needs-triage`.",
     miss: "File it with `npx tsx scripts/lifecycle.ts file`.",
+    fenced: {
+      hit: '```bash\ngh issue create --title t\nnpx tsx scripts/lifecycle.ts advance "$N" needs-triage\n```',
+      miss: "```bash\nnpx tsx scripts/lifecycle.ts file --title t\n```",
+    },
   },
   "base-branch-literal": { hit: "Branch off `origin/main` first.", miss: "Branch off the base branch first." },
   "target-vocab": { hit: "Render the four-tab PortfolioShellNav.", miss: "Render the Target's navigation." },
@@ -531,6 +541,64 @@ describe("playbook-vocabulary-ratchet: the unit-number shape", () => {
   });
 });
 
+describe("playbook-vocabulary-ratchet: the route-cite shape", () => {
+  const rc = (text: string): string[] => hits(text, "route-cite");
+
+  test("a bare, backticked, verb-prefixed and host-prefixed route each hit once", () => {
+    assert.deepEqual(rc("Read /api/usage here, `/api/health`, GET /api/queue and localhost:4000/api/scheduler/status"), [
+      "1 route-cite /api/usage",
+      "1 route-cite /api/health",
+      "1 route-cite /api/queue",
+      "1 route-cite /api/scheduler/status",
+    ]);
+  });
+
+  test("a server or dashboard source path containing an api folder is silent", () => {
+    const root = "sr" + "c"; // spelled apart so this file is not read as a code-path reader
+    const serverPath = `${root}/api/scout.ts`;
+    const dashPath = `dashboard/${root}/api/`;
+    assert.deepEqual(rc(`Edit ${serverPath} and ${dashPath} and the api/ folder.`), []);
+  });
+
+  test("a fenced block and a Historical: line are skipped", () => {
+    assert.deepEqual(rc(["```bash", "curl /api/health", "```"].join("\n")), []);
+    assert.deepEqual(rc("Historical: /api/health"), []);
+  });
+
+  test("the ADR corpus does not count the shape", () => {
+    assert.equal((ADR_SHAPES as readonly string[]).includes("route-cite"), false);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the exit-code shape", () => {
+  const ec = (text: string): string[] => hits(text, "exit-code");
+
+  test("exit, exits, exited and exiting before a digit each hit, with code/status/of/is", () => {
+    assert.deepEqual(ec("It exits 1, exit 2, exited 3, exiting 4, exit code 5, exit status 6 and exit code of 7."), [
+      "1 exit-code exits 1",
+      "1 exit-code exit 2",
+      "1 exit-code exited 3",
+      "1 exit-code exiting 4",
+      "1 exit-code exit code 5",
+      "1 exit-code exit status 6",
+      "1 exit-code exit code of 7",
+    ]);
+  });
+
+  test("a non-zero exit means, exits non-zero, a bare exit code and a clean exit are silent", () => {
+    assert.deepEqual(ec("A non-zero exit means failure. It exits non-zero. Check the exit code. A clean exit."), []);
+  });
+
+  test("a fenced block and a Historical: line are skipped", () => {
+    assert.deepEqual(ec(["```bash", "exit 1", "```"].join("\n")), []);
+    assert.deepEqual(ec("Historical: exits 1"), []);
+  });
+
+  test("the ADR corpus does not count the shape", () => {
+    assert.equal((ADR_SHAPES as readonly string[]).includes("exit-code"), false);
+  });
+});
+
 describe("playbook-vocabulary-ratchet: the step-cite shape", () => {
   const step = (text: string): string[] => hits(text, "step-cite");
 
@@ -694,6 +762,174 @@ describe("playbook-vocabulary-ratchet: the two-hop-filing shape", () => {
   test("a Historical: line contributes neither a create nor a hit", () => {
     assert.deepEqual(hop("Historical: `gh issue create` came first.\n`advance <N> needs-triage`"), []);
     assert.deepEqual(hop("`gh issue create`\nHistorical: `advance <N> needs-triage`"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: fenced shell shapes read one shared shell view", () => {
+  const F = "```";
+  const fenced = (...body: string[]): string => [`${F}bash`, ...body, F].join("\n");
+  const count = (text: string, shape: string): number => hits(text, shape).length;
+
+  test("a trap in a comment does not discharge a mktemp, and a mktemp in a comment or a string is no hit", () => {
+    assert.equal(count(fenced("A=$(mktemp)", "# no trap needed here"), "mktemp-no-trap"), 1);
+    assert.equal(count(fenced("# mktemp is not used", "echo hi"), "mktemp-no-trap"), 0);
+    assert.equal(count(fenced('echo "run mktemp first"', "echo 'mktemp'"), "mktemp-no-trap"), 0);
+    assert.equal(count(fenced('A="$(mktemp)"'), "mktemp-no-trap"), 1);
+  });
+
+  test("a trap inside a string is not a trap", () => {
+    assert.equal(count(fenced("A=$(mktemp)", 'echo "add a trap here"'), "mktemp-no-trap"), 1);
+  });
+
+  const CREATE = 'gh issue create --title "$T"';
+  const ADVANCE = 'npx tsx scripts/lifecycle.ts advance "$N" needs-triage';
+  const hop = (...body: string[]): number => count(fenced(...body), "two-hop-filing");
+
+  test("a first-state advance wrapped with a backslash is a hit, reported at its first physical line", () => {
+    const text = fenced(CREATE, 'npx tsx scripts/lifecycle.ts advance "$N" \\', "  needs-triage");
+    assert.deepEqual(hits(text, "two-hop-filing"), ['3 two-hop-filing advance "$N" needs-triage']);
+  });
+
+  test("a create wrapped with a backslash still pairs with a later advance", () => {
+    assert.equal(hop("gh issue create \\", '  --title "$T"', ADVANCE), 1);
+  });
+
+  test("a commented-out advance or create in a shell fence is no hit", () => {
+    assert.equal(hop(CREATE, `# ${ADVANCE}`), 0);
+    assert.equal(hop(`# ${CREATE}`, ADVANCE), 0);
+  });
+
+  test("a prose paragraph reads a # as text, not a comment", () => {
+    assert.equal(count("# `gh issue create` then `advance <N> needs-triage`.", "two-hop-filing"), 1);
+  });
+
+  test("the six samples of the filing issue give 1, 1, 0, 1, 1, 0 hits, each its own case", () => {
+    const mk = (...body: string[]): number => count(fenced(...body), "mktemp-no-trap");
+    assert.equal(mk("A=$(mktemp)"), 1);
+    assert.equal(mk("A=$(mktemp)", "# no trap needed here"), 1);
+    assert.equal(mk("# mktemp is not used", "echo hi"), 0);
+    assert.equal(hop(CREATE, ADVANCE), 1);
+    assert.equal(hop(CREATE, 'npx tsx scripts/lifecycle.ts advance "$N" \\', "  needs-triage"), 1);
+    assert.equal(hop(CREATE, `# ${ADVANCE}`), 0);
+  });
+
+  test("a continuation backslash followed by trailing whitespace still joins the wrapped command", () => {
+    assert.equal(hop(CREATE, 'npx tsx scripts/lifecycle.ts advance "$N" \\  ', "  needs-triage"), 1);
+  });
+
+  test("the shell shapes are those the entry tables flag, and all of them have a fenced hit and miss sample", () => {
+    assert.ok(SHELL_VIEW_SHAPES.length > 0);
+    for (const shape of SHELL_VIEW_SHAPES) {
+      const row = (SHAPE_FIXTURES as Record<string, ShapeFixture>)[shape];
+      const sample = row.fenced ?? row;
+      assert.match(sample.hit, /^```bash\n/, `${shape} needs a fenced bash hit sample`);
+      assert.match(sample.miss, /^```bash\n/, `${shape} needs a fenced bash miss sample`);
+    }
+  });
+
+  const shapeKeys = (text: string, shape: string): string[] =>
+    findHits(PB, text, AVOID)
+      .filter((h: { shape: string }) => h.shape === shape)
+      .map((h: { shape: string; phrase: string }) => `${h.shape} ${h.phrase}`)
+      .sort();
+
+  for (const shape of SHELL_VIEW_SHAPES) {
+    describe(`${shape}`, () => {
+      const row = (SHAPE_FIXTURES as Record<string, ShapeFixture>)[shape];
+      const sample = row.fenced ?? row;
+      const lines = sample.hit.split("\n");
+      const hitLine = (): number => findHits(PB, sample.hit, AVOID).find((h: { shape: string }) => h.shape === shape)!.line;
+
+      test("the line it is reported on, commented out, is no hit", () => withFixtureRegistry(() => {
+        const at = hitLine() - 1;
+        const commented = lines.map((l, i) => (i === at ? `# ${l}` : l)).join("\n");
+        assert.deepEqual(shapeKeys(commented, shape), []);
+      }));
+
+      test("that line wrapped with a backslash at each of its spaces gives the same hits", () => withFixtureRegistry(() => {
+        const at = hitLine() - 1;
+        const wrapped = lines.map((l, i) => (i === at ? l.split(" ").join(" \\\n") : l)).join("\n");
+        assert.deepEqual(shapeKeys(wrapped, shape), shapeKeys(sample.hit, shape));
+      }));
+
+      test("every line of the miss sample appended as a comment changes nothing", () => withFixtureRegistry(() => {
+        const comments = sample.miss.split("\n").filter((l) => !l.startsWith(F)).map((l) => `# ${l}`);
+        const appended = [...lines.slice(0, -1), ...comments, lines[lines.length - 1]].join("\n");
+        assert.deepEqual(shapeKeys(appended, shape), shapeKeys(sample.hit, shape));
+      }));
+    });
+  }
+});
+
+describe("playbook-vocabulary-ratchet: the dead-fence-var shape", () => {
+  const dead = (...lines: string[]): string[] => hits(["```bash", ...lines, "```"].join("\n"), "dead-fence-var");
+
+  test("a variable assigned and never read is one hit at its first assignment, however often it is assigned", () => {
+    assert.deepEqual(dead("A=1", "A=2", "echo hi"), ["2 dead-fence-var $A"]);
+  });
+
+  test("a status captured by `|| VAR=$?` and never read is a hit", () => {
+    assert.deepEqual(dead("cmd || RC=$? # intentional: non-blocking"), ["2 dead-fence-var $RC"]);
+  });
+
+  test("assignment forms (+=, subscript, local, readonly, declare) are counted", () => {
+    assert.deepEqual(dead("A+=x", "B[0]=y", "local C=1", "readonly D=1", "declare E=1"), [
+      "2 dead-fence-var $A",
+      "3 dead-fence-var $B",
+      "4 dead-fence-var $C",
+      "5 dead-fence-var $D",
+      "6 dead-fence-var $E",
+    ]);
+  });
+
+  test("an assignment word that prefixes a command is not an assignment", () => {
+    assert.deepEqual(dead("IFS= read -r line", "ROUTES=x npm run docs", 'echo "$line"'), []);
+  });
+
+  test("a name=value argument word is not an assignment", () => {
+    assert.deepEqual(dead("gh api -f body=x --evidence pr=1"), []);
+  });
+
+  test("for, read and mapfile targets are not counted", () => {
+    assert.deepEqual(dead("for f in a b; do :; done", "read -r X Y", "mapfile -t ROWS < in"), []);
+  });
+
+  test("a read clears the hit whether it follows or precedes the assignment", () => {
+    assert.deepEqual(dead("A=1", 'echo "$A"'), []);
+    assert.deepEqual(dead('f() { echo "$A"; }', "A=1", "f"), []);
+  });
+
+  test("every expansion operator form is a read", () => {
+    assert.deepEqual(
+      dead("A=1", "B=1", "C=1", "D=1", "E=1", "F=1", 'echo "${A:-d}" "${B:?m}" "${C:+x}" "${#D}" "${E%x}" "${F[@]}"'),
+      [],
+    );
+  });
+
+  test("a read inside arithmetic expansion clears the hit", () => {
+    assert.deepEqual(dead("N=1", "echo $((N + 1))"), []);
+  });
+
+  test("a $V in single quotes, a comment or a quoted heredoc is not a read", () => {
+    assert.deepEqual(dead("A=1", "B=1", "C=1", "echo '$A'", "echo hi # $B", "cat <<'EOF'", "$C", "EOF"), [
+      "2 dead-fence-var $A",
+      "3 dead-fence-var $B",
+      "4 dead-fence-var $C",
+    ]);
+  });
+
+  test("an exported name is exempt, whether assigned in the export or exported after", () => {
+    assert.deepEqual(dead("export A=1", "B=2", "export B", "declare -x C=3"), []);
+  });
+
+  test("a variable bound for a later fence is a hit: a read in another block does not clear it", () => {
+    const text = ["```bash", "A=1", "```", "", "```bash", 'echo "$A"', "```"].join("\n");
+    assert.deepEqual(hits(text, "dead-fence-var"), ["2 dead-fence-var $A"]);
+  });
+
+  test("an assignment on a Historical line and one inside a non-shell fence are not counted", () => {
+    assert.deepEqual(dead("Historical: A=1"), []);
+    assert.deepEqual(hits("```text\nA=1\n```", "dead-fence-var"), []);
   });
 });
 
@@ -890,6 +1126,18 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("a commented-out fenced call is not a bare call", () => {
+    assert.deepEqual(bare("```bash\n# npx tsx scripts/target/print-target-facts.ts --sh\n```"), []);
+  });
+
+  test("a bare call inside single-quoted text of a fenced command is a bare call", () => {
+    assert.deepEqual(bare("```bash\nbash -c 'npx tsx scripts/target/print-target-facts.ts --sh'\n```"), ["print-target-facts.ts"]);
+  });
+
+  test("a bare call in a quoted heredoc body is not read as a call", () => {
+    assert.deepEqual(bare("```bash\ncat <<'EOF'\nnpx tsx scripts/target/print-target-facts.ts --sh\nEOF\n```"), []);
   });
 
   test("a fenced direct call with no --target is a bare call", () => {

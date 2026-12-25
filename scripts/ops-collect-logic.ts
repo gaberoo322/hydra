@@ -12,6 +12,8 @@ import {
   DEFAULT_REDIS_BACKUP_STALE_HOURS,
   decideRedisBackup,
 } from "../src/watchdog/redis-backup.ts";
+import { countsAsMerge } from "../src/metrics/merge-predicate.ts";
+import { computeRollingMergeRateFromTrend } from "../src/metrics/stats-projection.ts";
 
 /** A failed or skipped collector. `skipped` marks "not applicable here", not an error. */
 export interface CollectorFailure {
@@ -125,7 +127,7 @@ export interface CycleSummary {
   testsDelta: number;
   anchors: Record<string, number>;
   repeatedTasks: Array<{ title: string; count: number }>;
-  recent: Array<{ status: "merged" | "failed" | "abandoned"; title: string }>;
+  recent: Array<{ status: "merged" | "failed" | "abandoned" | "completed"; title: string }>;
   coverage: { recordedClasses: string[]; classesNotRecorded: string[] } | null;
 }
 
@@ -155,8 +157,11 @@ export function collectCycles(raw: unknown): CollectorResult<CycleSummary> {
     const t = str(m.taskTitle);
     if (t) titles.set(t, (titles.get(t) ?? 0) + 1);
   }
-  const merged = count("tasksMerged");
-  const fixes = trend.filter((m) => num(m.tasksMerged) > 0 && FIX_ANCHORS.has(str(m.anchorType))).length;
+  // The merged-task counter is also written for every completed dispatch, so merges are
+  // counted by the one shared predicate, never by a raw counter test.
+  const mergedRows = trend.filter(countsAsMerge);
+  const merged = mergedRows.length;
+  const fixes = mergedRows.filter((m) => FIX_ANCHORS.has(str(m.anchorType))).length;
   const testsLast = num(trend[0].testsAfter);
   const testsFirst = num(trend[trend.length - 1].testsAfter);
   const cov = obj(body.coverage);
@@ -167,7 +172,8 @@ export function collectCycles(raw: unknown): CollectorResult<CycleSummary> {
       merged,
       failed: count("tasksFailed"),
       abandoned: count("tasksAbandoned"),
-      mergeRatePct: Math.floor((100 * merged) / trend.length),
+      // Non-empty trend, so the shared rolling rate is a number.
+      mergeRatePct: computeRollingMergeRateFromTrend(trend) ?? 0,
       fixes,
       features: merged - fixes,
       avgDurationSec: durations.length
@@ -183,7 +189,13 @@ export function collectCycles(raw: unknown): CollectorResult<CycleSummary> {
       anchors,
       repeatedTasks: [...titles].filter(([, c]) => c > 1).map(([title, c]) => ({ title, count: c })),
       recent: trend.slice(0, 5).map((m) => ({
-        status: num(m.tasksMerged) > 0 ? "merged" : num(m.tasksFailed) > 0 ? "failed" : "abandoned",
+        status: countsAsMerge(m)
+          ? "merged"
+          : num(m.tasksFailed) > 0
+            ? "failed"
+            : num(m.tasksAbandoned) > 0
+              ? "abandoned"
+              : "completed",
         title: (str(m.taskTitle) || "?").slice(0, 80),
       })),
       coverage: cov

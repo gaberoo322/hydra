@@ -49,8 +49,8 @@
  *
  * Target resolution (issue #4553): the ledger path
  * (`<workspace>/docs/agents/wiring-status.md`) and the Target repo are resolved
- * LAZILY at CLI time through {@link collectTargetFacts} — which composes
- * src/target-config.ts, the one owner of Target defaults (ADR-0002) — never
+ * LAZILY at CLI time through {@link collectTargetFacts} — which reads
+ * the Target Registry (ADR-0048) — never
  * hardcoded and never at module load. A Target that ships no ledger generator
  * (no `deadcode:ledger` script) and has no ledger is a clean skip (exit 0),
  * mirroring the hydra-target-build preflight guard (#4531).
@@ -419,9 +419,7 @@ export function ledgerPathForWorkspace(workspace: string): string {
 
 /**
  * Resolve the Target inputs through {@link collectTargetFacts} (the
- * target-config seam, ADR-0002). Called ONLY from the CLI wrapper, never at
- * module load, so importing this module emits no target-config fallback
- * warnings.
+ * Target Registry). Called ONLY from the CLI wrapper, never at module load.
  */
 export function resolveWireOrRetireTargetInputs(): WireOrRetireTargetInputs & { appPackageJsonPath: string } {
   const facts = collectTargetFacts(currentTargetSelector());

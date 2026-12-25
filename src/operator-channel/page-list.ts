@@ -246,6 +246,14 @@ const ROWS = {
     briefLine: (item: BriefItem): string =>
       `Builder-health stagnation: ${fact(item, "signal") ?? "?"} [${fact(item, "realm") ?? "?"}] now ${num(fact(item, "current"))} vs baseline ${num(fact(item, "baseline"))}, sustained ${num(fact(item, "sustainedCycles"))} cycles`,
   },
+  // The scheduler fails open while unmetered, so this never pages: a dashboard
+  // alert plus one brief line per episode (issue #6069, ADR-0048 Decision 6).
+  [E.ALLOCATION_UNMETERED]: {
+    disposition: "brief",
+    alert: true,
+    alertSeverity: "warning",
+    briefLine: (item: BriefItem): string => `Usage allocation unmetered for over 1 hour: ${fact(item, "reason") ?? "unknown reason"}`,
+  },
   // The disk check's warn level (issue #5327): an episode-keyed Morning Brief
   // item appended through `briefOnce` (report()'s brief path appends on EVERY
   // call, which would spam the brief each watchdog tick).

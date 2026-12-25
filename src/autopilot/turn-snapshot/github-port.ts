@@ -98,8 +98,8 @@ export interface TurnSnapshotGithub {
   /** One wayfinder map's sub-issues (state, labels, assignee count, blockers) — native GraphQL. */
   wayfinderMapSubIssues(mapNumber: string): Promise<GhJsonRead>;
   // ---- Target-board family (ADR-0043 slice 4, #4932) — issued against the
-  // port's repo, which the CLI builds per realm (the Target repo via
-  // src/target-config.ts). REST `gh api` where the bash used REST
+  // port's repo, which the CLI builds per realm (each Target's repo via
+  // its registry entry). REST `gh api` where the bash used REST
   // (ADR-0031 Decision 6); the `gh issue list` reads stay as they were, EXCEPT
   // the board fallback (#4946): it now reads {@link listOpenIssueBlockerRows}
   // (number,labels,body — the body feeds the #3059 strict-blocker parse), NOT

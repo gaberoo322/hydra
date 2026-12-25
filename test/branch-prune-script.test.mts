@@ -11,7 +11,7 @@
  *
  * Issue #494 chose fix (a): make per-branch errors non-fatal at the script
  * level (exit 0 with a warning when only per-branch errors occurred). Hard
- * failures (worktree refusal, missing jq/npx, classifier returning no
+ * failures (worktree refusal, missing jq/node, classifier returning no
  * output) must still be non-zero — only the per-branch error counter is
  * downgraded.
  *
@@ -19,7 +19,7 @@
  * the structural properties of the relevant code path (the #4518 salvage
  * suite further down is the exception — see its header). They do NOT spawn
  * the script against a fake repo (that would require mocking git fetch,
- * npx tsx, the classifier output, and the destructive ops — overkill for a
+ * node strip-types, the classifier output, and the destructive ops — overkill for a
  * single exit-code change).
  */
 
@@ -79,7 +79,7 @@ describe("scripts/branch-prune.sh — per-branch errors are non-fatal (issue #49
     assert.match(body, /\$TOTAL_SOFT_ERRORS/, "the warning must include the error count");
   });
 
-  test("hard-failure exits remain non-zero (worktree refusal, jq/npx missing, classifier empty)", () => {
+  test("hard-failure exits remain non-zero (worktree refusal, jq/node missing, classifier empty)", () => {
     const text = readScript();
     // Safety rail 1: refusing to run from inside a worktree — exit 3.
     assert.match(
@@ -88,7 +88,7 @@ describe("scripts/branch-prune.sh — per-branch errors are non-fatal (issue #49
       "worktree-refusal path must still exit 3",
     );
     // Tool dependency check — exit 127 (POSIX "command not found"). The
-    // jq/npx guards are single-line `|| { ... exit 127; }` forms, so we
+    // jq/node guards are single-line `|| { ... exit 127; }` forms, so we
     // assert the exit appears inside the same braced block (same line OK).
     assert.match(
       text,
@@ -97,8 +97,8 @@ describe("scripts/branch-prune.sh — per-branch errors are non-fatal (issue #49
     );
     assert.match(
       text,
-      /npx required[^}]*?exit\s+127\b/,
-      "missing-npx path must still exit 127",
+      /node required[^}]*?exit\s+127\b/,
+      "missing-node path must still exit 127",
     );
     // Classifier produced no output — exit 4.
     assert.match(

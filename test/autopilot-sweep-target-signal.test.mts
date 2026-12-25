@@ -44,7 +44,6 @@ const BACKOFF_SEC = 60;
 const NOW = 10_000_000;
 
 interface StateOverrides {
-  scope?: string;
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
   target_triage_item_stamps?: Record<string, number>;
@@ -56,7 +55,6 @@ function sweepState(o: StateOverrides = {}): any {
   const overrides: LedgerOverrides = {
     // started_epoch near `now` so the wall-clock termination check never trips.
     started_epoch: NOW - 1000,
-    scope: o.scope ?? "all",
     signals: o.signals ?? {},
   };
   if (o.signal_last_fired) overrides.signal_last_fired = o.signal_last_fired;
@@ -249,19 +247,6 @@ describe("decide.py — sweep_target per-item verdict-stability guard (issue #37
       "the event-overridden current set is what gets stamped on fire",
     );
   });
-
-  test("sweep_target excluded under orch-only scope (the guard never bypasses scope)", () => {
-    const state = sweepState({
-      scope: "orch-only",
-      signals: { needs_triage_target: true, target_needs_triage_items: "626" },
-    });
-    const { plan } = decideSweep(state, feedNoResearch);
-    assert.equal(
-      findSweep(plan),
-      undefined,
-      "orch-only scope must exclude the Target sweep class regardless of eligibility",
-    );
-  });
 });
 
 describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", () => {
@@ -348,11 +333,6 @@ describe("decide.py — sweep_target stranded in-progress arm (issue #5167)", ()
       signal_last_fired: { health: 0, sweep_orch: 0, sweep_target: NOW - 100, discover_orch: 0, discover_target: 0 },
       signals: { target_stale_in_progress_items: "297" },
     });
-    assert.equal(findSweep(decideSweep(state, feedNoResearch).plan), undefined);
-  });
-
-  test("orch-only scope excludes the stale arm too", () => {
-    const state = sweepState({ scope: "orch-only", signals: { target_stale_in_progress_items: "297" } });
     assert.equal(findSweep(decideSweep(state, feedNoResearch).plan), undefined);
   });
 });

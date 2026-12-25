@@ -27,8 +27,8 @@
  *   2 waiting-on-you   — `ready-for-human`, `stale-blocked`, `needs-info`,
  *                        `blocked-live` ← src/aggregators/issues-waiting.ts
  *                        (issue #4625): one line per issue, by precedence.
- *   3 target-items     — the same aggregator pointed at the ONE configured
- *                        Target repo (`getTargetGithubRepo()`, never a
+ *   3 target-items     — the same aggregator pointed at every active
+ *                        Target's repo (Target Registry, never a
  *                        literal) plus `reframe`. An archived/unset Target
  *                        renders one `archived` aggregate row, never an
  *                        empty bucket (issue #4625).

@@ -4,17 +4,11 @@
 // out of the process entry-point src/index.ts.
 //
 // The dashboard-alert message grammar lives in its own focused Seam at
-// src/notification/alert-grammar.ts (issue #1979). The
-// `cycle:completed` domain reaction (classify the merged files, stamp the
-// capacity-floor side history, publish the orchestrator-share metric) was
-// extracted into a sibling focused Seam at
-// src/notification/cycle-completed-reactor.ts (issue #1983) for the same
-// reason. This Module now owns ONLY two concerns: the generic consumer
-// restart/backoff policy (`startConsumerWithRecovery`) and the
-// consumer-registration index (`startConsumers`, `handleNotificationEvent`) —
-// it imports both Seams and delegates. Its remaining imports all belong to the
-// notification-routing domain. Process lifecycle (port guard, eventBus.init,
-// SIGTERM) stays in index.ts.
+// src/notification/alert-grammar.ts (issue #1979). This Module owns ONLY two
+// concerns: the generic consumer restart/backoff policy
+// (`startConsumerWithRecovery`) and the consumer-registration index
+// (`startConsumers`). Process lifecycle (port guard, eventBus.init, SIGTERM)
+// stays in index.ts.
 //
 // Since issue #5389 this Module no longer touches the alert grammar at all:
 // every bus event and the two dead-letter / dead-consumer producers go through
@@ -34,7 +28,6 @@ import {
   routeNotificationEvent,
   type OperatorChannel,
 } from "./operator-channel/index.ts";
-import { reactToCycleCompleted } from "./notification/cycle-completed-reactor.ts";
 import { startSlotEventsBridge } from "./autopilot/slot-events-bridge.ts";
 import { startRecommendationConsumer } from "./autopilot/recommendation-consumer.ts";
 import { logger } from "./logger.ts";
@@ -66,10 +59,6 @@ export interface NotificationEvent {
       | "consumer"
       | "restarts"
       | "title"
-      | "task"
-      | "filesChanged"
-      | "rolledBack"
-      | "commitSha"
     >;
 }
 
@@ -126,26 +115,6 @@ export async function startConsumerWithRecovery(
 }
 
 /**
- * Handle a single event off the NOTIFICATIONS stream: route it to the
- * Operator Channel via `report()` (page or Morning Brief item, plus the
- * dashboard alert when the kind's row says so) and stamp the capacity-floor
- * side history on cycle:completed (best effort — issue #245 / #315 contract
- * preserved).
- */
-async function handleNotificationEvent(event: NotificationEvent): Promise<void> {
-  routeNotificationEvent(event);
-
-  // React to a completed cycle (classify the merged files, stamp the
-  // capacity-floor side history, publish the orchestrator-share metric). That
-  // domain reaction lives in its own focused Seam (issue #1983); this router
-  // just delegates. Best-effort — the reactor's writers swallow their own
-  // errors so channel routing / alerting can never break a cycle.
-  if (event.type === "cycle:completed") {
-    await reactToCycleCompleted(event);
-  }
-}
-
-/**
  * Register the four background stream consumers (notifications, DLQ,
  * slot-events bridge, recommendation engine) on the given Event Bus, each
  * wrapped in `startConsumerWithRecovery`. This is the thin caller index.ts
@@ -172,7 +141,7 @@ export function startConsumers(
   // routes every event to the Operator Channel (page / Morning Brief item)
   startConsumerWithRecovery("notifications", () =>
     eventBus.consume(STREAMS.NOTIFICATIONS, "openclaw", `notify-${process.pid}`,
-      (event) => handleNotificationEvent(event as NotificationEvent),
+      async (event) => routeNotificationEvent(event as NotificationEvent),
       { count: 1, blockMs: 5000 }),
     undefined,
     channel,

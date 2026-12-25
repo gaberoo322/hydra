@@ -6,7 +6,7 @@ Owns:
   - the `_gh_run` subprocess seam (issue #4377/#4378) and its `gh` argv
     builder `_gh_argv`, honouring the `HYDRA_AUTOPILOT_GH_CLI` test/operator
     override
-  - `REPO` / `TARGET_REPO` — the orch and Target GitHub repo names
+  - `REPO` / `resolve_target_repo` — the orch and Target GitHub repo names
   - the pr-refs.py loader + the referenced/closing predicate wrappers
     (issue #3852, #4045)
   - the shared `gh pr list` fetch (issue #4045 INV-5) and the dev_orch /
@@ -35,6 +35,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ts_runner import TS_RUNNER  # noqa: E402  (the ONE TypeScript spawn prefix)
+
 # Issue #3866: argv prefix for `gh` calls made by the dev_orch no-PR-stall
 # check below. Mirrors the HYDRA_AUTOPILOT_REDIS_CLI override pattern for
 # redis_cli — tests inject a stub `gh` recorder here instead of shelling out
@@ -52,33 +55,37 @@ REPO = (
 # Issue #4195: the Target board's GitHub repo. Every gh call the dev_target
 # no-PR stall check makes targets THIS repo, never the orch REPO — a
 # dev_target anchor's issue number lives on the Target repo, so querying REPO
-# would misread an unrelated orch issue (or a 404) as "no PR". Reuses
-# the Turn Snapshot's existing HYDRA_TARGET_GITHUB_REPO override name rather
-# than inventing a second spelling for the same operator knob.
+# would misread an unrelated orch issue (or a 404) as "no PR".
 #
-# CSB swap (map #4313, checklist Phase A3): no Target literal here. When the
-# env var is unset the repo resolves through the ONE seam that owns the
-# default — src/target-config.ts via scripts/target/print-target-facts.ts
-# (ADR-0002 / ADR-0013). Its JSON mode exits 1 on a manifest failure but still
-# prints identity, so the exit code is deliberately ignored; an unresolvable
-# seam logs loudly and yields "" (every gh call then fails visibly).
-def _resolve_target_repo() -> str:
-    env = os.environ.get("HYDRA_TARGET_GITHUB_REPO", "").strip()
-    if env:
-        return env
-    repo_root = Path(__file__).resolve().parents[2]
+# The repo comes from the Target Registry (ADR-0048 D2) through
+# scripts/target/print-target-facts.ts, for the Target the dispatch ran on. Its
+# JSON mode exits 1 on a manifest failure but still prints identity, so the exit
+# code is deliberately ignored.
+def resolve_target_repo(target_id: str | None) -> str | None:
+    """The GitHub repo of `target_id`, or of the single active Target when None.
+
+    None when the registry cannot answer, logged on stderr. Callers MUST NOT call
+    gh then: an empty `--repo` makes gh fall back to the cwd's own repo.
+    """
+    argv = [*TS_RUNNER, "scripts/target/print-target-facts.ts"]
+    if target_id:
+        argv += ["--target", target_id]
     try:
         out = subprocess.run(
-            ["npx", "tsx", "scripts/target/print-target-facts.ts"],
-            cwd=repo_root, capture_output=True, text=True, timeout=60,
+            argv, cwd=Path(__file__).resolve().parents[2],
+            capture_output=True, text=True, timeout=60, check=False,
         )
-        return str(json.loads(out.stdout).get("githubRepo", ""))
+        repo = str(json.loads(out.stdout).get("githubRepo") or "")
     except (OSError, subprocess.SubprocessError, ValueError) as err:
-        print(f"[reap_ghrefs] target seam unresolved, TARGET_REPO empty: {err}", file=sys.stderr)
-        return ""
-
-
-TARGET_REPO = _resolve_target_repo()
+        print(
+            f"[reap_ghrefs] Target repo unresolved for target={target_id or '(current)'}: {err}",
+            file=sys.stderr,
+        )
+        return None
+    if not repo:
+        print(f"[reap_ghrefs] Target repo unresolved for target={target_id or '(current)'}", file=sys.stderr)
+        return None
+    return repo
 
 
 def _gh_argv(*args: str) -> list[str]:
@@ -189,7 +196,7 @@ def _fetch_pr_list_json(repo: str, anchor_ref: str) -> str | None:
     and the #4045 closing-PR check (`_dev_orch_pr_closes_anchor`) — one fetch
     shared by both instead of each shelling out its own `gh pr list` (the
     INV-5 design-concept gap closed by PR #4090). `run_completion`'s #4195
-    block calls this directly with TARGET_REPO for the dev_target stall check
+    block calls this directly with the Target repo for the dev_target stall check
     (`_handle_dev_target_stall`) — the repo is a parameter precisely because a
     dev_target anchor's PRs live on the Target repo, never the orch REPO.
 
@@ -235,7 +242,7 @@ def _fetch_dev_orch_pr_list_json(anchor_ref: str) -> str | None:
     """Fetch REPO's open PR list for the dev_orch stall/closing checks —
     thin wrapper over `_fetch_pr_list_json` (issue #4195's INV-6 extraction:
     the repo is now a parameter so the dev_target stall check can target
-    TARGET_REPO through the exact same shared body). Zero behavior change
+    the Target repo through the exact same shared body). Zero behavior change
     for the existing dev_orch callers/tests.
     """
     return _fetch_pr_list_json(REPO, anchor_ref)
@@ -397,7 +404,7 @@ def _lifecycle_argv(*args: str) -> list[str]:
     prefix = (
         LIFECYCLE_CLI_OVERRIDE.split()
         if LIFECYCLE_CLI_OVERRIDE
-        else ["npx", "tsx", "scripts/lifecycle.ts"]
+        else [*TS_RUNNER, "scripts/lifecycle.ts"]
     )
     return [*prefix, *args]
 

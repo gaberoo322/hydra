@@ -12,8 +12,9 @@ What lives here, and nothing else:
   * `free_slots`        -- the dispatch slots the global cap leaves free this turn.
   * `arbitrate`         -- which proposals get the free slots, and in what order.
   * `slot_wait_step`    -- the open/close bookkeeping of one line's slot-wait.
+  * `active_lines`      -- the lines the per-turn active-line record names.
 
-decide.py owns the probe-and-replay that feeds these (a later slice); this module
+decide.py owns the probe-and-replay that feeds these; this module
 owns the arithmetic, so it is table-testable on its own.
 """
 
@@ -141,21 +142,24 @@ def free_slots(
     *,
     plan_reaped_in_flight: int,
     occupied_pipeline_slots: int,
+    carried_pipeline_slots: int,
     plan_redispatched: int,
 ) -> tuple[int, int | None]:
     """`(in_flight_now, free)` under the global cap.
 
-    `in_flight_now` is the larger of the snapshot's root-dispatch count (minus the
+    The live-run part is the larger of the snapshot's root-dispatch count (minus the
     non-overhead reaps already in this Plan, whose slots refill this turn) and the
-    occupied non-overhead pipeline slots this Plan does not reap, plus the
-    non-overhead escalation and instant-death re-dispatches already in this Plan.
+    live-run occupied non-overhead pipeline slots this Plan does not reap. Added
+    after that max: the unreaped pipeline slots carried over from an ended run (the
+    snapshot sum never counted them) and the non-overhead escalation and
+    instant-death re-dispatches already in this Plan.
 
     An UNUSABLE allocation has no cap: `(0, None)`, where `None` free means "no cap"."""
     if not alloc.usable:
         return 0, None
     snapshot_in_flight = sum(s.in_flight for s in alloc.lines.values())
     base = max(snapshot_in_flight - max(0, plan_reaped_in_flight), max(0, occupied_pipeline_slots))
-    in_flight_now = base + max(0, plan_redispatched)
+    in_flight_now = base + max(0, carried_pipeline_slots) + max(0, plan_redispatched)
     return in_flight_now, max(0, (alloc.cap or 0) - in_flight_now)
 
 
@@ -292,3 +296,15 @@ def slot_wait_step(
         elif now is not None:
             new_open[line] = int(now)
     return new_open, samples
+
+
+def active_lines(alloc: Allocation, proposals: list[Proposal], dispatched: Iterable[str]) -> list[str]:
+    """The lines active this turn (ADR-0048 D5): in-flight work, a non-overhead proposal
+    (served or held), or one of the `dispatched` lines this Plan dispatches for. Allocation
+    order, then first appearance. The server drops the ineligible ones (paused, 0%,
+    onboarding) when it computes shares; this list does not."""
+    lines = [s.line for s in alloc.lines.values() if s.in_flight > 0]
+    lines += [p.line for p in proposals if not p.overhead]
+    lines += list(dispatched)
+    named = dict.fromkeys(lines)
+    return [line for line in alloc.lines if line in named] + [line for line in named if line not in alloc.lines]

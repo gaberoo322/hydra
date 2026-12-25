@@ -86,7 +86,7 @@ function makeGhStub(
     failApi?: boolean;
     failCliBody?: boolean;
     failCli?: boolean;
-    npxMarker?: string;
+    nodeMarker?: string;
     noScope?: boolean;
   } = {},
 ): {
@@ -245,14 +245,14 @@ if __name__ == "__main__":
 
   spawnSync("mkdir", ["-p", binDir]);
   if (opts.failCli) {
-    const npxPath = join(binDir, "npx");
-    writeFileSync(npxPath, "#!/usr/bin/env bash\necho 'boom from fake npx' >&2\nexit 3\n");
-    chmodSync(npxPath, 0o755);
+    const nodePath = join(binDir, "node");
+    writeFileSync(nodePath, "#!/usr/bin/env bash\necho 'boom from fake node' >&2\nexit 3\n");
+    chmodSync(nodePath, 0o755);
   }
-  if (opts.npxMarker) {
-    const npxPath = join(binDir, "npx");
-    writeFileSync(npxPath, `#!/usr/bin/env bash\ntouch '${opts.npxMarker}'\nexit 0\n`);
-    chmodSync(npxPath, 0o755);
+  if (opts.nodeMarker) {
+    const nodePath = join(binDir, "node");
+    writeFileSync(nodePath, `#!/usr/bin/env bash\ntouch '${opts.nodeMarker}'\nexit 0\n`);
+    chmodSync(nodePath, 0o755);
   }
   const stubPath = join(binDir, "gh");
   writeFileSync(stubPath, stubScript);
@@ -667,15 +667,15 @@ describe("recover-stale.sh — blocker clearance predicate (issue #4806)", () =>
   test("empty stale_blocked list does not spawn the blockers-cleared CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "recover-stale-marker-"));
     try {
-      const marker = join(dir, "npx-ran");
-      const stub = makeGhStub(dir, [], { npxMarker: marker });
+      const marker = join(dir, "node-ran");
+      const stub = makeGhStub(dir, [], { nodeMarker: marker });
       const r = runRecoverStale(stub.binDir, ["stale_blocked"]);
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(existsSync(marker), false, "fake npx must not have been invoked");
-      // Positive control: with a candidate the fake npx IS invoked.
-      const stub2 = makeGhStub(dir, slice(), { npxMarker: marker });
+      assert.equal(existsSync(marker), false, "fake node must not have been invoked");
+      // Positive control: with a candidate the fake node IS invoked.
+      const stub2 = makeGhStub(dir, slice(), { nodeMarker: marker });
       runRecoverStale(stub2.binDir, ["stale_blocked", "4628"]);
-      assert.equal(existsSync(marker), true, "control: fake npx marker proves the probe works");
+      assert.equal(existsSync(marker), true, "control: fake node marker proves the probe works");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -685,7 +685,7 @@ describe("recover-stale.sh — blocker clearance predicate (issue #4806)", () =>
     const { r, edits } = runCase(slice(), ["stale_blocked", "4628"], { failCli: true });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(edits.length, 0);
-    assert.match(r.stdout, /blockers-cleared exited 3.*boom from fake npx/);
+    assert.match(r.stdout, /blockers-cleared exited 3.*boom from fake node/);
   });
 
   test("unreadable issue body (CLI read fails) promotes nothing and exits 0", () => {

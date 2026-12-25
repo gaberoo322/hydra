@@ -231,8 +231,8 @@ def text(state: dict, events: list[dict], signal_name: str) -> str | None:
 
 
 def scalar(state: dict, signal_name: str) -> Any:
-    """A scalar signal's value as-is (counts, the realm share, the wayfinder
-    in-flight count / ticket type) — the caller applies its own coercion and
+    """A scalar signal's value as-is (counts, the wayfinder in-flight
+    count / ticket type) — the caller applies its own coercion and
     fail-open default, exactly as before. None = absent."""
     return _state_signal(state, signal_name)
 
@@ -386,6 +386,13 @@ def targets(state: Any) -> dict | None:
     normalises each entry (decide_base `_normalize_target_fleet`)."""
     value = snapshot(state).get("targets")
     return value if isinstance(value, dict) else None
+
+
+def allocation(state: Any) -> Any:
+    """The `allocation` field as stored (`{ok, value}` or `{ok, reason}`; ADR-0048 D6), or
+    None when the snapshot carries none. ABSENT is a normal read, never an error, replay
+    mode included; `decide_allocation.read_allocation` judges the value."""
+    return snapshot(state).get("allocation")
 
 
 def usage_eligibility(state: dict) -> dict:

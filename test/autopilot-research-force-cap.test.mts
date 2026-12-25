@@ -57,10 +57,6 @@ function runBootstrap(tmp: Tmp): { status: number; stderr: string } {
       HYDRA_AUTOPILOT_STATE: tmp.state,
       HYDRA_AUTOPILOT_HEARTBEAT: tmp.heartbeat,
       HYDRA_AUTOPILOT_LOG: tmp.log,
-      // Pin scope so a host-level HYDRA_AUTOPILOT_SCOPE (e.g. the
-      // orch-only systemd drop-in) can't leak in and suppress the
-      // research_target dispatches this suite depends on.
-      HYDRA_AUTOPILOT_SCOPE: "all",
       PATH: process.env.PATH ?? "",
     },
     encoding: "utf-8",

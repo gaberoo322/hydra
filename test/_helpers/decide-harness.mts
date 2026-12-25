@@ -37,7 +37,6 @@ const SEED_LIMITS: Record<string, unknown> = {
   idle_drain_turns: 5,
   context_compaction_turns: 0,
   quota_week_max_pts: 0,
-  scope: "all",
   subagent_max_tokens: 400_000,
   subagent_hard_max_tokens: 800_000,
   unattended: true,

@@ -2,24 +2,11 @@
 #
 # dispatch.sh — Phase 5 helpers for /hydra-autopilot.
 #
-# Two subcommands, both behavior-preserving extractions from the
-# playbook prose (issue #409):
+# Subcommands (issue #409; `cycle-record` and `holdback-pending` are
+# documented at their case arms):
 #
 #   log <class> <skill> <ts>
 #       Append a one-line dispatch record to the nightly run log.
-#
-#   capacity-writeback <pr_number> <commit_sha> <skill> <files_json>
-#       POST the post-merge capacity-ledger writeback for a dev_orch /
-#       dev_target slot completion that reports a merged PR. Without a
-#       writer on this path the orchestrator-share reads as 0 % and the
-#       capacity-floor preference fires every turn (issue #4299 — the
-#       prediction in this comment came true once this subcommand lost its playbook
-#       caller in the #429 decision-brain rewrite). The COMMON path is now
-#       owned in-process: the merge-completion watcher
-#       (src/scheduler/chores/holdback-merge-watch.ts) stamps every landed
-#       pending-enroll PR as orchestrator-side. This subcommand survives as
-#       the manual / out-of-band writer (operator backfills, flows that
-#       merge outside the pending-enroll registry).
 #
 # The dispatch heavy lifting (slot mutation, Agent() tool call, worktree-
 # guard preamble injection) stays in playbook prose because it requires
@@ -77,28 +64,6 @@ case "$cmd" in
     ts="${3:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
     printf 'dispatch %s %s %s\n' "$class" "$skill" "$ts" >> "$LOG"
     ;;
-  capacity-writeback)
-    pr_number="${1:-}"
-    commit_sha="${2:-}"
-    skill="${3:-}"
-    files_json="${4:-[]}"
-    if [ -z "$pr_number" ] || [ -z "$commit_sha" ] || [ -z "$skill" ]; then
-      echo "dispatch.sh: capacity-writeback requires <pr> <sha> <skill> [files-json]" >&2
-      exit 2
-    fi
-    payload=$(python3 -c "
-import json, sys
-print(json.dumps({
-    'cycleId': 'pr-' + sys.argv[1],
-    'commitSha': sys.argv[2],
-    'filesChanged': json.loads(sys.argv[4]) if sys.argv[4] else [],
-    'source': sys.argv[3],
-}))
-" "$pr_number" "$commit_sha" "$skill" "$files_json")
-    hydra raw POST /capacity/orchestrator-merge --json "$payload" 2>&1 || {
-      echo "[autopilot] dispatch: capacity writeback failed for pr=$pr_number (non-fatal)" >&2
-    }
-    ;;
   cycle-record)
     # Phase 6 helper (issue #430): record an autopilot-turn cycle outcome so
     # /api/cycle/history, /api/metrics, and the lifetime cycles-{run,merged,
@@ -130,7 +95,7 @@ print(json.dumps({
     # WITHOUT re-firing any lifetime counter. Empty/absent → omitted from the
     # POST body (truthful "unknown/never-written"); an explicit 0 records a
     # measured zero-file cycle. This is the integer count the metrics trend
-    # consumes — NOT the string[] path list capacity-writeback sends.
+    # consumes, not a path list.
     # Issue #2754: the optional 10th positional arg `grounding_tests` is a compact
     # JSON object of the code-writing dispatch's grounding test-suite counts
     # ({"testsBefore":N,"testsAfter":N,"testsPassingBefore":N,"testsPassingAfter":N};
@@ -417,8 +382,8 @@ print(json.dumps(body))
     # arming step the phase6-ops fragment previously specified: the Outcome
     # Attribution Spine ledger went 7+ days dark because that best-effort LLM-
     # remembered POST was silently dropped with no backstop (#3078). Moving it
-    # behind a single audited subcommand (mirroring `cycle-record` /
-    # `capacity-writeback`) makes the common-path arming reliable; the
+    # behind a single audited subcommand (mirroring `cycle-record`)
+    # makes the common-path arming reliable; the
     # cycle-merge-reconcile chore is the eventual-consistency backstop for any
     # arm that is still dropped.
     #
@@ -554,7 +519,6 @@ print(json.dumps(body))
     cat <<'USAGE'
 Usage:
   dispatch.sh log <class> <skill> [ts]
-  dispatch.sh capacity-writeback <pr_number> <commit_sha> <skill> <files_json>
   dispatch.sh cycle-record <cycle_id> <status> <skill> [pr_number] [task_title] [anchor_ref] [duration_ms] [reflection_sources] [files_changed] [grounding_tests_json] [tokens]
   dispatch.sh holdback-pending <pr_number> <tier> <cycle_id> [anchor_type] [worktree_branch]
 

@@ -47,7 +47,7 @@ import {
   type TargetPathFacts,
   type KnipReport,
 } from "../scripts/ci/hydra-target-cleanup-emit.ts";
-import { __resetForTests as resetTargetConfig } from "../src/target-config.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const EMIT_SOURCE_PATH = fileURLToPath(
   new URL("../scripts/ci/hydra-target-cleanup-emit.ts", import.meta.url),
@@ -352,16 +352,16 @@ describe("hydra-target-cleanup-emit — grace-ceiling playbook drift guard (issu
 
 describe("hydra-target-cleanup-emit — Target resolved through the target-config seam (#4902)", () => {
   const saved = {
-    ws: process.env.HYDRA_PROJECT_WORKSPACE,
-    repo: process.env.HYDRA_TARGET_GITHUB_REPO,
-    manifestRoot: process.env.TARGET_MANIFEST_ROOT,
+    TARGET_MANIFEST_ROOT: process.env.TARGET_MANIFEST_ROOT,
   };
+  let restoreRegistry: (() => void) | undefined;
   afterEach(() => {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    resetTargetConfig();
+    restoreRegistry?.();
+    restoreRegistry = undefined;
   });
 
   test("the runner source and every rendered title/body carry no hydra-betting literal", () => {
@@ -382,7 +382,7 @@ describe("hydra-target-cleanup-emit — Target resolved through the target-confi
     assert.ok(!body.includes("hydra-betting"), "rendered bodies must carry no hydra-betting literal");
   });
 
-  test("importing the module resolves nothing at load time (no target-config fallback warning)", () => {
+  test("importing the module resolves nothing at load time (an unreadable registry does not fail the import)", () => {
     const res = spawnSync(
       process.execPath,
       [
@@ -394,11 +394,10 @@ describe("hydra-target-cleanup-emit — Target resolved through the target-confi
       ],
       {
         encoding: "utf-8",
-        env: { ...process.env, HYDRA_PROJECT_WORKSPACE: "", HYDRA_TARGET_GITHUB_REPO: "", HYDRA_TARGET_NAME: "" },
+        env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: "/nonexistent/targets.yaml" },
       },
     );
     assert.equal(res.status, 0, `import must succeed; stderr: ${res.stderr}`);
-    assert.doesNotMatch(res.stderr, /\[target-config\]/, `import must not resolve the Target; stderr: ${res.stderr}`);
   });
 
   test("the planner and body renderer take the Target facts as explicit arguments (both appSubdir shapes flow through)", () => {
@@ -474,10 +473,8 @@ describe("hydra-target-cleanup-emit — Target resolved through the target-confi
     // mirroring resolveWireOrRetireTargetInputs).
     const ws = mkdtempSync(join(tmpdir(), "target-cleanup-nomanifest-"));
     try {
-      process.env.HYDRA_PROJECT_WORKSPACE = ws;
       process.env.TARGET_MANIFEST_ROOT = ws;
-      process.env.HYDRA_TARGET_GITHUB_REPO = "example-owner/example-target";
-      resetTargetConfig();
+      restoreRegistry = useTargetRegistry([{ id: "example-target", repo: "example-owner/example-target", workspace: ws }]);
       const inputs = resolveTargetCleanupInputs();
       assert.equal(inputs.workspace, ws);
       assert.equal(inputs.appSubdir, "");

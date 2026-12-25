@@ -282,11 +282,11 @@ describe("BriefScheduler — timing state lives in the store, not the instance",
 // ---------------------------------------------------------------------------
 
 describe("BRIEF_KINDS and BRIEF_LINE_RENDERERS", () => {
-  test("BRIEF_KINDS is every NOTIFICATION_EVENT_TYPES value not on PAGE_KINDS (the 9 literal-brief rows)", () => {
+  test("BRIEF_KINDS is every NOTIFICATION_EVENT_TYPES value not on PAGE_KINDS (the 10 literal-brief rows)", () => {
     const pages = new Set<string>(PAGE_KINDS);
     const expected = Object.values(E).filter((v) => !pages.has(v)).sort();
     assert.deepEqual([...BRIEF_KINDS].sort(), expected);
-    assert.equal(BRIEF_KINDS.length, 9);
+    assert.equal(BRIEF_KINDS.length, 10);
     assert.ok(BRIEF_KINDS.includes(E.CYCLE_COMPLETED as never));
     assert.ok(!(BRIEF_KINDS as readonly string[]).includes(E.HOLDBACK_REVERT_FAILED), "a page kind is not a brief kind");
   });

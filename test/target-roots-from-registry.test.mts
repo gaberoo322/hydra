@@ -18,6 +18,7 @@ import {
   TARGET_REGISTRY_PATH_ENV,
 } from "../src/target-registry.ts";
 import { pruneFleetTargetWorktrees, type FleetPruneDeps } from "../src/worktree-orphan.ts";
+import { TS_RUNNER_ARGS, TS_RUNNER_BIN } from "./_helpers/ts-runner.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const HOOK = join(REPO_ROOT, "scripts", "claude-hooks", "worktree-write-fence.sh");
@@ -55,7 +56,7 @@ const TWO_LIVE = registryFile("two-live", [
 const ONLY_RETIRED = registryFile("only-retired", [entry("gamma", "acme/gamma-app", "/srv/gamma", "retired")]);
 
 function runCli(args: string[], registry: string): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync("npx", ["tsx", ROOTS_CLI, ...args], {
+  const r = spawnSync(TS_RUNNER_BIN, [...TS_RUNNER_ARGS, ROOTS_CLI, ...args], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     env: { ...process.env, [TARGET_REGISTRY_PATH_ENV]: registry },

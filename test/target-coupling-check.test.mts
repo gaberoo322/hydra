@@ -133,7 +133,7 @@ test("downgrades domain vocab in a comment to advisory", () => {
 test("clean target-agnostic code produces no violations", () => {
   const vs = classifyFile(
     "src/fake.ts",
-    "const repo = getTargetGithubRepo();\nconst name = getTargetName();\nconst svc = getTargetServiceName();",
+    "const repo = target.repo;\nconst name = target.id;\nconst svc = targetServiceNameFor(target.id);",
   );
   assert.equal(vs.length, 0, `expected no violations, got ${JSON.stringify(names(vs))}`);
 });

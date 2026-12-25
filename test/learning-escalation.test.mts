@@ -559,7 +559,6 @@ describe("Escalation Outcome threading + stamp (issue #843)", () => {
 
   let redis: InstanceType<typeof Redis>;
   let recordPattern: typeof import("../src/pattern-memory/agent-memory.ts").recordPattern;
-  let originalConfigPath: string | undefined;
   let tempConfigRoot: string;
 
   // A friction-namespace agent so we never write to-{agent}.md feedback files.
@@ -583,8 +582,6 @@ describe("Escalation Outcome threading + stamp (issue #843)", () => {
   before(async () => {
     tempConfigRoot = await mkdtemp(join(tmpdir(), "hydra-esc-outcome-"));
     await mkdir(join(tempConfigRoot, "feedback"), { recursive: true });
-    originalConfigPath = process.env.HYDRA_CONFIG_PATH;
-    process.env.HYDRA_CONFIG_PATH = tempConfigRoot;
 
     redis = new Redis(REDIS_URL);
     const mod = await import("../src/pattern-memory/agent-memory.ts");
@@ -600,8 +597,6 @@ describe("Escalation Outcome threading + stamp (issue #843)", () => {
       await cleanKeys();
       redis.disconnect();
     }
-    if (originalConfigPath === undefined) delete process.env.HYDRA_CONFIG_PATH;
-    else process.env.HYDRA_CONFIG_PATH = originalConfigPath;
     await rm(tempConfigRoot, { recursive: true, force: true });
   });
 

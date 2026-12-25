@@ -228,7 +228,7 @@ If `apply === false` (the default), PRINT the plan and STOP — no issues, no PR
 
 Under `--apply`:
 
-- For each `plan.issues[]`, write the body to a temp file and run the script, which creates the issue, writes the first state through the lifecycle seam, then records the cue. A refusal exits 1 with the cue unrecorded: log it and never fall back to a direct label write.
+- For each `plan.issues[]`, write the body to a temp file and run the script, which creates the issue, writes the first state through the lifecycle seam, then records the cue. A refusal exits 1 with the cue unrecorded: log it and never fall back to a direct label write. A refusal naming the `hitl-grill` lane means it is at the cap defined in `src/autopilot/turn-snapshot/board-saturation.ts` or unreadable: record the finding as held back; the cue stays unrecorded, so it returns.
 
       npx tsx scripts/retro/record-emit.ts issue --title "$TITLE" --body-file "$BODY_FILE" --cue "$CUE" --run-id "$RUN_ID"
 

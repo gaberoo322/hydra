@@ -10,7 +10,6 @@
     "idle_drain_turns": 5,
     "context_compaction_turns": 8,
     "quota_week_max_pts": 5,
-    "scope": "all",
     "subagent_max_tokens": 400000,
     "subagent_hard_max_tokens": 800000,
     "unattended": true,
@@ -58,5 +57,6 @@
   "target_triage_item_stamps": {},
   "orch_triage_item_stamps": {},
   "target_stale_item_stamps": {},
-  "target_blocked_item_stamps": {}
+  "target_blocked_item_stamps": {},
+  "allocation_slot_wait": {}
 }

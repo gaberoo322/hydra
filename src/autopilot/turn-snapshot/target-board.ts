@@ -4,7 +4,7 @@
  * fetches included — out of `collect-state.sh`'s `collect_target_board`.
  *
  * Reads (the Target repo is the port's repo, resolved per realm by the CLI
- * through src/target-config.ts — ADR-0002 / ADR-0026; never a literal):
+ * from its registry entry — ADR-0048; never a literal):
  *
  *   1. `GET /api/autopilot/board-state?scope=target` (HTTP adapter) — the
  *      healthy counts, plus `glm_withheld` (W) and `blocker_excluded` (B).

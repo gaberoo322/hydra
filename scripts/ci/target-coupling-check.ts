@@ -8,8 +8,8 @@
  * slug, or domain vocabulary anywhere in `src/` silently breaks that swap model
  * and is therefore a **defect**, not a cosmetic nit.
  *
- * The swap seam is `src/target-config.ts` (`getTargetName()`,
- * `getTargetGithubRepo()`, `getTargetServiceName()`, …). Everything in `src/`
+ * The seam is the Target Registry reader, `src/target-registry.ts`
+ * (`lookupTarget(id)`, `resolveCurrentTarget()`). Everything in `src/`
  * that needs a target identifier must route through it. This check defends the
  * seam so coupling cannot drift back in unnoticed.
  *
@@ -39,8 +39,7 @@
  * # What it flags
  *
  *   HARD (error in code, warn in comments): the literal target name / repo slug
- *     (the registry's repo slug, id and repo name) appearing anywhere in a lane
- *     except `src/target-config.ts` (which legitimately owns the default). In
+ *     (the registry's repo slug, id and repo name) appearing anywhere in a lane. In
  *     CODE this fails the gate — it is the defect that breaks the swap at
  *     runtime. In a COMMENT it is a non-fatal warning: prose referencing the
  *     current target doesn't change behavior, so we surface it for cleanup
@@ -91,9 +90,6 @@ import { isCliEntrypoint } from "./seam-check-lib.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
 
 const execFileAsync = promisify(execFile);
-
-/** The seam itself legitimately owns the default literals. */
-const SEAM_FILE = "src/target-config.ts";
 
 /**
  * HARD literals — the concrete Target identity, derived from the Target Registry
@@ -151,8 +147,6 @@ export interface Lane {
   id: LaneId;
   /** `git ls-files` pathspecs, repo-relative. */
   globs: string[];
-  /** Lane-local exclusion (e.g. the seam file itself). */
-  exclude?: (file: string) => boolean;
   /** Comment context for this lane's file type — constant false = no context. */
   isComment: (line: string) => boolean;
   /** A line matching this is skipped entirely BEFORE token matching. */
@@ -181,7 +175,6 @@ export const LANES: readonly Lane[] = [
   {
     id: "src",
     globs: ["src/*.ts", "src/**/*.ts"],
-    exclude: file => file === SEAM_FILE,
     isComment: isTsCommentLine,
   },
   {
@@ -411,7 +404,6 @@ async function listTrackedFiles(lane: Lane, root: string): Promise<string[]> {
     const p = raw.trim();
     if (!p || seen.has(p)) continue;
     seen.add(p);
-    if (lane.exclude && lane.exclude(p)) continue;
     out.push(p);
   }
   return out;
@@ -509,7 +501,7 @@ function runSelfTest(): number {
   // 4. A target-agnostic line must NOT trip the gate.
   const clean = classify(
     "src/fake.ts",
-    "const repo = getTargetGithubRepo();\nconst name = getTargetName();\n",
+    "const repo = target.repo;\nconst name = target.id;\n",
   );
   if (clean.length !== 0) {
     failures.push(`clean target-agnostic code produced ${clean.length} false positives`);
@@ -590,17 +582,17 @@ function runSelfTest(): number {
  * comment-context key fails the verdict exactly like a fatal one.
  *
  * Seam routing for a new leak, by lane:
- *   src        route target identifiers through src/target-config.ts
- *              (getTargetName / getTargetGithubRepo / getTargetServiceName) and replace
+ *   src        read target identifiers from src/target-registry.ts
+ *              (lookupTarget / resolveCurrentTarget) and replace
  *              betting-domain literals with target-agnostic heuristics (ADR-0013, ADR-0002).
  *   playbooks  resolve the Target through `@include _fragments/target-seam-preamble.md`
  *              ($TARGET_NAME / $TARGET_GH_REPO / $TARGET_WS / $TARGET_SERVICE /
- *              $TARGET_WEB_URL / $TARGET_APP_DIR); target facts come from src/target-config.ts
- *              and the Target Manifest (ADR-0026) via scripts/target/print-target-facts.ts; a
+ *              $TARGET_WEB_URL / $TARGET_APP_DIR); target facts come from the Target
+ *              Registry (ADR-0048) and the Target Manifest (ADR-0026) via scripts/target/print-target-facts.ts; a
  *              provenance-only mention may stay on a `Historical:`-prefixed line.
- *   autopilot  read HYDRA_TARGET_* env (no literal fallback) or the per-turn seam output of
- *              scripts/target/print-target-facts.ts; target identity lives ONLY in
- *              src/target-config.ts and the Target Manifest (ADR-0013, ADR-0002).
+ *   autopilot  read the Turn Snapshot's `targets` or the output of
+ *              scripts/target/print-target-facts.ts; target identity lives ONLY in the
+ *              Target Registry and the Target Manifest (ADR-0048).
  */
 export const targetCouplingRatchet = defineRatchet({
   id: "target-coupling-check",

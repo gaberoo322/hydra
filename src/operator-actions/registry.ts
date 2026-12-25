@@ -1920,12 +1920,12 @@ const RAW_ENTRIES = [
     key: "target-items:archived",
     recommended: {
       kind: "config-env",
-      project: "target",
-      file: "~/.config/hydra/target.env",
-      label: "Swap the Target",
-      preconditions: ["the successor Target repo exists and is not archived"],
+      project: "orchestrator",
+      file: "config/fleet/targets.yaml",
+      label: "Update the Target Registry",
+      preconditions: ["the archived Target's allocation line is 0% or removed"],
       consequence:
-        "points HYDRA_TARGET_* at the successor so rank 3 reads its board on the next service restart",
+        "marks the archived Target retired, or a ready one active, so rank 3 reads the right boards after the next deploy",
     },
     alternatives: [
       {
@@ -1943,7 +1943,7 @@ const RAW_ENTRIES = [
       },
     ],
     rationale:
-      "an archived (or unset) Target has no per-issue rows to read; ADR-0034 §8.1 mandates one explicit aggregate row instead of an empty bucket.",
+      "an archived Target (or none active) has no per-issue rows to read; ADR-0034 §8.1 mandates one explicit aggregate row instead of an empty bucket.",
     doc: HYDRA_REVIEW_DOC,
   },
 

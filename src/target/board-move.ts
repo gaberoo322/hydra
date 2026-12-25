@@ -7,7 +7,7 @@
  * object. All I/O goes through the injected {@link GhAdapter}; the default
  * `gh api` adapter lives in `scripts/target/target-board-move.ts`.
  *
- * Repo fence: the repo comes ONLY from `getTargetGithubRepo()`; a resolved repo
+ * Repo fence: the repo comes ONLY from the Target Registry's single active Target; a resolved repo
  * equal to the Orchestrator's own is refused before any request is made.
  */
 
@@ -15,7 +15,7 @@ import { ORCH_BOARD_LABELS } from "../board-labels.ts";
 import { extractStrictBlockerRefs } from "../github/blockers.ts";
 import { resolveGithubRepo } from "../github/issues.ts";
 import { TARGET_BOARD_LABELS } from "../target-board-labels.ts";
-import { getTargetGithubRepo } from "../target-config.ts";
+import { resolveCurrentTarget } from "../target-registry.ts";
 
 // needs-dev-resume comes from the Orchestrator manifest: Target issues carry it
 // too (QA FAIL bounce) but TARGET_BOARD_LABELS has no entry for it.
@@ -112,6 +112,7 @@ export type MoveCode =
   | "illegal-transition"
   | "blocker-unconfirmed"
   | "orchestrator-repo-refused"
+  | "target-unresolved"
   | "write-failed"
   | "write-unverified";
 
@@ -201,7 +202,9 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
   const { issue, to } = req;
   const fail = (code: MoveCode, written = false): MoveResult => ({ ok: false, issue, code, written });
 
-  const repo = getTargetGithubRepo();
+  const found = resolveCurrentTarget();
+  if (found.ok === false) return fail("target-unresolved");
+  const { repo } = found.target;
   if (repo === resolveGithubRepo()) return fail("orchestrator-repo-refused");
   if (to !== NONE_STATE && to !== CLOSED_STATE && !TARGET_STATES.includes(to)) {
     return fail("unknown-target-state");

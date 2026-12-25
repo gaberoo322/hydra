@@ -19,7 +19,7 @@ import type { Outcome } from "../src/outcomes.ts";
 const NOW = new Date("2026-05-26T12:00:00.000Z");
 
 const SAMPLE_OUTCOME: Outcome = {
-  name: "orchestrator-self-improvement-share",
+  name: "sample-outcome",
   kind: "terminal",
   direction: "up",
   source: "file",
@@ -118,7 +118,7 @@ describe("getOutcomeTrends — happy path", () => {
     assert.equal(response.windowDays, 7);
     assert.equal(response.outcomes.length, 1);
     const t = response.outcomes[0];
-    assert.equal(t.name, "orchestrator-self-improvement-share");
+    assert.equal(t.name, "sample-outcome");
     assert.equal(t.points.length, 1);
     assert.equal(t.points[0].v, 0.4);
     assert.equal(t.baseline, 0.25);
@@ -154,7 +154,7 @@ describe("getOutcomeTrends — happy path", () => {
     assert.equal(response.outcomes.length, 2);
     assert.deepEqual(
       response.outcomes.map((o) => o.name),
-      ["orchestrator-self-improvement-share", "another-outcome"],
+      ["sample-outcome", "another-outcome"],
     );
   });
 });

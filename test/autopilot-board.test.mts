@@ -59,6 +59,7 @@ import {
   TARGET_SPECIFIC_LABELS,
 } from "../src/target-board-labels.ts";
 import type { IssueRow, IssueReadResult } from "../src/github/issues.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -734,6 +735,44 @@ describe("deriveBoardState reused BYTE-FOR-BYTE for the Target board (issue #343
 });
 
 describe("GET /autopilot/board-state?scope=target — route (issue #3434)", () => {
+  let undo: () => void = () => {};
+  before(() => {
+    undo = useTargetRegistry([{ id: "alpha" }]);
+  });
+  after(() => undo());
+
+  test("scope=target with no id reads the single active Target's repo", async () => {
+    const repos: (string | undefined)[] = [];
+    await callRoute(
+      {
+        readOpenIssues: async (repo?: string) => {
+          repos.push(repo);
+          return okResult([]);
+        },
+      },
+      { scope: "target" },
+    );
+    assert.deepEqual(repos, ["acme/alpha"]);
+  });
+
+  test("scope=target with no single active Target is refused with the registry's code and reads no board", async () => {
+    for (const [targets, code] of [
+      [[{ id: "early", lifecycle: "onboarding" }], "no-active-target"],
+      [[{ id: "alpha" }, { id: "beta" }], "ambiguous-active-target"],
+    ] as const) {
+      const restore = useTargetRegistry(targets);
+      try {
+        let reads = 0;
+        const res = await callRoute({ readOpenIssues: async () => { reads++; return okResult([]); } }, { scope: "target" });
+        assert.equal(res._status, 400);
+        assert.equal(res._body.code, code);
+        assert.equal(reads, 0);
+      } finally {
+        restore();
+      }
+    }
+  });
+
   test("scope=target buckets Target-label rows and stays never-throw", async () => {
     const res = await callRoute(
       {
@@ -1413,7 +1452,8 @@ describe("GET /autopilot/board-state — glm_withheld derived verdict list (issu
     );
   });
 
-  test("scope=target rides the same code path: [] unless rows carry the labels", async () => {
+  test("scope=target rides the same code path: [] unless rows carry the labels", async (t) => {
+    t.after(useTargetRegistry([{ id: "alpha" }]));
     const res = await callRoute(
       {
         readOpenIssues: async () =>

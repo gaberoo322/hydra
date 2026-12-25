@@ -140,6 +140,9 @@ import {
   setWorklessUntil,
   worklessBackoffSec,
   worklessBackoffPostworkSec,
+  worklessWindowSec,
+  bumpWorklessStreak,
+  resetWorklessStreak,
 } from "../redis/workless-hint.ts";
 // Issue #4836: post-quota admission cooldown, stamped by endRun on
 // term_reason=quota (sibling of the workless hint; injected via deps too).
@@ -349,6 +352,20 @@ export interface AutopilotRunsDeps {
    */
   stampWorklessHint: (worklessUntilMs: number, nowMs: number) => Promise<number | null>;
   /**
+   * Count one more consecutive zero-dispatch idle exit (issue #6185) and return
+   * the new streak, or `null` when it cannot be established. Called by
+   * {@link endRun} only on the first-end idle path with `dispatches === 0`.
+   * Defaults to the real Redis counter (`bumpWorklessStreak`). A throw or a
+   * non-positive-integer result makes endRun stamp the base window.
+   */
+  bumpWorklessStreak: () => Promise<number | null>;
+  /**
+   * Clear the zero-dispatch streak (issue #6185). Called by {@link endRun} on
+   * the first-end path for any run that dispatched. Defaults to the real Redis
+   * delete (`resetWorklessStreak`). NEVER throws to endRun.
+   */
+  resetWorklessStreak: () => Promise<void>;
+  /**
    * Stamp the post-quota admission cooldown (issue #4836). Called by
    * {@link endRun} ONLY on the transition that sets term_reason=quota. Defaults
    * to the real Redis write (`setPostQuotaUntil`). NEVER throws to endRun.
@@ -373,6 +390,8 @@ const defaultAutopilotRunsDeps: AutopilotRunsDeps = {
   isPidAlive,
   now: Date.now,
   stampWorklessHint: setWorklessUntil,
+  bumpWorklessStreak,
+  resetWorklessStreak,
   stampPostQuotaHint: setPostQuotaUntil,
 };
 
@@ -607,21 +626,51 @@ export async function endRun(
     // same `stampWorklessHint` seam, so nothing here can flip `allow` or drain an
     // in-flight session. Best-effort: a write failure must never change the
     // run-end verdict, so its own catch swallows and logs.
+    //
+    // Issue #6185: consecutive zero-dispatch idle exits grow the window
+    // (`worklessWindowSec`, capped at a named ceiling); any run that dispatched,
+    // whatever its term_reason, resets the streak. A non-idle exit with zero
+    // dispatches says nothing about the board and leaves the streak alone. The
+    // streak is read or written only here on the first-end path, so a deduped
+    // re-POST never double-counts. An unreadable streak stamps the base window.
+    const dispatches = Number(existing.dispatches || "0");
+    const dispatchesValid = Number.isFinite(dispatches) && dispatches >= 0;
+    if (dispatchesValid && dispatches > 0) {
+      try {
+        await deps.resetWorklessStreak();
+      } catch (err: any) {
+        logger.error(
+          { runId, err, dispatches },
+          "[autopilot] endRun workless-streak reset failed; next zero-dispatch window may be longer than the base",
+        );
+      }
+    }
     if (termReason === "idle") {
       // Fail SAFE to "no hint" on an unparseable count: a garbage `dispatches`
       // field leaves the launcher entirely unsuppressed rather than guessing a
       // window, so a bad write can never wrongly hold the launcher off.
-      const dispatches = Number(existing.dispatches || "0");
-      if (Number.isFinite(dispatches) && dispatches >= 0) {
-        const backoffSec =
-          dispatches === 0 ? worklessBackoffSec() : worklessBackoffPostworkSec();
+      if (dispatchesValid) {
+        let backoffSec = worklessBackoffPostworkSec();
+        let streak: number | null = null;
+        if (dispatches === 0) {
+          try {
+            streak = await deps.bumpWorklessStreak();
+          } catch (err: any) {
+            logger.error(
+              { runId, err },
+              "[autopilot] endRun workless-streak increment failed; stamping the base window",
+            );
+          }
+          const prior = streak !== null && Number.isInteger(streak) && streak >= 1 ? streak - 1 : 0;
+          backoffSec = worklessWindowSec(prior);
+        }
         try {
           const nowMs = deps.now();
           const worklessUntilMs = nowMs + backoffSec * 1000;
           await deps.stampWorklessHint(worklessUntilMs, nowMs);
         } catch (err: any) {
           logger.error(
-            { runId, err, dispatches, backoffSec },
+            { runId, err, dispatches, backoffSec, streak },
             "[autopilot] endRun workless-hint stamp failed; pace-gate will launch normally",
           );
         }

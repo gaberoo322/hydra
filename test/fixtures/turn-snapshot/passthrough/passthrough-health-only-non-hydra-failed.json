@@ -16,8 +16,6 @@
     "stdout": "other.service loaded failed failed other\n",
     "exitCode": 0
   },
-  "files": {},
-  "taxonomy": null,
   "expected": {
     "stderrNotes": [],
     "httpCalls": [

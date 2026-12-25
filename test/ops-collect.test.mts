@@ -37,6 +37,7 @@ import {
 } from "../scripts/ops-collect-logic.ts";
 import { COLLECTORS, helpText, listDirFiles, run, type Adapters } from "../scripts/ops-collect.ts";
 import { decideRedisBackup } from "../src/watchdog/redis-backup.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -60,10 +61,10 @@ const daysAgo = (days: number) => new Date(NOW - days * DAY).toISOString().slice
 describe("collectCycles", () => {
   const sample = {
     trend: [
-      { tasksMerged: 1, totalDurationMs: 4000, anchorType: "prior-failure", taskTitle: "t1", testsAfter: 110 },
+      { tasksMerged: 1, status: "merged", totalDurationMs: 4000, anchorType: "prior-failure", taskTitle: "t1", testsAfter: 110 },
       { tasksFailed: 1, totalDurationMs: 2000, anchorType: "a", taskTitle: "t1", testsAfter: 105 },
       { tasksAbandoned: 1, anchorType: "b", testsAfter: 100 },
-      { tasksMerged: 1, totalDurationMs: 9000, anchorType: "b", taskTitle: "t2", testsAfter: 100 },
+      { tasksMerged: 1, status: "merged", totalDurationMs: 9000, anchorType: "b", taskTitle: "t2", testsAfter: 100 },
     ],
     coverage: { recordedClasses: ["dev_orch"], classesNotRecorded: ["research_orch"] },
   };
@@ -87,6 +88,22 @@ describe("collectCycles", () => {
     assert.equal(d.avgCostUsd, null);
     assert.equal(d.totalCostUsd, null);
     assert.deepEqual(d.recent.map((r) => r.status), ["merged", "failed", "abandoned", "merged"]);
+  });
+
+  test("a completed dispatch with tasksMerged but no merged PR is not counted as merged", () => {
+    const d = data(
+      collectCycles({
+        trend: [
+          { tasksMerged: 1, status: "completed", anchorType: "prior-failure", taskTitle: "no-op hand-off" },
+          { tasksMerged: 1, status: "merged", anchorType: "prior-failure", taskTitle: "landed" },
+        ],
+      }),
+    );
+    assert.equal(d.merged, 1);
+    assert.equal(d.fixes, 1);
+    assert.equal(d.features, 0);
+    assert.equal(d.mergeRatePct, 50);
+    assert.deepEqual(d.recent.map((r) => r.status), ["completed", "merged"]);
   });
 
   test("a class the metrics do not record is listed as not recorded, never as a zero count", () => {
@@ -617,7 +634,7 @@ describe("--text renderers for cycles, board and memory", () => {
   test("cycles: one summary line, then anchors, repeated tasks, recent cycles and unrecorded classes", () => {
     const metrics = collectCycles({
       trend: [
-        { tasksMerged: 1, anchorType: "feature", taskTitle: "t1", totalDurationMs: 60000, costUsd: 2, testsAfter: 110 },
+        { tasksMerged: 1, status: "merged", anchorType: "feature", taskTitle: "t1", totalDurationMs: 60000, costUsd: 2, testsAfter: 110 },
         { tasksFailed: 1, anchorType: "feature", taskTitle: "t1", testsAfter: 100 },
       ],
       coverage: { recordedClasses: ["dev_orch"], classesNotRecorded: ["qa_orch"] },
@@ -997,7 +1014,7 @@ describe("ops-collect CLI, spawned", () => {
   test("stderr is empty on a normal run and on an API-unreachable run, so a playbook can keep it visible", () => {
     // The Target identity is pinned to a valid manifest fixture so the env-dependent config and manifest warnings stay out of the property.
     const workspace = new URL("./fixtures/target-manifest-fixture/", import.meta.url).pathname;
-    const env = { ...process.env, HYDRA_API_URL: "http://127.0.0.1:1", HYDRA_PROJECT_WORKSPACE: workspace, HYDRA_TARGET_NAME: "acme", HYDRA_TARGET_GITHUB_REPO: "acme/acme" };
+    const env = { ...process.env, HYDRA_API_URL: "http://127.0.0.1:1", HYDRA_TARGET_REGISTRY_PATH: writeTargetRegistry([{ id: "acme", workspace }]) };
     const quiet = (args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", cli, ...args], { encoding: "utf8", env, timeout: 30000 });
     assert.equal(quiet(["--help"]).stderr, "");
     const down = quiet(["--collectors", "cycles,scheduler,today"]);

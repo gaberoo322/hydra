@@ -63,10 +63,9 @@ Plain average of eight judgement scores; 10 is world-class.
 
 ## Recommendations
 
-Tracking as of 2026-12-23: the usage ledger was enabled (22:30 UTC) and #6175 merged in #6178. Filed:
-#6184 (never-throw scan), #6185 (back-off), #6186 (merge metrics). Awaiting an operator decision:
-#6187 (pre-PR review), #6188 (retro queue), #6189 (builder outcomes), #6190 (dashboard removal), and a
-comment on #6078 (second Target).
+Tracking as of 2026-12-25: the usage ledger is enabled, and #6175, #6185 (back-off), #6186 (merge
+metrics) and #6188 (retro queue) are closed. Open: #6184 (never-throw scan), #6187 (pre-PR review),
+#6189 (builder outcomes), #6190 (dashboard removal), and a comment on #6078 (second Target).
 
 ### Quick wins (under a day)
 

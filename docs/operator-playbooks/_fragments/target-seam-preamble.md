@@ -1,11 +1,9 @@
 **Run this FIRST, before any other step in this playbook.** It resolves every
 Target identity fact and the Target Manifest's risk surface through the ONE
 seam (`scripts/target/print-target-facts.ts`, issue #4411) instead of a
-hardcoded Target-identity literal. `src/target-config.ts` is the only owner of
-defaults (ADR-0048) — this playbook never restates one. The autopilot session
-env carries NO `HYDRA_TARGET_*` vars (`pace-gate.service` sets only
-`HOME`/`PATH`), so a bare `$HYDRA_TARGET_*` read in prose would be empty; every
-literal below is composed through this preamble instead.
+hardcoded Target-identity literal. The Target Registry
+(`config/fleet/targets.yaml`, ADR-0048) is the only owner of Target identity;
+no environment variable sets it, so every value below comes from this preamble.
 
 ```bash
 # {{SKILL_NAME}}: resolve the Target seam; abort (fail closed) rather than proceed on a guessed identity.

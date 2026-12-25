@@ -510,6 +510,18 @@
       }
     },
     {
+      "name": "hydra-target-onboard",
+      "path": "docs/operator-playbooks/hydra-target-onboard.md",
+      "stage": "operator-interactive",
+      "description": "Operator-invoked Target Onboarding. Grills the operator for the new Target's Vision and Outcomes, then runs the onboarding script that scaffolds the repo, runner, board and registry entry. Dry-run first; never an autopilot class.",
+      "dispatchedBy": [],
+      "composedFrom": [],
+      "route": "/docs/skill/hydra-target-onboard",
+      "source": {
+        "path": "docs/operator-playbooks/hydra-target-onboard.md"
+      }
+    },
+    {
       "name": "hydra-target-qa",
       "path": "docs/operator-playbooks/hydra-target-qa.md",
       "stage": "target",

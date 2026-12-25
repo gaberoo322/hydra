@@ -121,7 +121,6 @@ const WINDOW_5H_MS = 5 * MS_PER_HOUR;
 const WINDOW_24H_MS = MS_PER_DAY;
 const WINDOW_7D_MS = 7 * MS_PER_DAY;
 
-
 // The residual-bucket key {@link INTERACTIVE_SKILL}, the pure skill classifier
 // {@link deriveSkill} + its {@link SkillResolver} type, the {@link DISPATCH_KINDS}
 // vocabulary tuple + {@link DispatchKind} type, the {@link deriveDispatchKind}

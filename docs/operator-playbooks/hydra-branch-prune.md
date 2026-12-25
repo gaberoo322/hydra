@@ -40,7 +40,7 @@ Skips you should expect and leave alone:
 - `skip-dirty-unpushed`: uncommitted work could not be committed and pushed to its own branch first; the worktree stays and is retried.
 - `skip-current-branch` / `skip-cap`: refusing the checked-out branch, or the per-repo deletion cap.
 
-The script processes the orchestrator repo, then the Target workspace resolved through the target-config seam; an unresolved Target skips that pass with a warning and still exits 0. The report is appended to `$HYDRA_BRANCH_PRUNE_LOG` (default `/tmp/hydra-branch-prune.log`).
+The script processes the orchestrator repo, then every non-retired Target Registry workspace; an unloadable registry is a hard failure, a missing checkout is skipped. The report is appended to `$HYDRA_BRANCH_PRUNE_LOG` (default `/tmp/hydra-branch-prune.log`).
 
 Exit codes: 0 success (per-branch errors only warn, retried next run); 1 a pass hard-failed (log says which); 127 `jq`/`npx` missing; 2 unknown argument.
 

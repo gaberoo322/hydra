@@ -61,6 +61,7 @@ import {
 } from "../src/autopilot/turn-snapshot/target-scan-boards.ts";
 import { collectTargetRiskSurface } from "../src/autopilot/turn-snapshot/target-risk-surface.ts";
 import { referencedIssues } from "../src/github/pr-refs.ts";
+import { fixtureTarget, useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const GOLDEN_DIR = join(REPO_ROOT, "test", "fixtures", "turn-snapshot", "target-board");
@@ -434,23 +435,17 @@ describe("target-board — board-state emission (issue #3435, ADR-0031)", () => 
     for (const c of calls) assert.ok(!c.join(" ").includes("graphql"), "the Target board reads never reach for gh api graphql");
   });
 
-  test("resolves the Target repo from HYDRA_TARGET_GITHUB_REPO through the target seam (no literal)", async () => {
-    const prev = process.env.HYDRA_TARGET_GITHUB_REPO;
-    process.env.HYDRA_TARGET_GITHUB_REPO = "acme/seam-resolved";
-    try {
-      const calls: string[][] = [];
-      const deps = productionTargetDeps({
-        transport: async (args) => {
-          calls.push(args);
-          return { ok: true, stdout: "[]", stderr: "" };
-        },
-      });
-      await deps.github.listOpenPullsRest(100);
-      assert.deepEqual(calls[0], ["api", "repos/acme/seam-resolved/pulls?state=open&per_page=100"]);
-    } finally {
-      if (prev === undefined) delete process.env.HYDRA_TARGET_GITHUB_REPO;
-      else process.env.HYDRA_TARGET_GITHUB_REPO = prev;
-    }
+  test("the production wiring reads the registry Target's own repo (no literal)", async () => {
+    const calls: string[][] = [];
+    const deps = productionTargetDeps({
+      target: fixtureTarget({ id: "alpha", repo: "acme/registry-resolved" }),
+      transport: async (args) => {
+        calls.push(args);
+        return { ok: true, stdout: "[]", stderr: "" };
+      },
+    });
+    await deps.github.listOpenPullsRest(100);
+    assert.deepEqual(calls[0], ["api", "repos/acme/registry-resolved/pulls?state=open&per_page=100"]);
   });
 });
 
@@ -1317,8 +1312,8 @@ describe("target-risk-surface — one well-formed blob, fail-closed (issue #4411
   });
 
   test("the production facts read stays quiet on a missing manifest (bash parity: print-target-facts 2>/dev/null)", async () => {
-    const prevRoot = process.env.TARGET_MANIFEST_ROOT;
-    process.env.TARGET_MANIFEST_ROOT = join(tmpdir(), "ts-no-such-manifest-root");
+    const target = { id: "alpha", workspace: join(tmpdir(), "ts-no-such-manifest-root") };
+    const restoreRegistry = useTargetRegistry([target]);
     const captured: string[] = [];
     const origError = console.error;
     const origWarn = console.warn;
@@ -1331,13 +1326,12 @@ describe("target-risk-surface — one well-formed blob, fail-closed (issue #4411
     }) as typeof process.stderr.write;
     let stdout: string;
     try {
-      stdout = await run(productionTargetDeps().facts);
+      stdout = await run(productionTargetDeps({ target: fixtureTarget(target) }).facts);
     } finally {
       console.error = origError;
       console.warn = origWarn;
       process.stderr.write = origWrite;
-      if (prevRoot === undefined) delete process.env.TARGET_MANIFEST_ROOT;
-      else process.env.TARGET_MANIFEST_ROOT = prevRoot;
+      restoreRegistry();
     }
     assert.deepEqual(captured, [], "no extra stderr — the old collector discarded print-target-facts' stderr");
     assert.equal(payload(stdout).ok, false, "a missing manifest still fails closed");

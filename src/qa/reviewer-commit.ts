@@ -13,7 +13,6 @@ import { detectOneWayDoor, requiresOneWayDepth } from "./one-way-door.ts";
 import type { ReviewerCommitsValue } from "./rollout-switches.ts";
 import { FOLLOW_UPS_HEADING } from "./fold.ts";
 
-
 // ---------------------------------------------------------------------------
 // Reviewer commit, class A (issue #5267, ADR-0046 Decision 2; epic #5255).
 //
@@ -240,7 +239,6 @@ export function decideReviewerCommit(input: ReviewerCommitInput): ReviewerCommit
     return noReviewerCommit("decision-error", "decision threw; fail closed");
   }
 }
-
 
 /**
  * Count `test(` / `it(` call sites (including `.only` / `.skip` / `.todo`) in a

@@ -1,0 +1,1 @@
+- fix: mutation gate refuses a TARGET_MANIFEST_ROOT that is not the named Target's workspace (#6191)

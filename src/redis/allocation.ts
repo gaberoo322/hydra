@@ -12,6 +12,7 @@
  * The only accessor for this record.
  */
 import { getRedisConnection } from "./connection.ts";
+import { redisKeys } from "./keys.ts";
 import { InvalidArgumentError } from "../errors.ts";
 import { logger } from "../logger.ts";
 
@@ -170,4 +171,48 @@ export async function listSlotWaits(sinceMs: number, untilMs: number): Promise<S
     }
   }
   return out.sort((a, b) => a.turnMs - b.turnMs);
+}
+
+// ---------------------------------------------------------------------------
+// Unmetered episode (ADR-0048 Decision 6)
+// ---------------------------------------------------------------------------
+
+/**
+ *   hydra:allocation:unmetered   hash { sinceMs, alertedMs? }; present while the
+ *       allocation is unmetered. Durable, so a restart inside the first hour does
+ *       not restart the clock and a restart after the alert does not repeat it.
+ *       Sole writer: `src/scheduler/tick-unmetered-alert.ts`.
+ */
+export interface UnmeteredEpisode {
+  /** When a tick first observed the allocation unmetered. */
+  sinceMs: number;
+  /** True once the episode's one alert was published. */
+  alerted: boolean;
+}
+
+/** The open episode, or null when none is recorded. An undecodable start is logged and reads as none. */
+export async function getUnmeteredEpisode(): Promise<UnmeteredEpisode | null> {
+  const raw = await getRedisConnection().hgetall(redisKeys.allocationUnmetered());
+  if (raw.sinceMs === undefined) return null;
+  const sinceMs = Number(raw.sinceMs);
+  if (!Number.isSafeInteger(sinceMs) || sinceMs < 0) {
+    logger.error({ sinceMs: raw.sinceMs }, "[allocation] undecodable unmetered-episode start");
+    return null;
+  }
+  return { sinceMs, alerted: raw.alertedMs !== undefined };
+}
+
+/** Open an episode at `sinceMs`, replacing whatever was stored. */
+export async function openUnmeteredEpisode(sinceMs: number): Promise<void> {
+  await getRedisConnection().multi().del(redisKeys.allocationUnmetered()).hset(redisKeys.allocationUnmetered(), "sinceMs", String(sinceMs)).exec();
+}
+
+/** Record that the open episode's alert was published. */
+export async function markUnmeteredAlerted(nowMs: number): Promise<void> {
+  await getRedisConnection().hset(redisKeys.allocationUnmetered(), "alertedMs", String(nowMs));
+}
+
+/** Close the episode: the allocation is metered again. */
+export async function closeUnmeteredEpisode(): Promise<void> {
+  await getRedisConnection().del(redisKeys.allocationUnmetered());
 }

@@ -48,10 +48,9 @@
  *
  * Target resolution (issue #4902, mirroring the wire-or-retire sibling's
  * #4553): the workspace, app dir (appSubdir join), and findings repo are
- * resolved LAZILY at CLI time through `collectTargetFacts` (which composes
- * src/target-config.ts, the one owner of Target defaults — ADR-0002) — never
- * hardcoded and never at module load, so importing this module performs no
- * Target resolution and emits no target-config fallback warnings. A manifest
+ * resolved LAZILY at CLI time through `collectTargetFacts` (which reads the
+ * Target Registry, ADR-0048) — never hardcoded and never at module load, so
+ * importing this module performs no Target resolution. A manifest
  * failure resolves appSubdir to "" (fail closed): the source read and age
  * probe then miss and the planner drops every finding rather than emit
  * against a guessed path or repo.
@@ -580,11 +579,9 @@ function knipRerunCommand(appDir: string, path: string): string {
 }
 
 /**
- * Resolve the Target inputs through {@link collectTargetFacts} — the
- * target-config seam, ADR-0002 (issue #4902, mirroring the wire-or-retire
- * sibling's #4553). Called ONLY from the CLI entry path ({@link main} invokes
- * it), never at module load, so importing this module emits no target-config
- * fallback warnings. A manifest failure resolves appSubdir to "" (fail
+ * Resolve the Target inputs through {@link collectTargetFacts} (the
+ * Target Registry). Called ONLY from the CLI entry path ({@link main} invokes
+ * it), never at module load. A manifest failure resolves appSubdir to "" (fail
  * closed): the source read and age probe then run against bare workspace
  * paths, miss, and the planner drops every finding rather than emit against
  * a guessed path or repo.

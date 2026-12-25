@@ -264,6 +264,11 @@ export const redisKeys = {
   // reader/writer is src/redis/target-pause.ts.
   autopilotTargetPause: (targetId: string) => `hydra:autopilot:target-pause:${targetId}`,
 
+  // Issue #6069 (ADR-0048 D6): the current unmetered-allocation episode, a hash
+  // { sinceMs, alertedMs? }, present only while unmetered. Accessors in
+  // src/redis/allocation.ts.
+  allocationUnmetered: () => "hydra:allocation:unmetered",
+
   // Issue #1089: session-limit hard-block reset instant. Recorded (by the
   // reap-on-exit path via the API) when the autopilot exits with
   // `You've hit your session limit · resets <t>`; the value is the epoch-ms the
@@ -303,6 +308,12 @@ export const redisKeys = {
   // fails safe to "not workless". Absent => launch normally.
   autopilotWorklessUntil: () => "hydra:autopilot:workless-until",
 
+  // Issue #6185: consecutive zero-dispatch idle exits. A plain counter owned by
+  // src/redis/workless-hint.ts (INCR + EXPIRE on each idle exit, DEL when a run
+  // dispatches). Drives the growing workless window; absent => streak of zero,
+  // so the next window is the base. Carries a TTL so it self-heals.
+  autopilotWorklessStreak: () => "hydra:autopilot:workless-streak",
+
   // Issue #4836: post-quota admission cooldown. Stamped by endRun when a run
   // ends term_reason=quota (the 5h meter lags the wave that just burned, so the
   // gate's next reading can still look healthy). Epoch-ms value; LAUNCHER-ONLY
@@ -314,7 +325,7 @@ export const redisKeys = {
   // with the dead budget-threshold bridge that wrote it. The bridge polled
   // `hydra:scheduler:daily-spend` (no live writer) and never emitted.
 
-  // Research capacity-floor keys (issue #327) were removed in #706 (scheduler
+  // Research-floor keys (issue #327) were removed in #706 (scheduler
   // fold PR-1/4) together with the research-decision plane that read/wrote
   // them. Residual `hydra:scheduler:research-floor:*` keys are no longer read
   // or written.

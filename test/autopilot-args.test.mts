@@ -55,8 +55,8 @@ function runBootstrap(env: Record<string, string>, argv: string[], tmp: Tmp): Bo
   };
   // issue #1231 — neutralize host-env contamination. The host (and the
   // running autopilot's systemd drop-in) may export HYDRA_AUTOPILOT_* vars —
-  // e.g. the orch-only/budget drop-in sets HYDRA_AUTOPILOT_DAILY_SPEND_CAP_USD=0
-  // (reference_autopilot_scope_orch_only_dropin). If those leaked through
+  // e.g. the budget drop-in sets HYDRA_AUTOPILOT_DAILY_SPEND_CAP_USD=0
+  //. If those leaked through
   // ...process.env into bootstrap, the "documented defaults" assertion would
   // read the HOST's override (cap=0) instead of bootstrap's own default (50),
   // making the test flake purely on the dispatch environment. Strip every
@@ -108,7 +108,6 @@ describe("scripts/autopilot/args-parse.sh — slash-arg parsing", () => {
         // assertion is the guard on that default — a non-zero here would mean
         // every existing run had quietly become quota-capped.
         quota_week_max_pts: 0,
-        scope: "all",
         subagent_max_tokens: 400000,
         subagent_hard_max_tokens: 800000,
         unattended: true,
@@ -119,17 +118,6 @@ describe("scripts/autopilot/args-parse.sh — slash-arg parsing", () => {
         // via HYDRA_AUTOPILOT_DAILY_SPEND_CAP_USD.
         daily_spend_cap_usd: 50,
       });
-    } finally {
-      rmSync(tmp.dir, { recursive: true, force: true });
-    }
-  });
-
-  test("--scope= is parsed into HYDRA_AUTOPILOT_SCOPE", () => {
-    const tmp = makeTempState();
-    try {
-      const r = runBootstrap({}, ["--scope=orch-only"], tmp);
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.limits?.scope, "orch-only");
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
@@ -211,35 +199,15 @@ describe("scripts/autopilot/args-parse.sh — slash-arg parsing", () => {
     try {
       const r = runBootstrap(
         {
-          HYDRA_AUTOPILOT_SCOPE: "target-only",
           HYDRA_AUTOPILOT_TOKEN_BUDGET: "100000",
           HYDRA_AUTOPILOT_MAX_SEC: "600",
         },
-        ["--scope=orch-only", "--tokens=500000", "--max-sec=1800"],
+        ["--tokens=500000", "--max-sec=1800"],
         tmp,
       );
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.limits?.scope, "orch-only");
       assert.equal(r.limits?.token_budget, 500000);
       assert.equal(r.limits?.wall_clock_max_sec, 1800);
-    } finally {
-      rmSync(tmp.dir, { recursive: true, force: true });
-    }
-  });
-
-  test("env wins when no matching arg is supplied", () => {
-    // Sanity check that absent slash args fall through to env — this
-    // is what makes systemd Environment= lines still effective.
-    const tmp = makeTempState();
-    try {
-      const r = runBootstrap(
-        { HYDRA_AUTOPILOT_SCOPE: "target-only" },
-        ["--tokens=999999"],
-        tmp,
-      );
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.limits?.scope, "target-only", "env scope should persist");
-      assert.equal(r.limits?.token_budget, 999999, "arg tokens should apply");
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
@@ -250,7 +218,7 @@ describe("scripts/autopilot/args-parse.sh — slash-arg parsing", () => {
     try {
       const r = runBootstrap(
         {},
-        ["--scope=orch-only", "focus=codex-cli-removal", "--bogus=x"],
+        ["--tokens=500000", "focus=codex-cli-removal", "--bogus=x"],
         tmp,
       );
       assert.equal(r.status, 0, `bootstrap should not abort on unknown args, stderr=${r.stderr}`);
@@ -258,26 +226,56 @@ describe("scripts/autopilot/args-parse.sh — slash-arg parsing", () => {
       assert.match(r.stderr, /\[autopilot\] WARN: unknown arg focus=codex-cli-removal/);
       assert.match(r.stderr, /\[autopilot\] WARN: unknown arg --bogus=x/);
       // The recognised arg still took effect.
-      assert.equal(r.limits?.scope, "orch-only");
+      assert.equal(r.limits?.token_budget, 500000);
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
   });
+});
 
-  test("invalid --scope= value is rejected by bootstrap's validator", () => {
-    // args-parse.sh is intentionally a translation layer only; semantic
-    // validation lives in bootstrap.sh so both forms share one
-    // enforcement point. This pins that the validator still fires
-    // when the bad value arrived via slash arg.
+describe("scripts/autopilot — the retired scope knob (ADR-0048 D2)", () => {
+  const boot = (env: Record<string, string>, argv: string[] = []) => {
     const tmp = makeTempState();
     try {
-      const r = runBootstrap({}, ["--scope=not-a-real-scope"], tmp);
-      assert.notEqual(r.status, 0);
-      assert.match(r.stdout + r.stderr, /FATAL.*SCOPE.*invalid/);
+      return runBootstrap(env, argv, tmp);
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
-  });
+  };
+  // The live settings that share a systemd drop-in with the leftover scope line.
+  const BUDGETS = { HYDRA_AUTOPILOT_DAILY_SPEND_CAP_USD: "0", HYDRA_AUTOPILOT_QUOTA_WEEK_MAX: "90" };
+
+  for (const [name, env] of [
+    ["unset", {}],
+    ["all", { HYDRA_AUTOPILOT_SCOPE: "all" }],
+  ] as Array<[string, Record<string, string>]>) {
+    test(`scope env ${name}: starts with no scope warning, and the budget settings apply`, () => {
+      const r = boot({ ...BUDGETS, ...env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stderr, /scope/i);
+      assert.equal(r.limits?.daily_spend_cap_usd, 0);
+      assert.equal(r.limits?.quota_week_max_pts, 90);
+      assert.equal("scope" in (r.limits ?? {}), false, "no scope is written to the state file");
+    });
+  }
+
+  for (const [name, env, argv, shown] of [
+    ["env orch-only", { HYDRA_AUTOPILOT_SCOPE: "orch-only" }, [], "HYDRA_AUTOPILOT_SCOPE=orch-only"],
+    ["env junk", { HYDRA_AUTOPILOT_SCOPE: "not-a-scope" }, [], "HYDRA_AUTOPILOT_SCOPE=not-a-scope"],
+    ["--scope=target-only", {}, ["--scope=target-only"], "--scope=target-only"],
+  ] as Array<[string, Record<string, string>, string[], string]>) {
+    test(`${name}: starts, keeps the budgets, and warns that it is ignored and what replaces it`, () => {
+      const r = boot({ ...BUDGETS, ...env }, argv);
+      assert.equal(r.status, 0, r.stderr);
+      const warning = r.stderr.split("\n").find((l) => l.includes(shown)) ?? "";
+      assert.match(warning, /WARNING.*IGNORED/);
+      assert.match(warning, /0% line in config\/fleet\/allocation\.yaml/);
+      assert.match(warning, /target-pause/);
+      assert.equal(r.limits?.daily_spend_cap_usd, 0);
+      assert.equal(r.limits?.quota_week_max_pts, 90);
+      assert.equal("scope" in (r.limits ?? {}), false, "no scope is written to the state file");
+    });
+  }
 });
 
 describe("scripts/autopilot/args-parse.sh — executable hygiene", () => {

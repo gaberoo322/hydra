@@ -1,0 +1,1 @@
+- fix: never-throw baseline rows key on the awaited callee, so an argument edit no longer reads as a Baseline-raise (#6145)

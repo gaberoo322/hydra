@@ -65,7 +65,6 @@ function writeBaseState(
       token_budget: 2_000_000,
       wall_clock_max_sec: 28_800,
       idle_drain_turns: 5,
-      scope: "all",
       subagent_max_tokens: 400_000,
       subagent_hard_max_tokens: 800_000,
     },

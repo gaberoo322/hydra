@@ -551,6 +551,13 @@ describe("lifecycle-seam-check: Target-repo carve-out (#5673)", () => {
     );
   });
 
+  test("python argv with a target_repo parameter is not a site", () => {
+    assert.deepEqual(
+      py('_gh_run(\n    "issue", "edit", n, "--repo", target_repo,\n    "--add-label", "ready-for-agent",\n)'),
+      [],
+    );
+  });
+
   test("TS multi-line argv with targetRepo is not a site", () => {
     assert.deepEqual(
       ts('x("gh", [\n  "issue",\n  "create",\n  "--repo",\n  targetRepo,\n  "--label",\n  "ready-for-agent",\n]);'),

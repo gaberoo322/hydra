@@ -117,11 +117,11 @@
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, linkSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { compareCapture, fileCoverageDiff, testFilesFromArgs } from "./suite-count-check.mjs";
 import { buildPoolInvocations, parallelConcurrency, resolvePools, runPools } from "./test-pools.mjs";
@@ -221,6 +221,132 @@ export function deriveDbIndex(rootPath) {
 }
 
 /**
+ * Directory holding one claim file per fallback DB index (`db-<n>.pid`, body =
+ * the owning launcher's pid). A FIXED host-wide path, not `os.tmpdir()`: runs
+ * with different `$TMPDIR` (sandboxed agents) must still see each other's
+ * claims. Every launcher runs as the same Unix user on the same machine, which
+ * is exactly the population that shares Redis DBs 12..15. Tests override it via
+ * HYDRA_TEST_REDIS_CLAIM_DIR (see `claimDirFromEnv`).
+ */
+export const DB_CLAIM_DIR = "/tmp/hydra-test-redis-db-claims";
+
+/** The claim dir for this process: the env override, else the host-wide default. */
+export function claimDirFromEnv(env = process.env) {
+  const override = env.HYDRA_TEST_REDIS_CLAIM_DIR;
+  return override && override.length > 0 ? override : DB_CLAIM_DIR;
+}
+
+/** True when `pid` names a live process (EPERM means it exists, just not ours). */
+export function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // ESRCH = no such process (dead). EPERM = exists under another user (live).
+    // Anything else is unexpected: log it and treat the pid as dead.
+    if (err?.code === "EPERM") return true;
+    if (err?.code !== "ESRCH") {
+      console.error(`[redis-db-launch] WARN: kill(${pid}, 0) failed unexpectedly:`, err);
+    }
+    return false;
+  }
+}
+
+/** Sentinel for an unreadable / unparsable claim body: never equals a live pid. */
+const GARBAGE_HOLDER = -1;
+
+function readClaimPid(file) {
+  try {
+    const pid = Number.parseInt(readFileSync(file, "utf8").trim(), 10);
+    return Number.isInteger(pid) ? pid : GARBAGE_HOLDER;
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    console.error(`[redis-db-launch] WARN: unreadable DB claim ${file}:`, err);
+    return GARBAGE_HOLDER;
+  }
+}
+
+/** A takeover lock older than this is a crashed claimer's leftover. */
+const TAKEOVER_LOCK_STALE_MS = 10_000;
+
+/** Atomically publish `ownerPid` at `file` (content visible before the name exists). */
+function publishClaim(file, ownerPid) {
+  const tmp = `${file}.${ownerPid}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${ownerPid}\n`);
+  try {
+    linkSync(tmp, file); // atomic, fails EEXIST if a claim exists
+    return true;
+  } catch (err) {
+    if (err?.code === "EEXIST") return false;
+    throw err;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Try to take the claim on one fallback DB. The claim is published atomically
+ * (temp file + hard link), so a claim is never visible with an empty body. On
+ * EEXIST the holder is inspected: live => the DB is held. Stale (owner dead or
+ * body unparsable) => the takeover runs under a per-DB mkdir lock so two
+ * claimers can never both delete-and-recreate; a claimer that loses the lock
+ * treats the DB as held and moves on.
+ */
+function tryClaimDb(db, ownerPid, lockDir, isAlive) {
+  const file = join(lockDir, `db-${db}.pid`);
+  if (publishClaim(file, ownerPid)) return file;
+  const holder = readClaimPid(file);
+  if (holder === null) return publishClaim(file, ownerPid) ? file : null;
+  if (holder !== GARBAGE_HOLDER && isAlive(holder)) return null;
+
+  const lock = `${file}.lock`;
+  try {
+    mkdirSync(lock);
+  } catch (err) {
+    if (err?.code !== "EEXIST") throw err;
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > TAKEOVER_LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+    } catch (statErr) {
+      // intentional: the lock vanished between EEXIST and stat — its holder finished; skip this DB.
+      if (statErr?.code !== "ENOENT") throw statErr;
+    }
+    return null;
+  }
+  try {
+    const current = readClaimPid(file);
+    if (current !== null && current !== GARBAGE_HOLDER && isAlive(current)) return null;
+    rmSync(file, { force: true });
+    return publishClaim(file, ownerPid) ? file : null;
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Claim a fallback DB no other live run holds (issue #6202). Starts at the
+ * root's stable preferred index (so a lone worktree keeps its DB) and walks the
+ * rest of the pool. Returns `{ db, release }`, or null when every fallback DB is
+ * held by a live run. A run that died without releasing leaves a claim whose
+ * pid is dead, which the next claimer replaces — no TTL needed.
+ */
+export function claimFallbackDb(
+  rootPath,
+  { lockDir = claimDirFromEnv(), ownerPid = process.pid, isAlive = pidIsAlive, pool = FALLBACK_DB_INDEXES } = {},
+) {
+  mkdirSync(lockDir, { recursive: true });
+  const start = Math.max(0, pool.indexOf(deriveDbIndex(rootPath)));
+  for (let offset = 0; offset < pool.length; offset++) {
+    const db = pool[(start + offset) % pool.length];
+    const file = tryClaimDb(db, ownerPid, lockDir, isAlive);
+    if (file !== null) {
+      return { db, release: () => rmSync(file, { force: true }) };
+    }
+  }
+  return null;
+}
+
+/**
  * Resolve the run's REDIS_URL: a pre-set env value wins verbatim; otherwise
  * derive a per-run DB from the root path.
  */
@@ -270,7 +396,8 @@ export const TEST_GLM_DISABLED_FILE = "/nonexistent/hydra-test/glm-disabled";
 /**
  * The Target Registry is isolated the same way: a checked-in empty (valid)
  * registry, so no test resolves the real Target checkout through
- * config/fleet/targets.yaml and the env-redirecting tests keep their env chain.
+ * config/fleet/targets.yaml. A test that needs a current Target points the reader
+ * at its own fixture registry (test/_helpers/target-registry.mts).
  */
 export const TEST_TARGET_REGISTRY_PATH = fileURLToPath(
   new URL("../../test/fixtures/target-registry-empty.yaml", import.meta.url),
@@ -814,7 +941,30 @@ let args = process.argv.slice(2);
 // --pools; `test:file` keeps the single-child behaviour byte-for-byte.
 const poolsMode = args[0] === "--pools";
 if (poolsMode) args = args.slice(1);
-const resolved = resolveRedisUrl(process.env, process.cwd());
+let resolved = resolveRedisUrl(process.env, process.cwd());
+
+// Issue #6202: a derived non-runner root claims a DB no other live run holds,
+// so more than four concurrent worktrees can never share (and FLUSHDB) one DB.
+// CI runner roots keep their fixed index; `--print-url` stays side-effect-free
+// and reports the preferred index without claiming it.
+if (
+  resolved.derived &&
+  args.length > 0 &&
+  args[0] !== "--print-url" &&
+  knownRunnerSlot(process.cwd()) === null
+) {
+  const claim = claimFallbackDb(process.cwd());
+  if (claim === null) {
+    console.error(
+      `[redis-db-launch] no free Redis DB: every fallback DB (${FALLBACK_DB_INDEXES.join(",")}) ` +
+        `is claimed by a live test run (claims in ${claimDirFromEnv()}). Wait for a run to finish, ` +
+        "or set REDIS_URL to a DB you own.",
+    );
+    process.exit(1);
+  }
+  process.on("exit", claim.release);
+  resolved = { ...resolved, db: claim.db, url: `redis://localhost:${REDIS_PORT}/${claim.db}` };
+}
 
 if (args[0] === "--print-url") {
   // Side-effect-free mode for the contract tests: no flush, no spawn.

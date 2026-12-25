@@ -41,7 +41,7 @@ describe("redis-seam-check: ADR-0017 raw-connection rule", () => {
   test("flags a raw redis/connection import from a non-sanctioned file", () => {
     assert.equal(
       fileViolatesSeam(
-        "src/capacity-floor.ts",
+        "src/sample-module.ts",
         `import { getRedisConnection } from "./redis/connection.ts";`,
       ),
       true,
@@ -68,7 +68,7 @@ describe("redis-seam-check: ADR-0017 raw-connection rule", () => {
   test("clean module that uses a typed accessor is not flagged", () => {
     assert.equal(
       fileViolatesSeam(
-        "src/capacity-floor.ts",
+        "src/sample-module.ts",
         `import { boundedJsonList } from "./redis/bounded-list.ts";`,
       ),
       false,

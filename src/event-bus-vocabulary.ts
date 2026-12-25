@@ -13,7 +13,7 @@
 // Why a separate file: this module has ZERO import-time side effects — it does
 // NOT import `./redis/connection.ts` (or anything that transitively calls
 // `getRedisConnection()`), so the pure formatter modules (alert-grammar,
-// the Operator Channel's brief-lines, cycle-completed-reactor) and their tests can
+// the Operator Channel's brief-lines) and their tests can
 // derive their event interfaces from this vocabulary WITHOUT pulling the Redis
 // connection into scope at parse/load time. `event-bus.ts` imports the symbols
 // BACK from here (a value + a type), keeping a single source of truth.
@@ -105,6 +105,10 @@ const NOTIFICATION_EVENT_TYPES = {
   // a sterile drainer silently starves the whole board (observed #3863).
   GLM_DRAINER_STERILE: "glm:drainer_sterile",
 
+  // --- Allocation metering (issue #6069, ADR-0048 Decision 6) ---
+  // Published by src/scheduler/tick-unmetered-alert.ts once per unmetered episode.
+  ALLOCATION_UNMETERED: "allocation:unmetered",
+
   // --- Legacy on-wire spellings with a live in-process producer (issue #5047) ---
   // These seven types reached the NOTIFICATIONS stream before the vocabulary
   // existed and keep their original dotted / hyphenated spellings because the
@@ -173,7 +177,6 @@ type NotificationEventPayload = Record<string, unknown> & {
     after?: { passed?: number | string };
   };
   commitSha?: string;
-  filesChanged?: unknown[];
   rolledBack?: boolean;
   rollbackRisk?: string;
   durationMs?: number;

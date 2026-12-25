@@ -82,7 +82,7 @@ describe("parseKnipReport — normalises knip JSON into well-formed findings", (
           types: [],
         },
         {
-          file: "src/capacity-floor.ts",
+          file: "src/sample-module.ts",
           exports: [],
           types: [{ name: "DeadType", line: 4, col: 1, pos: 30 }],
         },
@@ -91,7 +91,7 @@ describe("parseKnipReport — normalises knip JSON into well-formed findings", (
     const findings = parseKnipReport(report);
     assert.deepEqual(findings, [
       { kind: "export", path: "src/scheduler/heartbeat.ts", name: "_unusedHelper" },
-      { kind: "export", path: "src/capacity-floor.ts", name: "DeadType" },
+      { kind: "export", path: "src/sample-module.ts", name: "DeadType" },
     ]);
   });
 
@@ -259,16 +259,16 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
   });
 
   test("renderBody H1 + `## Files in scope` name the SAME target as the title (#1005 drift guard)", () => {
-    const finding: CleanupFinding = { kind: "export", path: "src/capacity-floor.ts", name: "_resetCapacityHistory" };
+    const finding: CleanupFinding = { kind: "export", path: "src/sample-module.ts", name: "_resetSampleHistory" };
     const title = renderTitle(finding);
     const body = renderBody(finding, ISO);
     // Title symbol + path appear in the H1.
-    assert.ok(body.startsWith("# cleanup: remove unused export `_resetCapacityHistory` (src/capacity-floor.ts)"));
+    assert.ok(body.startsWith("# cleanup: remove unused export `_resetSampleHistory` (src/sample-module.ts)"));
     // Files in scope lists exactly the finding's path.
-    assert.match(body, /## Files in scope\n\n- `src\/capacity-floor\.ts`\n/);
+    assert.match(body, /## Files in scope\n\n- `src\/sample-module\.ts`\n/);
     // And the title agrees.
-    assert.ok(title.includes("_resetCapacityHistory"));
-    assert.ok(title.includes("src/capacity-floor.ts"));
+    assert.ok(title.includes("_resetSampleHistory"));
+    assert.ok(title.includes("src/sample-module.ts"));
   });
 
   test("renderBody for a file finding carries the canonical scope section", () => {
@@ -287,7 +287,7 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
     // a false-positive "unused export" breaks the build / orphans coupled code.
     // This keeps the rendered body and the Step 3 playbook template in lock-step
     // (the 2nd-QA-FAIL was: playbook updated, renderBody NOT).
-    const body = renderBody({ kind: "export", path: "src/capacity-floor.ts", name: "_resetCapacityHistory" }, ISO);
+    const body = renderBody({ kind: "export", path: "src/sample-module.ts", name: "_resetSampleHistory" }, ISO);
 
     // The classify-before-delete preamble.
     assert.match(body, /classify before you delete/);
@@ -295,8 +295,8 @@ describe("renderTitle / renderBody — never emit a malformed title", () => {
 
     // The classification probe, with the finding's actual symbol substituted.
     assert.match(body, /Still referenced ANYWHERE \(src \+ test\)/);
-    assert.match(body, /grep -rnw "_resetCapacityHistory" src test \| grep -v "src\/capacity-floor\.ts"/);
-    assert.match(body, /grep -rn "_resetCapacityHistory" src\/redis test\/redis-keys\.test\.mts/);
+    assert.match(body, /grep -rnw "_resetSampleHistory" src test \| grep -v "src\/sample-module\.ts"/);
+    assert.match(body, /grep -rn "_resetSampleHistory" src\/redis test\/redis-keys\.test\.mts/);
     // The buggy rg -w probe (issue #1733) must be gone — the host rg shim drops -w.
     assert.ok(!/rg -n --no-heading -w/.test(body), "rg -w probe must be replaced by grep -rnw (issue #1733)");
 
@@ -500,7 +500,7 @@ describe("dedupAgainstOpen — recognises duplicates by identity, recurrence-pre
       files: ["dashboard/src/components/Card.jsx", "dashboard/src/components/Toast.jsx"],
       issues: [
         { file: "src/scheduler/heartbeat.ts", exports: [{ name: "_unusedHelper" }], types: [] },
-        { file: "src/capacity-floor.ts", exports: [{ name: "_resetCapacityHistory" }], types: [] },
+        { file: "src/sample-module.ts", exports: [{ name: "_resetSampleHistory" }], types: [] },
         { file: "src/publish.ts", exports: [{ name: "deadPublish" }], types: [] },
         { file: "src/slot-events-bridge.ts", exports: [{ name: "deadBridge" }], types: [] },
       ],

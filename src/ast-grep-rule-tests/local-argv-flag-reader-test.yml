@@ -1,0 +1,22 @@
+# Rule tests for src/ast-grep-rules/local-argv-flag-reader.yml (issue #6162).
+# Run: npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+# `valid` snippets must NOT match; `invalid` snippets MUST match.
+id: local-argv-flag-reader
+valid:
+  - |
+    const repo = flagValue(process.argv, "--repo") ?? fallback;
+  - |
+    const i = argv.indexOf("--max");
+  - |
+    const i = names.indexOf(flag);
+invalid:
+  - |
+    const parseArg = (flag: string): string => {
+      const idx = process.argv.indexOf(flag);
+      return idx === -1 ? "" : process.argv[idx + 1];
+    };
+  - |
+    const flag = (name: string) => {
+      const idx = argv.indexOf(name);
+      return idx === -1 ? undefined : argv[idx + 1];
+    };

@@ -63,14 +63,14 @@ Invoke `/hydra-autopilot` from an interactive Claude Code session, or headless f
 claude --dangerously-skip-permissions -p "/hydra-autopilot"
 # Short smoke:
 HYDRA_AUTOPILOT_TOKEN_BUDGET=100000 HYDRA_AUTOPILOT_MAX_SEC=600 claude --dangerously-skip-permissions -p "/hydra-autopilot"
-# Scope-restricted:
-HYDRA_AUTOPILOT_SCOPE=orch-only claude --dangerously-skip-permissions -p "/hydra-autopilot"
 ```
 
-Slash-args (`--scope=`, `--tokens=`, `--max-sec=`, `--subagent-soft=`,
+Slash-args (`--tokens=`, `--max-sec=`, `--subagent-soft=`,
 `--subagent-hard=`, `--unattended=`, `--quota-week-max=`) parse via
 `args-parse.sh` and override env vars. `--quota-week-max` is the opt-in
 quota-percent budget (see Quota-percent budget); unset means disabled.
+
+To stop one Target: `docs/target-swap-runbook.md`.
 
 ### Scheduling — the Pace Gate (ADR-0021)
 
@@ -197,10 +197,10 @@ Pace Gate's next tick does not launch a fresh session into a just-drained board:
 
 | Idle exit | Window |
 |---|---|
-| dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC` |
+| dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC`, doubling per consecutive empty exit, capped |
 | dispatched work (`dispatches > 0`) | the shorter `HYDRA_WORKLESS_BACKOFF_POSTWORK_SEC`, because new QA-able output can arrive sooner after a drain |
 
-Non-idle causes stamp nothing. The gate honours whatever instant
+A run that dispatched resets the streak. Non-idle causes stamp nothing. The gate honours whatever instant
 `reasons.worklessUntil` carries, and the hint is launcher-only: it never sets
 `allow=false` and never drains an in-flight or operator-launched session
 (ADR-0021 boundary).

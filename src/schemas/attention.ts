@@ -212,7 +212,6 @@ const AttentionCalibrationLineSchema = z
   })
   .strict();
 
-
 /**
  * Response body for `GET /api/attention/counts` — the per-line falsifiable
  * calibration read (ADR-0034 §8.4): every registry line, zeros asserted, so
