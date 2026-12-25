@@ -683,12 +683,27 @@ describe("decide counts what is in flight now", () => {
     assert.deepEqual(plan.debug.allocation.activeLines, [ORCHESTRATOR_LINE]);
   });
 
-  test("an escalated pipeline class gets no second dispatch at a full cap", () => {
+  const escalatedDevOrch = (free: number) => {
     const stop = { fields: { event: "subagent_stop", slot: "dev_orch", status: "failure", task_id: "t1", ts_epoch: NOW - 5 } };
-    const plan = planAt(capState(withFree(0), { orch: ORCH_WORK }, { slots: { dev_orch: null }, slot_events: [stop] }));
-    const sent = plan.actions.filter((a: any) => a.type === "dispatch");
-    assert.deepEqual(sent.map((a: any) => [a.slot, a.prompt_args?.prior_attempt_status]), [["dev_orch", "failure"]]);
-    assert.deepEqual(plan.debug.allocation.held, ["dev_orch"]);
+    return decideAt(capState(withFree(free), { orch: ORCH_WORK }, { slots: { dev_orch: null }, slot_events: [stop] }));
+  };
+  const devOrchDispatches = (plan: any) => plan.actions.filter((a: any) => a.type === "dispatch" && a.slot === "dev_orch");
+
+  test("an escalated pipeline class gets exactly one dispatch when a slot is free", () => {
+    const sent = devOrchDispatches(escalatedDevOrch(1).plan);
+    assert.deepEqual(sent.map((a: any) => a.prompt_args?.prior_attempt_status), ["failure"]);
+  });
+
+  test("an escalated pipeline class gets no second dispatch at a full cap, and is not held", () => {
+    const { plan } = escalatedDevOrch(0);
+    assert.deepEqual(devOrchDispatches(plan).map((a: any) => a.prompt_args?.prior_attempt_status), ["failure"]);
+    assert.deepEqual(plan.debug.allocation.held, []);
+  });
+
+  test("an escalated pipeline class opens no slot-wait for its skipped duplicate", () => {
+    const { plan, stateAfter } = escalatedDevOrch(0);
+    assert.deepEqual(plan.debug.allocation.slotWaits, []);
+    assert.deepEqual(stateAfter.allocation_slot_wait, {});
   });
 });
 

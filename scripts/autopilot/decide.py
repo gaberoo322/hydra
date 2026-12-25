@@ -4119,7 +4119,7 @@ def decide(
             _rule_pipeline_dispatch(
                 pass_state, candidates, events, now,
                 dispatch_blocked=dispatch_blocked, shed_classes=shed_classes,
-                skip_slots=replayed_slots, allocation_gate=gate,
+                skip_slots=escalated_slots, allocation_gate=gate,
             ),
             _rule_signal_classes(
                 pass_state, events, now,
@@ -4148,8 +4148,8 @@ def decide(
             plan.reasons.append(arbitration.marker)
         if arbitration.held:
             # A re-dispatched SIGNAL class passes admission so the signal rule's own guard skips it
-            # and names why. The pipeline rule has no such guard, so a re-dispatched pipeline
-            # class stays under the cap: exempting it would let a second dispatch through.
+            # and names why. The pipeline rule skips a re-dispatched class before admission
+            # (`skip_slots`), so a pipeline class needs no exemption.
             redispatched_signals = {k for k in escalated_slots if taxonomy.slot_class(k) in SIGNAL_CLASSES}
             allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | redispatched_signals)
 
