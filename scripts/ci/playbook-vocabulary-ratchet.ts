@@ -156,6 +156,11 @@ const UNIT_NUMBER_RE = new RegExp(
 /** Tokens that look like a duration but are not: an HTTP status plural (`404s`) and a numbered label (`Step 2d`, `Phase 2d`, `Gate 1`). */
 const UNIT_NUMBER_STRIP_RE = new RegExp(`\\b[45]\\d\\ds\\b|\\b(?:${STEP_LABEL}|Phase \\d+[a-z]?)`, "g");
 
+/** An `/api/<letter…>` route path whose preceding character is not a letter, `_`, `.` or `-`, so a source path (`src/api/x.ts`) never hits. */
+const ROUTE_CITE_RE = /(?<![A-Za-z_.-])\/api\/[A-Za-z][\w\-/:.{}<>$]*/g;
+/** The exit word family, optionally `code`/`status` and `of`/`is`, then a digit run; the digit is what is counted. */
+const EXIT_CODE_RE = /\bexit(?:s|ed|ing)?(?: (?:code|status))?(?: (?:of|is))? \d+\b/gi;
+
 /** A `mktemp` command word; a `trap` word anywhere in the same fenced shell block discharges every mktemp in it. Both are matched against the shared shell view's code text, so comments and strings are not read and a backslash-wrapped command is one command. */
 const MKTEMP_RE = /\bmktemp\b/g;
 const TRAP_RE = /\btrap\b/;
@@ -318,6 +323,20 @@ export const LINE_SHAPES = [
     where: "prose",
     match: fromRegex(UNIT_NUMBER_RE, (l) => l.replace(UNIT_NUMBER_STRIP_RE, " ")),
     help: "unit-number: name the owning constant, column or script instead of copying the number and its unit (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+  /** route-cite: an `/api/<segment>` route path copied into prose (not in a fenced block; a source path such as `src/api/x.ts` is not a route). */
+  {
+    shape: "route-cite",
+    where: "prose",
+    match: fromRegex(ROUTE_CITE_RE),
+    help: "route-cite: describe the endpoint in words or name the module that serves it instead of copying the route path (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+  /** exit-code: an exit-code number copied into prose ("exits 1", "exit code 2"; not in a fenced block). The digit is counted, so "a non-zero exit means X" stays legal. */
+  {
+    shape: "exit-code",
+    where: "prose",
+    match: fromRegex(EXIT_CODE_RE),
+    help: "exit-code: say what a non-zero exit means, or name the script that owns the code, instead of copying the digit (STD-PLAYBOOK-POINT-DONT-RESTATE).",
   },
   /** base-branch-literal: a hardcoded base-branch name (`origin/main`, a `main` code span, `--base main`, `branch=main`, `origin main`, `checkout main`); a Target playbook reads the seam's TARGET_BASE_BRANCH instead. Scanned on every line, fenced or not. */
   {
