@@ -1,0 +1,1 @@
+- feat: lengthen the autopilot workless back-off on consecutive zero-dispatch idle runs, up to a 2-hour ceiling (#6185)

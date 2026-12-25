@@ -346,6 +346,12 @@
       "title": "ADR-0048: Multi-Target Hydra: one brain, a Target registry, and operator-set usage allocation"
     },
     {
+      "path": "docs/adr/0049-dashboard-frozen-and-removed-in-slices.md",
+      "tier": "adr",
+      "route": "/docs/adr/0049",
+      "title": "ADR-0049: The dashboard is frozen now and removed in slices, kept views first replaced by artifacts"
+    },
+    {
       "path": "docs/agents/domain.md",
       "tier": "living",
       "route": "/docs/ref/agents/domain",

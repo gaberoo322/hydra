@@ -183,6 +183,10 @@ function makeDeps(store: MemStore): AutopilotRunsDeps & CycleCloseDeps {
     async stampWorklessHint(worklessUntilMs) {
       return worklessUntilMs;
     },
+    async bumpWorklessStreak() {
+      return null;
+    },
+    async resetWorklessStreak() {},
     async stampPostQuotaHint(untilMs) {
       return untilMs;
     },

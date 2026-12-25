@@ -43,6 +43,10 @@ The active Target's `.hydra/direction/outcomes.yaml` (read fresh through the Tar
 
 **Dependency chain:** Foundational for ADR-0004 work-order — #244 (Tier-2 outcome holdback) imports `loadOutcomes` and `getOutcomeValue`.
 
+## Workless back-off (issue #6185)
+
+An autopilot run that ends idle with zero dispatches stamps a workless window that lengthens with each consecutive empty exit, up to a ceiling. The window rule is `worklessWindowSec` in `src/redis/workless-hint.ts`; the ceiling is overridden by `HYDRA_WORKLESS_BACKOFF_CEILING_SEC` (default and parse rule: `worklessBackoffCeilingSec` in the same file). The consecutive-empty-exit counter is the `hydra:autopilot:workless-streak` row of `docs/generated/redis-keys.json`; it is bumped from `endRun` in `src/autopilot/runs.ts`.
+
 ## Class pause (issue #5936)
 
 An operator-only, durable pause for one dispatch class. The pausable set is closed (`PAUSABLE_CLASSES` in `src/autopilot/control-schemas.ts`); its only member is `experiment_target`, and any other class answers 400 `class-not-pausable`. The record is one Redis JSON blob at `hydra:autopilot:class-pause:<class>` (`{paused, reason, since}`, no TTL; absent means not paused). It is independent of the Autopilot pause and the emergency brake, and nothing but the route below writes it.
