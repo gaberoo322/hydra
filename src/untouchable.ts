@@ -21,7 +21,7 @@
  * watchdog scripts, `scripts/deploy.sh`) now classify as T3. ADR-0020
  * (#847) later added a 6th self-referential file — the deep-qa-gate
  * workflow — bringing the list to 6. The operator-set usage allocation file
- * is the 7th entry.
+ * is the 7th entry (see its entry comment for why it is listed).
  *
  * Matching rules (deliberately dumb and auditable — no globs):
  *   - Exact match: `path === entry`
