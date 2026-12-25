@@ -102,10 +102,71 @@ function isCatchAwait(a: ts.AwaitExpression): boolean {
   );
 }
 
-/** `await helper(...)` where `helper` is a bare identifier proven to catch internally (see {@link collectCatchingHelpers}). */
+/** Add every identifier a binding name (plain or destructured) introduces to `out`. */
+function bindingNames(name: ts.BindingName, out: Set<string>): void {
+  if (ts.isIdentifier(name)) {
+    out.add(name.text);
+    return;
+  }
+  for (const el of name.elements) if (ts.isBindingElement(el)) bindingNames(el.name, out);
+}
+
+/**
+ * How `name` is bound by `fn`'s own parameters or body (nested functions excluded):
+ * `undefined` when not bound there, otherwise whether EVERY such binding is a
+ * function that is proven catching. A parameter or destructured binding is `false`.
+ */
+function localVerdict(fn: ts.FunctionLikeDeclaration, name: string): boolean | undefined {
+  let verdict: boolean | undefined;
+  const note = (v: boolean): void => {
+    verdict = (verdict ?? true) && v;
+  };
+  for (const p of fn.parameters) {
+    const names = new Set<string>();
+    bindingNames(p.name, names);
+    if (names.has(name)) note(false);
+  }
+  const visit = (n: ts.Node): void => {
+    if (isFnLike(n)) {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === name) note(isCatchingHelper(n));
+      return;
+    }
+    if (ts.isVariableDeclaration(n)) {
+      const names = new Set<string>();
+      bindingNames(n.name, names);
+      if (names.has(name)) {
+        const init = n.initializer;
+        note(
+          ts.isIdentifier(n.name) && init !== undefined && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+            ? isCatchingHelper(init)
+            : false,
+        );
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  if (fn.body) ts.forEachChild(fn.body, visit);
+  return verdict;
+}
+
+/**
+ * Whether the callee `name` at `node` is a proven catching helper: the nearest
+ * enclosing function that binds it decides (a parameter or unproven local is not
+ * trusted); an unbound name falls back to the file-level `helpers`.
+ */
+function resolvesToCatchingHelper(node: ts.Node, name: string, helpers: ReadonlySet<string>): boolean {
+  for (let p: ts.Node | undefined = node.parent; p; p = p.parent) {
+    if (!isFnLike(p)) continue;
+    const v = localVerdict(p as ts.FunctionLikeDeclaration, name);
+    if (v !== undefined) return v;
+  }
+  return helpers.has(name);
+}
+
+/** `await helper(...)` where `helper` resolves to a binding proven to catch internally (see {@link isCatchingHelper}). */
 function isCatchingHelperAwait(a: ts.AwaitExpression, helpers: ReadonlySet<string>): boolean {
   const op = a.expression;
-  return ts.isCallExpression(op) && ts.isIdentifier(op.expression) && helpers.has(op.expression.text);
+  return ts.isCallExpression(op) && ts.isIdentifier(op.expression) && resolvesToCatchingHelper(a, op.expression.text, helpers);
 }
 
 function walkBody(
@@ -144,61 +205,88 @@ function paramNames(fn: ts.FunctionLikeDeclaration): Set<string> {
   return names;
 }
 
-/** True when `n` holds a call to one of `params` outside any nested function. */
-function callsParam(n: ts.Node, params: ReadonlySet<string>): boolean {
-  let found = false;
-  const visit = (c: ts.Node): void => {
-    if (found || isFnLike(c)) return;
-    if (ts.isCallExpression(c) && ts.isIdentifier(c.expression) && params.has(c.expression.text)) {
-      found = true;
-      return;
+/** The subset of `params` that `fn` calls anywhere, nested functions included: its callback parameters. */
+function calledParams(fn: ts.FunctionLikeDeclaration, params: ReadonlySet<string>): Set<string> {
+  const called = new Set<string>();
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && params.has(n.expression.text)) {
+      called.add(n.expression.text);
     }
-    ts.forEachChild(c, visit);
+    ts.forEachChild(n, visit);
   };
-  ts.forEachChild(n, visit);
-  return found;
+  if (fn.body) visit(fn.body);
+  return called;
 }
 
 /**
- * A guard helper is proven from its own body: a `try` with a `catch` runs one of
- * its callback parameters, and the rest of the body (catch arm included) has no
- * unguarded await, throw or known-thrower call. A name alone proves nothing.
+ * A guard helper is proven from its own body: a callback parameter is only ever
+ * called as `await cb(...)` inside a `try` that has a `catch`, never referenced
+ * any other way (returned, stored, closed over, called outside the try), and the
+ * rest of the body (catch arm included) has no unguarded await, throw or
+ * known-thrower call. A name alone proves nothing.
  */
 function isCatchingHelper(fn: ts.FunctionLikeDeclaration): boolean {
   const body = fn.body;
   if (!body) return false;
-  const params = paramNames(fn);
+  const callbacks = calledParams(fn, paramNames(fn));
   let wraps = false;
-  const visit = (n: ts.Node): void => {
-    if (isFnLike(n)) return;
-    if (ts.isTryStatement(n) && n.catchClause && callsParam(n.tryBlock, params)) wraps = true;
-    ts.forEachChild(n, visit);
+  let escapes = false;
+  const visit = (n: ts.Node, inTry: boolean): void => {
+    if (escapes) return;
+    if (isFnLike(n)) {
+      const closesOver = (c: ts.Node): void => {
+        if (ts.isIdentifier(c) && callbacks.has(c.text)) escapes = true;
+        ts.forEachChild(c, closesOver);
+      };
+      ts.forEachChild(n, closesOver);
+      return;
+    }
+    if (ts.isTryStatement(n)) {
+      visit(n.tryBlock, inTry || n.catchClause !== undefined);
+      if (n.catchClause) visit(n.catchClause, inTry);
+      if (n.finallyBlock) visit(n.finallyBlock, inTry);
+      return;
+    }
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && callbacks.has(n.expression.text)) {
+      if (inTry && ts.isAwaitExpression(n.parent)) wraps = true;
+      else escapes = true;
+      for (const arg of n.arguments) visit(arg, inTry);
+      return;
+    }
+    if (ts.isIdentifier(n) && callbacks.has(n.text)) {
+      escapes = true;
+      return;
+    }
+    ts.forEachChild(n, (c) => visit(c, inTry));
   };
-  ts.forEachChild(body, visit);
-  if (!wraps) return false;
+  ts.forEachChild(body, (c) => visit(c, false));
+  if (callbacks.size === 0 || !wraps || escapes) return false;
   const leaks: Finding[] = [];
   walkBody(fn, body, "<helper>", leaks, new Set());
   return leaks.length === 0;
 }
 
 /**
- * Per name: true only when EVERY declaration of that name in `sf` is a catching
- * helper, so a same-named non-catching function can never launder an await.
+ * Per top-level name in `sf`: true only when EVERY top-level declaration of that
+ * name is a catching helper, so a same-named non-catching function can never
+ * launder an await. The boolean means "proven catching", not merely "seen".
  */
-export function declaredHelpers(sf: ts.SourceFile): Map<string, boolean> {
+function declaredHelpers(sf: ts.SourceFile): Map<string, boolean> {
   const seen = new Map<string, boolean>();
   const note = (name: string, fn: ts.FunctionLikeDeclaration): void => {
     seen.set(name, (seen.get(name) ?? true) && isCatchingHelper(fn));
   };
-  const visit = (n: ts.Node): void => {
-    if (ts.isFunctionDeclaration(n) && n.name) note(n.name.text, n);
-    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
-      const init = n.initializer;
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) note(n.name.text, init);
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name) note(st.name.text, st);
+    else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        const init = d.initializer;
+        if (ts.isIdentifier(d.name) && init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+          note(d.name.text, init);
+        }
+      }
     }
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
+  }
   return seen;
 }
 
@@ -207,6 +295,24 @@ function provenHelpers(maps: Iterable<Map<string, boolean>>): Set<string> {
   const all = new Map<string, boolean>();
   for (const m of maps) for (const [k, v] of m) all.set(k, (all.get(k) ?? true) && v);
   return new Set([...all].filter(([, v]) => v).map(([k]) => k));
+}
+
+/**
+ * The helper names trusted inside one file: its own proven top-level helpers,
+ * plus imported bindings whose exported name is proven tree-wide. A name the file
+ * declares itself never inherits trust from another file.
+ */
+function trustedInFile(sf: ts.SourceFile, local: Map<string, boolean>, treeWide: ReadonlySet<string>): Set<string> {
+  const trusted = new Set([...local].filter(([, v]) => v).map(([k]) => k));
+  for (const st of sf.statements) {
+    const bindings = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const spec of bindings.elements) {
+      const imported = (spec.propertyName ?? spec.name).text;
+      if (treeWide.has(imported) && !local.has(spec.name.text)) trusted.add(spec.name.text);
+    }
+  }
+  return trusted;
 }
 
 function scanNode(sf: ts.SourceFile, node: ts.Node, out: Finding[], helpers: ReadonlySet<string>): void {
@@ -241,26 +347,30 @@ function scanNode(sf: ts.SourceFile, node: ts.Node, out: Finding[], helpers: Rea
   }
 }
 
-function parse(file: string, source: string): ts.SourceFile {
+function parseSource(file: string, source: string): ts.SourceFile {
   const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
 }
 
+function scanParsed(sf: ts.SourceFile, local: Map<string, boolean>, treeWide: ReadonlySet<string>): Finding[] {
+  const known = trustedInFile(sf, local, treeWide);
+  const findings: Finding[] = [];
+  const visit = (n: ts.Node): void => {
+    scanNode(sf, n, findings, known);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return findings;
+}
+
 /**
  * Scan one source text. Returns a result object; a parse crash is `ok:false`, never a throw.
- * `helpers` are catching-helper names proven elsewhere in the tree; the file's own are always added.
+ * `treeWide` are catching-helper names proven elsewhere in the tree; they apply only to names this file imports.
  */
-export function scanSource(file: string, source: string, helpers: ReadonlySet<string> = new Set()): ScanSourceResult {
+export function scanSource(file: string, source: string, treeWide: ReadonlySet<string> = new Set()): ScanSourceResult {
   try {
-    const sf = parse(file, source);
-    const known = new Set([...helpers, ...provenHelpers([declaredHelpers(sf)])]);
-    const findings: Finding[] = [];
-    const visit = (n: ts.Node): void => {
-      scanNode(sf, n, findings, known);
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-    return { ok: true, findings };
+    const sf = parseSource(file, source);
+    return { ok: true, findings: scanParsed(sf, declaredHelpers(sf), treeWide) };
   } catch (err) { /* intentional: surfaced as an ok:false result, printed by the CLI */
     return { ok: false, error: `scan of ${file} crashed: ${String(err)}` };
   }
@@ -271,25 +381,36 @@ export function findingKey(file: string, f: Finding): string {
   return [f.kind, file, f.fnName, f.text].join("\t");
 }
 
+/**
+ * Scan a set of sources (path → text) as one tree: each file parses once, a helper
+ * name is trusted across files only when every declaration of it, tree-wide, is proven
+ * catching. Returns a result object; a crash is `ok:false`, never a throw.
+ */
+export function scanSources(sources: ReadonlyMap<string, string>): ScanTrackedResult {
+  try {
+    const parsed = new Map<string, { sf: ts.SourceFile; local: Map<string, boolean> }>();
+    for (const [rel, source] of sources) {
+      const sf = parseSource(rel, source);
+      parsed.set(rel, { sf, local: declaredHelpers(sf) });
+    }
+    const treeWide = provenHelpers([...parsed.values()].map((p) => p.local));
+    const keys: string[] = [];
+    for (const [rel, { sf, local }] of parsed) {
+      for (const f of scanParsed(sf, local, treeWide)) keys.push(findingKey(rel, f));
+    }
+    return { ok: true, keys: keys.sort() };
+  } catch (err) { /* intentional: surfaced as an ok:false result, printed by the CLI */
+    return { ok: false, error: `tree scan crashed: ${String(err)}` };
+  }
+}
+
 /** Scan every tracked file. Returns a result object; an unreadable file is `ok:false`, never a skip. */
 export async function scanTrackedFiles(root: string = REPO_ROOT): Promise<ScanTrackedResult> {
   try {
     const files = await listTrackedFiles(GLOBS);
-    const keys: string[] = [];
     const sources = new Map<string, string>();
-    const maps: Map<string, boolean>[] = [];
-    for (const rel of files) {
-      const source = await readFile(resolve(root, rel), "utf8");
-      sources.set(rel, source);
-      maps.push(declaredHelpers(parse(rel, source)));
-    }
-    const helpers = provenHelpers(maps);
-    for (const [rel, source] of sources) {
-      const r = scanSource(rel, source, helpers);
-      if ("error" in r) return { ok: false, error: r.error };
-      for (const f of r.findings) keys.push(findingKey(rel, f));
-    }
-    return { ok: true, keys: keys.sort() };
+    for (const rel of files) sources.set(rel, await readFile(resolve(root, rel), "utf8"));
+    return scanSources(sources);
   } catch (err) { /* intentional: surfaced as an ok:false result, printed by the CLI */
     return { ok: false, error: `tracked-file scan failed: ${String(err)}` };
   }
