@@ -1,0 +1,1 @@
+- docs: freeze the dashboard and record the removal slice order and view inventory in ADR-0049 (#6190)

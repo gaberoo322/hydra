@@ -703,7 +703,7 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 }
 
 # Issue #4999 — the enrolment list (INV-9): a future enrolment
-# (cleanup_target / research_target, when evidence demands it) is a new entry
+# is a new entry
 # plus one literal read branch in each of _zy_idle_signal_present /
 # _zy_positive_evidence_present, not a rewrite of the gate/reset logic. The
 # idle and reset signal names live ONLY in those two helpers as string
@@ -721,7 +721,15 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 # selector and only on a `Fresh` action (every resume / forward-fix intent
 # bypasses), stamped at emit by the pipeline rule, and reset by the same SET
 # CHANGE over the Orchestrator R/P sets once per turn against the real state.
-ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target", "dev_orch")
+# #6163 enrolled research_target: idle is its board-empty trigger and ONLY ready
+# work resets it (needs-triage issues may sit on a wound-down Target forever).
+ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = (
+    "discover_target", "cleanup_target", "dev_target", "research_target", "dev_orch",
+)
+
+# Enrolled classes gated AFTER the selector, on a `Fresh` action only (#6170): the
+# pre-selector gate skips them so a resume / forward-fix pin is never held.
+ZERO_YIELD_POST_SELECTOR_CLASSES: tuple[str, ...] = ("dev_orch",)
 
 # Wall-clock heartbeat: even with no signal, wake every 15 min to re-poll.
 WALL_CLOCK_HEARTBEAT_SEC = 900
@@ -3343,10 +3351,10 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
-        # Zero-yield back-off (issue #5957): a PRE-selector gate for dev_target,
+        # Zero-yield back-off (issues #5957, #6163): a PRE-selector gate for every pipeline class (a no-op for an unenrolled one),
         # after admission, the #4611 re-fire check and the WIP guard above, and
         # before the selector. The same shared helper the signal loop uses.
-        if cls == "dev_target" and _apply_zero_yield_gate(out, state, events, now, cls):
+        if cls not in ZERO_YIELD_POST_SELECTOR_CLASSES and _apply_zero_yield_gate(out, state, events, now, cls):
             continue
         # qa_target builder-in-flight hold (issue #4653 + the #4795 resume
         # arm) — checked BEFORE the selector, mirroring the #4475
@@ -3404,7 +3412,7 @@ def _rule_pipeline_dispatch(
         # `Fresh` action only (the bare pick and the grill-clear pin alike). Every
         # resume / forward-fix intent bypasses it, so no pin predicate is restated
         # here (STD-DESIGN-NO-REIMPLEMENT); a held action is dropped, never emitted.
-        zy_fresh = cls == "dev_orch" and isinstance(dispatch_intent(action), Fresh)
+        zy_fresh = cls in ZERO_YIELD_POST_SELECTOR_CLASSES and isinstance(dispatch_intent(action), Fresh)
         if zy_fresh and _apply_zero_yield_gate(out, state, events, now, cls):
             continue
         if lane.target_id is not None:
@@ -4553,6 +4561,8 @@ def _zy_idle_signal_present(state: dict, events: list[dict], cls: str) -> bool:
         # #6170: the gate runs AFTER the selector and only on a `Fresh` action, so
         # the idle signal is just the board signal every Fresh pick already needs.
         return _signal_present(state, events, "orch_work_available")
+    if cls == "research_target":
+        return _signal_present(state, events, "target_board_research_due")
     return False
 
 
@@ -4579,6 +4589,9 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
         stored = _zero_yield_fingerprint(state, cls)
         current = _zero_yield_set_fingerprint(state, events, cls)
         return stored is not None and current is not None and current != stored
+    if cls == "research_target":
+        # #6163 INV-3: ready work only — needs_triage_target does NOT reset it.
+        return _signal_present(state, events, "target_board_work_available")
     return False
 
 

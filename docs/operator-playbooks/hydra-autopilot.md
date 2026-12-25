@@ -178,8 +178,7 @@ while its dispatches yield nothing (`discover_target` on idle,
 fires → 4h between fires, 6+ → 24h (`BACKFILL_STARVATION_FLOOR_SEC`, never fully dark). The streak increments only on a real
 dispatch, resets only on POSITIVE non-idle evidence
 (`needs_triage_target` /
-`target_board_work_available`; a degraded read HOLDS the ladder, and a pass
-that files something resets it),
+`target_board_work_available` for the two `_target` backfill classes; a degraded read HOLDS the ladder),
 and survives relaunches via the Run Ledger carry-forward. Suppressed turns surface as a
 `dispatch_decision` cooldown reason (`zero-yield back-off (#4999): streak=N,
 Ns remaining`) plus `plan.debug.<class>_backoff`. `discover_target`
@@ -188,8 +187,8 @@ still ANDs with the ladder) are enrolled, as are `dev_target` and `dev_orch`:
 idle means work available with no resume pin, only a fresh
 dispatch increments, and the reset is a SET CHANGE in the class's ready lane
 or open PRs; an unreadable set HOLDS the ladder. `decide.py` is authoritative
-for the predicates and the enrolled classes. `research_target` is not enrolled:
-its 6h re-fire is within budget.
+for the predicates and the enrolled classes. `research_target` is enrolled too:
+its re-fire interval ANDs with the ladder, and only ready work resets it.
 
 ## Action-to-tool table
 
