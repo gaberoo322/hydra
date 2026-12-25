@@ -1347,16 +1347,21 @@ def make_dispatch_decision_event(
     cls: str,
     outcome: str,
     reason: str,
+    allocation_held: bool | None = None,
 ) -> dict:
     """Construct one `dispatch_decision` event for a candidate class.
 
     `outcome` MUST be one of {dispatched, cooldown, budget, idle}.
     Unknown values are coerced to "idle" because over-counting idle
     decisions is the safe default — it never causes a stale dispatch.
+
+    `allocation_held` is stamped only on an allocation refusal (#6193): the string
+    "true" when the refused slot is in this turn's `arbitration.held`, else "false".
+    None (every other event) adds no key.
     """
     if outcome not in DISPATCH_DECISION_OUTCOMES:
         outcome = "idle"
-    return {
+    event = {
         "event": "dispatch_decision",
         "turn_n": str(int(state.get("turn", 0) or 0)),
         "class": str(cls),
@@ -1364,6 +1369,9 @@ def make_dispatch_decision_event(
         "reason": str(reason),
         "ts_epoch": str(now),
     }
+    if allocation_held is not None:
+        event["allocation_held"] = "true" if allocation_held else "false"
+    return event
 
 
 def make_cascade_escalation_event(
@@ -3118,11 +3126,14 @@ def _record_admission_refusal(
     *,
     burned_reason: str,
     target_id: str | None = None,
+    allocation_gate: "_AllocationGate | None" = None,
 ) -> None:
     """Map an `admission.admit` refusal onto the skip event + debug key the
     pipeline / signal emitters have always written for that gate (#5478).
     `target_id` names the Target lane a refusal belongs to (#6067); the
-    `target_paused` debug list then carries its slot key."""
+    `target_paused` debug list then carries its slot key. An allocation refusal
+    (mothball or cap) also stamps `allocation_held` on its event (#6193)."""
+    allocation_held: bool | None = None
     if gate == admission.GATE_USAGE_DISPATCH_BLOCKED:
         outcome, reason = "budget", "usage tracker dispatch_blocked"
     elif gate == admission.GATE_USAGE_SHED:
@@ -3136,12 +3147,16 @@ def _record_admission_refusal(
         outcome, reason = "cooldown", burned_reason
     elif gate == admission.GATE_LINE_MOTHBALLED:
         outcome, reason = "budget", "Target line has a 0% usage share (mothballed, ADR-0048)"
+        allocation_held = False
     elif gate == admission.GATE_CONCURRENCY_CAP:
         outcome, reason = "budget", "global concurrency cap reached; not admitted this turn (ADR-0048 D5)"
+        allocation_held = allocation_gate is not None and allocation_gate.is_held(cls, target_id)
     else:
         raise ValueError(f"unknown admission gate: {gate!r}")
     out.events.append(
-        make_dispatch_decision_event(state, now, cls=cls, outcome=outcome, reason=reason)
+        make_dispatch_decision_event(
+            state, now, cls=cls, outcome=outcome, reason=reason, allocation_held=allocation_held,
+        )
     )
     out.skipped += 1
 
@@ -3154,6 +3169,12 @@ class _AllocationGate(NamedTuple):
 
     alloc: decide_allocation.Allocation
     admitted: frozenset[str] | None = None
+    # Slot keys the arbiter held this turn (`arbitration.held`): the allocation refusals of
+    # these have work waiting; any other refusal is a class with nothing to dispatch (#6193).
+    held: frozenset[str] = frozenset()
+
+    def is_held(self, cls: str, target_id: str | None) -> bool:
+        return taxonomy.slot_key(cls, target_id) in self.held
 
     def refusals(self, cls: str, target_id: str | None) -> dict[str, bool]:
         """The `admission.admit` allocation arguments for one (class, Target)."""
@@ -3256,7 +3277,7 @@ def _rule_pipeline_dispatch(
         if not verdict.admitted:
             _record_admission_refusal(
                 out, state, now, cls, verdict.gate, burned_reason="class burned (soft-cap)",
-                target_id=lane.target_id,
+                target_id=lane.target_id, allocation_gate=allocation_gate,
             )
             continue  # do NOT break — keep emitting one event per class
         # Pipeline re-fire interval (issue #4611) — checked BEFORE the selector
@@ -3507,7 +3528,7 @@ def _rule_signal_classes(
             _record_admission_refusal(
                 out, state, now, sig, verdict.gate,
                 burned_reason="signal class burned (soft-cap)",
-                target_id=lane.target_id,
+                target_id=lane.target_id, allocation_gate=allocation_gate,
             )
             continue
         if taxonomy.slot_key(sig, lane.target_id) in escalated_slots:
@@ -4157,7 +4178,11 @@ def decide(
             # and names why. The pipeline rule skips a re-dispatched class before admission
             # (`skip_slots`), so a pipeline class needs no exemption.
             redispatched_signals = {k for k in escalated_slots if taxonomy.slot_class(k) in SIGNAL_CLASSES}
-            allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | redispatched_signals)
+            allocation_gate = _AllocationGate(
+                alloc,
+                frozenset(arbitration.admitted) | redispatched_signals,
+                frozenset(arbitration.held),
+            )
 
     # 4. Pipeline dispatch (the fixed slots, in priority order), then
     # 5. Signal classes (health / sweep_* / discover_* / scout / arch / retro).
