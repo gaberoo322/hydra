@@ -13,6 +13,8 @@ import { dirname, join, resolve } from "node:path";
 import {
   buildMergeArgs,
   createGhQaMergeAdapter,
+  isQaMergeMode,
+  QA_MERGE_MODES,
   runQaMerge,
   type QaMergeAdapter,
   type QaMergeGuardFetcher,
@@ -20,6 +22,7 @@ import {
   type QaMergeWriteResult,
 } from "../scripts/ci/qa-merge.ts";
 import { renderQaVerdictTrailer } from "../scripts/ci/qa-verdict.ts";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -74,6 +77,12 @@ describe("qa-merge effector (#5785)", () => {
     const r = runQaMerge(PR, { fetcher: fetcherFor(passBody(HEAD)), adapter });
     assert.equal(r.outcome, "armed");
     assert.deepEqual(mergeCalls, [["--squash", "--match-head-commit", HEAD, "--auto"]]);
+  });
+
+  test("isQaMergeMode accepts every declared mode and rejects an unknown one", () => {
+    for (const m of QA_MERGE_MODES) assert.equal(isQaMergeMode(m), true, m);
+    assert.equal(isQaMergeMode("squash"), false);
+    assert.equal(isQaMergeMode(""), false);
   });
 
   test("mode overrides policy but keeps the pin", () => {
@@ -219,12 +228,13 @@ describe("qa-merge effector (#5785)", () => {
     });
     assert.equal(r.status, 2);
   });
-  const cli = (args: string[]) =>
+  const twoTargets = writeTargetRegistry([{ id: "target" }, { id: "beta" }]);
+  const cli = (args: string[], registry = twoTargets) =>
     spawnSync(process.execPath, ["--experimental-strip-types", "scripts/ci/qa-merge.ts", ...args], {
       cwd: REPO_ROOT,
       encoding: "utf8",
       // A PATH with no gh: a refusal must come back before any gh call.
-      env: { ...process.env, PATH: dirname(process.execPath), HYDRA_TARGET_GITHUB_REPO: "acme/target" },
+      env: { ...process.env, PATH: dirname(process.execPath), HYDRA_TARGET_REGISTRY_PATH: registry },
     });
   const refusalOf = (r: ReturnType<typeof cli>): string => (JSON.parse(r.stdout.trim().split("\n").pop() as string) as { reason: string }).reason;
 
@@ -240,10 +250,18 @@ describe("qa-merge effector (#5785)", () => {
     assert.equal(refusalOf(r), "unknown-repo");
   });
 
-  test("CLI: the Target repo without --judged-sha is refused judged-sha-required (exit 1)", () => {
-    const r = cli(["--pr", "1", "--repo", "acme/target"]);
+  test("CLI: any active Target's repo is a known repo; without --judged-sha it is refused judged-sha-required (exit 1)", () => {
+    for (const repo of ["acme/target", "acme/beta"]) {
+      const r = cli(["--pr", "1", "--repo", repo]);
+      assert.equal(r.status, 1);
+      assert.equal(refusalOf(r), "judged-sha-required", repo);
+    }
+  });
+
+  test("CLI: a registry that does not load knows no Target repo, so the merge is refused", () => {
+    const r = cli(["--pr", "1", "--repo", "acme/target", "--judged-sha", HEAD], "/nonexistent/targets.yaml");
     assert.equal(r.status, 1);
-    assert.equal(refusalOf(r), "judged-sha-required");
+    assert.equal(refusalOf(r), "unknown-repo");
   });
 });
 

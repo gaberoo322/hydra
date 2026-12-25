@@ -25,9 +25,8 @@
  *   outcomes loader (overridable for tests).
  * - **Never throws.** A failed sub-fetch returns the outcome with empty
  *   `points` + `null` delta so the dashboard can still render the card.
- * - **Single declared outcome is the common case.** Today only
- *   `orchestrator-self-improvement-share` is declared. The aggregator
- *   must render gracefully with N=1 AND N>1.
+ * - **Any number of declared outcomes.** The aggregator must render
+ *   gracefully with N=1 AND N>1.
  */
 
 import {

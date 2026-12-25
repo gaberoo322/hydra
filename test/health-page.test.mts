@@ -25,7 +25,7 @@
  *
  * Extended for issue #4630 (design-concept 883fd8c2 — homes the remaining
  * dark /health reads):
- *   - INV-2  /capacity, /scheduler/status, /metrics/cost,
+ *   - INV-2  /scheduler/status, /metrics/cost,
  *            /metrics/cost-efficiency and /metrics/cost-by-outcome each gain
  *            a top-level generatedAt (additive; no existing field renamed —
  *            hydra-watchdog.sh parses /scheduler/status).
@@ -50,7 +50,6 @@ import { dirname, join } from "node:path";
 
 import { createHealthRouter } from "../src/api/health.ts";
 import { createMetricsCostRouter } from "../src/api/metrics-cost.ts";
-import { createCapacityRouter } from "../src/api/capacity.ts";
 import { createSchedulerRouter } from "../src/api/scheduler.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -350,7 +349,10 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
   test("/metrics/cost-per-merged-pr stamps generatedAt additively", async () => {
     const router = createMetricsCostRouter({
       now,
-      getMetricsTrend: async () => [{ tasksMerged: 1, status: "merged" }],
+      getMetricsTrend: async () => [
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-13T10:00:00.000Z" },
+        { tasksMerged: 0, status: "failed", recordedAt: "2026-08-10T10:00:00.000Z" },
+      ],
       getCostPerMergedPr: async (mergedPrCount: number) => ({
         totalTokens: 300,
         mergedPrCount,
@@ -369,6 +371,53 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
     // The merged count derived from the trend feeds the ratio unchanged.
     assert.equal(res._body.mergedPrCount, 1);
     assert.equal(res._body.tokensPerMergedPr, 300);
+  });
+
+  test("/metrics/cost-per-merged-pr counts merges only over the days the feed covers", async () => {
+    let seenDays = -1;
+    const router = createMetricsCostRouter({
+      now,
+      getMetricsTrend: async () => [
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-13T10:00:00.000Z" },
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-10T10:00:00.000Z" },
+      ],
+      getCostPerMergedPr: async (mergedPrCount: number, windowDays?: number) => {
+        seenDays = windowDays ?? -1;
+        return { totalTokens: 90, mergedPrCount, tokensPerMergedPr: 90, windowDays: seenDays, window: "w" };
+      },
+    });
+    const handler = findHandler(router, "GET", "/metrics/cost-per-merged-pr");
+    assert.ok(handler);
+    const res = mockRes();
+    await handler(mockReq({ url: "/metrics/cost-per-merged-pr" }), res);
+
+    // Oldest row (08-10) is 4 days before NOW, so 08-11..08-14 (4 days) are covered; the 08-10 row is outside.
+    assert.equal(seenDays, 4);
+    assert.equal(res._body.mergedPrCount, 1);
+    assert.equal(res._body.requestedWindowDays, 30);
+    assert.equal(res._body.windowLimitedBy, "merge-feed");
+  });
+
+  test("/metrics/cost-per-merged-pr returns a null ratio when no day is fully covered", async () => {
+    let called = false;
+    const router = createMetricsCostRouter({
+      now,
+      getMetricsTrend: async () => [{ tasksMerged: 1, status: "merged", recordedAt: NOW.toISOString() }],
+      getCostPerMergedPr: async () => {
+        called = true;
+        return {} as any;
+      },
+    });
+    const handler = findHandler(router, "GET", "/metrics/cost-per-merged-pr");
+    assert.ok(handler);
+    const res = mockRes();
+    await handler(mockReq({ url: "/metrics/cost-per-merged-pr" }), res);
+
+    assert.equal(called, false, "no token window is read when no day is covered");
+    assert.equal(res._body.tokensPerMergedPr, null);
+    assert.equal(res._body.mergedPrCount, 0);
+    assert.equal(res._body.windowDays, 0);
+    assert.equal(res._body.windowLimitedBy, "merge-feed");
   });
 
   test("the two figures are independently timestamped, never blended (INV-8)", async () => {
@@ -399,34 +448,6 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
     assert.equal(res0._body.generatedAt, t0.toISOString());
     assert.equal(res1._body.generatedAt, t1.toISOString());
     assert.notEqual(res0._body.generatedAt, res1._body.generatedAt);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// GET /capacity — additive generatedAt (issue #4630, design-concept 883fd8c2
-// INV-2). New top-level describe with its own before/after (CLAUDE.md
-// shared-Redis-teardown authoring rule) — capacity-floor.ts's history reader
-// touches real Redis via the shared per-run test DB, same seam
-// test/capacity-floor.test.mts already exercises directly.
-// ---------------------------------------------------------------------------
-
-describe("GET /capacity — generatedAt (issue #4630 INV-2)", () => {
-  test("carries a machine-readable generatedAt ISO timestamp, additive to the existing shape", async () => {
-    const router = createCapacityRouter({ now });
-    const handler = findHandler(router, "GET", "/capacity");
-    assert.ok(handler);
-    const res = mockRes();
-    await handler(mockReq({ url: "/capacity" }), res);
-
-    assert.equal(res._status, 200);
-    assert.equal(res._body.generatedAt, NOW.toISOString());
-    assert.ok(Number.isFinite(Date.parse(res._body.generatedAt)));
-    // Additive: every pre-existing #245 field survives.
-    assert.ok(res._body.orchestrator);
-    assert.ok(res._body.target);
-    assert.ok("floorStatus" in res._body);
-    assert.ok("floorMet" in res._body);
-    assert.ok(Array.isArray(res._body.last20));
   });
 });
 
@@ -541,10 +562,9 @@ describe("design-concept 883fd8c2 INV-1 — /health route-to-file literal owners
     assert.ok(src.includes('"/scheduler/status"'), "must fetch the literal /scheduler/status path");
   });
 
-  test("AllocationPanel.jsx owns /allocation and Health.jsx renders it without fetching /capacity", () => {
+  test("AllocationPanel.jsx owns /allocation and Health.jsx renders it", () => {
     const page = read("dashboard/src/pages/Health.jsx");
     assert.ok(page.includes("<AllocationPanel />"), "the page mounts the panel");
-    assert.ok(!page.includes('"/capacity"'), "the panel replaced the capacity chip");
     assert.ok(read("dashboard/src/components/pages/health/AllocationPanel.jsx").includes('"/allocation"'));
   });
 

@@ -332,6 +332,25 @@
       }
     },
     {
+      "builder": "autopilotWorklessStreak",
+      "pattern": "hydra:autopilot:workless-streak",
+      "params": [],
+      "callSites": 2,
+      "accessors": [
+        "src/redis/workless-hint.ts"
+      ],
+      "servedBy": [
+        "GET /api/usage",
+        "GET /api/usage/eligibility",
+        "POST /api/usage/session-block"
+      ],
+      "home": "/",
+      "retired": false,
+      "source": {
+        "path": "src/redis/keys.ts"
+      }
+    },
+    {
       "builder": "autopilotWorklessUntil",
       "pattern": "hydra:autopilot:workless-until",
       "params": [],

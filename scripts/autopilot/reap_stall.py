@@ -52,7 +52,6 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from reap_ghrefs import (
     REPO,
-    target_repo,
     _anchor_issue_is_closed,
     _dev_orch_pr_closes_anchor,
     _dev_orch_pr_exists_for_anchor,
@@ -346,6 +345,7 @@ def _handle_dev_target_stall(
     task_id: str,
     worktree_branch: str | None,
     pr_list_json: str | None,
+    target_repo: str | None,
 ) -> None:
     """Detect + release a dev_target completion that opened no PR (issue #4195).
 
@@ -359,10 +359,11 @@ def _handle_dev_target_stall(
     #864/#840/#836, none with a PR, branch, or live session). It is a
     deadlock, not a leak: nothing on the Target side ever clears them.
 
-    Every gh call here targets target_repo(), never the orch REPO — the
-    anchor's issue number is a hydra-betting number. `pr_list_json` is the
-    ALREADY-FETCHED target_repo() payload (`run_completion` fetches it once via
-    `_fetch_pr_list_json(target_repo(), anchor_ref)`), so the predicate reuse
+    Every gh call here targets `target_repo` (the dispatch's own Target), never
+    the orch REPO — the anchor's issue number is a Target number. None means the
+    Target Registry could not name it: no gh call, no mutation. `pr_list_json` is
+    the ALREADY-FETCHED payload of that repo (`run_completion` fetches it once via
+    `_fetch_pr_list_json(target_repo, anchor_ref)`), so the predicate reuse
     below answers for the Target repo even though it shares dev_orch's
     helper name.
 
@@ -392,7 +393,7 @@ def _handle_dev_target_stall(
     is NOT sufficient stall evidence — a dev_target dispatch may legitimately
     CLOSE the anchor itself (triage/research issues whose done-when is a
     bucketed list + follow-on filings; observed hydra-betting #1247), so
-    `_anchor_issue_is_closed` (repo=target_repo()) runs before any mutation and
+    `_anchor_issue_is_closed` (repo=target_repo) runs before any mutation and
     a CLOSED anchor short-circuits with a log line only.
 
     Only applies to `dev_target` completions carrying an `issue-<N>` anchor —
@@ -404,7 +405,7 @@ def _handle_dev_target_stall(
     exit at ANY point fails OPEN (no mutation) and the reap still returns
     normally, exactly like the dev_orch handler.
     """
-    if cls != "dev_target" or not anchor_ref:
+    if cls != "dev_target" or not anchor_ref or target_repo is None:
         return
     m = re.match(r"^issue-(\d+)$", (anchor_ref or "").strip())
     if not m:
@@ -414,7 +415,7 @@ def _handle_dev_target_stall(
     closes = _dev_orch_pr_closes_anchor(anchor_ref, pr_list_json)
     if closes is not False:
         # True (a closing PR exists — the build is legitimately in flight) or
-        # None (unknown / target_repo() fetch failed) — no action. Unknown
+        # None (unknown / Target repo fetch failed) — no action. Unknown
         # fails open rather than risking a false stall release.
         return
 
@@ -423,10 +424,7 @@ def _handle_dev_target_stall(
     # design — observed hydra-betting #1247). Releasing it back to
     # ready-for-agent would re-queue finished work. Unreadable state → no
     # mutation, per the fail-open convention.
-    # Named TARGET_REPO on purpose: scripts/ci/lifecycle-seam-check.ts exempts
-    # Target-board label writes by this `--repo` operand identifier.
-    TARGET_REPO = target_repo()
-    issue_closed = _anchor_issue_is_closed(issue_num, repo=TARGET_REPO)
+    issue_closed = _anchor_issue_is_closed(issue_num, repo=target_repo)
     if issue_closed is None:
         return
     if issue_closed:
@@ -439,23 +437,23 @@ def _handle_dev_target_stall(
         return
 
     edit = _gh_run(
-        "issue", "edit", issue_num, "--repo", TARGET_REPO,
+        "issue", "edit", issue_num, "--repo", target_repo,
         "--remove-label", "in-progress",
         "--add-label", "ready-for-agent",
-        context=f"#{issue_num} on {TARGET_REPO} ready-for-agent release",
+        context=f"#{issue_num} on {target_repo} ready-for-agent release",
     )
     relabelled = edit is not None and edit.returncode == 0
     if edit is not None and not relabelled:
         print(
             f"[autopilot] reap: WARN failed to release issue #{issue_num} "
-            f"on {TARGET_REPO} to ready-for-agent (non-fatal): "
+            f"on {target_repo} to ready-for-agent (non-fatal): "
             f"{edit.stderr.strip()}",
             file=sys.stderr,
         )
 
     branch_note = f"\n**Branch:** `{worktree_branch}`" if worktree_branch else ""
     _gh_run(
-        "issue", "comment", issue_num, "--repo", TARGET_REPO, "--body",
+        "issue", "comment", issue_num, "--repo", target_repo, "--body",
         "> *Automated reap — dev_target stalled with no PR (issue #4195)*\n\n"
         "The `dev_target` dispatch for this anchor ended its session "
         "without opening a PR (no open PR currently closes this "
@@ -464,7 +462,7 @@ def _handle_dev_target_stall(
         "(ADR-0031 Decision 4) frees this slot on the next board "
         "read; the issue re-enters the normal pick order instead of "
         "wedging the lane as an orphaned claim.",
-        context=f"#{issue_num} on {TARGET_REPO} dev_target stall comment",
+        context=f"#{issue_num} on {target_repo} dev_target stall comment",
     )
 
     line = (

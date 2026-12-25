@@ -33,7 +33,7 @@ import {
   resolveWireOrRetireTargetInputs,
   ledgerPathForWorkspace,
 } from "../scripts/ci/hydra-target-wire-or-retire-emit.ts";
-import { __resetForTests as resetTargetConfig } from "../src/target-config.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 const EMIT_SOURCE_PATH = fileURLToPath(
   new URL("../scripts/ci/hydra-target-wire-or-retire-emit.ts", import.meta.url),
@@ -167,22 +167,16 @@ describe("rendering — decision protocol and coherence", () => {
 // ---------------------------------------------------------------------------
 
 describe("wire-or-retire emit — Target resolved through the target-config seam (#4553)", () => {
-  const saved = {
-    ws: process.env.HYDRA_PROJECT_WORKSPACE,
-    repo: process.env.HYDRA_TARGET_GITHUB_REPO,
-  };
+  let restoreRegistry: (() => void) | undefined;
   afterEach(() => {
-    if (saved.ws === undefined) delete process.env.HYDRA_PROJECT_WORKSPACE;
-    else process.env.HYDRA_PROJECT_WORKSPACE = saved.ws;
-    if (saved.repo === undefined) delete process.env.HYDRA_TARGET_GITHUB_REPO;
-    else process.env.HYDRA_TARGET_GITHUB_REPO = saved.repo;
-    resetTargetConfig();
+    restoreRegistry?.();
+    restoreRegistry = undefined;
   });
 
-  test("resolves the ledger path and repo from HYDRA_PROJECT_WORKSPACE + HYDRA_TARGET_GITHUB_REPO", () => {
-    resetTargetConfig();
-    process.env.HYDRA_PROJECT_WORKSPACE = "/tmp/example-target-ws";
-    process.env.HYDRA_TARGET_GITHUB_REPO = "example-owner/example-target";
+  test("resolves the ledger path and repo from the active Target's registry entry", () => {
+    restoreRegistry = useTargetRegistry([
+      { id: "example-target", repo: "example-owner/example-target", workspace: "/tmp/example-target-ws" },
+    ]);
     const inputs = resolveWireOrRetireTargetInputs();
     assert.equal(inputs.ledgerPath, "/tmp/example-target-ws/docs/agents/wiring-status.md");
     assert.equal(inputs.targetRepo, "example-owner/example-target");
@@ -229,7 +223,7 @@ describe("wire-or-retire emit — Target resolved through the target-config seam
     for (const m of repoArgs) assert.match(m, /targetRepo,$/);
   });
 
-  test("importing the module resolves nothing at load time (no target-config fallback warning)", () => {
+  test("importing the module resolves nothing at load time (an unreadable registry does not fail the import)", () => {
     const res = spawnSync(
       process.execPath,
       [
@@ -241,11 +235,10 @@ describe("wire-or-retire emit — Target resolved through the target-config seam
       ],
       {
         encoding: "utf-8",
-        env: { ...process.env, HYDRA_PROJECT_WORKSPACE: "", HYDRA_TARGET_GITHUB_REPO: "", HYDRA_TARGET_NAME: "" },
+        env: { ...process.env, HYDRA_TARGET_REGISTRY_PATH: "/nonexistent/targets.yaml" },
       },
     );
     assert.equal(res.status, 0, `import must succeed; stderr: ${res.stderr}`);
-    assert.doesNotMatch(res.stderr, /\[target-config\]/, `import must not resolve the Target; stderr: ${res.stderr}`);
   });
 });
 

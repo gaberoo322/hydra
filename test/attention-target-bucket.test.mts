@@ -15,6 +15,7 @@ import type {
 } from "../src/aggregators/issues-waiting.ts";
 import type { DispatchOutcomeRecord } from "../src/redis/dispatch-outcomes.ts";
 import { AttentionFeedResponseSchema } from "../src/schemas/attention.ts";
+import { useTargetRegistry, useTargetRegistryPath } from "./_helpers/target-registry.mts";
 
 const NOW = new Date("2026-10-03T12:00:00.000Z");
 const TARGET = "acme/the-target";
@@ -158,6 +159,49 @@ describe("rank 3 target-items — wired and parameterised", () => {
   });
 });
 
+describe("rank 3 target-items — the Targets come from the registry", () => {
+  /** The rank-3 read with no injected repo, under a fixture registry. */
+  async function feedUnder(undo: () => void) {
+    const reads: string[] = [];
+    try {
+      const { targetGithubRepo: _injected, ...base } = deps({
+        readTargetRepoArchived: async (repo) => {
+          reads.push(repo);
+          return false;
+        },
+        getTargetIssuesWaiting: async () => waiting([issue(5, "needs-info")]),
+      });
+      const result = await getAttentionFeed(base);
+      return { result, reads, ids: result.items.filter((i) => i.bucket === "target-items").map((i) => i.id) };
+    } finally {
+      undo();
+    }
+  }
+
+  test("several active Targets: each repo is read, and the same issue number on two boards gives two distinct rows", async () => {
+    const one = await feedUnder(useTargetRegistry([{ id: "alpha" }]));
+    assert.deepEqual(one.reads, ["acme/alpha"]);
+    assert.equal(one.ids.length, 1);
+    const two = await feedUnder(useTargetRegistry([{ id: "alpha" }, { id: "beta" }]));
+    assert.deepEqual(two.reads, ["acme/alpha", "acme/beta"]);
+    assert.deepEqual(two.ids, [`${one.ids[0]}@alpha`, `${one.ids[0]}@beta`]);
+  });
+
+  test("no active Target renders the one unset row and reads no repo", async () => {
+    const { reads, ids } = await feedUnder(useTargetRegistry([{ id: "early", lifecycle: "onboarding" }]));
+    assert.deepEqual(reads, []);
+    assert.equal(ids.length, 1);
+    assert.match(ids[0] as string, /^target-items:archived:/);
+  });
+
+  test("an unreadable registry names target-registry as the failed source and renders no row", async () => {
+    const { result, ids } = await feedUnder(useTargetRegistryPath("/nonexistent/targets.yaml"));
+    assert.deepEqual(ids, []);
+    assert.deepEqual(rank3(result).sourceErrors, ["target-registry"]);
+    assert.equal(rank3(result).sourcesOk, false);
+  });
+});
+
 describe("rank 3 target-items — archived Target", () => {
   test("an archived Target renders exactly ONE aggregate row; the issue reader is never called", async () => {
     let issueReads = 0;
@@ -174,7 +218,7 @@ describe("rank 3 target-items — archived Target", () => {
     const items = result.items.filter((i) => i.bucket === "target-items");
     assert.equal(items.length, 1);
     assert.equal(items[0].key, "target-items:archived");
-    assert.equal(items[0].title, `Target ${TARGET} archived — awaiting swap`);
+    assert.equal(items[0].title, `Target ${TARGET} archived — update the Target Registry`);
     assert.equal(items[0].id, `target-items:archived:${TARGET}`);
     const b = rank3(result);
     assert.equal(b.sourcesOk, true);

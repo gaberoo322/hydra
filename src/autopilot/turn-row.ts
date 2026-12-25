@@ -34,6 +34,11 @@ import { logger } from "../logger.ts";
 export interface TurnDecision {
   outcome: string;
   reason: string;
+  /**
+   * Stamped by decide.py on an allocation refusal only (#6193): true when the refused slot
+   * was held by the arbiter (it has work waiting), false when the class had nothing to run.
+   */
+  allocation_held?: boolean;
 }
 
 /** One mirrored Run Ledger parent-exception row (issue #5324). */
@@ -224,10 +229,18 @@ export function sanitizeTurnObservabilityFields(
           typeof (val as { outcome?: unknown }).outcome === "string" &&
           typeof (val as { reason?: unknown }).reason === "string"
         ) {
+          const held = (val as { allocation_held?: unknown }).allocation_held;
           kept[cls] = {
             outcome: (val as { outcome: string }).outcome,
             reason: (val as { reason: string }).reason,
+            ...(typeof held === "boolean" ? { allocation_held: held } : {}),
           };
+          if (held !== undefined && typeof held !== "boolean") {
+            logger.warn(
+              { ...ctxFields(ctx), cls },
+              "[autopilot/turn-row] dropped non-boolean allocation_held",
+            );
+          }
         } else {
           dropped.push(cls);
         }

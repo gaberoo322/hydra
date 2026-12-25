@@ -658,6 +658,12 @@
       "title": "Hydra Target Incident"
     },
     {
+      "path": "docs/operator-playbooks/hydra-target-onboard.md",
+      "tier": "playbook",
+      "route": "/docs/skill/hydra-target-onboard",
+      "title": "Hydra Target Onboard"
+    },
+    {
       "path": "docs/operator-playbooks/hydra-target-qa.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-target-qa",
@@ -727,7 +733,7 @@
       "path": "docs/target-swap-runbook.md",
       "tier": "living",
       "route": "/docs/ref/target-swap-runbook",
-      "title": "Target Swap Runbook (swap-mode, one target at a time)"
+      "title": "Changing what Hydra builds"
     },
     {
       "path": "src/autopilot/CONTEXT.md",

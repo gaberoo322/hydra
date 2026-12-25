@@ -44,6 +44,11 @@ export const QA_VERDICT_PHASES = [
 ] as const;
 export type QaVerdictPhase = (typeof QA_VERDICT_PHASES)[number];
 
+/** Narrows a CLI string to a {@link QaVerdictPhase}. */
+export function isQaVerdictPhase(value: string): value is QaVerdictPhase {
+  return (QA_VERDICT_PHASES as readonly string[]).includes(value);
+}
+
 const QaVerdictCliSchemas = {
   checks: z.object({ pr }),
   admission: z.object({

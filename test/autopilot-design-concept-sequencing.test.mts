@@ -198,24 +198,6 @@ describe("decide.py — design_concept_orch sequencing (issue #466, Phase B)", (
     const grill = findAction(plan, (a) => a.type === "dispatch" && a.slot === "design_concept_orch");
     assert.equal(grill, undefined, "busy slot must not receive a new dispatch");
   });
-
-  test("scope=target-only excludes design_concept_orch (orch-scope class)", () => {
-    const state = stateWithSignals({ orch_work_available: true });
-    state.limits.scope = "target-only";
-    const cands = {
-      candidates: [
-        {
-          anchorRef: "issue-scope",
-          score: 0.85,
-          designConcept: { present: false, isFresh: false, status: null, gateOk: false },
-        },
-      ],
-    };
-    const plan = runDecide(state, cands);
-    const grill = findAction(plan, (a) => a.type === "dispatch" && a.slot === "design_concept_orch");
-    assert.equal(grill, undefined,
-      "design_concept_orch is orch-scope; target-only scope must exclude it");
-  });
 });
 
 describe("decide.py — pipeline_slots contract includes design_concept_orch (#466)", () => {
@@ -326,20 +308,6 @@ describe("decide.py — orch_pending_grill_anchor signal path (issue #628)", () 
     const dev = findAction(plan, (a) => a.type === "dispatch" && a.slot === "dev_orch");
     assert.equal(dev, undefined,
       "dev_orch keeps its OWN orch_work_available gate — absent signal means no dev dispatch");
-  });
-
-  test("scope=target-only still excludes design_concept_orch (orch-scope class)", () => {
-    // The new signal path must not bypass the scope filter.
-    const state = stateWithSignals({
-      orch_work_available: true,
-      orch_pending_grill_anchor: "issue-628",
-    });
-    state.limits.scope = "target-only";
-    const cands = { candidates: [] };
-    const plan = runDecide(state, cands);
-    const grill = findAction(plan, (a) => a.type === "dispatch" && a.slot === "design_concept_orch");
-    assert.equal(grill, undefined,
-      "design_concept_orch is orch-scope; target-only scope must exclude it");
   });
 });
 

@@ -1,0 +1,1 @@
+- fix: an escalated pipeline class no longer gets an ordinary dispatch decision alongside its escalation re-dispatch (#6197)

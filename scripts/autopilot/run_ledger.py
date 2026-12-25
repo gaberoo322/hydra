@@ -215,6 +215,16 @@ def _norm_item_stamps(value, ctx):
     return out
 
 
+def _norm_slot_wait(value, ctx):
+    """ADR-0048 D6 (#6068): the open slot-waits, Allocation line -> first-held epoch.
+    SHAPE only: keep entries with a non-empty string key and an integral epoch
+    with 0 < v <= now (bool rejected); drop the rest."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: int(v) for k, v in value.items()
+            if isinstance(k, str) and k and _integral(v) and 0 < v <= ctx["now"]}
+
+
 def _norm_signal_last_fired(value, ctx):
     """#2575/#4909: every derived key present; a carried class keeps its prior
     numeric stamp else 0, every other key re-arms to 0."""
@@ -269,13 +279,11 @@ LIMITS = [
     _row("idle_drain_turns", "int", REQUIRED, RESET),
     _row("context_compaction_turns", "int", REQUIRED, RESET),
     _row("quota_week_max_pts", "number", REQUIRED, RESET),
-    _row("scope", "str", REQUIRED, RESET),
     _row("subagent_max_tokens", "int", REQUIRED, RESET),
     _row("subagent_hard_max_tokens", "int", REQUIRED, RESET),
     _row("unattended", "bool", REQUIRED, RESET),
     _row("schema_version", "int", SCHEMA_VERSION, RESET),
     _row("daily_spend_cap_usd", "number", REQUIRED, RESET),
-    _row("orch_realm_weekly_share_cap", "number", None, RESET, seeded=False),
 ]
 
 # Declared top-level table, in the heredoc's key order. `seeded=False` rows are
@@ -324,6 +332,8 @@ FIELDS = [
     _row("orch_triage_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_stale_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
     _row("target_blocked_item_stamps", "object", {}, CARRY, decide_owned=True, normalize=_norm_item_stamps),
+    # Open slot-waits per Allocation line (ADR-0048 D6, #6068): a wait spans a relaunch.
+    _row("allocation_slot_wait", "object", {}, CARRY, decide_owned=True, normalize=_norm_slot_wait),
     # Written by other autopilot scripts after seed (not seeded here).
     _row("turn_snapshot", "object", {}, RESET, seeded=False),
     _row("slot_events", "array|object", [], RESET, seeded=False),
@@ -368,6 +378,18 @@ SLOT_FIELDS = [
     {"name": "target", "type": "str", "required": False},
 ]
 _SLOT_FIELD_BY_NAME = {f["name"]: f for f in SLOT_FIELDS}
+
+# The `_source` value a successor run's bootstrap stamps on a slot it seeds from a
+# dispatch an ended run left in flight (deriveInflightSlotSeed). One home: callers
+# ask `is_inflight_seed`, they never spell the literal.
+INFLIGHT_SEED_SOURCE = "inflight-seed"
+
+
+def is_inflight_seed(slot) -> bool:
+    """True iff `slot` is a slot record seeded from a dispatch an ended run left in flight.
+
+    Never raises: None, a non-dict or a record without the marker is False."""
+    return isinstance(slot, dict) and slot.get("_source") == INFLIGHT_SEED_SOURCE
 
 # Keys decide() may mutate in-memory that main() must persist post-decide
 # (the former nine hand-listed snapshot/compare pairs, #5074). slot_events /

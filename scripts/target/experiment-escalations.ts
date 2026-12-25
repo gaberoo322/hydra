@@ -22,7 +22,7 @@
  */
 
 import { ghExecSync, isGhSyncFailure } from "../../src/github/exec.ts";
-import { getTargetGithubRepo, getTargetWebUrl } from "../../src/target-config.ts";
+import { resolveCurrentTarget } from "../../src/target-registry.ts";
 import {
   escalationMarker,
   EXPERIMENT_ESCALATION_FLAG_LABEL,
@@ -150,15 +150,18 @@ export async function runReconcile(argv: readonly string[], adapter: EscalationG
   if (positional.length !== 1 || positional[0] !== "reconcile" || flags.some((f) => f !== "--dry-run")) {
     return { result: { ok: false, error: "usage: experiment-escalations.ts reconcile [--dry-run]" }, exit: 2 };
   }
+  const current = resolveCurrentTarget();
+  if (current.ok === false) return { result: { ok: false, error: `Target unresolved (${current.code}): ${current.errors.join("; ")}` }, exit: 1 };
+  const { repo, webUrl } = current.target;
+  if (webUrl === undefined) return { result: { ok: false, error: `Target '${current.target.id}' declares no webUrl` }, exit: 1 };
   let status;
   try {
-    status = parseStatusResponse(await fetchExperimentStatus(getTargetWebUrl()));
+    status = parseStatusResponse(await fetchExperimentStatus(webUrl));
   } catch (err) {
     /* intentional: fail closed — the refusal below carries the cause, nothing is mutated */
     return { result: { ok: false, error: `status read failed: ${err instanceof Error ? err.message : String(err)}` }, exit: 1 };
   }
   if (status.ok === false) return { result: { ok: false, error: `status unusable: ${status.reason}` }, exit: 1 };
-  const repo = getTargetGithubRepo();
   const listed = adapter.listOpen(repo);
   if ("error" in listed) return { result: { ok: false, error: `issue list failed: ${listed.error}` }, exit: 1 };
   const plan = planReconcile(status.value.escalations, openEscalationIssues(listed.rows));

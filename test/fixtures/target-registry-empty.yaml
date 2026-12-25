@@ -1,4 +1,5 @@
 # Hermetic empty Target Registry for the test launcher (hermeticChildEnv): a
-# valid registry with no active Target, so target-config falls back to env
-# silently and no test resolves the real Target checkout through the registry.
+# valid registry with no active Target, so no test resolves the real Target
+# checkout by accident. A test that needs a Target writes its own registry
+# (test/_helpers/target-registry.mts).
 targets:

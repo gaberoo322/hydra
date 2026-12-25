@@ -105,7 +105,7 @@ function writeState(path: string, overrides: Record<string, unknown> = {}): void
     started_epoch: 1747267200,
     pid: 12345,
     run_id: "test-run-abc",
-    limits: { token_budget: 1_000_000, scope: "all" },
+    limits: { token_budget: 1_000_000 },
     cumulative_tokens: 0,
     dispatches: 0,
     turn: 0,
@@ -714,6 +714,47 @@ describe("scripts/autopilot/heartbeat.py — stale-plan freshness check (issue #
     assert.deepEqual(body.usage_shed, ["architecture_orch"]);
     assert.equal(body.usage_allow, true, "no usage_dispatch_blocked key → allowed");
     assert.deepEqual(body.burned_classes, ["sweep_orch", "cleanup_orch"]);
+  });
+
+  describe("allocation_held fold", () => {
+    const refusal = (cls: string, held: string | undefined, reason = "cap") => ({
+      event: "dispatch_decision", turn_n: 3, class: cls, outcome: "budget", reason, ts_epoch: 1,
+      ...(held === undefined ? {} : { allocation_held: held }),
+    });
+    const foldOf = async (events: unknown[]) =>
+      (await runWithPlan({ actions: [], reasons: [], run_id: RUN_ID, turn: 3, events })).requests[0].body.decisions;
+
+    test("a held refusal forwards allocation_held true as a JSON boolean", async () => {
+      assert.deepEqual(await foldOf([refusal("dev_target", "true")]), {
+        dev_target: { outcome: "budget", reason: "cap", allocation_held: true },
+      });
+    });
+
+    test("an event with no allocation_held, or a value other than true/false, forwards no key", async () => {
+      assert.deepEqual(await foldOf([refusal("a", undefined), refusal("b", "maybe")]), {
+        a: { outcome: "budget", reason: "cap" },
+        b: { outcome: "budget", reason: "cap" },
+      });
+    });
+
+    test("an unheld refusal after a held one does not replace it", async () => {
+      assert.deepEqual(await foldOf([refusal("dev_target", "true", "live"), refusal("dev_target", "false", "0%")]), {
+        dev_target: { outcome: "budget", reason: "live", allocation_held: true },
+      });
+    });
+
+    test("an unheld refusal before a held one is replaced by it", async () => {
+      assert.deepEqual(await foldOf([refusal("dev_target", "false", "0%"), refusal("dev_target", "true", "live")]), {
+        dev_target: { outcome: "budget", reason: "live", allocation_held: true },
+      });
+    });
+
+    test("an unheld refusal never replaces a dispatched verdict", async () => {
+      const dispatched = { event: "dispatch_decision", turn_n: 3, class: "dev_target", outcome: "dispatched", reason: "w1", ts_epoch: 1 };
+      assert.deepEqual(await foldOf([dispatched, refusal("dev_target", "false")]), {
+        dev_target: { outcome: "dispatched", reason: "w1" },
+      });
+    });
   });
 
   test("usage_dispatch_blocked in debug → usage_allow false (issue #4635)", async () => {

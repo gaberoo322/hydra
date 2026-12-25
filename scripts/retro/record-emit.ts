@@ -10,6 +10,11 @@
  *   npx tsx scripts/retro/record-emit.ts targets
  *   npx tsx scripts/retro/record-emit.ts promote --run-id R [--dry-run]
  *
+ * Every filing on the Hydra repo (`issue` without `--quirk`, and `promote`)
+ * first reads the open `hitl-grill` count and refuses while the lane is full
+ * (`hitl-grill-lane-full`) or the count cannot be read
+ * (`hitl-grill-count-unreadable`); a refusal files nothing and records no cue.
+ *
  * `issue` is two effects in order: `fileWorkItem` (the lifecycle seam's create
  * plus first state), then `recordRetroSeen`. The record runs only when filing
  * answered ok, so a refused filing leaves the cue UNRECORDED and the next run
@@ -43,6 +48,12 @@ import {
 } from "../../src/redis/retro-seen.ts";
 import { ghExec } from "../../src/github/gh.ts";
 import { isGhFailure } from "../../src/github/exec.ts";
+import { DEFAULT_GITHUB_REPO } from "../../src/github/repo-handle.ts";
+import { isHitlGrillLaneFull, readHitlGrillOpenCount } from "../../src/autopilot/turn-snapshot/board-saturation.ts";
+import { createTurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/github-port.ts";
+
+/** The gh list limit for the lane-count read (same order as the turn-snapshot collectors). */
+const HITL_GRILL_READ_LIMIT = 200;
 import { parseIssueNumber } from "../../src/lifecycle/file.ts";
 import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
 import { loadTargetRegistry, lookupTarget } from "../../src/target-registry.ts";
@@ -77,6 +88,8 @@ export interface RecordEmitPorts {
   activeTargets(): { id: string; repo: string }[] | null;
   /** File a `needs-triage` issue on a Target's own repo; the issue number or an error code. */
   fileTargetIssue(repo: string, title: string, body: string): Promise<{ ok: true; issue: number } | { ok: false; code: string }>;
+  /** The open `hitl-grill` issue count on the Hydra repo, or null when it cannot be read. */
+  openHitlGrillCount(): Promise<number | null>;
   getTargetLedger(): Promise<FrictionCueTargetHit[]>;
   /** Up to a few example lines from a Target's friction stores for a canonical cue. */
   exampleLines(targetId: string, cue: string): Promise<string[]>;
@@ -116,6 +129,29 @@ function parseFlags(argv: readonly string[]): Record<string, string> | null {
   return flags;
 }
 
+/**
+ * Refuse a Hydra-repo filing while the `hitl-grill` lane is at its cap, or when
+ * the count cannot be read (fail closed, like the cleanup producer). Null = clear to file.
+ */
+async function hitlGrillRefusal(ports: RecordEmitPorts, what: string): Promise<RecordEmitOutcome | null> {
+  let open: number | null;
+  try {
+    open = await ports.openHitlGrillCount();
+  } catch (err) {
+    console.error("[retro-emit] hitl-grill count read threw:", err);
+    open = null;
+  }
+  if (open === null) {
+    console.error(`[retro-emit] hitl-grill count unreadable; ${what} not filed`);
+    return failed("hitl-grill-count-unreadable");
+  }
+  if (isHitlGrillLaneFull(open)) {
+    console.error(`[retro-emit] hitl-grill lane full (${open} open); ${what} held back`);
+    return failed("hitl-grill-lane-full", { open });
+  }
+  return null;
+}
+
 async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
   const { title, "body-file": bodyFile, cue, "run-id": runId, target } = flags;
   if (!title || !bodyFile || !cue || !runId) return usage("issue requires --title, --body-file, --cue and --run-id");
@@ -136,6 +172,8 @@ async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): 
   } else {
     // A builder lesson (or an orchestrator finding): filed on the Hydra repo,
     // carrying `from-target:<id>` when it came from Target work.
+    const refusal = await hitlGrillRefusal(ports, `cue ${cue}`);
+    if (refusal) return refusal;
     let flagLabels: string[] | undefined;
     if (target) {
       if (ports.targetRepo(target) === null) return failed("unknown-target", { target });
@@ -261,6 +299,11 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
     };
   }
 
+  if (plan.candidates.length > 0) {
+    const refusal = await hitlGrillRefusal(ports, "promotion");
+    if (refusal) return refusal;
+  }
+
   const promoted: { cue: string; issue: number }[] = [];
   const failures: { cue: string; code: string; issue?: number }[] = [];
   for (const candidate of plan.candidates) {
@@ -365,6 +408,7 @@ function productionPorts(): RecordEmitPorts {
       const issue = parseIssueNumber(res.data.stdout);
       return issue === null ? { ok: false, code: "gh-url-unparseable" } : { ok: true, issue };
     },
+    openHitlGrillCount: () => readHitlGrillOpenCount(createTurnSnapshotGithub({ repo: DEFAULT_GITHUB_REPO }), HITL_GRILL_READ_LIMIT),
     getTargetLedger: getFrictionCueTargetLedger,
     exampleLines,
     now: () => new Date().toISOString(),

@@ -6,10 +6,9 @@
 # This script reads "$@" and translates recognised flags into the
 # HYDRA_AUTOPILOT_* env vars consumed by bootstrap.sh. Args win over env
 # (explicit > implicit) so an operator can override a systemd-defined
-# scope for a one-off run.
+# budget for a one-off run.
 #
 # Supported flags (all `--key=value` form; equals required):
-#   --scope=<all|orch-only|target-only>     → HYDRA_AUTOPILOT_SCOPE
 #   --tokens=<N>                            → HYDRA_AUTOPILOT_TOKEN_BUDGET
 #   --token-budget=<N>                      (alias of --tokens)
 #   --max-sec=<N>                           → HYDRA_AUTOPILOT_MAX_SEC
@@ -25,6 +24,11 @@
 # baseline. They are OPT-IN — unset (or 0) disables the cap entirely, leaving
 # termination behaviour byte-identical to a pre-#3867 run. The existing
 # --tokens= budget stays as a secondary bound.
+#
+# The autopilot scope knob (`--scope=` / HYDRA_AUTOPILOT_SCOPE) is retired
+# (ADR-0048 D2). Neither form filters anything; `_ap_warn_retired_scope` only warns,
+# so a leftover restriction is never silent. A systemd run keeps this stderr in
+# the session transcript, so pace-gate.sh logs the same warning to the journal.
 #
 # Unknown args (including free-form trailing tokens such as
 # `focus=codex-cli-removal`) produce a `[autopilot] WARN: unknown arg <X>`
@@ -44,10 +48,21 @@
 # would risk surprising the caller if this file is sourced from a
 # context that hasn't opted in.
 
+# shellcheck source=scripts/autopilot/retired-scope-warning.sh
+source "$(dirname "${BASH_SOURCE[0]}")/retired-scope-warning.sh"
+
+_ap_warn_retired_scope() {
+  local text
+  text="$(retired_scope_warning "$1" "$2")"
+  if [[ -n "$text" ]]; then echo "[autopilot] $text" >&2; fi
+}
+
+_ap_warn_retired_scope HYDRA_AUTOPILOT_SCOPE "${HYDRA_AUTOPILOT_SCOPE:-}"
+
 for _ap_arg in "$@"; do
   case "$_ap_arg" in
     --scope=*)
-      export HYDRA_AUTOPILOT_SCOPE="${_ap_arg#--scope=}"
+      _ap_warn_retired_scope --scope "${_ap_arg#--scope=}"
       ;;
     --tokens=*)
       export HYDRA_AUTOPILOT_TOKEN_BUDGET="${_ap_arg#--tokens=}"
@@ -85,3 +100,4 @@ for _ap_arg in "$@"; do
 done
 
 unset _ap_arg
+unset -f _ap_warn_retired_scope retired_scope_warning

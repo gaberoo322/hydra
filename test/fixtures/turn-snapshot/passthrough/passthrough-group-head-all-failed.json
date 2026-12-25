@@ -11,8 +11,6 @@
     "stdout": "",
     "exitCode": 1
   },
-  "files": {},
-  "taxonomy": null,
   "expected": {
     "stderrNotes": [],
     "httpCalls": [

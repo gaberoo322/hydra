@@ -141,7 +141,6 @@ const EXPECTED_MIRROR_FILES = [
   "src/target/risk-critical.ts",
   "src/target/manifest.ts",
   "src/schemas/target-manifest.ts",
-  "src/target-config.ts",
   "src/target-registry.ts",
   "src/schemas/target-registry.ts",
   "src/config-yaml.ts",

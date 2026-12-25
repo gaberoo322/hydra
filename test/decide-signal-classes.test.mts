@@ -32,7 +32,6 @@ import { DECIDE, ledgerState, runDecide, runDecideReadBack } from "./_helpers/de
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
 interface StateOverrides {
-  scope?: string;
   burned_classes?: string[];
   signal_last_fired?: Record<string, number>;
   signals?: Record<string, unknown>;
@@ -41,7 +40,6 @@ interface StateOverrides {
 /** The Run Ledger seed with this file's typed options translated to flat ledger overrides. */
 function classState(o: StateOverrides = {}): any {
   return ledgerState({
-    ...(o.scope !== undefined ? { scope: o.scope } : {}),
     ...(o.burned_classes !== undefined ? { burned_classes: o.burned_classes } : {}),
     ...(o.signal_last_fired !== undefined ? { signal_last_fired: o.signal_last_fired } : {}),
     signals: o.signals ?? {},
@@ -71,9 +69,6 @@ function classState(o: StateOverrides = {}): any {
  *     the scan before the cooldown is even consulted.
  *   - 1h class cooldown (`SIGNAL_COOLDOWNS["cleanup_target"]`) as the cadence
  *     back-stop.
- *   - Target-scope by definition: excluded under `orch-only` scope
- *     (SCOPE_ORCH_ONLY_EXCLUDE), allowed under `target-only` — the exact
- *     inverse of cleanup_orch's scope placement.
  *   - Dispatches with `apply: true` so a headless run EMITS (the #1078
  *     retro_orch lesson: an argument-free dispatch of a dry-run-default skill
  *     is a silent no-op).
@@ -126,31 +121,6 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
       findAction(plan, cleanupTarget),
       undefined,
       "a saturated cleanup board must suppress the scan before anything else",
-    );
-  });
-
-  test("excluded under orch-only scope (target-scope by definition)", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { target_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, cleanupTarget),
-      undefined,
-      "orch-only scope must exclude cleanup_target — the inverse of cleanup_orch's placement",
-    );
-  });
-
-  test("allowed under target-only scope", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { target_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, cleanupTarget),
-      "target-only must NOT exclude cleanup_target",
     );
   });
 
@@ -233,9 +203,6 @@ describe("decide.py — cleanup_target signal class (Target mirror of cleanup_or
  * dispatched headlessly without it is a silent no-op) and `max_items: 3` (the
  * per-run finding cap, machine-enforceable at the dispatch seam). It OMITS the
  * model param (judgment work inherits the parent, #1093).
- *
- * Target-scope by definition: excluded under `orch-only`, allowed under
- * `target-only` — the exact inverse of the orch signal classes.
  *
  * Exercised through the `decide` CLI subcommand, pinning the JSON wire
  * contract (same harness as test/decide-cleanup-target-class.test.mts).
@@ -326,31 +293,6 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
     );
   });
 
-  test("excluded under orch-only scope (target-scope by definition)", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { design_qa_target_due: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, designQaTarget),
-      undefined,
-      "orch-only scope must exclude design_qa_target (it reviews the Target UI)",
-    );
-  });
-
-  test("allowed under target-only scope", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { design_qa_target_due: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, designQaTarget),
-      "target-only must NOT exclude design_qa_target",
-    );
-  });
-
   test("suppressed when recently fired (within the 7d calendar cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
     const state = classState({
@@ -418,8 +360,6 @@ describe("decide.py — design_qa_target signal class (Target visual-QA loop, #2
  *   - Spare-capacity / no-preemption: a signal class has no slot semantics and
  *     decide.py dispatches every pipeline slot BEFORE the signal loop, so a
  *     retro never preempts a dev/QA/research dispatch.
- *   - Orch-scope by definition: excluded under `target-only` runs via
- *     `SCOPE_TARGET_ONLY_EXCLUDE` (no `retro_target` mirror).
  *
  * We exercise decide.py through its `decide` CLI subcommand
  * (`python3 decide.py decide <state> <candidates> <events>`) so the tests
@@ -490,31 +430,6 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
       findAction(plan, (a) => a.type === "dispatch" && a.slot === "retro_orch"),
       undefined,
       "retro_orch must not dispatch when no completed run is available",
-    );
-  });
-
-  test("retro_orch is excluded by target-only scope (orch-scope by definition)", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { retro_run_available: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "retro_orch"),
-      undefined,
-      "target-only scope must exclude retro_orch (INV-008)",
-    );
-  });
-
-  test("retro_orch is allowed under orch-only scope", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { retro_run_available: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, (a) => a.type === "dispatch" && a.slot === "retro_orch"),
-      "orch-only must NOT exclude retro_orch",
     );
   });
 
@@ -698,10 +613,6 @@ describe("decide.py — retro_orch signal class (issue #920)", () => {
  * dispatched headlessly without it is a silent no-op) and OMITS the model param
  * (judgment work inherits the parent, #1093).
  *
- * Orch-scope by definition (it prunes the Orchestrator's own skills): allowed
- * under `orch-only`, excluded under `target-only` — mirroring scout_orch /
- * architecture_orch / cleanup_orch.
- *
  * Exercised through the `decide` CLI subcommand, pinning the JSON wire contract
  * (same harness as test/decide-design-qa-target-class.test.mts).
  */
@@ -783,31 +694,6 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
     );
   });
 
-  test("excluded under target-only scope (orch-scope by definition)", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { orch_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, skillPrune),
-      undefined,
-      "target-only scope must exclude skill_prune (it prunes the Orchestrator's own skills)",
-    );
-  });
-
-  test("allowed under orch-only scope", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { orch_backfill_idle: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, skillPrune),
-      "orch-only must NOT exclude skill_prune",
-    );
-  });
-
   test("suppressed when recently fired (within the 7d calendar cooldown)", () => {
     const now = Math.floor(Date.now() / 1000);
     const state = classState({
@@ -878,9 +764,7 @@ describe("decide.py — skill_prune signal class (eval-gated skill pruner, #2949
  * the primary suppressor.
  *
  * The dispatch OMITS the model param (producer/judgment work inherits the parent,
- * #1093). Orch-scope by definition (ADR-0030 charted the orchestrator taxonomy
- * only): allowed under `orch-only`, excluded under `target-only` — mirroring
- * wayfinder_orch / scout_orch / architecture_orch / cleanup_orch / skill_prune.
+ * #1093).
  *
  * Exercised through the `decide` CLI subcommand, pinning the JSON wire contract
  * (same harness as test/decide-skill-prune-class.test.mts).
@@ -942,31 +826,6 @@ describe("decide.py — tickets_orch signal class (ADR-0030 delta, #3423)", () =
       findAction(plan, ticketsDispatch),
       undefined,
       "no tickets dispatch when the board reports nothing to ticket",
-    );
-  });
-
-  test("excluded under target-only scope (orch-scope by definition)", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { tickets_available: true },
-    });
-    const plan = runDecide(state, null);
-    assert.equal(
-      findAction(plan, ticketsDispatch),
-      undefined,
-      "target-only scope must exclude tickets_orch (ADR-0030 charted orch taxonomy only)",
-    );
-  });
-
-  test("allowed under orch-only scope", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { tickets_available: true },
-    });
-    const plan = runDecide(state, null);
-    assert.ok(
-      findAction(plan, ticketsDispatch),
-      "orch-only must NOT exclude tickets_orch",
     );
   });
 
@@ -1746,44 +1605,6 @@ describe("decide.py — GitHub-board Target dispatch branch (issue #3435, ADR-00
     );
   });
 
-  test("sweep_target excluded under orch-only scope", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { needs_triage_target: true },
-    });
-    const plan = runDecide(state, feedNoResearch);
-    assert.equal(
-      findAction(plan, sweepTarget),
-      undefined,
-      "orch-only scope must exclude the Target sweep class",
-    );
-  });
-
-  test("dev_target board signal excluded under orch-only scope", () => {
-    const state = classState({
-      scope: "orch-only",
-      signals: { target_board_work_available: true },
-    });
-    const plan = runDecide(state, feedNoResearch);
-    assert.equal(
-      findAction(plan, devTarget),
-      undefined,
-      "orch-only scope must exclude the Target dispatch classes",
-    );
-  });
-
-  test("dev_target board signal allowed under target-only scope", () => {
-    const state = classState({
-      scope: "target-only",
-      signals: { target_board_work_available: true },
-    });
-    const plan = runDecide(state, feedNoResearch);
-    assert.ok(
-      findAction(plan, devTarget),
-      "target-only scope must allow the GitHub-board dev_target dispatch",
-    );
-  });
-
   test("ready-for-agent present takes dev_target, not research_target (board-empty is the negation)", () => {
     // The two board signals are mutually exclusive at the collector
     // (ready_for_agent>0 sets work_available; ==0 sets research_due). Pin that
@@ -2114,7 +1935,7 @@ for r in m.CLASS_TAXONOMY:
     actions = [{"type": "dispatch", "slot": s, "skill": m.CLASS_SKILL[s]}]
     m._stamp_dispatch_metadata(actions, {"run_id": "r1", "turn": 1})
     out[s] = actions[0].get("isolation")
-print(json.dumps({"stamped": out, "scope": m.CLASS_SCOPE}))
+print(json.dumps({"stamped": out, "scope": {r["name"]: r["scope"] for r in m.CLASS_TAXONOMY}}))
 `);
 
   const cases: Array<[string, string]> = [
@@ -2257,10 +2078,6 @@ describe("experiment_target pipeline slot", () => {
     const order: string[] = JSON.parse(pyEval("list(decide.PIPELINE_PRIORITY)"));
     assert.equal(order.indexOf("experiment_target"), order.indexOf("dev_target") + 1);
     assert.equal(order[order.indexOf("experiment_target") + 1], "research_orch");
-  });
-
-  test("an orch-only scope mask excludes the Target slot", () => {
-    assert.equal(dispatched({ experiment_target_due: true }, { scope: "orch-only" }), undefined);
   });
 
   test("the classes.json row matches the design-concept row", () => {

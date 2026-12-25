@@ -31,19 +31,20 @@
 #   scripts/branch-prune.sh --audit          # explicit audit-only
 #   scripts/branch-prune.sh --apply          # actually delete
 #   scripts/branch-prune.sh --log /path.log  # tee the report to a log file
+#   scripts/branch-prune.sh --list-targets   # print the Target workspaces pass 2 covers
 #   scripts/branch-prune.sh --help
 #
 # Two-repo pass (issue #542 — scope-justification: the pre-existing
 # single-repo loop was the only code path that GC'd worktrees, and target
 # worktrees would otherwise leak forever):
 #   Pass 1: ~/hydra            (orchestrator — original behavior)
-#   Pass 2: the Target workspace (added so dev_target worktrees GC too),
-#           resolved via HYDRA_TARGET_REPO or the target-config seam
-#           (scripts/target/print-target-facts.ts) — never a hardcoded
-#           Target path (issue #4608).
+#   Pass 2: each non-retired Target's workspace (added so dev_target worktrees
+#           GC too), read from the Target Registry via
+#           scripts/target/print-target-roots.ts — never an environment
+#           variable or a hardcoded Target path (issue #4608, ADR-0048).
 # The classifier helper is pure, so it runs unchanged against either repo.
-# A missing target repo is treated as a no-op (silent skip, exit 0); an
-# UNRESOLVED Target skips pass 2 with a WARNING (still exit 0).
+# A missing target repo is treated as a no-op (silent skip, exit 0); a
+# registry that does not load skips pass 2 and exits 1 at the end.
 #
 # Safety rails (enforced both in this script AND in the classifier):
 #  - Refuses to run from inside a worktree (must be a main working tree).
@@ -57,10 +58,11 @@
 set -uo pipefail
 
 APPLY=0
+LIST_TARGETS=0
 LOG_FILE="${HYDRA_BRANCH_PRUNE_LOG:-/tmp/hydra-branch-prune.log}"
 
 print_help() {
-  sed -n '2,49p' "$0"
+  sed -n '2,56p' "$0"
 }
 
 # ---------------------------------------------------------------------------
@@ -169,6 +171,7 @@ while [ $# -gt 0 ]; do
       salvage_worktree_before_remove "salvage" "${2:-}" "${3:-}"
       exit $?
       ;;
+    --list-targets) LIST_TARGETS=1; shift ;; # print pass 2's Target list and exit; prunes nothing
     -h|--help) print_help; exit 0 ;;
     *) echo "branch-prune: unknown arg $1" >&2; exit 2 ;;
   esac
@@ -176,8 +179,10 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/ts-run.sh
+source "$REPO_ROOT/scripts/lib/ts-run.sh"
 
-command -v npx >/dev/null || { echo "branch-prune: npx required (uses tsx for the classifier)" >&2; exit 127; }
+command -v node >/dev/null || { echo "branch-prune: node required (runs the classifier under strip-types)" >&2; exit 127; }
 command -v jq  >/dev/null || { echo "branch-prune: jq required" >&2; exit 127; }
 
 # Aggregate counters across both passes. Hard failures bump TOTAL_HARD_ERRORS
@@ -185,6 +190,24 @@ command -v jq  >/dev/null || { echo "branch-prune: jq required" >&2; exit 127; }
 # WARNING, exit 0 — see issue #494).
 TOTAL_HARD_ERRORS=0
 TOTAL_SOFT_ERRORS=0
+
+# list_target_workspaces
+#
+# One `<target id>\t<workspace>` line per non-retired Target. Returns non-zero,
+# printing nothing, when the Target Registry does not load (its error is on stderr).
+list_target_workspaces() {
+  local ROOTS_JSON
+  ROOTS_JSON=$(cd "$REPO_ROOT" && "${HYDRA_TS_RUN[@]}" scripts/target/print-target-roots.ts --json) || {
+    printf 'branch-prune: print-target-roots: %s\n' "$ROOTS_JSON" >&2
+    return 1
+  }
+  printf '%s' "$ROOTS_JSON" | jq -er '.roots | map("\(.id)\t\(.workspace)") | join("\n")'
+}
+
+if [ "$LIST_TARGETS" = "1" ]; then
+  list_target_workspaces
+  exit $?
+fi
 
 # prune_repo <label> <repo-root>
 #
@@ -448,7 +471,7 @@ prune_repo() {
         locks: $l, worktreeAges: $ag, worktreeDirty: $wd, branchAges: $ba, branchUpstreams: $bu,
         openPrHeads: $ph, mergedOrClosedPrHeads: $mc, minAgeSeconds: $mn, audit: $a}')
 
-    PLAN=$(printf '%s' "$INPUT_JSON" | npx -y tsx "$REPO_ROOT/scripts/ci/branch-prune-runner.ts")
+    PLAN=$(printf '%s' "$INPUT_JSON" | "${HYDRA_TS_RUN[@]}" "$REPO_ROOT/scripts/ci/branch-prune-runner.ts")
     if [ -z "$PLAN" ]; then
       echo "branch-prune: [$LABEL] classifier produced no output — aborting (no destructive ops)." >&2
       exit 4
@@ -607,32 +630,21 @@ prune_repo() {
 # Pass 1: orchestrator repo (~/hydra). The historical single-repo behavior.
 prune_repo "orchestrator" "$REPO_ROOT"
 
-# Pass 2: the Target workspace. Added in issue #542 so the worktrees created
-# by hydra-target-build Step 0.6 are GC'd by the same daily timer.
-#
-# Target identity resolution (issue #4608; ADR-0002, ADR-0013 Decision 4) —
-# no Target default is restated here, ever:
-#   1. HYDRA_TARGET_REPO when non-empty — the explicit override. The systemd
-#      unit loads it from ~/.config/hydra/target.env (EnvironmentFile=-), and
-#      a test setup points it at a fixture repo.
-#   2. else the target-config seam: `scripts/target/print-target-facts.ts`
-#      JSON mode, `.workspace`. JSON mode still prints `.workspace` on a
-#      manifest failure (it only flips the exit code), so stdout is captured
-#      regardless of the exit status.
-#   3. else the target pass is SKIPPED with a loud WARNING — an unresolved
-#      seam is a config defect worth surfacing, but never an abort: pass 1
-#      already ran, and the run still exits per the soft/hard contract below.
-# A resolved-but-absent path stays the silent `has no .git — skipping` no-op —
-# orchestrators that run without a target should not be alarmed.
-TARGET_REPO="${HYDRA_TARGET_REPO:-}"
-if [ -z "$TARGET_REPO" ]; then
-  TARGET_FACTS_JSON=$(cd "$REPO_ROOT" && npx tsx scripts/target/print-target-facts.ts 2>/dev/null || true)
-  TARGET_REPO=$(printf '%s' "$TARGET_FACTS_JSON" | jq -r '.workspace // empty' 2>/dev/null || true)
-fi
-if [ -n "$TARGET_REPO" ]; then
-  prune_repo "target" "$TARGET_REPO"
+# Pass 2: every non-retired Target's workspace (issue #542, ADR-0048 D2), so the
+# worktrees created by hydra-target-build Step 0.6 are GC'd by the same daily
+# timer. The roots come from the Target Registry alone. A registry that does not
+# load prunes no Target, and is a hard failure: guessing a workspace here would
+# delete branches in the wrong repo. A registered workspace that is absent stays
+# the silent `has no .git — skipping` no-op.
+if TARGETS=$(list_target_workspaces); then
+  # fd 3: the git/gh/npx calls inside prune_repo must not eat the list from stdin.
+  while IFS=$'\t' read -r TARGET_ID TARGET_WORKSPACE <&3; do
+    [ -n "$TARGET_ID" ] || continue
+    prune_repo "target:$TARGET_ID" "$TARGET_WORKSPACE"
+  done 3<<< "$TARGETS"
 else
-  echo "branch-prune: WARNING — target pass skipped: Target workspace unresolved (set HYDRA_TARGET_REPO or fix scripts/target/print-target-facts.ts)." >&2
+  echo "branch-prune: ERROR — Target pass skipped: the Target Registry did not resolve (config/fleet/targets.yaml)." >&2
+  TOTAL_HARD_ERRORS=$((TOTAL_HARD_ERRORS + 1))
 fi
 
 if [ "$TOTAL_HARD_ERRORS" -gt 0 ]; then
@@ -645,7 +657,7 @@ if [ "$TOTAL_SOFT_ERRORS" -gt 0 ]; then
   # up (e.g. a worktree lock held by a dead PID will clear once the lock is
   # released, an `rm -rf` race resolves on the next pass, etc.). Exit 0 with a
   # WARNING so the systemd unit doesn't flap to `failed` for transient cleanup
-  # hiccups. Hard failures (worktree refusal, missing jq/npx, classifier
+  # hiccups. Hard failures (worktree refusal, missing jq/node, classifier
   # returning no output) are still non-zero via their own `exit` statements
   # above — only the per-branch error counter is downgraded here.
   #

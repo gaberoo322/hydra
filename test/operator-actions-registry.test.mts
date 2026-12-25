@@ -73,6 +73,8 @@ import {
 } from "../dashboard/src/lib/health-verdicts.ts";
 import { recDismissVerdicts, recMuteVerdicts } from "../dashboard/src/lib/now-verdicts.ts";
 import { readFile, readdir } from "node:fs/promises";
+import { registryPath } from "../src/target-registry.ts";
+import { useTargetRegistryPath } from "./_helpers/target-registry.mts";
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -1357,5 +1359,13 @@ describe("operator recipes never write a lifecycle state label directly (issue #
         }
       }
     }
+  });
+
+  test("the archived-Target entry points at the Target Registry the reader loads", (t) => {
+    t.after(useTargetRegistryPath("")); // empty = the reader's own default
+    const entry = REGISTRY.find((e) => e.key === "target-items:archived")!;
+    const a = entry.recommended;
+    assert.equal(a.kind, "config-env");
+    assert.ok(a.kind === "config-env" && registryPath().endsWith(`/${a.file}`), JSON.stringify(a));
   });
 });

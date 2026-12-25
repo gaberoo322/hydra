@@ -30,7 +30,6 @@
  * retired at the VLM cutover.)
  */
 
-
 import { pingRedis } from "../redis/utility.ts";
 // Issue #2281: the probe-status DISPLAY vocabulary ("ok"|"degraded"|"down"), the
 // degraded latency threshold, and the pure classify logic are owned by the
@@ -202,7 +201,6 @@ export function classifyProbe(input: {
 // ---------------------------------------------------------------------------
 // Default probes — production wiring
 // ---------------------------------------------------------------------------
-
 
 // The Redis liveness probe goes through the typed `pingRedis()` accessor in
 // the redis/connection seam module (issue #1121) — no dynamic await-import of

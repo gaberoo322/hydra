@@ -264,7 +264,7 @@ def _plan_stale_reason(state: dict, plan: dict) -> str | None:
 
 
 def _fold_decisions(events: list) -> dict:
-    """Fold decide.py's dispatch_decision events into {class: {outcome, reason}}.
+    """Fold decide.py's dispatch_decision events into {class: {outcome, reason[, allocation_held]}}.
 
     Issue #4635 (ADR-0034 §9.2) — heartbeat FORWARDS, never re-derives: the
     per-class verdicts persisted on the turn row are exactly what decide.py
@@ -288,10 +288,18 @@ def _fold_decisions(events: list) -> dict:
         reason = ev.get("reason")
         if not isinstance(cls, str) or not isinstance(outcome, str) or not isinstance(reason, str):
             continue
+        decision = {"outcome": outcome, "reason": reason}
+        held = ev.get("allocation_held")
+        if held in ("true", "false"):
+            decision["allocation_held"] = held == "true"
         prev = decisions.get(cls)
         if isinstance(prev, dict) and prev.get("outcome") == "dispatched":
             continue
-        decisions[cls] = {"outcome": outcome, "reason": reason}
+        # An unheld allocation refusal is the weakest verdict (#6193): it never replaces
+        # another verdict for the class (a 0% Target's refusal beside a live Target's).
+        if prev is not None and decision.get("allocation_held") is False:
+            continue
+        decisions[cls] = decision
     return decisions
 
 

@@ -310,7 +310,6 @@ export function buildQaVerdictTrailer(input: {
   });
 }
 
-
 // ---------------------------------------------------------------------------
 // `QA-Fix:` commit trailer (issue #5266, ADR-0046 Decision 2)
 //

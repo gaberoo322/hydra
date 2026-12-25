@@ -23,7 +23,6 @@ import { createConfigRouter } from "./api/config.ts";
 import { createAlertsRouter } from "./api/alerts.ts";
 import { createReflectionsRouter } from "./api/reflections.ts";
 import { createMergeLockRouter } from "./api/merge-lock.ts";
-import { createCapacityRouter } from "./api/capacity.ts";
 import { createLearningRouter } from "./api/learning.ts";
 import { createPatternMemoryRouter } from "./api/pattern-memory.ts";
 import { createAutopilotLifecycleRouter } from "./api/autopilot-lifecycle.ts";
@@ -139,7 +138,6 @@ function createApi(eventBus: EventBus) {
   api.use(createAlertsRouter());
   api.use(createReflectionsRouter());
   api.use(createMergeLockRouter());
-  api.use(createCapacityRouter());
   api.use(createLearningRouter());
   // Issue #3006 split the learning router by concern: the read-side
   // pattern-memory diagnostics moved into createPatternMemoryRouter. The

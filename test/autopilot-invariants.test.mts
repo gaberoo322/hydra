@@ -21,7 +21,7 @@
  *   INV-005 emit `terminate` when cumulative_tokens >= budget
  *   INV-006 reap actions precede dispatch actions in the same plan
  *   INV-007 auto-merge only when QA verdict is PASS
- *   INV-008 no dispatch for a scope-disallowed class (except `health`)
+ *   INV-008 retired with the autopilot scope (ADR-0048 D2); the number is not reused
  */
 
 import test, { describe } from "node:test";
@@ -332,49 +332,17 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     assert.match(r.stderr, /INV-002/);
   });
 
-  test("INV-008 (design_concept_orch): target-only scope excludes design_concept_orch", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "design_concept_orch", skill: "hydra-grill" }] };
-    const state = ledgerState({ scope: "target-only" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /INV-008/);
-    assert.match(r.stderr, /design_concept_orch/);
-  });
-
-  test("INV-008 (design_concept_orch): orch-only scope allows design_concept_orch", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "design_concept_orch", skill: "hydra-grill" }] };
-    const state = ledgerState({ scope: "orch-only" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 0, `expected OK under orch-only scope, got: ${r.stderr}`);
-  });
-
-  // -------------------------------------------------------------------------
-  // Issue #485 (Phase B of /hydra-tool-scout). scout_orch mirrors the
-  // design_concept_orch scope-exclude semantics — orch-scope by definition,
-  // forbidden under target-only.
-  // -------------------------------------------------------------------------
-
-  test("INV-008 (scout_orch): target-only scope excludes scout_orch (issue #485)", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = ledgerState({ scope: "target-only" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /INV-008/);
-    assert.match(r.stderr, /scout_orch/);
-  });
-
-  test("INV-008 (scout_orch): orch-only scope allows scout_orch (issue #485)", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = ledgerState({ scope: "orch-only" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 0, `expected OK under orch-only scope, got: ${r.stderr}`);
-  });
-
-  test("INV-008 (scout_orch): all scope allows scout_orch (issue #485)", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "scout_orch", skill: "hydra-tool-scout" }] };
-    const state = ledgerState({ scope: "all" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 0, `expected OK under all scope, got: ${r.stderr}`);
+  test("a scope left in an old state file rejects no dispatch (ADR-0048 D2)", () => {
+    const cases = [
+      { scope: "orch-only", slot: "dev_target", skill: "hydra-target-build" },
+      { scope: "target-only", slot: "scout_orch", skill: "hydra-tool-scout" },
+    ];
+    for (const { scope, slot, skill } of cases) {
+      const state = ledgerState({});
+      (state.limits as any).scope = scope;
+      const r = runAsserts({ actions: [{ type: "dispatch", slot, skill }] }, state);
+      assert.equal(r.status, 0, `${slot} under ${scope}: ${r.stderr}`);
+    }
   });
 
   test("INV-009: dev_orch and design_concept_orch on same anchor is warn-only (does NOT raise)", () => {
@@ -423,22 +391,6 @@ describe("autopilot invariants — assert_invariants.py (issue #426)", () => {
     const r = runAsserts(plan, ledgerState());
     assert.equal(r.status, 0, "different anchors must not trip INV-009");
     assert.doesNotMatch(r.stderr, /WARN INV-009/);
-  });
-
-  test("INV-008: dispatch dev_target under orch-only scope is rejected", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "dev_target", skill: "hydra-target-build" }] };
-    const state = ledgerState({ scope: "orch-only" });
-    const r = runAsserts(plan, state);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /INV-008/);
-  });
-
-  test("INV-008: dispatch health under any scope is allowed", () => {
-    const plan = { actions: [{ type: "dispatch", slot: "health", skill: "hydra-doctor" }] };
-    const stateOrch = ledgerState({ scope: "orch-only" });
-    const stateTarget = ledgerState({ scope: "target-only" });
-    assert.equal(runAsserts(plan, stateOrch).status, 0);
-    assert.equal(runAsserts(plan, stateTarget).status, 0);
   });
 
   // INV-010 (issue #1666 — defense-in-depth for the forced-research daily

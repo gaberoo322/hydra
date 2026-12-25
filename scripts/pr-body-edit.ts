@@ -158,7 +158,6 @@ export async function main(argv: readonly string[]): Promise<number> {
   return result.ok ? 0 : 1;
 }
 
-
 if (isEntrypoint(import.meta.url)) {
   const { closeRedisConnections } = await import("../src/redis/connection.ts");
   const code = await main(process.argv.slice(2));

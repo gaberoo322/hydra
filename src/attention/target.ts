@@ -1,7 +1,7 @@
 /**
  * Rank 3 `target-items` lines (issue #4625): the rank-2 issue lines read
- * against the ONE configured Target repo, plus `reframe` and the `archived`
- * aggregate row. The repo comes from getTargetGithubRepo(), never a literal.
+ * against every active Target's repo, plus `reframe` and the `archived`
+ * aggregate row. The repos come from the Target Registry, never a literal.
  * Extracted from src/attention.ts (issue #5615).
  */
 
@@ -11,7 +11,7 @@ import {
   type IssuesWaitingResult,
 } from "../aggregators/issues-waiting.ts";
 import { getRepoArchivedOrNull } from "../github/repo.ts";
-import { getTargetGithubRepo } from "../target-config.ts";
+import { listActiveTargets } from "../target-registry.ts";
 import {
   listDispatchOutcomes,
   type DispatchOutcomeListResult,
@@ -25,7 +25,7 @@ import { REFRAME_WINDOW_MS, waitingDraft, type ReframeAttempts } from "./waiting
 export interface TargetBucketDeps {
   /** Override the rank-3 issues-waiting read against the Target repo. Defaults to the same aggregator. */
   getTargetIssuesWaiting?: (deps?: IssuesWaitingDeps) => Promise<IssuesWaitingResult>;
-  /** The configured Target repo. Defaults to `getTargetGithubRepo()` (src/target-config.ts). */
+  /** Read this one Target repo ("" = none registered) instead of every active registry Target. */
   targetGithubRepo?: string;
   /** Is the Target repo archived? `null` = UNKNOWN. Default: src/github/repo.ts. */
   readTargetRepoArchived?: (repo: string) => Promise<boolean | null>;
@@ -34,13 +34,37 @@ export interface TargetBucketDeps {
 }
 
 /**
- * Rank 3 (issue #4625): read the ONE configured Target repo. Archived or unset
+ * Rank 3 (issue #4625) across the fleet: one {@link readTargetRepoItems} read per
+ * active Target. No active Target reads as the unset row; a registry that does
+ * not load names `target-registry`. With several active Targets each row id gains
+ * its Target id, because issue numbers repeat across repos. Never throws.
+ */
+export async function readTargetItems(deps: TargetBucketDeps, nowDate: Date): Promise<BucketRead> {
+  if (deps.targetGithubRepo !== undefined) return readTargetRepoItems(deps.targetGithubRepo, deps, nowDate);
+  const listed = listActiveTargets();
+  if (listed.ok === false) {
+    logger.error({ code: listed.code, errors: listed.errors }, "[attention] Target registry did not load");
+    return { drafts: [], scanned: 0, sourceErrors: ["target-registry"] };
+  }
+  const { targets } = listed;
+  if (targets.length <= 1) return readTargetRepoItems(targets[0]?.repo ?? "", deps, nowDate);
+  const out: BucketRead = { drafts: [], scanned: 0, sourceErrors: [] };
+  for (const target of targets) {
+    const read = await readTargetRepoItems(target.repo, deps, nowDate);
+    out.scanned += read.scanned;
+    for (const d of read.drafts) out.drafts.push({ ...d, base: { ...d.base, id: `${d.base.id}@${target.id}` } });
+    for (const e of read.sourceErrors) if (!out.sourceErrors.includes(e)) out.sourceErrors.push(e);
+  }
+  return out;
+}
+
+/**
+ * Read one Target repo. Archived or unset
  * => exactly one aggregate `target-items:archived` row (sourcesOk, scanned 1,
  * no per-issue reads). A null (UNKNOWN) archived read still runs the issue
  * reads but names `target-repo-metadata`. Never throws.
  */
-export async function readTargetItems(deps: TargetBucketDeps, nowDate: Date): Promise<BucketRead> {
-  const targetRepo = deps.targetGithubRepo ?? getTargetGithubRepo();
+async function readTargetRepoItems(targetRepo: string, deps: TargetBucketDeps, nowDate: Date): Promise<BucketRead> {
   const readArchived = deps.readTargetRepoArchived ?? ((r: string) => getRepoArchivedOrNull(r));
   const waitingFn = deps.getTargetIssuesWaiting ?? getIssuesWaiting;
   const sourceErrors: string[] = [];
@@ -69,14 +93,14 @@ export async function readTargetItems(deps: TargetBucketDeps, nowDate: Date): Pr
           base: {
             id: `target-items:archived:${targetRepo}`,
             signal: "blocked-on-human",
-            title: `Target ${label} archived — awaiting swap`,
+            title: `Target ${label} archived — update the Target Registry`,
             url: targetRepo === "" ? "/health" : `https://github.com/${targetRepo}`,
             observedValue: 1,
             threshold: 1,
-            thresholdLabel: "configured Target is archived or unset",
+            thresholdLabel: "Target is archived, or none is active",
             crossedAt: nowDate.toISOString(),
             dismissed: false,
-            detail: "the configured Target repo is archived or unset; swap it (ADR-0013)",
+            detail: "the Target repo is archived, or no Target is active; update config/fleet/targets.yaml (ADR-0048)",
           },
         },
       ],

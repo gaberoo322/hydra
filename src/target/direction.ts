@@ -9,8 +9,8 @@
  * failure codes, so callers discriminate on `code`, never on message text.
  *
  * Read fresh: nothing here memoizes a path or a doc (the registry parse itself
- * stays memoized per process). There is no fallback to `config/direction/`,
- * `$HYDRA_CONFIG_PATH/direction` or the legacy `<target>/direction/`.
+ * stays memoized per process). There is no fallback to `config/direction/`
+ * or the legacy `<target>/direction/`.
  *
  * Import rule: only `node:` and `src/target-registry.ts`.
  */

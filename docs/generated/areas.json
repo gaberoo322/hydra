@@ -60,7 +60,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -182,6 +181,7 @@
           "autopilotRunsIndex",
           "autopilotSessionBlock",
           "autopilotTargetPause",
+          "autopilotWorklessStreak",
           "autopilotWorklessUntil",
           "backlogCounter",
           "backlogItems",
@@ -330,8 +330,6 @@
           "GET /api/builder-health",
           "POST /api/builder-health/scope-violation",
           "POST /api/builder-health/dispatch-pr",
-          "GET /api/capacity",
-          "POST /api/capacity/orchestrator-merge",
           "GET /api/cycle/status",
           "GET /api/cycle/history",
           "POST /api/cycle/register",
@@ -652,7 +650,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1001,7 +998,6 @@
       "adrs": [],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1119,8 +1115,6 @@
           "GET /api/builder-health",
           "POST /api/builder-health/scope-violation",
           "POST /api/builder-health/dispatch-pr",
-          "GET /api/capacity",
-          "POST /api/capacity/orchestrator-merge",
           "GET /api/explore/friction",
           "GET /api/explore/behavior",
           "GET /api/explore/lessons",
@@ -1190,7 +1184,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1216,7 +1209,6 @@
       ],
       "slices": {
         "env-vars": [
-          "HYDRA_CONFIG_PATH",
           "HYDRA_CORS_ALLOWED_ORIGINS",
           "HYDRA_OTEL_INGEST_KEY",
           "HYDRA_PACE_GATE_INTERVAL_SECONDS"
@@ -1356,7 +1348,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -1376,46 +1367,16 @@
       ],
       "referenceDocs": [
         {
-          "path": "docs/target-swap-runbook.md",
-          "anchor": null
+          "path": "docs/reference.md",
+          "anchor": "target-identity"
         },
         {
-          "path": "docs/reference.md",
-          "anchor": "adr-0002-target-swap-issue-258--259"
+          "path": "docs/target-swap-runbook.md",
+          "anchor": null
         }
       ],
-      "slices": {
-        "routes": [
-          "GET /api/autopilot/board-state",
-          "GET /api/autopilot/work-queue",
-          "GET /api/autopilot/hitl-grill",
-          "POST /api/autopilot/board/promote",
-          "POST /api/autopilot/board/relabel",
-          "POST /api/autopilot/board/close",
-          "POST /api/autopilot/board/reopen",
-          "GET /api/design-concepts/snapshots",
-          "GET /api/design-concepts/exempt-log",
-          "POST /api/design-concepts/exempt-log",
-          "GET /api/design-concepts",
-          "GET /api/design-concepts/:anchorRef/approve-preconditions",
-          "GET /api/design-concepts/:anchorRef/resolve",
-          "GET /api/design-concepts/:anchorRef",
-          "POST /api/design-concepts",
-          "POST /api/design-concepts/:anchorRef/approve"
-        ],
-        "env-vars": [
-          "HYDRA_BETTING_URL",
-          "HYDRA_PROJECT_WORKSPACE",
-          "HYDRA_TARGET_GITHUB_REPO",
-          "HYDRA_TARGET_NAME",
-          "HYDRA_TARGET_WEB_URL",
-          "HYDRA_WORKSPACE"
-        ]
-      },
-      "homes": [
-        "/work",
-        "/builder"
-      ],
+      "slices": {},
+      "homes": [],
       "route": "/docs/area/src-target-config-ts",
       "source": {
         "path": "CONTEXT-MAP.md"
@@ -1548,7 +1509,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0004",
         "0005",
         "0006",
@@ -1617,7 +1577,6 @@
         "0020"
       ],
       "adrsCited": [
-        "0002",
         "0003",
         "0006",
         "0009",
@@ -1708,6 +1667,7 @@
           "hydra-target-discover [target]",
           "hydra-target-experiment [target]",
           "hydra-target-incident [operator-interactive]",
+          "hydra-target-onboard [operator-interactive]",
           "hydra-target-qa [target]",
           "hydra-target-research [target]",
           "hydra-target-sweep [target]",
@@ -1748,6 +1708,7 @@
           "docs/operator-playbooks/hydra-target-discover.md [playbook]",
           "docs/operator-playbooks/hydra-target-experiment.md [playbook]",
           "docs/operator-playbooks/hydra-target-incident.md [playbook]",
+          "docs/operator-playbooks/hydra-target-onboard.md [playbook]",
           "docs/operator-playbooks/hydra-target-qa.md [playbook]",
           "docs/operator-playbooks/hydra-target-research.md [playbook]",
           "docs/operator-playbooks/hydra-target-sweep.md [playbook]",
@@ -1916,7 +1877,7 @@
           "HYDRA_REDIS_HOST",
           "HYDRA_REDIS_PORT",
           "HYDRA_ROOT",
-          "HYDRA_TARGET_REPO",
+          "HYDRA_TS_RUN",
           "REPO",
           "TMPDIR"
         ],
@@ -1967,7 +1928,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0005",
@@ -2034,7 +1994,6 @@
       ],
       "adrsCited": [
         "0001",
-        "0002",
         "0003",
         "0004",
         "0006",

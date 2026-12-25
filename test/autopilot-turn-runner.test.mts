@@ -169,7 +169,6 @@ describe("turn.sh — Phases 1–4 as one command (issue #4831)", () => {
     assert.deepEqual(state.turn_snapshot, readJson(FIXTURE));
     assert.equal(state.turn_snapshot.signals.orch_work_available, true);
     assert.equal(state.turn_snapshot.signals.orch_dev_ready_anchor, 4687);
-    assert.equal(state.turn_snapshot.signals.orch_realm_weekly_share, 0.7904);
     assert.equal("signals" in state, false, "there is no legacy state.signals form");
     assert.equal(state.slot_events_last_id, "1790928212814-0", "the cursor advanced from the snapshot's slot_events blob");
   });

@@ -97,8 +97,6 @@ import { isGhFailure } from "../../github/exec.ts";
 import { mergedPrReferences } from "../../github/pr-refs.ts";
 import { getCycleHash } from "../../redis/cycle-tracking.ts";
 import { decodePrStateAndHeadRef } from "../../github/view-pr.ts";
-import { recordOrchestratorSideMerge } from "../../capacity-floor.ts";
-import { publishOrchestratorShareMetric } from "../../metrics/publish.ts";
 import {
   pendingEnrollList,
   pendingEnrollAdd,
@@ -141,7 +139,7 @@ const DEFAULT_CONFIRM_LIMIT = 10;
  * to B (accepted residual, same class as the lone-row exposure). A
  * merge outside the window credits nothing (the row stays `completed`) —
  * under-crediting is the safe failure direction; a wrong credit corrupts
- * tasksMerged, the capacity ledger stamp and the pending-enroll self-arm.
+ * tasksMerged and the pending-enroll self-arm.
  */
 const ANCHOR_JOIN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -342,24 +340,6 @@ export interface CycleMergeReconcileDeps {
    * Best-effort — a write failure is logged and never aborts the chore.
    */
   setHealth?: (record: ReconcilerHealthRecord) => Promise<void>;
-  // --- Capacity-ledger stamp touchpoints (issue #4299; both injectable) --------
-  /**
-   * Stamp a confirmed-merged PR into the capacity-floor history as
-   * orchestrator-side (issue #4299, INV-2). Defaults to
-   * `recordOrchestratorSideMerge` — this chore confirms merges only against
-   * `gaberoo322/hydra` (the orchestrator repo), so a landing is orchestrator-
-   * side by construction. `recordCycleSide` is idempotent on the `pr-<n>`
-   * cycleId, so a PR both chores observe (or a re-observation after a failed
-   * upgrade) collapses to exactly one entry.
-   */
-  recordCapacitySide?: typeof recordOrchestratorSideMerge;
-  /**
-   * Republish the orchestrator-share metric file after a capacity stamp
-   * (issue #4299, INV-3) so `metrics/orchestrator-share.txt` tracks the
-   * window after every write, not only after `cycle:completed` events.
-   * Defaults to `publishOrchestratorShareMetric`.
-   */
-  publishShareMetric?: typeof publishOrchestratorShareMetric;
 }
 
 /** Per-run summary the chore returns (never throws). */
@@ -425,9 +405,6 @@ export async function runCycleMergeReconcile(
   const wasEnrolled = deps.wasEnrolled ?? wasEnrolledMarked;
   const armPending = deps.armPending ?? pendingEnrollAdd;
   const setHealth = deps.setHealth ?? setReconcilerHealth;
-  // Capacity-ledger stamp touchpoints (issue #4299).
-  const recordCapacitySide = deps.recordCapacitySide ?? recordOrchestratorSideMerge;
-  const publishShareMetric = deps.publishShareMetric ?? publishOrchestratorShareMetric;
 
   // Wall-clock start of this run — carried into the persisted health record's
   // duration (issue #3509).
@@ -492,9 +469,9 @@ export async function runCycleMergeReconcile(
   const creditedThisTick = new Set<string>();
 
   /**
-   * Everything that follows a CONFIRMED merge for one (cycle, PR): self-arm, the
-   * capacity stamp, then the completed->merged upgrade re-post. Shared by path
-   * (a) and path (b). Returns true when the upgrade landed.
+   * Everything that follows a CONFIRMED merge for one (cycle, PR): self-arm, then
+   * the completed->merged upgrade re-post. Shared by path (a) and path (b).
+   * Returns true when the upgrade landed.
    */
   async function applyConfirmedMerge(
     cycleId: string,
@@ -517,20 +494,6 @@ export async function runCycleMergeReconcile(
       if (outcome === "armed") result.selfArmed += 1;
       else if (outcome === "skipped") result.selfArmSkipped += 1;
       else result.selfArmFailed += 1;
-    }
-
-    // Issue #4299 (INV-2): capacity-ledger stamp on the `pr-<n>` key — the SAME
-    // key holdback-merge-watch stamps; `recordCycleSide`'s cycleId idempotency
-    // collapses the two observers into one entry. Best-effort (INV-6): a
-    // stamp/publish failure never aborts the upgrade below.
-    try {
-      await recordCapacitySide(`pr-${prNumber}`, { source: "cycle-merge-reconcile" });
-      await publishShareMetric();
-    } catch (err: any) {
-      logger.error(
-        { prNumber, cycleId, err },
-        "cycle-merge-reconcile: capacity stamp failed (non-fatal)",
-      );
     }
 
     // Fire the completed->merged upgrade re-post. recordCycle's dedup path bumps

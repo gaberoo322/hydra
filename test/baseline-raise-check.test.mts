@@ -17,6 +17,7 @@ import {
   parseBaselineRaiseLines,
   withRegistryPolarity,
 } from "../scripts/ci/baseline-raise-check.ts";
+import { findingKey, scanSource } from "../scripts/ci/never-throw-scan.ts";
 import { toRows } from "../scripts/ci/zizmor-ratchet.ts";
 import { diffBaselineJson, type RatchetPolarity } from "../scripts/ci/ratchet.ts";
 import { duplicateRatchet } from "../scripts/ci/playbook-duplicate-ratchet.ts";
@@ -485,5 +486,33 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
     assert.deepEqual(r.findings.map((f) => f.fixture).sort(), first.findings.filter((f) => f.fixture !== FA).map((f) => f.fixture).sort());
     assert.deepEqual(r.blanket, [FA]);
     assert.ok(formatPacketVerdict(r).includes(`- blanket: ${FA} `));
+  });
+});
+
+describe("never-throw baseline rows keyed on an argument-free subject (end to end)", () => {
+  const NT = "scripts/ci/never-throw-baseline.json";
+  const FILE = "scripts/x.ts";
+  const counts = (src: string): Record<string, number> => {
+    const r = scanSource(FILE, src);
+    assert.equal(r.ok, true);
+    const out: Record<string, number> = {};
+    if (r.ok) for (const f of r.findings) out[findingKey(FILE, f)] = (out[findingKey(FILE, f)] ?? 0) + 1;
+    return out;
+  };
+  const nt = (base: string, head: string) =>
+    evaluateBaselineRaise({ fixtures: [pair(counts(base), counts(head), NT, "ceiling")], changedFiles: [FILE], prBody: "" });
+
+  test("an edit confined to an argument list of a flagged await raises no finding", () => {
+    const base = "/** never throws */\nasync function main() { await run(1); }";
+    assert.equal(Object.keys(counts(base)).length, 1, "the fixture must carry a flagged await");
+    const r = nt(base, "/** never throws */\nasync function main() { await run(2, { retry: true }); }");
+    assert.equal(r.ok, true);
+    assert.equal(r.findings.length, 0);
+  });
+
+  test("an added unguarded await is one loosening finding", () => {
+    const r = nt("/** never throws */\nasync function main() { await run(1); }", "/** never throws */\nasync function main() { await run(1); await other(); }");
+    assert.equal(r.ok, false);
+    assert.equal(r.findings.length, 1);
   });
 });

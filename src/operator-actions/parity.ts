@@ -132,7 +132,6 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/autopilot/turn": "scripts/autopilot/heartbeat.py + turn.sh — turn lifecycle record",
   "POST /api/builder-health/scope-violation": "scripts/ci/scope-check.ts — CI gate record",
   "POST /api/builder-health/dispatch-pr": "holdback-merge-watch chore — dispatch→PR link record",
-  "POST /api/capacity/orchestrator-merge": "scripts/autopilot/dispatch.sh — capacity-floor merge record",
   "PUT /api/config/:section/:name":
     "agent skills (hydra-architect, hydra-discover, hydra-research) — never a browser control: an edit dirties the prod checkout and trips the deploy guard (ADR-0034 §9.1, ADR-0012)",
   "POST /api/cycle/register": "hydra-target-build playbook — cycle lifecycle record",
@@ -148,7 +147,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/merge/lock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/merge/unlock": "hydra-target-incident — the 60 s cycle merge lock (ADR-0034 §9.1)",
   "POST /api/metrics/tokens": "scripts/autopilot/reap.py — token-metric ingestion",
-  "POST /api/allocation/turns": "per-turn active-line record; the autopilot decide step lands as the caller in #6068 (ADR-0048 Decision 5)",
+  "POST /api/allocation/turns": "per-turn active-line and slot-wait record, posted by scripts/autopilot/decide.py main() (ADR-0048 Decision 5)",
   "POST /api/otel/v1/logs": "Claude Code OTLP api_request log exporter (HYDRA_OTEL_INGEST_KEY-gated) — per-request usage ledger (#6058)",
   "POST /api/memory/:agent/pattern": "no playbook caller since #5493; retirement is ADR-0024 inventory work, a separate slice",
   "POST /api/memory/subagent-lesson": "hydra-dev / hydra-qa / hydra-target-build — pattern-memory write",
@@ -157,7 +156,7 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * Write routes deleted under ADR-0024 §3 (ADR-0034 §9.1). Each must stay
+ * Write routes deleted under ADR-0024 §3 (ADR-0034 §9.1) or ADR-0048 Decision 6. Each must stay
  * ABSENT from the inventory.
  */
 export const RETIRED_WRITES: Readonly<Record<string, string>> = Object.freeze({
@@ -167,6 +166,7 @@ export const RETIRED_WRITES: Readonly<Record<string, string>> = Object.freeze({
   "POST /api/research/start": "a disabled no-op responder since #342 — research is the /hydra-target-research skill",
   "POST /api/calibration/outcomes/sync": "zero callers — a pass-through proxy to the Target",
   "PATCH /api/dispatches/subagent/:sessionId/current-step": "zero callers (#5160)",
+  "POST /api/capacity/orchestrator-merge": "ADR-0048 Decision 6 (#6070) — self-work is funded by the orchestrator allocation line, not recorded per merge",
 });
 
 /**
@@ -285,7 +285,6 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/autopilot/target-pause/:targetId": "Turn Snapshot target-pause read (scripts/autopilot/turn-snapshot.ts, the per-Target `paused` flag) + docs/reference.md operator curl",
   "GET /api/autopilot/emergency-brake": "scripts/autopilot/decide.py + bin/hydra — brake gate read",
   "GET /api/autopilot/slot-events": "hydra-autopilot ops reference — slot-event diagnostics",
-  "GET /api/capacity": "no caller since the Allocation panel replaced its chip; #6070 deletes the route with the capacity floor",
   "GET /api/config/:section/:name": "agent skills (hydra-architect, hydra-discover, hydra-research, hydra-target-build)",
   "GET /api/cycle/status": "bin/hydra + scripts/hydra-watchdog.sh",
   "GET /api/cycle/history": "scripts/autopilot/dispatch.sh + reap.py + bin/hydra",
@@ -308,7 +307,7 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * GETs deleted under ADR-0024 §3 (ADR-0034 §9.4 — the eleven, then the six parked candidates #5160 retired). Each must stay
+ * GETs deleted under ADR-0024 §3 (ADR-0034 §9.4 — the eleven, then the six parked candidates #5160 retired) or ADR-0048 Decision 6. Each must stay
  * ABSENT from the inventory.
  */
 export const RETIRED_READS: Readonly<Record<string, string>> = Object.freeze({
@@ -330,6 +329,7 @@ export const RETIRED_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/metrics/instrumentation": "zero callers (#5160) — the src/metrics/instrumentation.ts timing module went with it",
   "GET /api/observability/config": "zero callers (#5160)",
   "GET /api/today/decision-queue": "zero callers (#5160) — the overnight decision queue was retired by #4445",
+  "GET /api/capacity": "ADR-0048 Decision 6 (#6070) — superseded by GET /api/allocation",
 });
 
 /**
@@ -370,6 +370,7 @@ export const DOCS_ONLY: Readonly<Record<string, string>> = Object.freeze({
   "hydra-pr-rebase": "merge-queue hygiene the operator runs after a master move; no admission line names it",
   "hydra-prd": "demoted renderer library called by hydra-tickets (ADR-0030); never run by hand",
   "hydra-prospect": "operator-invoked Prospecting run (epic #5881); never an autopilot class, no feed line recommends it",
+  "hydra-target-onboard": "operator-invoked Target Onboarding (ADR-0048 D2); never an autopilot class, no feed line recommends it",
   "hydra-research": "orchestrator-self research the operator starts by hand; not a dispatch class",
   "hydra-target-incident": "triggered by a Target regression, not a feed row",
   "hydra-wayfinder": "interactive planning for a large initiative; operator-driven, not an autopilot class",

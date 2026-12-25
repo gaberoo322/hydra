@@ -15,7 +15,7 @@
  * The fix (`_handle_dev_target_stall` in `scripts/autopilot/reap.py`) is the
  * dev_target mirror of `_handle_dev_orch_stall` with three deliberate
  * divergences pinned by this suite (design-concept #4195):
- *   - every gh call targets TARGET_REPO (HYDRA_TARGET_GITHUB_REPO override),
+ *   - every gh call targets the dispatch's own Target repo (Target Registry),
  *     never the orch REPO — the anchor's issue number is a hydra-betting
  *     number (INV-2);
  *   - PR-existence uses pr-refs.py's `closing_issues()` (Closes/Fixes/
@@ -42,8 +42,8 @@
  *
  * Same hermetic stub-`gh` harness as test/autopilot-dev-resume-stall.test.mts
  * (HYDRA_AUTOPILOT_GH_CLI override recording full argv per call) — no
- * network, no real repo. HYDRA_TARGET_GITHUB_REPO is pointed at a fixture
- * value so every `--repo` flag this handler issues is assertable, and the
+ * network, no real repo. A fixture Target Registry names a fixture repo
+ * so every `--repo` flag this handler issues is assertable, and the
  * orch repo override stays at its own distinct fixture so a call aimed at
  * the WRONG repo is detectable.
  */
@@ -54,6 +54,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const REAP = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
@@ -63,6 +64,7 @@ const TARGET_REPO_FIXTURE = "target-test/nonexistent-fixture";
 
 interface Paths {
   dir: string;
+  registry: string;
   state: string;
   log: string;
   ghStub: string;
@@ -129,7 +131,8 @@ esac
   const lifecycleCallsLog = join(dir, "lifecycle-calls.log");
   writeFileSync(lifecycleStub, `#!/usr/bin/env bash\necho "$*" >> "${lifecycleCallsLog}"\nexit 0\n`);
   chmodSync(lifecycleStub, 0o755);
-  return { dir, state: join(dir, "state.json"), log: join(dir, "nightly.log"), ghStub, ghCallsLog, lifecycleStub, lifecycleCallsLog };
+  const registry = writeTargetRegistry([{ id: "alpha", repo: TARGET_REPO_FIXTURE }], dir);
+  return { dir, registry, state: join(dir, "state.json"), log: join(dir, "nightly.log"), ghStub, ghCallsLog, lifecycleStub, lifecycleCallsLog };
 }
 
 function writeState(path: string, patch: Record<string, unknown>): void {
@@ -172,7 +175,7 @@ function runCompletion(
       HYDRA_AUTOPILOT_STATE: paths.state,
       HYDRA_AUTOPILOT_LOG: paths.log,
       HYDRA_AUTOPILOT_REPO: ORCH_REPO_FIXTURE,
-      HYDRA_TARGET_GITHUB_REPO: TARGET_REPO_FIXTURE,
+      HYDRA_TARGET_REGISTRY_PATH: paths.registry,
       HYDRA_REAP_WORKTREE_GC: "0", // keep the worktree-GC side-effect out of the test
       HYDRA_AUTOPILOT_GH_CLI: paths.ghStub,
       HYDRA_AUTOPILOT_LIFECYCLE_CLI: paths.lifecycleStub,
@@ -260,6 +263,42 @@ describe("reap.py completion → dev_target no-PR stall detection (issue #4195)"
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
+  });
+
+  /** A stalled dispatch in `slot`, reaped under `registry`; returns the gh calls. */
+  function reapStalled(tmp: Paths, slot: string) {
+    writeState(tmp.state, {
+      slots: {
+        [slot]: {
+          skill: "hydra-target-build",
+          started_epoch: Math.floor(Date.now() / 1000) - 600,
+          task_id: "d9",
+          anchor: "issue-864",
+          branch: "feature/cyc-b0253320",
+        },
+      },
+    });
+    const r = runCompletion([slot, "d9", "67000", "hydra-target-build"], tmp, { STUB_PR_LIST_JSON: "[]" });
+    assert.equal(r.status, 0, r.stderr);
+    return { stderr: r.stderr, calls: ghCalls(tmp) };
+  }
+
+  test("several active Targets: a stalled lane is checked and released on ITS repo only", (t) => {
+    const tmp = makeTmp();
+    t.after(() => rmSync(tmp.dir, { recursive: true, force: true }));
+    writeTargetRegistry([{ id: "alpha", repo: TARGET_REPO_FIXTURE }, { id: "beta", repo: "target-test/beta" }], tmp.dir);
+    const { calls } = reapStalled(tmp, "dev_target@beta");
+    assert.ok(calls.some((c) => c.startsWith("issue edit 864") && c.includes("--repo target-test/beta")), JSON.stringify(calls));
+    assert.ok(!calls.some((c) => c.includes(TARGET_REPO_FIXTURE)), `alpha is never touched: ${JSON.stringify(calls)}`);
+  });
+
+  test("an unreadable registry: the reap completes, says so, and makes no gh call for the Target", (t) => {
+    const tmp = makeTmp();
+    t.after(() => rmSync(tmp.dir, { recursive: true, force: true }));
+    rmSync(tmp.registry);
+    const { calls, stderr } = reapStalled(tmp, "dev_target");
+    assert.match(stderr, /Target repo unresolved for target=\(current\)/);
+    assert.deepEqual(calls.filter((c) => /^(pr list|issue)/.test(c)), []);
   });
 
   test("CLEAN: an open PR CLOSES the anchor → no mutation at all", () => {

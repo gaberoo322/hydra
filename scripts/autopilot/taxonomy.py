@@ -2,8 +2,8 @@
 
 Every Python reader under scripts/autopilot/ (decide.py, render-dispatch.py,
 run_ledger.py, heartbeat.py, assert_invariants.py) loads classes.json through
-this module, so the validation, the HYDRA_CLASSES_JSON override, the scope
-derivation and the per-skill completion obligations live in exactly one place
+this module, so the validation, the HYDRA_CLASSES_JSON override
+and the per-skill completion obligations live in exactly one place
 (epic #5471, issues #5472, #5473). The table holds per-class and per-skill
 facts; decide.py keeps dispatch policy (order, gating, preemption).
 
@@ -301,30 +301,9 @@ def signal_cooldowns(rows: Iterable[dict]) -> dict[str, int]:
     return {r["name"]: r["cooldownSeconds"] for r in rows if r["kind"] == "signal"}
 
 
-# ---------------------------------------------------------------------------
-# Scope exclusion -- DERIVED from the `scope` column (issue #5472)
-# ---------------------------------------------------------------------------
-
-# autopilot scope -> the row scope it excludes. `all` excludes nothing and
-# `scope: both` rows (health) are never excluded under any scope.
-_SCOPE_EXCLUDES = {"orch-only": "target", "target-only": "orch"}
-
-
-def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> bool:
-    """Is class `cls` excluded under the autopilot `scope`?
-
-    `orch-only` excludes every `scope: target` row, `target-only` excludes every
-    `scope: orch` row, `scope: both` rows and the `all` scope exclude nothing. A
-    class with no taxonomy row is never excluded (it has no scope to violate).
-    `rows` defaults to the loaded taxonomy.
-    """
-    excluded_row_scope = _SCOPE_EXCLUDES.get(scope)
-    if excluded_row_scope is None:
-        return False
-    for row in rows if rows is not None else load_taxonomy():
-        if row["name"] == cls:
-            return row["scope"] == excluded_row_scope
-    return False
+def allocation_overhead_classes(rows: Iterable[dict]) -> frozenset[str]:
+    """The Allocation-overhead classes (ADR-0048): charged to no line, never held by the global cap."""
+    return frozenset(r["name"] for r in rows if r["allocationOverhead"])
 
 
 # ---------------------------------------------------------------------------
@@ -334,13 +313,27 @@ def scope_excluded(scope: str, cls: str, rows: Iterable[dict] | None = None) -> 
 SLOT_KEY_SEPARATOR = "@"
 
 
+def is_target_id(value: object) -> bool:
+    """Does `value` name a Target? True iff it is a non-empty str.
+
+    The ONE home of the "this dispatch names a Target" test. It does not validate
+    the slug format (SLUG_PATTERN, src/schemas/target-registry.ts owns that) and
+    reads no file; total over any object."""
+    return isinstance(value, str) and bool(value)
+
+
+def slot_class(key: str) -> str:
+    """The class part of a slot key or a bare class name: `split_slot_key(key)[0]`."""
+    return split_slot_key(key)[0]
+
+
 def slot_key(cls: str, target_id: str | None = None) -> str:
     """The key a per-(class, Target) record is addressed by.
 
     A named Target gives `<class>@<targetId>`; no Target (a non-target class, or
     the unnamed legacy lane) gives the bare class name. `@` cannot occur in a
     class name or a Target id (SLUG_PATTERN, src/schemas/target-registry.ts)."""
-    if isinstance(target_id, str) and target_id:
+    if is_target_id(target_id):
         return f"{cls}{SLOT_KEY_SEPARATOR}{target_id}"
     return cls
 
@@ -397,7 +390,7 @@ def synthesize_dispatch_name(run_id: object, turn: object, cls: str, target_id: 
     if isinstance(turn, str) and turn.strip().lstrip("-").isdigit():
         turn = int(turn)
     turn_token = str(turn) if isinstance(turn, int) and not isinstance(turn, bool) else "0"
-    suffix = f"-{target_id}" if isinstance(target_id, str) and target_id else ""
+    suffix = f"-{target_id}" if is_target_id(target_id) else ""
     return f"worktree-agent-{run_token}-t{turn_token}-{cls}{suffix}"
 
 
@@ -426,7 +419,7 @@ def find_dispatch_action(plan, key):
 def is_pipeline_class(cls: str, rows: Iterable[dict] | None = None) -> bool:
     """Does `cls` own a state.slots entry? Read off the taxonomy `kind`, never off
     whether the key happens to be present in state.slots (ADR-0048 D1)."""
-    return cls in pipeline_slots(rows if rows is not None else load_taxonomy())
+    return cls in pipeline_slots(rows if rows is not None else _cached_taxonomy())
 
 
 # ---------------------------------------------------------------------------
