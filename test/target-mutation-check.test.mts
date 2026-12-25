@@ -879,17 +879,21 @@ describe("mutation-check CLI — a named Target never reads another Target's man
   }
 
   /** Two registered Targets; run the gate for `alpha` with `pickEnvRoot`'s result exported as TARGET_MANIFEST_ROOT. */
-  function runForAlpha(pickEnvRoot: (alpha: string, beta: string) => string) {
+  function runForAlpha(
+    pickEnvRoot: (alpha: string, beta: string) => string,
+    targetArgs: string[] = ["--target", "alpha"],
+    betaRetired = false,
+  ) {
     const alpha = writeWorkspace("mutation-alpha-", "src/money/");
     const beta = writeWorkspace("mutation-beta-", "src/other/");
     const registryDir = makeTmpDir("mutation-registry-");
     const registry = join(registryDir, "targets.yaml");
-    const entry = (id: string, ws: string, port: number) =>
-      `  - id: ${id}\n    repo: o/${id}\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:${port}\n    ciRunner: r-${id}\n    lifecycle: active\n`;
-    writeFileSync(registry, `targets:\n${entry("alpha", alpha, 3401)}${entry("beta", beta, 3402)}`);
+    const entry = (id: string, ws: string, port: number, lifecycle = "active") =>
+      `  - id: ${id}\n    repo: o/${id}\n    workspace: ${ws}\n    baseBranch: main\n    webUrl: http://localhost:${port}\n    ciRunner: r-${id}\n    lifecycle: ${lifecycle}\n`;
+    writeFileSync(registry, `targets:\n${entry("alpha", alpha, 3401)}${entry("beta", beta, 3402, betaRetired ? "retired" : "active")}`);
     const r = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts", "--target", "alpha"],
+      ["--experimental-strip-types", "--no-warnings", "scripts/target/mutation-check.ts", ...targetArgs],
       {
         cwd: process.cwd(),
         encoding: "utf8",
@@ -914,6 +918,29 @@ describe("mutation-check CLI — a named Target never reads another Target's man
     assert.equal(out.status, "error");
     const msg: string = out.errors.join(" ");
     assert.ok(msg.includes(beta) && msg.includes(alpha), msg);
+  });
+
+  test("with no --target, a foreign env root beside the single active Target exits 1", () => {
+    // Only alpha is active here: beta is registered retired, so no-flag resolution names alpha.
+    const { r, beta } = runForAlpha((_a, b) => b, [], true);
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(JSON.parse(r.stdout.trim().split("\n")[0]).errors.join(" ").includes(beta));
+  });
+
+  test("with no --target, the single active Target's own workspace as the env root still runs", () => {
+    const { r } = runForAlpha((a) => a, [], true);
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test("the same workspace spelled with a trailing slash and a .. segment is not a mismatch", () => {
+    const { r } = runForAlpha((a) => join(a, "sub", "..") + "/");
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test("an unset env root with --target resolves from the registry workspace", () => {
+    const { r } = runForAlpha(() => "");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /floor=75%/);
   });
 
   test("the named Target's own workspace as the env root still runs the gate", () => {
