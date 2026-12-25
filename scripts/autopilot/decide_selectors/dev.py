@@ -29,8 +29,8 @@ from decide_base import (
     _signal_present,
     _stamp_zero_yield,
     _target_dev_resume_pick_signal,
-    _target_set_fingerprint,
     _zero_yield_entry,
+    _zero_yield_set_fingerprint,
     make_dispatch,
     ZERO_YIELD_BACKOFF_LADDER,
 )
@@ -76,6 +76,26 @@ def _dirty_forward_fix_signal(
     parser as `orch_dev_resume_pick`. Pure (ADR-0007).
     """
     return _issue_pr_branch_signal(state, events, "orch_dirty_forward_fix")
+
+
+def dev_orch_pin_present(state: dict, events: list[dict]) -> bool:
+    """Does a resume or forward-fix pin make this turn's `dev_orch` pick a pinned one (#6170)?
+
+    The zero-yield back-off holds only the UNPINNED fresh pick, so its idle
+    predicate asks this before the selector runs. Mirrors the selector's pin
+    arms and their parked belt (#5319): the queued stall record, the no-PR
+    durable pin, the dirty forward-fix and the durable resume pick. Pure."""
+    resume_pending = state.get("dev_resume_pending") if isinstance(state, dict) else None
+    if isinstance(resume_pending, list) and resume_pending:
+        return True
+    nopr_anchor = _orch_anchor_signal(state, "orch_dev_resume_nopr_anchor")
+    if nopr_anchor is not None and not _is_parked_anchor(state, events, nopr_anchor):
+        return True
+    dirty_fix = _dirty_forward_fix_signal(state, events)
+    if dirty_fix is not None and not _is_parked_anchor(state, events, dirty_fix[0]):
+        return True
+    resume_pick = _dev_resume_pick_signal(state, events)
+    return resume_pick is not None and not _is_parked_anchor(state, events, resume_pick[0])
 
 
 def _select_slot_dev_orch(
@@ -393,9 +413,16 @@ def _select_slot_dev_orch(
                 f"concept (per-anchor gate, #3711)"
             ),
         )
-    return make_dispatch(
-        cls, "hydra-dev", intent=Fresh(), reason="orch board has ready-for-agent issues"
-    )
+    # Issue #6170: the ONLY zero-yield increment for dev_orch, on the unpinned
+    # Fresh return — resumes, forward-fixes, the grill-clear pin, suppressed
+    # turns and selector-None turns never reach it. The stamp carries the
+    # current R/P fingerprint (the same one-home helper dev_target uses).
+    entry = _zero_yield_entry(state, cls)
+    _stamp_zero_yield(state, cls, now, fingerprint=_zero_yield_set_fingerprint(state, events, cls))
+    reason = "orch board has ready-for-agent issues"
+    if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
+        reason += f" (zero-yield back-off rung elapsed, streak={entry['streak'] + 1})"
+    return make_dispatch(cls, "hydra-dev", intent=Fresh(), reason=reason)
 
 
 def _select_slot_dev_target(
@@ -467,7 +494,7 @@ def _select_slot_dev_target(
         # TargetFresh return — resumes, suppressed turns and selector-None turns
         # never reach it. The stamp carries the current R/P fingerprint.
         entry = _zero_yield_entry(state, cls)
-        _stamp_zero_yield(state, cls, now, fingerprint=_target_set_fingerprint(state, events))
+        _stamp_zero_yield(state, cls, now, fingerprint=_zero_yield_set_fingerprint(state, events, cls))
         reason = "target work queue non-empty"
         if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
             reason += (

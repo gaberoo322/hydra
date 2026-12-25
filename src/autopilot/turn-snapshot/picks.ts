@@ -48,7 +48,7 @@ import { mergedPrReferences, type PrRefRow } from "../../github/pr-refs.ts";
 import { glmGrillExemption, type GlmGrillExemption } from "../../glm/eligibility.ts";
 import { ORCH_BOARD_LABELS } from "../../board-labels.ts";
 import { DESIGN_CONCEPT_MAX_AGE_MS } from "../../design-concept-gate.ts";
-import { eachValue, isSet, toInteger } from "./json-values.ts";
+import { eachValue, isSet, rowNumberSet, toInteger } from "./json-values.ts";
 import { DEGRADE, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { ghTimestampSeconds, parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
@@ -87,6 +87,12 @@ export interface PicksSnapshot {
    * blocked-dependency. Ascending, distinct; `[]` on every degraded arm.
    */
   readonly readyInflightExcluded: readonly number[];
+  /**
+   * #6170: R, the open `ready-for-agent` issue numbers of the grill-list read
+   * (ascending, distinct) — the set the dev_orch zero-yield back-off compares by
+   * value. `null` when that read failed: an unreadable set must never read as `[]`.
+   */
+  readonly readyNumbers: readonly number[] | null;
   /** The grill-list read failed: the orch-board degraded accumulator flips (#4130). */
   readonly boardDegraded: boolean;
 }
@@ -602,7 +608,7 @@ export async function collectPicks(deps: PicksDeps): Promise<CollectorOutcome<Pi
 
   return {
     collector: PICKS_COLLECTOR,
-    value: { grillPick, devReadyPick, candidateExclusions, activeDevOrch, readyInflightExcluded, boardDegraded: filtered === null },
+    value: { grillPick, devReadyPick, candidateExclusions, activeDevOrch, readyInflightExcluded, readyNumbers: filtered === null ? null : rowNumberSet(filtered), boardDegraded: filtered === null },
     degraded,
     notes,
   };
@@ -610,5 +616,5 @@ export async function collectPicks(deps: PicksDeps): Promise<CollectorOutcome<Pi
 
 /** The snapshot the CLI renders when the collector itself could not run (the grill list counts as unread). */
 export function picksFallbackSnapshot(): PicksSnapshot {
-  return { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], boardDegraded: true };
+  return { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], readyNumbers: null, boardDegraded: true };
 }

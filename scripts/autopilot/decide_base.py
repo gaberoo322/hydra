@@ -1010,12 +1010,24 @@ def _zero_yield_fingerprint(state: dict, cls: str) -> str | None:
     return fp if isinstance(fp, str) else None
 
 
-def _target_set_fingerprint(state: dict, events: list[dict]) -> str | None:
-    """The canonical Target R/P fingerprint `r=<csv>|p=<csv>` (#5957, INV-8), the
-    ONE home for it: the stamp and the reset comparison both call this. None when
-    either set read failed (the snapshot carries null) — the caller fails closed."""
-    ready = ts.item_set(state, events, "target_ready_issue_numbers")
-    prs = ts.item_set(state, events, "target_open_pr_numbers")
+# The (ready set, open-PR set) signal pair each set-change-enrolled class compares
+# by value (#5957 dev_target, #6170 dev_orch). The ONE home for the pairing.
+_ZERO_YIELD_SET_SIGNALS: dict[str, tuple[str, str]] = {
+    "dev_target": ("target_ready_issue_numbers", "target_open_pr_numbers"),
+    "dev_orch": ("orch_ready_issue_numbers", "orch_open_pr_numbers"),
+}
+
+
+def _zero_yield_set_fingerprint(state: dict, events: list[dict], cls: str) -> str | None:
+    """The canonical R/P fingerprint `r=<csv>|p=<csv>` for `cls` (#5957 INV-8,
+    #6170), the ONE home for it: the stamp and the reset comparison both call this.
+    None when `cls` compares no sets or either set read failed (the snapshot
+    carries null) — the caller fails closed."""
+    pair = _ZERO_YIELD_SET_SIGNALS.get(cls)
+    if pair is None:
+        return None
+    ready = ts.item_set(state, events, pair[0])
+    prs = ts.item_set(state, events, pair[1])
     if ready is None or prs is None:
         return None
     return "r=" + ",".join(str(n) for n in sorted(ready)) + "|p=" + ",".join(str(n) for n in sorted(prs))

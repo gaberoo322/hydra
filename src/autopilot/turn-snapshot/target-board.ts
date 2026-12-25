@@ -62,7 +62,7 @@ import { parseIssueRows, type IssueRow } from "../../github/issues.ts";
 import type { PrRefRow } from "../../github/pr-refs.ts";
 import { parseQaVerdictTrailers, qaVerdictShaMatches } from "../../qa/verdict-trailer.ts";
 import { TARGET_BOARD_LABELS } from "../../target-board-labels.ts";
-import { eachValue } from "./json-values.ts";
+import { eachValue, sortedIssueNumbers } from "./json-values.ts";
 import { DEGRADE, type Classified, type DegradeReason, type CollectorOutcome, type DegradedMarker } from "./collector.ts";
 import { pickDevResume, type PrPick } from "./dev-resume.ts";
 import { parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
@@ -186,17 +186,6 @@ function nonPrIssueNumbers(read: GhJsonRead): unknown[] | null {
     if ((e.pull_request ?? null) === null) out.push(e.number ?? null);
   }
   return out;
-}
-
-/** Ascending, deduplicated positive issue numbers; `null` in, or any invalid row, reads as a failed set — a partial set would fire a spurious ladder reset (#5957). */
-function sortedIssueNumbers(rows: readonly unknown[] | null): number[] | null {
-  if (rows === null) return null;
-  const out = new Set<number>();
-  for (const n of rows) {
-    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) return null;
-    out.add(n);
-  }
-  return [...out].sort((a, b) => a - b);
 }
 
 /** P (#5957): every open PR number in the REST payload, ascending and deduplicated; `null` when the read failed. */

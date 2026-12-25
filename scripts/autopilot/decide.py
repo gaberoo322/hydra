@@ -325,12 +325,13 @@ from decide_base import (
     _needs_qa_target_pr_head,
     _needs_qa_target_pr_ref,
     _normalize_target_risk_surface,
+    _orch_anchor_signal,
     _orch_board_read_degraded,
     _signal_present,
     _target_dev_resume_pick_signal,
-    _target_set_fingerprint,
     _zero_yield_entry,
     _zero_yield_fingerprint,
+    _zero_yield_set_fingerprint,
     dispatch_anchor,
     dispatch_intent,
     dispatch_pr,
@@ -347,6 +348,7 @@ from decide_selectors.cleanup import (
 from decide_selectors.design_concept import _select_slot_design_concept_orch
 from decide_selectors.design_qa import _select_signal_design_qa_target
 from decide_selectors.dev import (
+    dev_orch_pin_present,
     _select_slot_dev_orch,
     _select_slot_dev_target,
 )
@@ -715,7 +717,9 @@ PIPELINE_REFIRE_SEC: dict[str, int] = {
 # literal branch when the signals are identical (both ride target_backfill_idle).
 # #5957 enrolled dev_target: its idle predicate is "work available, no resume
 # pin" and its reset is a SET CHANGE (R/P fingerprint), not a board signal.
-ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target")
+# #6170 enrolled dev_orch: its idle predicate is "work available, no pin of any
+# kind" and its reset is the same SET CHANGE over the Orchestrator R/P sets.
+ZERO_YIELD_BACKOFF_CLASSES: tuple[str, ...] = ("discover_target", "cleanup_target", "dev_target", "dev_orch")
 
 # Wall-clock heartbeat: even with no signal, wake every 15 min to re-poll.
 WALL_CLOCK_HEARTBEAT_SEC = 900
@@ -3337,10 +3341,10 @@ def _rule_pipeline_dispatch(
             )
             out.skipped += 1
             continue
-        # Zero-yield back-off (issue #5957): a PRE-selector gate for dev_target,
+        # Zero-yield back-off (issues #5957, #6170): a PRE-selector gate for dev_target and dev_orch,
         # after admission, the #4611 re-fire check and the WIP guard above, and
         # before the selector. The same shared helper the signal loop uses.
-        if cls == "dev_target" and _apply_zero_yield_gate(out, state, events, now, cls):
+        if cls in ("dev_target", "dev_orch") and _apply_zero_yield_gate(out, state, events, now, cls):
             continue
         # qa_target builder-in-flight hold (issue #4653 + the #4795 resume
         # arm) — checked BEFORE the selector, mirroring the #4475
@@ -4512,6 +4516,14 @@ def _zy_idle_signal_present(state: dict, events: list[dict], cls: str) -> bool:
             _signal_present(state, events, "target_board_work_available")
             and _target_dev_resume_pick_signal(state, events) is None
         )
+    if cls == "dev_orch":
+        # #6170: only the unpinned fresh pick is held — never a resume or
+        # forward-fix pin, nor a grill-gated board (the selector yields or pins).
+        return (
+            _signal_present(state, events, "orch_work_available")
+            and _orch_anchor_signal(state, "orch_pending_grill_anchor") is None
+            and not dev_orch_pin_present(state, events)
+        )
     return False
 
 
@@ -4531,11 +4543,12 @@ def _zy_positive_evidence_present(state: dict, events: list[dict], cls: str) -> 
             _signal_present(state, events, "needs_triage_target")
             or _signal_present(state, events, "target_board_work_available")
         )
-    if cls == "dev_target":
-        # #5957 INV-5: SET CHANGE, fail closed — evidence needs both sets readable,
-        # a stored fingerprint, and a differing current one.
+    if cls in ("dev_target", "dev_orch"):
+        # #5957 INV-5 (dev_target), #6170 (dev_orch): SET CHANGE, fail closed —
+        # evidence needs both sets readable, a stored fingerprint, and a differing
+        # current one.
         stored = _zero_yield_fingerprint(state, cls)
-        current = _target_set_fingerprint(state, events)
+        current = _zero_yield_set_fingerprint(state, events, cls)
         return stored is not None and current is not None and current != stored
     return False
 
