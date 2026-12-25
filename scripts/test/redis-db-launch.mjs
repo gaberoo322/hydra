@@ -403,10 +403,20 @@ export const TEST_TARGET_REGISTRY_PATH = fileURLToPath(
   new URL("../../test/fixtures/target-registry-empty.yaml", import.meta.url),
 );
 
+/**
+ * reap.py's post-completion worktree GC runs `scripts/branch-prune.sh --apply`
+ * against the checkout the suite runs in: on a CI runner that is a real prune
+ * of the runner's workspace, and it costs ~12s per worktree-bearing reap. It
+ * is off for the suite unless the caller set it (scripts/autopilot/reap.py
+ * `_fire_worktree_gc` reads it).
+ */
+export const TEST_REAP_WORKTREE_GC = "0";
+
 export function hermeticChildEnv(env) {
   const out = { ...env };
   if (!out.HYDRA_GLM_DISABLED_FILE) out.HYDRA_GLM_DISABLED_FILE = TEST_GLM_DISABLED_FILE;
   if (!out.HYDRA_TARGET_REGISTRY_PATH) out.HYDRA_TARGET_REGISTRY_PATH = TEST_TARGET_REGISTRY_PATH;
+  if (!out.HYDRA_REAP_WORKTREE_GC) out.HYDRA_REAP_WORKTREE_GC = TEST_REAP_WORKTREE_GC;
   return out;
 }
 
