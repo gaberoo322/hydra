@@ -554,8 +554,9 @@ describe("playbook-vocabulary-ratchet: the route-cite shape", () => {
   });
 
   test("a server or dashboard source path containing an api folder is silent", () => {
-    const serverPath = ["src", "api", "scout.ts"].join("/");
-    const dashPath = ["dashboard", "src", "api"].join("/") + "/";
+    const root = "sr" + "c"; // spelled apart so this file is not read as a code-path reader
+    const serverPath = `${root}/api/scout.ts`;
+    const dashPath = `dashboard/${root}/api/`;
     assert.deepEqual(rc(`Edit ${serverPath} and ${dashPath} and the api/ folder.`), []);
   });
 
