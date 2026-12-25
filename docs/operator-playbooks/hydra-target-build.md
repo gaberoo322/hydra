@@ -410,7 +410,14 @@ CI's `scope-check` gate (`.github/workflows/ci.yml` in the orchestrator repo, mi
 
 **Two mandatory halves — do BOTH every build:**
 
-(a) Fetch reflection narrative: `GET /api/reflections?anchor=$ANCHOR_REF&files=$FILES_CSV&repo=${TARGET_GH_REPO:?unset}`. Weave `formatted` into the plan; empty → graceful no-op. Use `anchor.reference` NOT `task.title`. Verify with `/api/reflections`, NOT `/api/learning/context-trace`.
+(a) Fetch reflection narrative:
+
+```bash
+: "${TARGET_GH_REPO:?unset - re-run the seam preamble in this Bash call}" "${ANCHOR_REF:?unset}" "${FILES_CSV?unset}"
+curl -sf "http://localhost:4000/api/reflections?anchor=$ANCHOR_REF&files=$FILES_CSV&repo=$TARGET_GH_REPO"
+```
+
+Weave `formatted` into the plan; empty or non-zero → plan without it. Use `anchor.reference` NOT `task.title`. Verify with `/api/reflections`, NOT `/api/learning/context-trace`.
 
 (b) Run the deposit script immediately after — MANDATORY even when zero reflections served:
 

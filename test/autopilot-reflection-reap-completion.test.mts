@@ -1027,9 +1027,12 @@ describe("reap.py completion → reflection-record names the dispatch's repo", (
 describe("hydra-target-build reflections read", () => {
   test("a Target build reads reflections under the Target's repo, the key reap writes", () => {
     const playbook = readFileSync(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-target-build.md"), "utf-8");
-    const readLine = playbook.split("\n").find((l) => l.includes("/api/reflections?anchor="));
-    assert.ok(readLine, "the reflections read line exists");
-    // The read fails closed on an unbound repo instead of sending an empty `repo=`.
-    assert.match(readLine, /repo=\$\{TARGET_GH_REPO:\?/);
+    const block = playbook.split("```").find((b) => b.includes("/api/reflections?anchor="));
+    assert.ok(block, "the reflections read sits in a fenced block");
+    const read = block.indexOf("/api/reflections?anchor=");
+    assert.match(block.slice(read), /^[^\n]*repo=\$TARGET_GH_REPO/);
+    // Shell state does not survive between Bash calls: the block aborts before
+    // the read, naming the seam preamble, when the repo is not bound in this one.
+    assert.match(block.slice(0, read), /\$\{TARGET_GH_REPO:\?[^}]*seam preamble/);
   });
 });
