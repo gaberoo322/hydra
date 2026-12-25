@@ -290,7 +290,7 @@ from typing import Any, Callable, Collection, Iterable, NamedTuple, Sequence
 # importlib/spec load of this file resolve it too.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import turn_snapshot as ts  # noqa: E402
-import run_ledger  # noqa: E402  (leaf module; main() is its only caller)
+import run_ledger  # noqa: E402  (leaf module; main() and the allocation carried-slot count)
 import taxonomy  # noqa: E402  (the ONE classes.json loader, #5472)
 import admission  # noqa: E402  (pure dispatch-admission verdict, #5478)
 import decide_lanes  # noqa: E402  (per-Target decision lanes, ADR-0048 D1, #6067)
@@ -3186,21 +3186,27 @@ def _allocation_free_slots(
 ) -> tuple[int, int | None]:
     """`(in_flight_now, free)` before the dispatch rules run. `actions` is the Plan so far
     (reaps, then escalation / instant-death re-dispatches); `reaped_slots` its reaped slot keys."""
+    slots = state.get("slots") or {}
     # One task holds one slot, so a hook stop and a harness completion for it count once.
+    # A reap of a slot carried over from an ended run is not counted here: the snapshot
+    # sum never counted that dispatch, so it lowers only the carried count below.
     reaped_tasks = {
         a.get("task_id") for a in actions
         if a.get("type") == "reap" and taxonomy.slot_class(a["slot"]) not in ALLOCATION_OVERHEAD_CLASSES
+        and not run_ledger.is_inflight_seed(slots.get(taxonomy.resolve_slot_key(state, a["slot"], a.get("task_id"))))
     }
     occupied = [
-        key for key, occupant in (state.get("slots") or {}).items()
+        occupant for key, occupant in slots.items()
         if occupant is not None and key not in reaped_slots
         and taxonomy.slot_class(key) in PIPELINE_SLOTS
         and taxonomy.slot_class(key) not in ALLOCATION_OVERHEAD_CLASSES
     ]
+    carried = sum(1 for occupant in occupied if run_ledger.is_inflight_seed(occupant))
     return decide_allocation.free_slots(
         alloc,
         plan_reaped_in_flight=len(reaped_tasks),
-        occupied_pipeline_slots=len(occupied),
+        occupied_pipeline_slots=len(occupied) - carried,
+        carried_pipeline_slots=carried,
         plan_redispatched=sum(1 for p in _allocation_proposals(actions) if not p.overhead),
     )
 
