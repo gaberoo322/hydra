@@ -120,6 +120,10 @@
     "sleeps": [
       "5"
     ],
-    "values": {}
+    "values": {
+      "openPrNumbers": [
+        21
+      ]
+    }
   }
 }

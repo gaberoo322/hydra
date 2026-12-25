@@ -1983,3 +1983,33 @@ describe("classifyPrGate - direct, no port or transport", () => {
     assert.equal("dirtyFixFailPr" in out.value, false);
   });
 });
+
+describe("pr-gate — openPrNumbers, the Orchestrator open-PR set (issue #6170)", () => {
+  const collect = (first: GhJsonRead) =>
+    collectPrGate({ github: fakeGithub({ first }), now: () => NOW_MS, sleep: async () => {}, ghListLimit: 100 });
+  const row = (number: unknown) => ({ number, mergeStateStatus: "CLEAN", headRefName: `b${number}`, body: "", labels: [] });
+
+  test("a readable PR list yields its numbers ascending and de-duplicated", async () => {
+    const out = await collect(ok([row(9), row(4), row(9)]));
+    assert.deepEqual(out.value.openPrNumbers, [4, 9]);
+  });
+
+  test("an empty open-PR list is a readable empty set, not a failed read", async () => {
+    const out = await collect(ok([]));
+    assert.deepEqual(out.value.openPrNumbers, []);
+  });
+
+  test("a failed PR-list read yields null, never an empty set", async () => {
+    const out = await collect(jsonOrEmpty(""));
+    assert.equal(out.value.openPrNumbers, null);
+  });
+
+  test("a row with no usable number makes the whole set null (a partial set would fire a spurious reset)", async () => {
+    const out = await collect(ok([row(4), row(null)]));
+    assert.equal(out.value.openPrNumbers, null);
+  });
+
+  test("the fallback snapshot carries a null set", () => {
+    assert.equal(prGateFallbackSnapshot("all-reads-failed").openPrNumbers, null);
+  });
+});

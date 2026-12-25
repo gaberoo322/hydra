@@ -1388,7 +1388,7 @@ describe("turn-snapshot CLI — picks collector contract (ADR-0043 D2, slice 3)"
     const github = { ...fakeGithub([], {}, { merged: 0 }), listReadyForAgentIssues: async (): Promise<GhJsonRead> => Promise.reject(new Error("boom")) };
     const code = await main(["--collectors", "pr-gate,picks", "--format", "values"], { github, hydra: fakeHydra({ designConceptBody: async () => "" }), now: () => NOW_MS, sleep: async () => {} }, io(sink));
     assert.equal(code, 0);
-    assert.deepEqual(JSON.parse(sink.stdout).picks, { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], boardDegraded: true });
+    assert.deepEqual(JSON.parse(sink.stdout).picks, { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], readyNumbers: null, boardDegraded: true });
     assert.match(sink.stderr, /orch turn-snapshot picks collector crashed \(boom\)/);
   });
 

@@ -149,6 +149,10 @@
         ],
         "activeDevOrch": 0,
         "readyInflightExcluded": [],
+        "readyNumbers": [
+          901,
+          902
+        ],
         "boardDegraded": false
       }
     }

@@ -119,6 +119,11 @@
     "sleeps": [
       "0"
     ],
-    "values": {}
+    "values": {
+      "openPrNumbers": [
+        6,
+        8
+      ]
+    }
   }
 }

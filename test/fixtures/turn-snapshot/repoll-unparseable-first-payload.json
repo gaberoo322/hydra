@@ -103,6 +103,7 @@
     ],
     "sleeps": [],
     "values": {
+      "openPrNumbers": null,
       "devResumeNoprPick": {
         "ok": false,
         "reason": "pr-list-read-failed"

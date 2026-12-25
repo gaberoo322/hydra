@@ -135,6 +135,7 @@ function healthyValues(): TurnSnapshotValues {
     needsQaNumbers: ok([4941, 4936, 4941]),
     prGate: {
       inflight: { union: [4900], branch: [4900], body: [] },
+      openPrNumbers: [4900, 4938],
       dirty: [4938, 4814, 4814],
       unchecked: [4950],
       behind: [4952, 4951, 4953],
@@ -155,6 +156,7 @@ function healthyValues(): TurnSnapshotValues {
       candidateExclusions: [{ anchor: "issue-4900", member: "in-flight-dev-exclusion", verdict: "excluded", evidence: "open PR #4901" }],
       activeDevOrch: 1,
       readyInflightExcluded: [],
+      readyNumbers: [4931, 4934],
       boardDegraded: false,
     },
     scout: { lastWalkIso: ok('"2026-10-05T08:00:00Z"'), openEnhancements: ok("25"), tokensToday: "1200", mirrored: ok(true) },
@@ -229,6 +231,7 @@ function edgeValues(): TurnSnapshotValues {
     needsQaNumbers: FAILED,
     prGate: {
       ...h.prGate,
+      openPrNumbers: null, // the PR-list read failed
       ciTriggerStale: ok(true),
       redResume: ok([4881, 4882]),
       devResumePick: FAILED,
@@ -237,7 +240,7 @@ function edgeValues(): TurnSnapshotValues {
       parkedPrs: new Set(),
       dirtyFix: ok({ pick: null, surface: [] }),
     },
-    picks: { ...h.picks, grillPick: null, devReadyPick: null, candidateExclusions: [], boardDegraded: true },
+    picks: { ...h.picks, grillPick: null, devReadyPick: null, candidateExclusions: [], readyNumbers: null, boardDegraded: true },
     scout: { lastWalkIso: ok("2020-01-01T00:00:00"), openEnhancements: ok("3"), tokensToday: "0", mirrored: FAILED },
     targetScan: { ...h.targetScan, adrPresent: false },
     retro: { runs: ok({ available: true, candidate: "abc" }), drillable: null, drillableReason: "no-candidate", reviewDue: false },
@@ -1242,5 +1245,25 @@ describe("turn snapshot JSON: the Target R/P set signals (issue #5957)", () => {
   test("the all-degraded document carries both sets as null", () => {
     assert.equal(ALL_DEGRADED_SIGNALS.target_ready_issue_numbers, null);
     assert.equal(ALL_DEGRADED_SIGNALS.target_open_pr_numbers, null);
+  });
+});
+
+describe("turn snapshot JSON: the Orchestrator R/P set signals (issue #6170)", () => {
+  const signals = (patch: { readyNumbers: readonly number[] | null; openPrNumbers: readonly number[] | null }) => {
+    const h = healthyValues();
+    return buildTurnSnapshot(
+      { ...h, picks: { ...h.picks, readyNumbers: patch.readyNumbers }, prGate: { ...h.prGate, openPrNumbers: patch.openPrNumbers } },
+      { nowMs: NOW_MS },
+    ).doc.signals;
+  };
+  test("a readable Orchestrator set is emitted as-is and a failed read is emitted as null, never as an empty list", () => {
+    const ok = signals({ readyNumbers: [4, 9], openPrNumbers: [] });
+    assert.deepEqual([ok.orch_ready_issue_numbers, ok.orch_open_pr_numbers], [[4, 9], []]);
+    const failed = signals({ readyNumbers: null, openPrNumbers: null });
+    assert.deepEqual([failed.orch_ready_issue_numbers, failed.orch_open_pr_numbers], [null, null]);
+  });
+  test("the all-degraded document carries both Orchestrator sets as null", () => {
+    assert.equal(ALL_DEGRADED_SIGNALS.orch_ready_issue_numbers, null);
+    assert.equal(ALL_DEGRADED_SIGNALS.orch_open_pr_numbers, null);
   });
 });
