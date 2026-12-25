@@ -979,3 +979,12 @@ describe("reap.py completion → reflection-record names the dispatch's repo", (
     assert.match(r.stderr, /cause=target-repo-unresolved/);
   });
 });
+
+describe("hydra-target-build reflections read", () => {
+  test("a Target build reads reflections under the Target's repo, the key reap writes", () => {
+    const playbook = readFileSync(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-target-build.md"), "utf-8");
+    const readLine = playbook.split("\n").find((l) => l.includes("/api/reflections?anchor="));
+    assert.ok(readLine, "step 3.6 carries the reflections read");
+    assert.match(readLine, /&repo=\$TARGET_GH_REPO/);
+  });
+});
