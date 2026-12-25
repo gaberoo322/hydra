@@ -332,6 +332,7 @@ from decide_base import (
     _target_dev_resume_pick_signal,
     _zero_yield_entry,
     _zero_yield_fingerprint,
+    _ZERO_YIELD_SET_SIGNALS,
     _zero_yield_set_fingerprint,
     dispatch_anchor,
     dispatch_intent,

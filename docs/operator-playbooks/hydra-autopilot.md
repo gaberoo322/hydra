@@ -172,7 +172,7 @@ slot semantics, just cooldowns.
 
 **Zero-yield back-off ladder (issue #4999).** A class whose trigger stays true
 while its dispatches yield nothing (`discover_target` on idle,
-`dev_target` and `dev_orch` on available work) can re-fire forever (the per-run re-arm defeats the class cooldown).
+`dev_target` and `dev_orch` on available work) can re-fire forever.
 `decide.py` keeps a per-class ladder in `state.zero_yield_backoff.<class> =
 {streak, last_fired}`: streak 0-2 → base behaviour, 3-5 consecutive zero-yield
 fires → 4h between fires, 6+ → 24h (`BACKFILL_STARVATION_FLOOR_SEC`, never fully dark). The streak increments only on a real
