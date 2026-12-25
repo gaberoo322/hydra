@@ -23,8 +23,9 @@ behaviour is unchanged. Do not delete dashboard code, routes or the parity pins 
 
 ### Decision 1: The dashboard is frozen
 
-- No new dashboard pages, panels or controls. A dashboard change is allowed only where a required
-  check would otherwise fail (a dependency audit, a build break, a test that reads a dashboard file).
+- No new dashboard feature, page, panel or control, and no new dashboard consumer of an API route.
+  A `dashboard/` edit is allowed only where a required check would otherwise fail (a build break, a
+  security advisory, a test pinned to a dashboard file).
 - The Allocation panel on the Health page (#6181, merged) is the last dashboard feature.
 - A feature that would have been a panel is delivered as an artifact (the digest artifact, #6094, is
   the precedent) or as a skill/CLI read of the same API route.
