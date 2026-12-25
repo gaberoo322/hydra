@@ -6,6 +6,9 @@ import {
   getCostByClass,
   getRollingCostByClass,
   getCostPerMergedPr,
+  projectCostPerMergedPr,
+  planCostWindow,
+  utcDayOf,
   getClassCostEfficiency,
   DEFAULT_COST_PER_MERGED_PR_WINDOW_DAYS,
   getDailyTokenCounter,
@@ -156,8 +159,8 @@ export function createMetricsCostRouter(deps: MetricsCostRouterDeps = {}) {
   //     `days`-day UTC window (default 30), via the Cost module's
   //     `getCostPerMergedPr`.
   //   - merged-PR count: derived HERE from the existing cycle-metrics merged
-  //     feed (a cycle counts as a merged PR when its `tasksMerged > 0`, mirroring
-  //     `getAggregateStats`'s mergedRate), then injected into the Cost module.
+  //     feed through `countsAsMerge`, restricted to the same whole UTC days as the
+  //     token sum (`planCostWindow`), then injected into the Cost module.
   // No new token-recording writer, no USD/dollar surface — the ratio is derived
   // over totals the surrogate + cycle-metrics feed already record.
   //
@@ -172,13 +175,33 @@ export function createMetricsCostRouter(deps: MetricsCostRouterDeps = {}) {
       const days =
         CostPerMergedPrQuerySchema.safeParse(req.query).data?.days ??
         DEFAULT_COST_PER_MERGED_PR_WINDOW_DAYS;
-      // Merged-PR count over the recent cycle window (cycle-metrics carries a
-      // 7-day TTL, so this is a recent-window count; `count` bounds the read).
+      // Cycle-metrics rows carry a 7-day TTL and `count` caps the read, so the
+      // merge feed covers fewer days than a 30-day request. Cut the window to the
+      // days the feed fully covers and count tokens AND merges over those same
+      // days, so the ratio never divides a long token window by a short merge one.
       const count = countQuerySchema(200).safeParse(req.query).data?.count ?? 200;
       const trend = await metricsTrend(count);
-      const mergedPrCount = trend.filter(countsAsMerge).length;
-      const base = await costPerMergedPr(mergedPrCount, days);
-      return { ...base, generatedAt: now().toISOString() };
+      const at = now();
+      const plan = planCostWindow(
+        trend.map((row) => row.recordedAt),
+        days,
+        at,
+      );
+      const covered = new Set(plan.dates);
+      const mergedPrCount = trend.filter((row) => {
+        const day = utcDayOf(row.recordedAt);
+        return day !== null && covered.has(day) && countsAsMerge(row);
+      }).length;
+      const base =
+        plan.coveredDays > 0
+          ? await costPerMergedPr(mergedPrCount, plan.coveredDays, at)
+          : projectCostPerMergedPr(0, 0, 0, "no fully covered day (UTC)");
+      return {
+        ...base,
+        requestedWindowDays: plan.requestedDays,
+        windowLimitedBy: plan.windowLimitedBy,
+        generatedAt: at.toISOString(),
+      };
     }),
   );
 
