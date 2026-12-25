@@ -123,7 +123,7 @@ Run these numbered steps.
 9b. **MANDATORY — run the pre-PR mechanical gate BEFORE `gh pr create`**
    Write the PR body to a file first, then run all four checks
    under "Pre-PR mechanical gate" below — reconcile dry-run against that body
-   file, baseline row edits, foreground `npm test` + `npm run typecheck:test`,
+   file, baseline rows plus strict raise check, foreground `npm test` + `npm run typecheck:test`,
    and the `Merge danger:` field check (Gate 4).
    Do NOT open the PR while any of them is red; open it with
    `gh pr create --body-file <that same file>` so the checked body is the
@@ -326,8 +326,8 @@ npx tsx scripts/ci/design-concept-reconcile-run.ts \
 
 The rule is `STD-BASELINE-EDIT-ROWS` in `CODING_STANDARDS.md`: move only the rows
 for files your PR changes, lower a row for a file you shrank, and never commit a
-blanket writer's output. A raised row needs a PR-body line
-`Baseline-raise: <fixture-path> <row-key> — <reason>`.
+blanket writer's output. A raised row needs a PR-body `Baseline-raise:` line
+(the strict check below prints it).
 
 - Added, removed, or renamed a `test/*.test.mts` file? There is no suite-count
   manifest to edit: per-file expected counts are scanned from the test source at
@@ -344,6 +344,14 @@ blanket writer's output. A raised row needs a PR-body line
 - Any other ratchet baseline (word counts, skill size): edit only your files'
   rows by hand; run no unscoped writer.
 - Commit the edited `test/fixtures/*-baseline.json` rows in the SAME PR.
+- Then, with the baseline edits committed, run the strict check on the reconcile dry-run's body file:
+  ```bash
+  : "${PR_BODY_FILE:?the body file the reconcile dry-run checks}"
+  git fetch origin --quiet
+  npx tsx scripts/ci/baseline-raise-check.ts --base origin/master --head HEAD --strict --body-file "$PR_BODY_FILE"
+  ```
+  Non-zero: do not open the PR. Paste each printed line into the body or revert
+  the row, then re-run; the script header defines the codes.
 
 ### Gate 3 — suite + test typecheck green, in the foreground
 

@@ -1,0 +1,1 @@
+- feat: dev flow runs the strict Baseline-raise check against the drafted PR body before the PR opens (#6130)
