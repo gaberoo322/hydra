@@ -101,7 +101,7 @@ def slot_branch(action: dict, run_id: str, turn: int, cls: str) -> str:
     by `build_slot` (the stamp) and `build_claim_argv` (the claim), so the claim
     key and the stamped slot's `dispatch_id` cannot drift (#5418)."""
     return action.get("worktreeBranch") or taxonomy.synthesize_dispatch_name(
-        run_id, turn, taxonomy.split_slot_key(cls)[0], action.get("targetId")
+        run_id, turn, taxonomy.slot_class(cls), action.get("targetId")
     )
 
 
@@ -127,7 +127,7 @@ def build_slot(action: dict, task_id: str, model: str, run_id: str, turn: int, n
     anchor = dispatch_anchor(action)
     if isinstance(anchor, str) and anchor:
         record["anchor"] = anchor
-    if isinstance(target_id, str) and target_id:
+    if taxonomy.is_target_id(target_id):
         record["target"] = target_id
     return record
 
@@ -136,7 +136,7 @@ def _owns_slot(slots: dict, cls: str, target_id: object) -> bool:
     """Does this dispatch fill a state.slots record (vs a signal-class stamp)? The
     unnamed lane keeps the legacy key-in-state.slots test; a named Target has no
     pre-seeded key, so it reads the taxonomy kind (ADR-0048 D1)."""
-    if isinstance(target_id, str) and target_id:
+    if taxonomy.is_target_id(target_id):
         return taxonomy.is_pipeline_class(cls)
     return cls in slots
 
@@ -174,7 +174,7 @@ RECORD_TIMEOUT_S = 30
 def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: int) -> list[str]:
     """argv of the dispatch-agent recorder call (ADR-0048 Decision 4) — pure.
     Python passes raw facts; the TS `attributeDispatch` decides repo and Target."""
-    slot = taxonomy.split_slot_key(slot)[0]
+    slot = taxonomy.slot_class(slot)
     argv = [
         *TS_RUNNER, "scripts/autopilot/record-dispatch-agent.ts",
         "--agent", task_id,
@@ -186,7 +186,7 @@ def build_record_argv(action: dict, task_id: str, slot: str, run_id: str, turn: 
     if isinstance(anchor, str) and anchor:
         argv += ["--anchor", anchor]
     target = action.get("targetId")
-    if isinstance(target, str) and target:
+    if taxonomy.is_target_id(target):
         argv += ["--target", target]
     return argv
 
@@ -226,8 +226,8 @@ def _is_dev_role(slot: str) -> bool:
 
 def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
     """Why `claim` must skip this slot (INV-3), or None when it should claim. Pure."""
-    slot, target_id = taxonomy.split_slot_key(slot)
-    if not _owns_slot(state.get("slots") or {}, slot, target_id):
+    slot = taxonomy.slot_class(slot)
+    if not _owns_slot(state.get("slots") or {}, slot, action.get("targetId")):
         return "signal-class"
     if slot.endswith("_target"):
         return "target-scope"
@@ -241,7 +241,7 @@ def claim_skip_reason(state: dict, action: dict, slot: str) -> str | None:
 
 def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     """argv of the `lifecycle dispatch` call for a pinned dispatch — pure."""
-    slot = taxonomy.split_slot_key(slot)[0]
+    slot = taxonomy.slot_class(slot)
     anchor = dispatch_anchor(action)
     m = _ISSUE_ANCHOR_RE.match(str(anchor))
     if m is None:
@@ -355,7 +355,7 @@ def main(argv: list[str]) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         subprocess.run(
-            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", taxonomy.split_slot_key(slot)[0], str(skill), ts],
+            ["bash", os.path.join(SCRIPT_DIR, "dispatch.sh"), "log", taxonomy.slot_class(slot), str(skill), ts],
             check=False,
             timeout=10,
         )

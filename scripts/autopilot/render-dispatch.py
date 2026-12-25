@@ -815,7 +815,7 @@ def render_prompt(slot: str, action: dict, state: dict, blocks: dict[str, str], 
 
     parts.extend(task_section(slot, action, state, skill))
     target_id = action.get("targetId")
-    if isinstance(target_id, str) and target_id:
+    if taxonomy.is_target_id(target_id):
         parts.append(f"Target: `{target_id}` — this dispatch is charged to that Target; pass `--target {target_id}` to every Target-scoped command.")
     if notes and notes.strip():
         parts.append("Notes from the dispatcher:\n" + notes.strip())
@@ -925,7 +925,7 @@ def main(argv: list[str]) -> int:
     try:
         playbook = _read(PLAYBOOK_PATH)
         fragment = _read(SELF_ISOLATION_FRAGMENT_PATH)
-        result = render(taxonomy.split_slot_key(slot)[0], action, state, playbook, fragment, notes)
+        result = render(taxonomy.slot_class(slot), action, state, playbook, fragment, notes)
     except (OSError, RenderError) as exc:
         print(f"[render-dispatch] {exc}", file=sys.stderr)
         return 2

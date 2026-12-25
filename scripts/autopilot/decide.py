@@ -2402,7 +2402,7 @@ def _dispatch_model_alias(state: dict, slot: str, task_id: object = None) -> str
     """The model alias the dead dispatch resolved to: the recorded
     `prompt_args.escalate_model` hint wins, else the classes.json `model` column."""
     key = taxonomy.resolve_slot_key(state, slot, task_id)
-    slot = taxonomy.split_slot_key(key)[0]
+    slot = taxonomy.slot_class(key)
     rec = (state.get("last_dispatch_by_class") or {}).get(key)
     pa = rec.get("prompt_args") if isinstance(rec, dict) else None
     hint = pa.get("escalate_model") if isinstance(pa, dict) else None
@@ -3189,13 +3189,13 @@ def _allocation_free_slots(
     # One task holds one slot, so a hook stop and a harness completion for it count once.
     reaped_tasks = {
         a.get("task_id") for a in actions
-        if a.get("type") == "reap" and taxonomy.split_slot_key(a["slot"])[0] not in ALLOCATION_OVERHEAD_CLASSES
+        if a.get("type") == "reap" and taxonomy.slot_class(a["slot"]) not in ALLOCATION_OVERHEAD_CLASSES
     }
     occupied = [
         key for key, occupant in (state.get("slots") or {}).items()
         if occupant is not None and key not in reaped_slots
-        and taxonomy.split_slot_key(key)[0] in PIPELINE_SLOTS
-        and taxonomy.split_slot_key(key)[0] not in ALLOCATION_OVERHEAD_CLASSES
+        and taxonomy.slot_class(key) in PIPELINE_SLOTS
+        and taxonomy.slot_class(key) not in ALLOCATION_OVERHEAD_CLASSES
     ]
     return decide_allocation.free_slots(
         alloc,
@@ -4150,7 +4150,7 @@ def decide(
             # A re-dispatched SIGNAL class passes admission so the signal rule's own guard skips it
             # and names why. The pipeline rule has no such guard, so a re-dispatched pipeline
             # class stays under the cap: exempting it would let a second dispatch through.
-            redispatched_signals = {k for k in escalated_slots if taxonomy.split_slot_key(k)[0] in SIGNAL_CLASSES}
+            redispatched_signals = {k for k in escalated_slots if taxonomy.slot_class(k) in SIGNAL_CLASSES}
             allocation_gate = _AllocationGate(alloc, frozenset(arbitration.admitted) | redispatched_signals)
 
     # 4. Pipeline dispatch (the fixed slots, in priority order), then
