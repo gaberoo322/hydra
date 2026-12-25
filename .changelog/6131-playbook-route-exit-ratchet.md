@@ -1,0 +1,1 @@
+- ci: count route paths and exit-code digits copied into playbook prose (#6131)
