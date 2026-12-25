@@ -153,3 +153,25 @@ describe("autopilot forbidden-ending preamble — Bash/Monitor evasion + commit-
     );
   });
 });
+
+describe("autopilot forbidden-ending preamble — the trial-arm variant permits one blocking reviewer (ADR-0046 pre-PR review trial)", () => {
+  const playbook = readFileSync(PLAYBOOK, "utf8");
+  const start = playbook.indexOf("## NEVER END WAITING — dev_orch pre-PR review trial variant");
+  assert.ok(start !== -1, "hydra-autopilot.md is missing the dev_orch trial-arm NEVER END WAITING block");
+  const trial = playbook.slice(start, playbook.indexOf("\n```", start)).replace(/\s+/g, " ").trim();
+
+  test("the trial block comes after the flat-ban block, which stays the first match", () => {
+    assert.ok(start > playbook.indexOf("## NEVER END WAITING — deliverable or terminal state"));
+  });
+
+  test("the trial block permits exactly one blocking Agent call and keeps the background ban", () => {
+    assert.match(trial, /exactly ONE Agent call, with `run_in_background: false`/);
+    assert.match(trial, /Do NOT spawn a background agent for any purpose/);
+    assert.doesNotMatch(trial, /Do NOT use the Agent tool at all/);
+  });
+
+  test("the trial block keeps the Bash/Monitor handle rule and commit-before-verify", () => {
+    assert.match(trial, /backgrounded Bash process and an armed Monitor are the same class of handle/);
+    assert.match(trial, /Commit and push your work to the branch BEFORE running verification/);
+  });
+});

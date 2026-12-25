@@ -97,17 +97,17 @@ const blocks = neverEndWaitingBlocks(autopilot);
 // Agent-tool ban unchanged (see test/autopilot-forbidden-ending-preamble.test.mts,
 // which independently pins that block via a first-match extractor).
 const devOrchBlock = blocks.find(
-  (b) => !b.heading.includes("dev_target") && !b.heading.includes("qa_orch"),
+  (b) => !b.heading.includes("dev_target") && !b.heading.includes("qa_orch") && !b.heading.includes("pre-PR review trial"),
 );
 const qaOrchBlock = blocks.find((b) => b.heading.includes("qa_orch"));
 const devTargetBlock = blocks.find((b) => b.heading.includes("dev_target"));
 
 describe("autopilot dev_target forbidden-ending preamble — exists and is additive (#4196)", () => {
-  test("exactly three NEVER END WAITING blocks exist in hydra-autopilot.md", () => {
+  test("exactly four NEVER END WAITING blocks exist in hydra-autopilot.md", () => {
     assert.equal(
       blocks.length,
-      3,
-      `expected exactly three "## NEVER END WAITING" blocks (dev_orch, qa_orch, dev_target), found ${blocks.length}`,
+      4,
+      `expected exactly four "## NEVER END WAITING" blocks (dev_orch, dev_orch trial, qa_orch, dev_target), found ${blocks.length}`,
     );
   });
 

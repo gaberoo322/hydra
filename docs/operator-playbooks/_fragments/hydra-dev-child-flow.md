@@ -128,6 +128,9 @@ Run these numbered steps.
    Do NOT open the PR while any of them is red; open it with
    `gh pr create --body-file <that same file>` so the checked body is the
    submitted body.
+9c. **Pre-PR review (trial arm only) — see "Pre-PR review" below.** Runs after 9b is
+   green on a committed, pushed HEAD and before `gh pr create`. Control-arm, `off`
+   and flat-ban dispatches skip the review; the arm's record line still goes in the PR body.
 9. Open a PR with `closes #$issue_number`, a `## Files in scope` mirror of the
     issue's section, a `Tier: <1|2|3|4>` line from the API, and a
     `Merge danger: <one-way|two-way> — <reason>` line (ADR-0046 D5) as its own
@@ -394,6 +397,40 @@ exit $md_rc
 Exit `1` means do NOT open the PR: add the line (missing/malformed) or flip it
 to `one-way` (under-declared; note a suspected false positive in the reason).
 Over-declaring is always allowed.
+
+## Pre-PR review (ADR-0046 pre-PR review trial)
+
+The arm lives in one script, never in this prose: run it once, with the PR body file the
+mechanical gates already checked, and read the JSON it prints.
+
+```bash
+node --experimental-strip-types scripts/qa/packet.ts --pre-pr --issue "$ISSUE_NUMBER" --body-file "$PR_BODY_FILE"
+```
+
+It always exits 0 for a built or degraded packet (non-zero only on a usage error: skip the review and record nothing).
+Branch on `.arm`:
+
+- `off` — no review, no record line; the flow is unchanged.
+- `control` — no review; put `.recordLineNotRun` in the PR body as its own line.
+- `trial` — a packet was built when `.reviewPacketPath` is non-null. You hold the
+  one-blocking-reviewer dispatch block only for a trial-arm dispatch; with no Agent tool, or
+  with the flat-ban block, or with a null `.reviewPacketPath`, skip the review and put
+  `.recordLineNotRun` in the PR body.
+  Otherwise spawn exactly ONE `general-purpose` sub-agent with `run_in_background: false`.
+  Its prompt is the single-reviewer brief from `hydra-qa.md` § 7c (Standards brief, Spec brief and
+  the findings contract, all by name there — do not copy them) plus the three file PATHS
+  (`.reviewPacketPath`, `.standardsPacketPath`, `.specInputPath` or `.specSkippedReason`). Never read the
+  standards packet file or `CODING_STANDARDS.md` yourself, and put no account of your
+  implementation in the prompt: the reviewer must come to the diff fresh.
+
+One pass. Fix the findings you accept, list any you reject in the PR body with a reason, commit and push,
+re-run Gates 1 to 4 on the new HEAD, then open the PR. Never spawn a second reviewer. The pre-PR review is
+never a QA verdict: write no `QA-Verdict:` trailer, no `qa` label and no review state.
+
+Record the outcome in the PR body as its own top-level line (never inside `## Files in scope`): put
+`.recordLineRan` only when the reviewer returned a findings block (an empty list counts); a spawn error, an
+empty return or a missing findings block is a review that did not run, so use `.recordLineNotRun`. A review that
+did not run never blocks the PR.
 
 ## Tier classification — live API (issue #406)
 

@@ -1,7 +1,8 @@
 /**
- * QA rollout switch (ADR-0046 Decision 6).
+ * QA rollout switches (ADR-0046 Decision 6 + the pre-PR review trial amendment).
  *
- * Reads `config/orchestrator/qa-rollout.json` (`reviewer-commits: off|A|A+B`).
+ * Reads `config/orchestrator/qa-rollout.json` (`reviewer-commits: off|A|A+B`,
+ * `pre-pr-review: off|trial`).
  * A missing file / key, an unparsable file, or a malformed value means `off`.
  * Stage flips are operator-merged PRs; there is no automatic trip.
  *
@@ -9,6 +10,7 @@
  */
 import { readFile as fsReadFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PRE_PR_REVIEW_VALUES, type PrePrReviewValue } from "./pre-pr-trial.ts";
 
 export const QA_ROLLOUT_CONFIG_PATH = "config/orchestrator/qa-rollout.json";
 
@@ -18,9 +20,12 @@ export type ReviewerCommitsValue = (typeof REVIEWER_COMMITS_VALUES)[number];
 
 export interface RolloutSwitches {
   "reviewer-commits": ReviewerCommitsValue;
+  "pre-pr-review": PrePrReviewValue;
   /** Machine-readable reasons a value fell back to off. */
   reasons: string[];
 }
+
+const KNOWN_KEYS: readonly string[] = ["reviewer-commits", "pre-pr-review"];
 
 function narrow<T extends string>(
   obj: Record<string, unknown> | null,
@@ -47,12 +52,16 @@ export function resolveRolloutSwitches(raw: unknown): RolloutSwitches {
   } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
     obj = raw as Record<string, unknown>;
     for (const k of Object.keys(obj)) {
-      if (k !== "reviewer-commits") reasons.push(`key-unknown:${k}`);
+      if (!KNOWN_KEYS.includes(k)) reasons.push(`key-unknown:${k}`);
     }
   } else {
     reasons.push("config-malformed");
   }
-  return { "reviewer-commits": narrow(obj, "reviewer-commits", REVIEWER_COMMITS_VALUES, reasons), reasons };
+  return {
+    "reviewer-commits": narrow(obj, "reviewer-commits", REVIEWER_COMMITS_VALUES, reasons),
+    "pre-pr-review": narrow(obj, "pre-pr-review", PRE_PR_REVIEW_VALUES, reasons),
+    reasons,
+  };
 }
 
 /**
@@ -71,6 +80,20 @@ export function resolveReviewerCommitsStageFromTexts(cfgText: string | undefined
     }
   }
   return resolveRolloutSwitches(raw)["reviewer-commits"];
+}
+
+/** The `pre-pr-review` stage from the config text (undefined when unreadable); the arm script's reader. */
+export function resolvePrePrReviewFromText(cfgText: string | undefined): PrePrReviewValue {
+  let raw: unknown = undefined;
+  if (cfgText !== undefined) {
+    try {
+      raw = JSON.parse(cfgText);
+    } catch {
+      /* intentional: unparsable config resolves to config-malformed => off */
+      raw = "malformed";
+    }
+  }
+  return resolveRolloutSwitches(raw)["pre-pr-review"];
 }
 
 export interface RolloutDeps {

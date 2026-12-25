@@ -28,7 +28,9 @@ This skill runs in one of two roles. Decide which BEFORE any work:
 - **You are the CHILD** if you were dispatched into a fresh worktree (cwd under
   `/dev/shm/hydra-worktrees/`, `/home/gabe/hydra-worktrees/`, or
   `/home/gabe/hydra/.claude/worktrees/`, with `git rev-parse --git-dir` under
-  `.git/worktrees/`) and you have NO `Agent`/`Task` spawn tool. This is the
+  `.git/worktrees/`) and you have NO `Agent`/`Task` spawn tool, or your prompt
+  carries the `dev_orch` pre-PR review trial block (its one blocking reviewer
+  spawn is NOT a reason to take the parent flow). This is the
   `hydra-autopilot` inline-dispatch case. The dispatcher already named your
   issue, prepended the worktree-guard / path-anchoring / scope-respect
   preambles, and placed you in the worktree. **Skip the parent Pre-flight and

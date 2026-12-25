@@ -1,3 +1,4 @@
 {
-  "reviewer-commits": "off"
+  "reviewer-commits": "off",
+  "pre-pr-review": "off"
 }

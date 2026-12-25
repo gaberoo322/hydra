@@ -21,6 +21,17 @@ The QA reviewer may **commit** fixes to the PR branch, but only the fixes in Dec
 FAIL rounds; 64% of FAIL rounds carry an implementer-only blocker. Deterministic checks beat reviewer
 authority for PR-body drift, baseline regen and missing pins.
 
+**Amendment 2026-12-25 (#6187): pre-PR review trial.** A concurrent-control trial lets `dev_orch` hand its
+committed diff to one fresh, blocking reviewer sub-agent before the PR opens, with the Standards and Spec packet
+`hydra-qa` uses. The trial is switched by `pre-pr-review: off|trial` in `config/orchestrator/qa-rollout.json`
+(missing or malformed = off; it ships off; the flip is an operator-merged PR). Under `trial`, an even issue number
+is the trial arm and an odd one the control arm (one home: `src/qa/pre-pr-trial.ts`). The implementer fixes what
+it accepts, then opens the PR; it records the arm in a `Pre-PR-Review:` PR-body line. The pre-PR review is never a
+QA pass and no required gate changes. The trial ends when each arm has the exported count of merged PRs
+(`scripts/qa/pre-pr-trial-report.ts` says so). Keep it only if the trial arm's first-review pass rate meets the
+report's threshold and its tokens per merged PR, pre-PR review included, are no higher than the control's;
+otherwise the switch goes off and the code is removed.
+
 ### Decision 2 — Reviewer commit contract (#5184)
 
 - Classes A (non-executable docs, PR body, baselines) and B (tests) only. Never production code,
@@ -54,6 +65,10 @@ Target has no `qa-fix-proof` workflow, so the proof is the finish-time path re-c
   dashboard JSX pins are a named exception). § Design: only `STD-DESIGN-TWO-ADAPTERS`, `-NO-REIMPLEMENT`,
   `-DEEPEN`; existing-module depth and cross-module seams stay `architecture_orch`'s. Design findings
   default low; medium only for a must-stay-in-sync re-implemented rule.
+
+**Amendment 2026-12-25 (#6187):** during the pre-PR review trial the trial-arm implementer still never carries the
+catalog: the reviewer sub-agent reads the Standards packet, the implementer reads only the findings it returns.
+Decision 1's amendment holds the switch, the arm rule and the end and keep conditions.
 
 ### Decision 4 — Test quality: one deterministic check, the rest standards (#5188, #5189)
 

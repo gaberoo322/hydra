@@ -1288,6 +1288,7 @@
       "readWhen": "Touching hydra-qa depth/fan-out, reviewer commits, `CODING_STANDARDS.md`, the one-way-door detector, or the review-findings retro.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "docs/operator-playbooks/hydra-autopilot.md",
         "docs/operator-playbooks/hydra-qa.md",
         "docs/operator-playbooks/hydra-retro.md",
         "docs/operator-playbooks/hydra-target-qa.md"

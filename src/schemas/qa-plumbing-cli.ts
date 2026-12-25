@@ -152,3 +152,22 @@ export const PollResultSchema = z.object({
   checks: z.array(z.object({ name: z.string(), state: z.string() })),
 });
 export type PollResult = z.infer<typeof PollResultSchema>;
+
+/**
+ * `packet.ts --pre-pr` output (pre-PR review trial). The arm and the two record lines are first-class so
+ * the dev flow never re-derives them; the paths are null unless the trial arm built a packet.
+ */
+export const PrePrPacketResultSchema = z.object({
+  arm: z.enum(["off", "control", "trial"]),
+  /** The PR-body line to write when no review ran (control, or a trial that did not review); null for `off`. */
+  recordLineNotRun: z.string().nullable(),
+  /** The PR-body line to write once a reviewer returned a findings block; trial arm only. */
+  recordLineRan: z.string().nullable(),
+  reviewPacketPath: z.string().nullable(),
+  standardsPacketPath: z.string().nullable(),
+  standardsFound: z.boolean(),
+  specInputPath: z.string().nullable(),
+  specSkippedReason: z.string().nullable(),
+  degraded: z.array(z.string()),
+});
+export type PrePrPacketResult = z.infer<typeof PrePrPacketResultSchema>;
