@@ -873,17 +873,26 @@ print(json.dumps({"state": state, "key": taxonomy.slot_key("dev_target", "alpha"
 `) as { state: Record<string, any>; key: string };
   }
 
-  test("claim treats the stamped Target's dispatch as target-scope for the key and for the bare class", () => {
+  /** Run claim_skip_reason on the stamped state with `dropBare` removing the seeded bare-class slot key. */
+  function claimReason(arg: (key: string) => string, dropBare: boolean): string | null {
     const { state, key } = stampedAlpha();
-    const out = py(`
+    if (dropBare) delete state.slots["dev_target"];
+    return py(`
 import importlib.util, json
 spec = importlib.util.spec_from_file_location("stamp_slot", "stamp-slot.py")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 state = json.loads(${JSON.stringify(JSON.stringify(state))})
 act = ${JSON.stringify(devTarget("alpha"))}
-print(json.dumps([m.claim_skip_reason(state, act, "${key}"), m.claim_skip_reason(state, act, "dev_target")]))
-`) as string[];
-    assert.deepEqual(out, ["target-scope", "target-scope"]);
+print(json.dumps(m.claim_skip_reason(state, act, "${arg(key)}")))
+`) as string | null;
+  }
+
+  test("claim treats the stamped Target's dispatch as target-scope for the slot key", () => {
+    assert.equal(claimReason((key) => key, true), "target-scope");
+  });
+
+  test("claim reads ownership from the action's Target, so a bare class with no seeded slot key is target-scope", () => {
+    assert.equal(claimReason(() => "dev_target", true), "target-scope");
   });
 
   test("admission sees the stamped slot busy in its own Target's lane view and free in another's", () => {
