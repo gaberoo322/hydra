@@ -1,0 +1,1 @@
+- fix: class-stats, ops-collect and cost-per-merged-pr no longer count completed dispatches as merged PRs (#6186)
