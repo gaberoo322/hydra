@@ -760,6 +760,8 @@ describe("recordTurn persists + sanitises the observability fields (INV-2/INV-3)
       isPidAlive: () => true,
       now: () => NOW_MS,
       stampWorklessHint: async () => null,
+      bumpWorklessStreak: async () => null,
+      resetWorklessStreak: async () => {},
       stampPostQuotaHint: async () => null,
     };
   }

@@ -176,6 +176,8 @@ describe("recordTurn stored form", () => {
       isPidAlive: () => true,
       now: () => 2_000_000,
       stampWorklessHint: async () => null,
+      bumpWorklessStreak: async () => null,
+      resetWorklessStreak: async () => {},
       stampPostQuotaHint: async () => null,
     };
   }
