@@ -2,8 +2,7 @@
  * Regression tests for the Builder-Health Scorecard (issue #732).
  *
  * Covers:
- *   - `classifyAutonomy` — the pure, load-bearing autonomy boolean (ADR-0005
- *     closed-escalation-list grounding).
+ *   - The autonomy rule itself is pinned in test/autonomy-rate.test.mts.
  *   - `percentile` — the pure time-to-merge percentile helper.
  *   - `getBuilderHealthScorecard` — composition under Promise.allSettled with
  *     stubbed sub-sources; the never-throws / degrade-to-null contract.
@@ -36,92 +35,11 @@ import {
 import { parseTurnRows } from "../src/autopilot/turn-row.ts";
 import { capEventRecord, type LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
 import { percentileInterpolated as percentile } from "../src/metrics/math.ts";
-import {
-  classifyAutonomy,
-  type GhPrView,
-} from "../src/aggregators/autonomy-classifier.ts";
 import { utcDateKey } from "../src/redis/scope-violations.ts";
 import {
   computeStagnationPanel,
   type TrendRow,
 } from "../src/aggregators/builder-health-stagnation-panel.ts";
-
-// ---------------------------------------------------------------------------
-// classifyAutonomy — pure helper
-// ---------------------------------------------------------------------------
-
-describe("classifyAutonomy — pure helper", () => {
-  const botMerge: GhPrView = {
-    number: 1,
-    mergedAt: "2026-05-30T12:00:00Z",
-    mergedBy: { login: "github-actions[bot]", is_bot: true },
-    labels: [{ name: "enhancement" }],
-    reviews: [],
-    commits: [{ authors: [{ login: "hydra-qa", is_bot: true }] }],
-  };
-
-  test("bot-merged, no escalation label, no human review/commit => autonomous", () => {
-    const r = classifyAutonomy(botMerge);
-    assert.equal(r.autonomous, true);
-    assert.equal(r.reason, "autonomous");
-  });
-
-  test("merged by a human => non-autonomous (merged-by-human)", () => {
-    const r = classifyAutonomy({ ...botMerge, mergedBy: { login: "gabe", is_bot: false } });
-    assert.equal(r.autonomous, false);
-    assert.equal(r.reason, "merged-by-human");
-  });
-
-  test("operator-approved label => non-autonomous", () => {
-    const r = classifyAutonomy({ ...botMerge, labels: [{ name: "operator-approved" }] });
-    assert.equal(r.autonomous, false);
-    assert.match(r.reason, /escalation-label:operator-approved/);
-  });
-
-  test("ready-for-human label => non-autonomous", () => {
-    const r = classifyAutonomy({ ...botMerge, labels: [{ name: "ready-for-human" }] });
-    assert.equal(r.autonomous, false);
-    assert.match(r.reason, /escalation-label:ready-for-human/);
-  });
-
-  test("human-authored review => non-autonomous", () => {
-    const r = classifyAutonomy({
-      ...botMerge,
-      reviews: [{ author: { login: "gabe", is_bot: false } }],
-    });
-    assert.equal(r.autonomous, false);
-    assert.equal(r.reason, "human-review");
-  });
-
-  test("human-authored commit => non-autonomous", () => {
-    const r = classifyAutonomy({
-      ...botMerge,
-      commits: [{ authors: [{ login: "gabe", is_bot: false }] }],
-    });
-    assert.equal(r.autonomous, false);
-    assert.equal(r.reason, "human-commit");
-  });
-
-  test("a bot review (e.g. automated rebase) is NOT intervention", () => {
-    const r = classifyAutonomy({
-      ...botMerge,
-      reviews: [{ author: { login: "hydra-bot[bot]", is_bot: true } }],
-    });
-    assert.equal(r.autonomous, true);
-  });
-
-  test("[bot]-suffixed login is treated as a bot even without is_bot flag", () => {
-    const r = classifyAutonomy({
-      ...botMerge,
-      mergedBy: { login: "dependabot[bot]" },
-    });
-    assert.equal(r.autonomous, true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// percentile — pure helper
-// ---------------------------------------------------------------------------
 
 describe("percentile — pure helper", () => {
   test("empty input => 0", () => {
@@ -231,24 +149,14 @@ function happyDeps(overrides: Partial<BuilderHealthDeps> = {}): BuilderHealthDep
       { prNumber: "100", openedAtMs: String(NOW.getTime() - 30 * 60_000) },
       { prNumber: "101", openedAtMs: String(NOW.getTime() - 90 * 60_000) },
     ],
-    fetchPrView: async (pr: number) =>
-      pr === 100
-        ? {
-            number: 100,
-            mergedAt: NOW.toISOString(),
-            mergedBy: { login: "github-actions[bot]", is_bot: true },
-            labels: [],
-            reviews: [],
-            commits: [],
-          }
-        : {
-            number: 101,
-            mergedAt: NOW.toISOString(),
-            mergedBy: { login: "gabe", is_bot: false },
-            labels: [],
-            reviews: [],
-            commits: [],
-          },
+    fetchPrView: async (pr: number) => ({ number: pr, mergedAt: NOW.toISOString(), body: "" }),
+    // #101 landed on a recorded operator override; #100 has no rescue.
+    readPrBodies: async (_repo: string, pr: number) => ({
+      ok: true as const,
+      bodies: pr === 101 ? ["QA-Override: pr=101 sha=abcdef123456 reason=operator landed it"] : [],
+    }),
+    readIssueBodies: async () => ({ ok: true as const, bodies: [] }),
+    readJournal: async () => ({ ok: true as const, entries: [] }),
     lifecycleHealth: lifecycleStubs(),
     ...overrides,
   };
@@ -264,8 +172,10 @@ describe("getBuilderHealthScorecard — composition", () => {
       "generatedAt",
       "learningThroughput",
       "mutationKillRateTrend",
+      "operatorRescuesPerMergedPr",
       "parentExceptionRate",
       "parkRatePerArm",
+      "reviewRoundsPerMergedPr",
       "reworkRate",
       "scopeViolations",
       "stagnation",
@@ -275,13 +185,20 @@ describe("getBuilderHealthScorecard — composition", () => {
     assert.equal(card.reworkRate?.regressionRate, 5);
     assert.equal(card.reworkRate?.noOpMergeRate, 10);
 
-    // 2 merged PRs: #100 autonomous, #101 human-merged => rate 0.5
+    // 2 merged PRs: #100 autonomous, #101 rescued by an override => rate 0.5
     assert.equal(card.autonomyRate?.total, 2);
     assert.equal(card.autonomyRate?.autonomous, 1);
     assert.equal(card.autonomyRate?.rate, 0.5);
     const human = card.autonomyRate?.breakdown.find((d) => d.prNumber === 101);
     assert.equal(human?.autonomous, false);
-    assert.equal(human?.reason, "merged-by-human");
+    assert.equal(human?.reason, "rescue:qa-override");
+
+    // The two per-merged-PR slots report merge volume beside their means.
+    assert.equal(card.operatorRescuesPerMergedPr?.mean, 0.5);
+    assert.equal(card.operatorRescuesPerMergedPr?.mergedPrs, 2);
+    assert.equal(card.reviewRoundsPerMergedPr?.mergedPrs, 2);
+    assert.equal(card.reviewRoundsPerMergedPr?.mean, null);
+    assert.equal(card.reviewRoundsPerMergedPr?.unreviewed, 2);
 
     // time-to-merge: latencies 30m and 90m => median 60, p90 84
     assert.equal(card.timeToMerge?.samples, 2);
@@ -317,14 +234,7 @@ describe("getBuilderHealthScorecard — composition", () => {
         listPrLinksSince: async () => [
           { prNumber: "200", openedAtMs: String(NOW.getTime() - 60_000) },
         ],
-        fetchPrView: async () => ({
-          number: 200,
-          mergedAt: null, // open PR
-          mergedBy: null,
-          labels: [],
-          reviews: [],
-          commits: [],
-        }),
+        fetchPrView: async () => ({ number: 200, mergedAt: null, body: "" }), // open PR
       }),
     );
     assert.equal(card.autonomyRate?.total, 0);
@@ -796,7 +706,13 @@ describe("lifecycle fields — parkRatePerArm", () => {
 describe("lifecycle fields — baselines are read-only inputs", () => {
   test("a missing or unparseable baselines file yields null baselines, never a throw", async () => {
     const missing = await loadBuilderHealthBaselines({ readFile: async () => { throw NO_FILE; } });
-    assert.deepEqual(missing, { parentExceptionRate: null, firstPassQaYield: null, parkRatePerArm: null });
+    assert.deepEqual(missing, {
+      parentExceptionRate: null,
+      firstPassQaYield: null,
+      parkRatePerArm: null,
+      reviewRoundsPerMergedPr: null,
+      operatorRescuesPerMergedPr: null,
+    });
     const bad = await loadBuilderHealthBaselines({ readFile: async () => "{nope" });
     assert.deepEqual(bad, missing);
   });

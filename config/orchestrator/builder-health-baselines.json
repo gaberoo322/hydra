@@ -29,5 +29,25 @@
       "coveredTo": null,
       "computedAt": null
     }
+  },
+  "reviewRoundsPerMergedPr": {
+    "baseline": {
+      "value": 2.7442,
+      "source": "#6189: one live run of computeAutonomyRate(50) against gh + the lifecycle journal on 2026-12-25 (50 merged PRs, 0 unreadable)",
+      "method": "mean of the highest QA-Verdict round per merged PR over the newest 50 dispatch->PR links in a 30-day look-back; 7 unreviewed PRs excluded (43 in the mean)",
+      "coveredFrom": "2026-11-25",
+      "coveredTo": "2026-12-25",
+      "computedAt": "2026-12-25T00:00:00.000Z"
+    }
+  },
+  "operatorRescuesPerMergedPr": {
+    "baseline": {
+      "value": 0.52,
+      "source": "#6189: one live run of computeAutonomyRate(50) against gh + the lifecycle journal on 2026-12-25 (50 merged PRs, 0 unreadable)",
+      "method": "recorded rescue acts / merged PRs over the newest 50 dispatch->PR links in a 30-day look-back (26 acts over 50 PRs: 15 release-from-parked, 10 qa-override, 1 release-from-ready-for-human)",
+      "coveredFrom": "2026-11-25",
+      "coveredTo": "2026-12-25",
+      "computedAt": "2026-12-25T00:00:00.000Z"
+    }
   }
 }
