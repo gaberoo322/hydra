@@ -164,9 +164,8 @@ toward this design outside the epic.
   against the existing 7-day actuals: no reset, no ramp.
 - **Retention:** raw `api_request` events 30 days; the per-turn active-line record 8 days; the
   in-flight median uses a 7-day lookback with a minimum sample matching class-stats.
-- **Fail open.** If the OTel ledger is unreadable, empty or stalled (a dispatch recorded after the
-  newest usage event has gone a grace period with no usage arriving), the scheduler keeps
-  dispatching, ordering lines round-robin weighted by allocation, logs an advisory and reports "unmetered". It never
+- **Fail open.** If the OTel ledger is unreadable, empty or stalled (a dispatch newer than the newest
+  usage event, with no usage after a grace period), the scheduler keeps dispatching, ordering lines round-robin weighted by allocation, logs an advisory and reports "unmetered". It never
   pauses (the ADR-0032 / #4161 direction).
 
 ### Decision 6: The operator sees allocation on the Health page; the capacity floor is retired (#6053)
