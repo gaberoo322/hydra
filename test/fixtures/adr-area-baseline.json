@@ -21,7 +21,7 @@
   "docs/operator-playbooks/": 55352,
   ".github/workflows/ (Verifier Core)": 23639,
   "scripts/autopilot/ (decide.py, classes.json, run_ledger.py — the Run Ledger)": 87263,
-  "dashboard/": 34672,
+  "dashboard/": 40003,
   "src/target/direction.ts, config/orchestrator/": 22987,
   "docs/adr/ itself": 5783,
   "process / policy (no code area)": 48697,
