@@ -23,10 +23,13 @@
 
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer, type Server } from "node:http";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const REAP = join(REPO_ROOT, "scripts", "autopilot", "reap.py");
@@ -861,5 +864,118 @@ esac
     } finally {
       rmSync(tmp.dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("reap.py completion → reflection-record names the dispatch's repo", () => {
+  /** A live stand-in for the orchestrator that records every reflection-record body. */
+  async function startApi(): Promise<{ server: Server; base: string; bodies: Array<Record<string, unknown>> }> {
+    const bodies: Array<Record<string, unknown>> = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (req.url === "/api/autopilot/reflection-record") {
+          bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf-8")));
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    return { server, base: `http://127.0.0.1:${port}`, bodies };
+  }
+
+  function reapAsync(args: string[], paths: Paths, base: string, registry: string): Promise<{ status: number; stderr: string }> {
+    return new Promise((done) => {
+      const child = spawn("python3", [REAP, "completion", ...args], {
+        env: {
+          ...process.env,
+          HYDRA_API_BASE: base,
+          HYDRA_BASE_URL: base,
+          HYDRA_AUTOPILOT_STATE: paths.state,
+          HYDRA_AUTOPILOT_LOG: paths.log,
+          HYDRA_REAP_WORKTREE_GC: "0",
+          HYDRA_AUTOPILOT_REPO: "hydra-test/nonexistent-fixture",
+          GH_TOKEN: "invalid-test-token",
+          HYDRA_AUTOPILOT_GH_CLI: "false",
+          HYDRA_AUTOPILOT_REDIS_CLI: "true",
+          HYDRA_TARGET_REGISTRY_PATH: registry,
+        },
+      });
+      let stderr = "";
+      child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
+      child.on("close", (code) => done({ status: code ?? -1, stderr }));
+    });
+  }
+
+  /** Reap a failed completion in `slot`; returns the recorded bodies, reap result and run log. */
+  async function reapFailure(
+    slot: string,
+    skill: string,
+    registry: Array<{ id: string; repo: string }>,
+    opts: { writeRegistry?: boolean } = {},
+  ) {
+    const tmp = makeTmp();
+    const { server, base, bodies } = await startApi();
+    try {
+      const registryPath = join(tmp.dir, "targets.yaml");
+      if (opts.writeRegistry !== false) writeTargetRegistry(registry, tmp.dir);
+      writeState(tmp.state, {
+        slots: {
+          [slot]: { skill, started_epoch: Math.floor(Date.now() / 1000), task_id: "tR", anchor: "issue-6164" },
+        },
+        failure_log: [{ ts: Date.now() / 1000, pattern: "subagent_failure", task_id: "tR", note: "npm test failed" }],
+      });
+      const r = await reapAsync([slot, "tR", "1000", skill], tmp, base, registryPath);
+      return { bodies, status: r.status, stderr: r.stderr, log: runLog(tmp) };
+    } finally {
+      await new Promise((ok) => server.close(ok));
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  const FLEET = [
+    { id: "alpha", repo: "target-test/alpha" },
+    { id: "beta", repo: "target-test/beta" },
+  ];
+
+  test("a failed Target dispatch in a two-Target fleet records its reflection under that Target's repo", async () => {
+    const r = await reapFailure("dev_target@beta", "hydra-target-build", FLEET);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.bodies.length, 1);
+    assert.equal(r.bodies[0].repo, "target-test/beta");
+    assert.equal(r.bodies[0].anchorRef, "issue-6164");
+  });
+
+  test("a failed Target dispatch on a class other than dev_target also names its Target's repo", async () => {
+    const r = await reapFailure("qa_target@alpha", "hydra-target-qa", FLEET);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.bodies.length, 1);
+    assert.equal(r.bodies[0].repo, "target-test/alpha");
+  });
+
+  test("a failed legacy bare dev_target dispatch resolves the single active Target's repo", async () => {
+    const r = await reapFailure("dev_target", "hydra-target-build", [FLEET[0]]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.bodies.length, 1);
+    assert.equal(r.bodies[0].repo, "target-test/alpha");
+  });
+
+  test("a failed Orchestrator dispatch sends no repo key", async () => {
+    const r = await reapFailure("dev_orch", "hydra-dev", FLEET);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.bodies.length, 1);
+    assert.equal("repo" in r.bodies[0], false);
+  });
+
+  test("an unresolvable Target repo sends no reflection, logs the skip, and the reap still succeeds", async () => {
+    const r = await reapFailure("dev_target@beta", "hydra-target-build", FLEET, { writeRegistry: false });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.bodies, []);
+    assert.match(r.log, /reflection_record_skipped anchor=issue-6164 target=beta cause=target-repo-unresolved/);
+    assert.match(r.stderr, /cause=target-repo-unresolved/);
   });
 });
