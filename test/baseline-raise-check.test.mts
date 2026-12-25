@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   evaluateBaselineRaise,
   buildFixturePairs,
@@ -494,18 +494,18 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
 describe("author-side strict CLI (main) over a temporary git repository", () => {
   const VOCAB = "scripts/ci/playbook-vocabulary-baseline.json";
   const ROW = "docs/operator-playbooks/hydra-qa.md";
-  const repoWith = (baseRow: unknown, headRow: unknown) => {
+  const repoWith = (baseRow: unknown, headRow: unknown, fixturePath: string = VOCAB) => {
     const root = mkdtempSync(join(tmpdir(), "baseline-raise-"));
     const git = (...a: string[]) => execFileSync("git", ["-C", root, ...a], { stdio: "ignore" });
     git("init", "-q", "-b", "main");
     git("config", "user.email", "t@example.com");
     git("config", "user.name", "t");
-    mkdirSync(join(root, "scripts/ci"), { recursive: true });
-    writeFileSync(join(root, VOCAB), JSON.stringify(baseRow));
+    mkdirSync(join(root, dirname(fixturePath)), { recursive: true });
+    writeFileSync(join(root, fixturePath), JSON.stringify(baseRow));
     git("add", "-A");
     git("commit", "-q", "-m", "base");
     git("branch", "base");
-    writeFileSync(join(root, VOCAB), JSON.stringify(headRow));
+    writeFileSync(join(root, fixturePath), JSON.stringify(headRow));
     writeFileSync(join(root, "docs.md"), "x");
     git("add", "-A");
     git("commit", "-q", "-m", "head");
@@ -572,6 +572,31 @@ describe("author-side strict CLI (main) over a temporary git repository", () => 
       const good = withBody(root, `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason`);
       const r = exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict", "--body-file", good], { PR_BODY: "none" });
       assert.equal(r.code, 0);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: the tab-free <path>:<counter> spelling clears a raised tab-joined flat key, and an unrelated line does not", () => {
+    const fixture = duplicateRatchet.policy.baseline;
+    const file = "docs/operator-playbooks/b.md";
+    const root = repoWith({ [`${file}\tintra`]: 1 }, { [`${file}\tintra`]: 2 }, fixture);
+    try {
+      const cleared = strict(root, withBody(root, `Baseline-raise: ${fixture} ${file}:intra — reviewed`));
+      assert.equal(cleared.code, 0);
+      const wrong = strict(root, withBody(root, `Baseline-raise: ${fixture} ${file}:other — reviewed`));
+      assert.equal(wrong.code, 1);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: env PR_BODY is read when --body-file is absent", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const line = `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason`;
+      assert.equal(exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict"], { PR_BODY: line }).code, 0);
+      assert.equal(exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict"], { PR_BODY: "" }).code, 1);
     } finally {
       cleanup(root);
     }
