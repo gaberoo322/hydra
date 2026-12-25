@@ -743,6 +743,20 @@ describe("playbook-vocabulary-ratchet: fenced shell shapes read one shared shell
     assert.equal(count("# `gh issue create` then `advance <N> needs-triage`.", "two-hop-filing"), 1);
   });
 
+  test("the six samples of the filing issue give 1, 1, 0, 1, 1, 0 hits, each its own case", () => {
+    const mk = (...body: string[]): number => count(fenced(...body), "mktemp-no-trap");
+    assert.equal(mk("A=$(mktemp)"), 1);
+    assert.equal(mk("A=$(mktemp)", "# no trap needed here"), 1);
+    assert.equal(mk("# mktemp is not used", "echo hi"), 0);
+    assert.equal(hop(CREATE, ADVANCE), 1);
+    assert.equal(hop(CREATE, 'npx tsx scripts/lifecycle.ts advance "$N" \\', "  needs-triage"), 1);
+    assert.equal(hop(CREATE, `# ${ADVANCE}`), 0);
+  });
+
+  test("a continuation backslash followed by trailing whitespace still joins the wrapped command", () => {
+    assert.equal(hop(CREATE, 'npx tsx scripts/lifecycle.ts advance "$N" \\  ', "  needs-triage"), 1);
+  });
+
   test("the shell shapes are those the entry tables flag, and all of them have a fenced hit and miss sample", () => {
     assert.ok(SHELL_VIEW_SHAPES.length > 0);
     for (const shape of SHELL_VIEW_SHAPES) {
@@ -1056,6 +1070,14 @@ describe("playbook-vocabulary-ratchet: bare Target-seam call scan", () => {
 
   test("a commented-out fenced call is not a bare call", () => {
     assert.deepEqual(bare("```bash\n# npx tsx scripts/target/print-target-facts.ts --sh\n```"), []);
+  });
+
+  test("a bare call inside single-quoted text of a fenced command is a bare call", () => {
+    assert.deepEqual(bare("```bash\nbash -c 'npx tsx scripts/target/print-target-facts.ts --sh'\n```"), ["print-target-facts.ts"]);
+  });
+
+  test("a bare call in a quoted heredoc body is not read as a call", () => {
+    assert.deepEqual(bare("```bash\ncat <<'EOF'\nnpx tsx scripts/target/print-target-facts.ts --sh\nEOF\n```"), []);
   });
 
   test("a fenced direct call with no --target is a bare call", () => {

@@ -156,7 +156,7 @@ const UNIT_NUMBER_RE = new RegExp(
 /** Tokens that look like a duration but are not: an HTTP status plural (`404s`) and a numbered label (`Step 2d`, `Phase 2d`, `Gate 1`). */
 const UNIT_NUMBER_STRIP_RE = new RegExp(`\\b[45]\\d\\ds\\b|\\b(?:${STEP_LABEL}|Phase \\d+[a-z]?)`, "g");
 
-/** A `mktemp` command word; a `trap` word anywhere in the same fenced shell block discharges every mktemp in it. */
+/** A `mktemp` command word; a `trap` word anywhere in the same fenced shell block discharges every mktemp in it. Both are matched against the shared shell view's code text, so comments and strings are not read and a backslash-wrapped command is one command. */
 const MKTEMP_RE = /\bmktemp\b/g;
 const TRAP_RE = /\btrap\b/;
 
@@ -348,6 +348,8 @@ interface FenceLine {
   code: string;
   /** The line as the shell expands it: comments and single-quoted text dropped, double-quoted text kept (a shell fence). */
   expanded: string;
+  /** The line as a call scan reads it: `expanded` plus single-quoted text (a shell fence); the blockquote-stripped line in any other fence. */
+  calls: string;
 }
 
 /** One fenced shell block as the shared view saw it: the opener line and every line of the fence, markers included. */
@@ -364,10 +366,10 @@ interface ShellFence {
 function openFenceView(info: string): (raw: string, line: number, historical: boolean, marker: boolean) => FenceLine {
   const strip = SHELL_INFO.has(info) ? shellStripper() : null;
   return (raw, line, historical, marker) => {
-    if (marker) return { line, historical, marker, code: "", expanded: "" };
+    if (marker) return { line, historical, marker, code: "", expanded: "", calls: "" };
     const text = raw.replace(BLOCKQUOTE_PREFIX_RE, "");
-    const { code, expanded } = strip ? strip(text) : { code: text, expanded: text };
-    return { line, historical, marker, code, expanded };
+    const { code, expanded, calls } = strip ? strip(text) : { code: text, expanded: text, calls: text };
+    return { line, historical, marker, code, expanded, calls };
   };
 }
 
@@ -458,6 +460,8 @@ function frontmatterArguments(text: string): string[] {
 /** One shell line: `expanded` is the text the shell expands, `code` the part of it outside any string or heredoc. */
 interface ShellLine {
   expanded: string;
+  /** `expanded` plus single-quoted text (a command inside `bash -c '...'` is still a call); comments and quoted heredoc bodies stay dropped. */
+  calls: string;
   code: string;
 }
 
@@ -477,13 +481,18 @@ function shellStripper(): (line: string) => ShellLine {
     if (heredocs.length > 0 && !single) {
       const doc = heredocs[0];
       if (line.trim() === doc.tag) heredocs.shift();
-      else if (!doc.quoted) return { expanded: line.replace(/\\./g, ""), code: "" };
-      return { expanded: "", code: "" };
+      else if (!doc.quoted) {
+        const body = line.replace(/\\./g, "");
+        return { expanded: body, calls: body, code: "" };
+      }
+      return { expanded: "", calls: "", code: "" };
     }
     let expanded = "";
+    let calls = "";
     let code = "";
     const keep = (s: string): void => {
       expanded += s;
+      calls += s;
       if (stack[stack.length - 1] !== '"') code += s;
     };
     for (let i = 0; i < line.length; i++) {
@@ -493,11 +502,11 @@ function shellStripper(): (line: string) => ShellLine {
         else if (ch === "'") {
           single = null;
           keep("'");
-        }
+        } else calls += ch;
         continue;
       }
       if (ch === "\\") {
-        if (i === line.length - 1) keep(ch);
+        if (/^\s*$/.test(line.slice(i + 1))) keep(ch); // a continuation backslash, trailing whitespace tolerated
         i++;
         continue;
       }
@@ -536,7 +545,7 @@ function shellStripper(): (line: string) => ShellLine {
       else if (ch === "(") stack.push("(");
       else if (ch === ")" && stack[stack.length - 1] === "(") stack.pop();
     }
-    return { expanded, code };
+    return { expanded, calls, code };
   };
 }
 
@@ -675,7 +684,7 @@ export const FENCE_SHAPES = [
     shape: "mktemp-no-trap",
     open: openMktempNoTrap,
     shellView: true,
-    help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`.",
+    help: "mktemp-no-trap: add `trap 'rm -f \"$TMP\"' EXIT` in the same fenced block, right after the mktemp; a trailing `rm -f` is skipped by an early `|| exit`. Comments and strings are not read (a `trap` named in one does not count), and a backslash-wrapped command is one command.",
   },
   /** unbound-fence-var: a variable a fenced shell block (bash, sh, zsh, shell) reads and no command in that block binds; each Bash call is a fresh shell, so the value is silently empty. HOME, HYDRA_ROOT, the Target seam's exports and the file's frontmatter arguments are bound everywhere; single-quoted text, comments and quoted heredocs are not read. One hit per variable per block. */
   {
@@ -797,7 +806,7 @@ export const FILE_SHAPES = [
     shape: "two-hop-filing",
     scan: (_file, text, shellFences) => twoHopBlocks(text, shellFences).flatMap(twoHopHits),
     shellView: true,
-    help: "two-hop-filing: file with one `npx tsx scripts/lifecycle.ts file` call (add --lane/--reason/--rationale for a lane other than needs-triage); docs/operator-playbooks/_fragments/issue-first-state.md holds the filing contract.",
+    help: "two-hop-filing: file with one `npx tsx scripts/lifecycle.ts file` call (add --lane/--reason/--rationale for a lane other than needs-triage); docs/operator-playbooks/_fragments/issue-first-state.md holds the filing contract. In a fenced shell block comments and single-quoted text are not read, and a backslash-wrapped command is one command.",
   },
 ] as const satisfies readonly FileEntry[];
 
@@ -1007,7 +1016,7 @@ export interface BareCall {
 /** Shell-runner words: a unit naming a CLI without one of these is prose about the file, not a call. */
 const RUNNER_RE = /(?<![\w-])(?:tsx|node)(?![\w-])/;
 
-/** The units a playbook can invoke from: each fenced logical line (read through the shared view, backslash continuations joined) and each inline code span. */
+/** The units a playbook can invoke from: each fenced logical line (read through the shared view's call text: comments and quoted heredoc bodies dropped, single-quoted text kept, backslash continuations joined) and each inline code span. */
 function invocationUnits(text: string): Array<{ line: number; unit: string }> {
   const units: Array<{ line: number; unit: string }> = [];
   let open: OpenFence | null = null;
@@ -1032,7 +1041,7 @@ function invocationUnits(text: string): Array<{ line: number; unit: string }> {
     }
     if (step.kind === "inner") continue;
     if (open && view) {
-      body.push({ line: i + 1, text: view(lines[i], i + 1, false, false).expanded });
+      body.push({ line: i + 1, text: view(lines[i], i + 1, false, false).calls });
       continue;
     }
     for (const m of lines[i].matchAll(/`([^`]+)`/g)) units.push({ line: i + 1, unit: m[1] });
