@@ -349,7 +349,10 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
   test("/metrics/cost-per-merged-pr stamps generatedAt additively", async () => {
     const router = createMetricsCostRouter({
       now,
-      getMetricsTrend: async () => [{ tasksMerged: 1, status: "merged" }],
+      getMetricsTrend: async () => [
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-13T10:00:00.000Z" },
+        { tasksMerged: 0, status: "failed", recordedAt: "2026-08-10T10:00:00.000Z" },
+      ],
       getCostPerMergedPr: async (mergedPrCount: number) => ({
         totalTokens: 300,
         mergedPrCount,
@@ -368,6 +371,53 @@ describe("metrics-cost — CostPanel endpoints carry generatedAt (INV-8)", () =>
     // The merged count derived from the trend feeds the ratio unchanged.
     assert.equal(res._body.mergedPrCount, 1);
     assert.equal(res._body.tokensPerMergedPr, 300);
+  });
+
+  test("/metrics/cost-per-merged-pr counts merges only over the days the feed covers", async () => {
+    let seenDays = -1;
+    const router = createMetricsCostRouter({
+      now,
+      getMetricsTrend: async () => [
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-13T10:00:00.000Z" },
+        { tasksMerged: 1, status: "merged", recordedAt: "2026-08-10T10:00:00.000Z" },
+      ],
+      getCostPerMergedPr: async (mergedPrCount: number, windowDays?: number) => {
+        seenDays = windowDays ?? -1;
+        return { totalTokens: 90, mergedPrCount, tokensPerMergedPr: 90, windowDays: seenDays, window: "w" };
+      },
+    });
+    const handler = findHandler(router, "GET", "/metrics/cost-per-merged-pr");
+    assert.ok(handler);
+    const res = mockRes();
+    await handler(mockReq({ url: "/metrics/cost-per-merged-pr" }), res);
+
+    // Oldest row (08-10) is 4 days before NOW, so 08-11..08-14 (4 days) are covered; the 08-10 row is outside.
+    assert.equal(seenDays, 4);
+    assert.equal(res._body.mergedPrCount, 1);
+    assert.equal(res._body.requestedWindowDays, 30);
+    assert.equal(res._body.windowLimitedBy, "merge-feed");
+  });
+
+  test("/metrics/cost-per-merged-pr returns a null ratio when no day is fully covered", async () => {
+    let called = false;
+    const router = createMetricsCostRouter({
+      now,
+      getMetricsTrend: async () => [{ tasksMerged: 1, status: "merged", recordedAt: NOW.toISOString() }],
+      getCostPerMergedPr: async () => {
+        called = true;
+        return {} as any;
+      },
+    });
+    const handler = findHandler(router, "GET", "/metrics/cost-per-merged-pr");
+    assert.ok(handler);
+    const res = mockRes();
+    await handler(mockReq({ url: "/metrics/cost-per-merged-pr" }), res);
+
+    assert.equal(called, false, "no token window is read when no day is covered");
+    assert.equal(res._body.tokensPerMergedPr, null);
+    assert.equal(res._body.mergedPrCount, 0);
+    assert.equal(res._body.windowDays, 0);
+    assert.equal(res._body.windowLimitedBy, "merge-feed");
   });
 
   test("the two figures are independently timestamped, never blended (INV-8)", async () => {
