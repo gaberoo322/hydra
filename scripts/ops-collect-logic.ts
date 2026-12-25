@@ -157,8 +157,8 @@ export function collectCycles(raw: unknown): CollectorResult<CycleSummary> {
     const t = str(m.taskTitle);
     if (t) titles.set(t, (titles.get(t) ?? 0) + 1);
   }
-  // `tasksMerged` is also written for every completed dispatch, so merges are
-  // counted by the one shared predicate, never by `tasksMerged > 0`.
+  // The merged-task counter is also written for every completed dispatch, so merges are
+  // counted by the one shared predicate, never by a raw counter test.
   const mergedRows = trend.filter(countsAsMerge);
   const merged = mergedRows.length;
   const fixes = mergedRows.filter((m) => FIX_ANCHORS.has(str(m.anchorType))).length;
