@@ -735,6 +735,7 @@
         "CLAUDE.md",
         "CONTEXT-MAP.md",
         "docs/adr/0034-orchestrator-dashboard-page-inventory.md",
+        "docs/adr/0049-dashboard-frozen-and-removed-in-slices.md",
         "docs/reference.md"
       ],
       "source": {
@@ -987,12 +988,14 @@
       "file": "docs/adr/0034-orchestrator-dashboard-page-inventory.md",
       "route": "/docs/adr/0034",
       "title": "The Orchestrator dashboard is a five-page cockpit organised by operator journey",
-      "status": "accepted",
-      "statusLine": "Accepted",
+      "status": "superseded-in-part",
+      "statusLine": "superseded-in-part by ADR-0049",
       "statusDialect": "inline",
       "date": "2026-08-12",
       "supersedes": [],
-      "supersededBy": [],
+      "supersededBy": [
+        "0049"
+      ],
       "decision": "The dashboard is five pages organised by operator journey (plus two detail views), each answering exactly one question; only `/health` is phone-grade — plus one reference surface, `/docs` (§10), outside the journey count. §8: the Today feed is six fixed-order buckets whose items carry a typed recommended action from one checked-in registry. §9: a four-rung parity contract pinned in `parity.ts`. Amended 2026-09 — §1 sidebar rule, §10 `/docs` (#4587); §8 guidance layer + §9 parity contract (#4416).",
       "readWhen": "Touching `dashboard/`, the attention feed, `src/operator-actions/`, or proposing a new dashboard surface or HTTP route.",
       "citedBy": [
@@ -1002,6 +1005,7 @@
         "docs/adr/0039-dependency-graph-is-a-seam-hydra-owns.md",
         "docs/adr/0045-operator-channel.md",
         "docs/adr/0047-work-item-lifecycle-is-data.md",
+        "docs/adr/0049-dashboard-frozen-and-removed-in-slices.md",
         "docs/agents/triage-labels.md",
         "docs/operator-playbooks/hydra-autopilot.md",
         "docs/operator-playbooks/hydra-grill.md",
@@ -1368,6 +1372,29 @@
       ],
       "source": {
         "path": "docs/adr/0048-multi-target-fleet-with-operator-set-usage-allocation.md"
+      }
+    },
+    {
+      "number": "0049",
+      "file": "docs/adr/0049-dashboard-frozen-and-removed-in-slices.md",
+      "route": "/docs/adr/0049",
+      "title": "The dashboard is frozen now and removed in slices, kept views first replaced by artifacts",
+      "status": "accepted",
+      "statusLine": "accepted (supersedes ADR-0034 in part: its pages and its parity rule)",
+      "statusDialect": "frontmatter",
+      "date": null,
+      "supersedes": [
+        "0034"
+      ],
+      "supersededBy": [],
+      "decision": "The dashboard is frozen (no new views; fixes only where a required check would fail) and removed in slices: artifacts for the views the operator keeps, then the parity rule and dashboard-only routes, then `dashboard/` with its serving code, deploy step and CI job (T4). Supersedes ADR-0034's pages and parity rule; the route catalogue and the REST API stay. A new route is classified machine-facing, never given a dashboard home.",
+      "readWhen": "Touching `dashboard/`, `src/operator-actions/parity.ts`, or adding an HTTP route. **Read 0034 with it.**",
+      "citedBy": [
+        "CONTEXT-MAP.md",
+        "docs/adr/0034-orchestrator-dashboard-page-inventory.md"
+      ],
+      "source": {
+        "path": "docs/adr/0049-dashboard-frozen-and-removed-in-slices.md"
       }
     }
   ]

@@ -173,7 +173,9 @@ function snapshotEpoch(turn: ClassStateTurn | null, className: string): number |
 /**
  * Count the consecutive budget/stagger outcomes for `className`, walking
  * newest-first (INV-8). A turn is TRANSPARENT — skipped, neither counting
- * nor breaking — when it lacks decisions, its decisions map is empty (a
+ * nor breaking — when its decision for the class carries `allocation_held:
+ * false` (an allocation refusal of a class with nothing waiting, #6193), or
+ * when it lacks decisions, its decisions map is empty (a
  * stale-plan turn), or usage_allow === false (the global gate blocked
  * every class; §9.2 "never counts"). Any other outcome, or the class
  * being absent from that turn's decisions, ends the walk.
@@ -192,6 +194,9 @@ function starvationStreak(turns: readonly ClassStateTurn[], className: string): 
     }
     const verdict = decisions[className];
     if (verdict === undefined) break;
+    if (verdict.allocation_held === false) {
+      continue; // an unheld allocation refusal: nothing was waiting on this class (#6193)
+    }
     if (verdict.outcome === "budget" || verdict.outcome === "stagger") {
       streak += 1;
     } else {

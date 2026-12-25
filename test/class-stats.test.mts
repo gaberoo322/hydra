@@ -38,6 +38,7 @@ import {
   buildClassScoreboard,
   type ClassScoreboardDeps,
 } from "../src/autopilot/class-stats.ts";
+import { DISPATCH_CLASSES } from "../src/taxonomy/classes.ts";
 import type { DispatchOutcomeRecord } from "../src/redis/dispatch-outcomes.ts";
 import type { AttributionEstimate } from "../src/outcome-attribution/estimator.ts";
 import type { ApiRequestRow } from "../src/schemas/otel.ts";
@@ -178,6 +179,32 @@ describe("class-stats — dev-class yield (merge-rate + cost/merge)", () => {
     const dev = find(sb, "dev_orch");
     assert.ok(dev.mergeRate! <= DEV_WEAK_MERGE_RATE);
     assert.equal(dev.verdict, "underperforming");
+  });
+
+  test("a completed dispatch with no merged PR is never counted in mergedCount", () => {
+    const records = Array.from({ length: 10 }, (_unused, i) =>
+      rec({ className: "dev_orch", outcome: "completed", recordedAt: NOW - (i + 1) * 60_000 }),
+    );
+    const dev = find(computeClassScoreboard(records, EMPTY_ESTIMATE, { now: NOW }), "dev_orch");
+    assert.equal(dev.dispatches, 10);
+    assert.equal(dev.mergedCount, 0);
+    assert.equal(dev.mergeRate, 0);
+  });
+
+  test("a Target-scope dev class above the sample floor reports insufficient-sample with null merge evidence", () => {
+    const targetDevNames = DISPATCH_CLASSES.filter(
+      (r) => r.learningAgent === "executor" && r.scope === "target",
+    ).map((r) => r.name);
+    assert.ok(targetDevNames.length > 0, "taxonomy has at least one Target dev class");
+    for (const name of targetDevNames) {
+      const records = batch(name, CLASS_STATS_MIN_SAMPLE + 4, 0);
+      const stat = find(computeClassScoreboard(records, EMPTY_ESTIMATE, { now: NOW }), name);
+      assert.equal(stat.dispatches, CLASS_STATS_MIN_SAMPLE + 4);
+      assert.equal(stat.mergedCount, null);
+      assert.equal(stat.mergeRate, null);
+      assert.equal(stat.costUsdMicrosPerMerge, null);
+      assert.equal(stat.verdict, "insufficient-sample");
+    }
   });
 
   test("dev class with zero merges has costUsdMicrosPerMerge null (undefined, not 0)", () => {

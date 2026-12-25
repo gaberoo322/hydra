@@ -11,7 +11,10 @@ from __future__ import annotations
 from decide_base import (
     ResearchNeeded,
     TargetResearchDue,
+    ZERO_YIELD_BACKOFF_LADDER,
     _signal_present,
+    _stamp_zero_yield,
+    _zero_yield_entry,
     make_dispatch,
 )
 
@@ -78,10 +81,21 @@ def _select_slot_research_target(
     # mirroring how `dev_target`/`qa_target` read their board signals
     # directly.
     if _signal_present(state, events, "target_board_research_due"):
+        # Zero-yield back-off (#6163, #4999 ladder): the ONLY increment for
+        # research_target, on the TargetResearchDue return — a turn suppressed by
+        # admission, the re-fire interval or the ladder never reaches it.
+        entry = _zero_yield_entry(state, cls)
+        _stamp_zero_yield(state, cls, now)
+        reason = "target GitHub board empty of ready-for-agent work"
+        if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
+            reason += (
+                f" (zero-yield back-off rung elapsed, "
+                f"streak={entry['streak'] + 1})"
+            )
         return make_dispatch(
             cls,
             "hydra-target-research",
             intent=TargetResearchDue(),
-            reason="target GitHub board empty of ready-for-agent work",
+            reason=reason,
         )
     return None
