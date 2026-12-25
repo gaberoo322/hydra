@@ -410,7 +410,7 @@ CI's `scope-check` gate (`.github/workflows/ci.yml` in the orchestrator repo, mi
 
 **Two mandatory halves — do BOTH every build:**
 
-(a) Fetch reflection narrative: `GET /api/reflections?anchor=$ANCHOR_REF&files=$FILES_CSV&repo=$TARGET_GH_REPO` (the Target's repo, so a retry reads the key reap writes the failure under). Weave `formatted` into the plan; empty → graceful no-op. Use `anchor.reference` NOT `task.title`. Verify with `/api/reflections`, NOT `/api/learning/context-trace`.
+(a) Fetch reflection narrative: `GET /api/reflections?anchor=$ANCHOR_REF&files=$FILES_CSV&repo=$TARGET_GH_REPO`. Weave `formatted` into the plan; empty → graceful no-op. Use `anchor.reference` NOT `task.title`. Verify with `/api/reflections`, NOT `/api/learning/context-trace`.
 
 (b) Run the deposit script immediately after — MANDATORY even when zero reflections served:
 
