@@ -26,6 +26,7 @@ import { isJournalSliceFailure, readJournalSlice } from "../src/journal/read.ts"
 import { closeRedisConnections } from "../src/redis/connection.ts";
 import { getMemoryPatterns } from "../src/redis/agent-memory.ts";
 import { redisDbSize, redisInfo } from "../src/redis/utility.ts";
+import { isActiveTarget } from "../src/target-registry.ts";
 import { collectTargetFacts } from "./target/print-target-facts.ts";
 import { currentTargetSelector } from "./target/target-risk-surface.ts";
 import { probeTargetCapabilities } from "./target/target-capabilities.ts";
@@ -35,22 +36,28 @@ import {
   WIRING_GRACE_DAYS,
   WIRING_SLO_DAYS,
   collectAlerts,
+  collectAllocation,
   collectArchitecture,
+  collectAttention,
   collectBoard,
   collectCostByClass,
   collectCycles,
   collectJournalErrors,
   collectKillChain,
   collectMemory,
+  collectOutcomes,
+  collectParked,
   collectRedisBackup,
   collectRedisServer,
   collectReframeSaves,
   collectScheduler,
+  collectTargetBoards,
   collectTargetGit,
   collectTimers,
   collectToday,
   fail,
   learningAgents,
+  parseTargets,
   renderTargetText,
   renderText,
   repoTimerUnits,
@@ -62,6 +69,7 @@ import {
   type CollectorResult,
   type LiveTimer,
   type MergesRead,
+  type TargetBoardRead,
   type TargetSummary,
 } from "./ops-collect-logic.ts";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
@@ -94,7 +102,8 @@ export interface Adapters {
   classesDoc(): unknown;
   /** One agent's consolidated `:patterns` string (null = key absent). May reject. */
   memoryPatterns(agent: string): Promise<string | null>;
-  openIssues(limit: number): Promise<{ rows: unknown[] } | ReadFailure>;
+  /** Open issues of `repo` (owner/name), or of the orchestrator repo when omitted. */
+  openIssues(limit: number, repo?: string): Promise<{ rows: unknown[] } | ReadFailure>;
   closedIssuesSince(iso: string, limit: number): Promise<{ rows: unknown[] } | ReadFailure>;
   /** Redis `INFO <section>` text. May reject. */
   redisInfo(section: string): Promise<string>;
@@ -159,8 +168,8 @@ export const liveAdapters: Adapters = {
   getJson: liveGetJson,
   classesDoc: () => JSON.parse(readFileSync(join(HERE, "autopilot", "classes.json"), "utf8")),
   memoryPatterns: (agent) => getMemoryPatterns(agent),
-  openIssues: async (limit) => {
-    const r = await listOpenIssues({ limit, fields: "number,title,labels", timeout: ADAPTER_TIMEOUT_MS });
+  openIssues: async (limit, repo) => {
+    const r = await listOpenIssues({ repo, limit, fields: "number,title,labels", timeout: ADAPTER_TIMEOUT_MS });
     return isIssueReadFailure(r) ? { error: r.code } : { rows: r.rows };
   },
   closedIssuesSince: async (iso, limit) => {
@@ -424,6 +433,36 @@ export const COLLECTORS: Record<string, Collector> = {
   architecture: {
     help: "/api/architecture. Fields: scannedAt, moduleCount, edgeCount, tangled[10]{id, group, fanIn, fanOut, fanTotal, cycleSize}.",
     run: (ctx) => viaJson(ctx, "/api/architecture", collectArchitecture),
+  },
+  attention: {
+    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), detail (what it waits on, such as its blocker), causes[]{line, detail, action} (an aggregate row's single causes), action{label, command} (null when it has no action outside the dashboard)}, truncated (true when items stops at the row cap; total still counts every row), unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
+    run: (ctx) => viaJson(ctx, "/api/attention/feed", collectAttention),
+  },
+  parked: {
+    help: "/api/autopilot/hitl-grill. Fields: count, capReached (producers drop new findings while true), items[]{number, title, url, createdAt} (all of them, oldest first). Fails when the lane could not be read.",
+    run: (ctx) => viaJson(ctx, "/api/autopilot/hitl-grill", collectParked),
+  },
+  allocation: {
+    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (had work in the newest recorded autopilot turn; null = registry unreadable; false on every line can also mean that no turn record was readable), paused (null = pause read failed), setSharePct, actualSharePct (null while unmetered)}. Every null here is unknown, never no or zero. Fails when the allocation file is invalid.",
+    run: (ctx) => viaJson(ctx, "/api/allocation", collectAllocation),
+  },
+  outcomes: {
+    help: "/api/outcomes, which serves the current Target only. Fields: declared, met, unmet, unmeasured, outcomes[]{name, kind, direction, baseline, target, noiseEpsilon (a miss by less than this is a near miss), current, ts, status: met|unmet|unmeasured} (unmeasured = no reading, not a miss).",
+    run: (ctx) => viaJson(ctx, "/api/outcomes", collectOutcomes),
+  },
+  "target-boards": {
+    help: `Open issues of every active Target in the registry (first ${ISSUE_LIMIT} each). Fields: boards[]{id, repo, open, truncated, byLabel, samples} (as \`board\`), failed[]{id, repo, code}, inactive[]{id, lifecycle}. Fails as a whole when the registry or every board is unreadable.`,
+    run: async (ctx) => {
+      const response = await ctx.a.getJson("/api/targets");
+      if (response.ok !== true) return response;
+      const targets = parseTargets(response.data);
+      if (targets.ok !== true) return targets;
+      const active = targets.data.filter(isActiveTarget);
+      const reads = await Promise.all(
+        active.map(async (target): Promise<TargetBoardRead> => ({ target, ...(await ctx.a.openIssues(ISSUE_LIMIT, target.repo)) })),
+      );
+      return collectTargetBoards(reads, targets.data.filter((t) => !isActiveTarget(t)), ISSUE_LIMIT);
+    },
   },
 };
 

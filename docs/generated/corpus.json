@@ -580,6 +580,12 @@
       "title": "Hydra Issue Research"
     },
     {
+      "path": "docs/operator-playbooks/hydra-next.md",
+      "tier": "playbook",
+      "route": "/docs/skill/hydra-next",
+      "title": "Hydra Next"
+    },
+    {
       "path": "docs/operator-playbooks/hydra-pr-rebase.md",
       "tier": "playbook",
       "route": "/docs/skill/hydra-pr-rebase",

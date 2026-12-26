@@ -5,28 +5,35 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ATTENTION_ITEM_CAP,
   REDIS_BACKUP_STALE_HOURS,
   WIRING_GRACE_DAYS,
   WIRING_SLO_DAYS,
   collectAgentMemory,
   collectAlerts,
+  collectAllocation,
   collectArchitecture,
+  collectAttention,
   collectBoard,
   collectCostByClass,
   collectCycles,
   collectJournalErrors,
   collectKillChain,
   collectMemory,
+  collectOutcomes,
+  collectParked,
   collectRedisBackup,
   collectRedisServer,
   collectReframeSaves,
   collectScheduler,
+  collectTargetBoards,
   collectTargetGit,
   collectTimers,
   collectToday,
   daysPastGrace,
   fail,
   learningAgents,
+  parseTargets,
   renderText,
   repoTimerUnits,
   skip,
@@ -36,6 +43,7 @@ import {
   type CollectorResult,
 } from "../scripts/ops-collect-logic.ts";
 import { COLLECTORS, helpText, listDirFiles, run, type Adapters } from "../scripts/ops-collect.ts";
+import type { UnmeteredReason } from "../src/schemas/allocation-query.ts";
 import { decideRedisBackup } from "../src/watchdog/redis-backup.ts";
 import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
@@ -622,6 +630,177 @@ describe("reframe-saves, cost-by-class, today, architecture", () => {
   });
 });
 
+describe("attention, parked, allocation, outcomes, target-boards", () => {
+  const bucket = (name: string, over = {}) => ({ bucket: name, sourcesOk: true, sourceErrors: [], ...over });
+
+  test("attention keeps the feed's order, the line each item crossed and what it waits on", () => {
+    const d = data(
+      collectAttention({
+        buckets: [bucket("prs-not-landing")],
+        items: [
+          { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", crossedAt: "2026-06-14", thresholdLabel: "why1", detail: "blocked on #5", action: null },
+          { bucket: "target-items", key: "k2", title: "second" },
+        ],
+      }),
+    );
+    assert.deepEqual(d.items, [
+      { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", since: "2026-06-14", why: "why1", detail: "blocked on #5", causes: [], action: null },
+      { bucket: "target-items", key: "k2", title: "second", url: null, since: null, why: "", detail: null, causes: [], action: null },
+    ]);
+  });
+
+  test("attention takes the first action runnable outside the dashboard, with its own label", () => {
+    const action = {
+      recommended: { label: "Unblock", route: "/x" },
+      alternatives: [{ label: "Close", route: "/y" }, { label: "Walk it", command: "/hydra-review" }],
+    };
+    const d = data(collectAttention({ buckets: [], items: [{ action }] }));
+    assert.deepEqual(d.items[0].action, { label: "Walk it", command: "/hydra-review" });
+  });
+
+  test("attention prefers the recommended action when it has a command", () => {
+    const action = { recommended: { label: "Land it", command: "/a" }, alternatives: [{ label: "Close", command: "/b" }] };
+    const d = data(collectAttention({ buckets: [], items: [{ action }] }));
+    assert.deepEqual(d.items[0].action, { label: "Land it", command: "/a" });
+  });
+
+  test("attention keeps every cause of an aggregate row, each with its own action", () => {
+    const cause = (line: string) => ({ line, detail: `since ${line}`, action: { recommended: { label: line, command: `/${line}` } } });
+    const d = data(collectAttention({ buckets: [], items: [{ subLines: [cause("paused"), cause("sha-drift")] }] }));
+    assert.deepEqual(d.items[0].causes, [
+      { line: "paused", detail: "since paused", action: { label: "paused", command: "/paused" } },
+      { line: "sha-drift", detail: "since sha-drift", action: { label: "sha-drift", command: "/sha-drift" } },
+    ]);
+  });
+
+  test("attention names a bucket whose source failed, so its emptiness is not read as clear", () => {
+    const d = data(
+      collectAttention({ items: [], buckets: [bucket("a"), bucket("b", { sourcesOk: false, sourceErrors: ["gh down"] })] }),
+    );
+    assert.deepEqual(d.unreadable, [{ bucket: "b", errors: ["gh down"] }]);
+  });
+
+  test("attention caps the rows it returns, says so, and still reports the full count", () => {
+    const d = data(collectAttention({ buckets: [], items: Array.from({ length: ATTENTION_ITEM_CAP + 3 }, () => ({})) }));
+    assert.equal(d.items.length, ATTENTION_ITEM_CAP);
+    assert.equal(d.total, ATTENTION_ITEM_CAP + 3);
+    assert.equal(d.truncated, true);
+  });
+
+  test("attention at exactly the row cap is not truncated", () => {
+    const d = data(collectAttention({ buckets: [], items: Array.from({ length: ATTENTION_ITEM_CAP }, () => ({})) }));
+    assert.equal(d.truncated, false);
+  });
+
+  test("parked returns every row of the lane, oldest first", () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({ number: i, title: `t${i}`, url: "u", createdAt: daysAgo(i) }));
+    const d = data(collectParked({ items, sourcesOk: true }));
+    assert.equal(d.count, items.length);
+    assert.deepEqual(d.items.map((o) => o.number), items.map((i) => i.number).reverse());
+  });
+
+  test("parked reports whether the lane is at its cap", () => {
+    for (const capReached of [true, false]) assert.equal(data(collectParked({ items: [], sourcesOk: true, capReached })).capReached, capReached);
+  });
+
+  test("a parked lane whose source failed is a failure, not an empty lane", () => {
+    assert.equal(failure(collectParked({ items: [], sourcesOk: false })).code, "source-failed");
+  });
+
+  test("allocation sets each line's configured share against the share it used", () => {
+    const d = data(
+      collectAllocation({ metered: true, windowMs: 7 * DAY, lines: [{ line: "acme", setShare: 75, actualShare: 0.1089, active: false, paused: true }] }),
+    );
+    assert.equal(d.metered, true);
+    assert.equal(d.windowHours, 168);
+    assert.deepEqual(d.lines, [{ line: "acme", active: false, paused: true, setSharePct: 75, actualSharePct: 11 }]);
+  });
+
+  test("allocation reports used share as unknown while usage is unmetered", () => {
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "ledger-stalled" satisfies UnmeteredReason, lines: [{ line: "acme", setShare: 75, actualShare: 0 }] }));
+    assert.equal(d.metered, false);
+    assert.equal(d.unmeteredReason, "ledger-stalled");
+    assert.equal(d.lines[0].actualSharePct, null);
+  });
+
+  test("allocation tells a line with work from one without", () => {
+    const d = data(collectAllocation({ metered: true, lines: [{ line: "a", active: true }, { line: "b", active: false }] }));
+    assert.deepEqual(d.lines.map((l) => l.active), [true, false]);
+  });
+
+  test("a pause read that failed is unknown", () => {
+    assert.equal(data(collectAllocation({ metered: true, lines: [{ line: "acme", paused: null }] })).lines[0].paused, null);
+  });
+
+  test("a line with no pause of its own is not paused", () => {
+    assert.equal(data(collectAllocation({ metered: true, lines: [{ line: "orchestrator" }] })).lines[0].paused, false);
+  });
+
+  test("an unreadable registry leaves every line's activity unknown", () => {
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "registry-unreadable" satisfies UnmeteredReason, lines: [{ line: "acme", active: false }] }));
+    assert.equal(d.lines[0].active, null);
+  });
+
+  test("an invalid allocation file is a failure, not an allocation with no lines", () => {
+    assert.equal(failure(collectAllocation({ metered: false, unmeteredReason: "allocation-invalid" satisfies UnmeteredReason, lines: [] })).code, "allocation-invalid");
+  });
+
+  test("outcomes judges each reading in its declared direction", () => {
+    const d = data(
+      collectOutcomes({
+        outcomes: [
+          { name: "up-met", direction: "up", target: 2, current: 2 },
+          { name: "up-unmet", direction: "up", target: 2, current: 1 },
+          { name: "down-met", direction: "down", target: 20, current: 9 },
+          { name: "down-unmet", direction: "down", target: 20, current: 21 },
+        ],
+      }),
+    );
+    assert.deepEqual(d.outcomes.map((o) => o.status), ["met", "unmet", "met", "unmet"]);
+    assert.deepEqual([d.met, d.unmet], [2, 2]);
+  });
+
+  test("an outcome with no reading is unmeasured, neither met nor unmet", () => {
+    const d = data(collectOutcomes({ outcomes: [{ name: "x", direction: "down", target: 20, current: null }] }));
+    assert.deepEqual([d.met, d.unmet, d.unmeasured], [0, 0, 1]);
+  });
+
+  test("an outcome with no target is unmeasured", () => {
+    assert.equal(data(collectOutcomes({ outcomes: [{ name: "x", direction: "up", target: null, current: 3 }] })).unmeasured, 1);
+  });
+
+  test("outcomes carries the declared noise, so a near miss can be told from a miss", () => {
+    const d = data(collectOutcomes({ outcomes: [{ direction: "down", target: 0, noise_epsilon: 12.75, current: 2.8 }] }));
+    assert.deepEqual([d.outcomes[0].status, d.outcomes[0].noiseEpsilon], ["unmet", 12.75]);
+  });
+
+  test("a degraded registry is a failure with its own code, not a fleet of zero Targets", () => {
+    assert.equal(failure(parseTargets({ ok: false, code: "registry-missing", targets: [] })).code, "registry-missing");
+  });
+
+  test("target-boards keeps the readable boards and lists the failed ones", () => {
+    const target = (id: string) => ({ id, repo: `o/${id}`, lifecycle: "active" });
+    const d = data(collectTargetBoards([{ target: target("a"), rows: [{ number: 1, labels: ["x"] }] }, { target: target("b"), error: "gh-failed" }], [], 200));
+    assert.deepEqual(d.boards.map((b) => [b.id, b.byLabel]), [["a", { x: 1 }]]);
+    assert.deepEqual(d.failed, [{ id: "b", repo: "o/b", code: "gh-failed" }]);
+  });
+
+  test("target-boards with no active Target is an empty fleet", () => {
+    assert.deepEqual(data(collectTargetBoards([], [], 200)).boards, []);
+  });
+
+  test("target-boards fails as a whole when every board read failed", () => {
+    const target = { id: "a", repo: "o/a", lifecycle: "active" };
+    assert.equal(failure(collectTargetBoards([{ target, error: "gh-failed" }], [], 200)).code, "target-boards-unavailable");
+  });
+
+  test("a response of the wrong shape is a coded failure for each of them", () => {
+    for (const collect of [collectAttention, collectParked, collectAllocation, collectOutcomes, parseTargets]) {
+      for (const raw of [null, {}, []]) assert.equal(failure(collect(raw)).code, "bad-input", collect.name);
+    }
+  });
+});
+
 describe("--text renderers for cycles, board and memory", () => {
   /** One unindented summary line, then only two-space-indented rows. */
   function assertShape(name: string, out: string) {
@@ -936,6 +1115,66 @@ describe("ops-collect CLI, in process", () => {
     assert.match(out.collectors.today.data.mergesNote, /http-error/);
   });
 
+  test("each operator-decision collector reads its own route and summarises that route's shape", async () => {
+    const responses: Record<string, [string, Record<string, unknown>]> = {
+      attention: ["/api/attention/feed", { items: [], buckets: [] }],
+      parked: ["/api/autopilot/hitl-grill", { items: [], sourcesOk: true }],
+      allocation: ["/api/allocation", { lines: [] }],
+      outcomes: ["/api/outcomes", { outcomes: [] }],
+      "target-boards": ["/api/targets", { ok: true, targets: [] }],
+    };
+    for (const [name, [route, body]] of Object.entries(responses)) {
+      const out = await runJson(["--collectors", name], {
+        getJson: async (path) => (path === route ? { ok: true, data: body } : fail("wrong-route", path)),
+      });
+      assert.equal(out.collectors[name].ok, true, `${name}: ${JSON.stringify(out.collectors[name])}`);
+    }
+  });
+
+  test("target-boards reads no board when the registry is unreachable or degraded", async () => {
+    const answers: Array<[string, Awaited<ReturnType<Adapters["getJson"]>>]> = [
+      ["unreachable", fail("unreachable", "down")],
+      ["registry-missing", { ok: true, data: { ok: false, code: "registry-missing", targets: [] } }],
+    ];
+    for (const [code, answer] of answers) {
+      let reads = 0;
+      const out = await runJson(["--collectors", "target-boards"], {
+        getJson: async () => answer,
+        openIssues: async () => {
+          reads++;
+          return { rows: [] };
+        },
+      });
+      assert.equal(out.collectors["target-boards"].code, code);
+      assert.equal(reads, 0);
+    }
+  });
+
+  test("target-boards reads the board of every active Target and only names the others", async () => {
+    const asked: Array<string | undefined> = [];
+    const out = await runJson(["--collectors", "target-boards"], {
+      getJson: async () => ({
+        ok: true,
+        data: {
+          ok: true,
+          targets: [
+            { id: "a", repo: "o/a", lifecycle: "active" },
+            { id: "b", repo: "o/b", lifecycle: "active" },
+            { id: "old", repo: "o/old", lifecycle: "retired" },
+          ],
+        },
+      }),
+      openIssues: async (_limit, repo) => {
+        asked.push(repo);
+        return { rows: [] };
+      },
+    });
+    assert.deepEqual(asked, ["o/a", "o/b"]);
+    const d = out.collectors["target-boards"].data;
+    assert.deepEqual(d.boards.map((b: { id: string }) => b.id), ["a", "b"]);
+    assert.deepEqual(d.inactive, [{ id: "old", lifecycle: "retired" }]);
+  });
+
   test("today flags a merge list that hit the request limit inside the window", async () => {
     const items = Array.from({ length: 50 }, (_, i) => ({ prNumber: i, mergedAt: new Date(NOW - (i + 1) * 60_000).toISOString() }));
     const out = await runJson(["--collectors", "today"], {
@@ -1029,10 +1268,10 @@ function fencedBlocks(markdown: string): string[] {
 }
 
 describe("operator playbooks that read through ops-collect", () => {
-  const playbooks = ["hydra-architect.md", "hydra-doctor.md"];
+  const playbooks = ["hydra-architect.md", "hydra-doctor.md", "hydra-next.md"];
 
-  test("the doctor and digest command lines keep stderr visible and keep the unavailable fallback", () => {
-    for (const name of ["hydra-doctor.md", "hydra-digest.md"]) {
+  test("the doctor, digest and next command lines keep stderr visible and keep the unavailable fallback", () => {
+    for (const name of ["hydra-doctor.md", "hydra-digest.md", "hydra-next.md"]) {
       const body = readFileSync(new URL(`../docs/operator-playbooks/${name}`, import.meta.url), "utf8");
       const cmds = body.split("\n").filter((l) => l.includes("scripts/ops-collect.ts") && l.startsWith("cd ~/hydra"));
       assert.ok(cmds.length > 0, name);
