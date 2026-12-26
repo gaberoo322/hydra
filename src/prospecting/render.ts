@@ -1,18 +1,18 @@
-import { NEW_ENTRANT_SHARE } from "./lenses.ts";
 import type {
   Assessment,
   Brief,
-  EffectiveValue,
   EvidenceRecord,
   LensResult,
   Measure,
   Slate,
   SlateFullEntry,
+  TradingProfile,
+  VerdictBound,
 } from "./types.ts";
 
 /**
  * Pure markdown rendering for a Slate or one Assessment. No I/O, no clock: the date is an input,
- * and a derived yield or reach is read from the Lens result, never recomputed here.
+ * and the net-edge margin and the days to a verdict are read from the Lens results, never recomputed here.
  */
 
 const MARKER_PREFIX = "<!-- prospect-slate-names: ";
@@ -32,7 +32,7 @@ function money(n: number): string {
   return `$${Math.round(n).toLocaleString("en-US")}`;
 }
 
-/** Researcher-supplied text (a quote, a label, a name) on one line: the renderer's one whitespace collapse. */
+/** Researcher-supplied text (a quote, a mechanism, a name) on one line: the renderer's one whitespace collapse. */
 function oneLine(s: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
@@ -41,8 +41,13 @@ function citation(r: EvidenceRecord): string {
   return `${r.url} (retrieved ${r.retrievedAt}): "${oneLine(r.quote)}"`;
 }
 
+/** Drops the floating-point tail a product of cited numbers can carry. */
+function tidy(n: number): number {
+  return Number(n.toPrecision(12));
+}
+
 function rangeText(low: number, high: number): string {
-  return low === high ? `${low}` : `${low} to ${high}`;
+  return low === high ? `${tidy(low)}` : `${tidy(low)} to ${tidy(high)}`;
 }
 
 function measureLines(label: string, m: Measure | null): string[] {
@@ -50,60 +55,59 @@ function measureLines(label: string, m: Measure | null): string[] {
   return [`  - ${label}: ${rangeText(m.low, m.high)} — ${citation(m)}`];
 }
 
-/** Drops the floating-point tail a product of cited numbers can carry. */
-function tidy(n: number): number {
-  return Number(n.toPrecision(12));
+function profileSummary(p: TradingProfile): string {
+  return `${p.edgeSource} / ${p.instrumentClass} / ${p.venue} / ${p.holdingPeriod}`;
 }
 
-/** The line that marks a derived value and states how the core worked it out; none for a cited one. */
-function derivedLines(label: string, v: EffectiveValue | undefined, working: string): string[] {
-  if (!v?.derived) return [];
-  return [`  - ${label} (derived): ${rangeText(tidy(v.low), tidy(v.high))} — ${working}`];
+function profileLines(p: TradingProfile): string[] {
+  return [
+    `Trading profile: edge source ${p.edgeSource}; instrument class ${p.instrumentClass}; venue ${oneLine(p.venue)}; holding period ${oneLine(p.holdingPeriod)}; required data ${oneLine(p.requiredData)}.`,
+  ];
 }
 
-/** Every typed number or flag the researcher supplied for one lens, plus any value derived from them, as bullet lines. */
+/** Days for a bound; Infinity means no honest answer is reachable. */
+function daysText(n: number): string {
+  return Number.isFinite(n) ? `${Math.round(n * 10) / 10}` : "never (net edge at or below zero)";
+}
+
+function tradesText(n: number): string {
+  return Number.isFinite(n) ? `${n}` : "unbounded (net edge at or below zero)";
+}
+
+function boundText(b: VerdictBound): string {
+  return `${tradesText(b.requiredTrades)} trades required, ${b.usableHistory} usable history, ${daysText(b.days)} days`;
+}
+
+/** Every typed number or flag the researcher supplied for one lens, plus the values the core recorded, as bullet lines. */
 function evidenceLines(r: LensResult): string[] {
   const ev = r.evidence;
   if (!ev) return [];
   const lines = ev.evidence.map((e) => `  - ${citation(e)}`);
   switch (ev.lens) {
-    case "fragility":
-      lines.push(`  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; venue access restricted: ${ev.venueAccessRestricted}; single channel: ${ev.singleChannel}`);
-      break;
-    case "hydra-fit":
-      lines.push(`  - revenue API: ${ev.revenueApi ?? "none"}`);
-      lines.push(...measureLines("operator hours per week (month 6)", ev.operatorHoursPerWeek));
-      lines.push(...measureLines("build cost (% of weekly quota)", ev.buildCostPct));
-      break;
-    case "demand":
-      lines.push(...measureLines("demand signal", ev.demandSignal));
-      break;
-    case "reach":
-      lines.push(`  - needs audience: ${ev.needsAudience}`);
-      lines.push(`  - incumbents own results: ${ev.incumbentsOwnResults}; AI answers absorb query: ${ev.aiAnswersAbsorbQuery}`);
-      lines.push(...measureLines("reach", ev.reach));
-      for (const c of ev.comparables ?? []) lines.push(...measureLines(`reach comparable: ${oneLine(c.name)}`, c));
+    case "access":
       lines.push(
-        ...derivedLines(
-          "reach",
-          r.effective,
-          `high bound is the smallest comparable's low bound; low bound is that times the new-entrant share of ${NEW_ENTRANT_SHARE}`,
-        ),
+        `  - depends on ToS or legal violation: ${ev.dependsOnTosOrLegalViolation}; venue access restricted: ${ev.venueAccessRestricted}; no trading API: ${ev.noTradingApi}`,
       );
+      lines.push(...measureLines("minimum account (USD)", ev.minAccountUsd));
       break;
-    case "yield":
-      lines.push(...measureLines("yield per unit", ev.yieldPerUnit));
-      for (const f of ev.factors ?? []) lines.push(...measureLines(`yield factor: ${oneLine(f.label)}`, f));
-      lines.push(
-        ...derivedLines("yield per unit", r.effective, "the factors' low bounds multiplied, to their high bounds multiplied"),
-        ...measureLines("run-cost floor", ev.runCostFloor),
-      );
+    case "edge":
+      lines.push(`  - mechanism: ${ev.mechanism === null || ev.mechanism.trim() === "" ? "none named" : oneLine(ev.mechanism)}`);
+      lines.push(...measureLines("gross edge per trade", ev.grossEdge));
+      lines.push(...measureLines("round-trip cost per trade", ev.roundTripCost));
+      if (r.netEdge) lines.push(`  - net edge margin per trade: ${rangeText(r.netEdge.low, r.netEdge.high)}`);
       break;
-    case "run-cost":
-      lines.push(...measureLines("run cost ($/month)", ev.runCost));
+    case "testability":
+      lines.push(...measureLines("dispersion per trade", ev.dispersion));
+      lines.push(...measureLines("trades per day", ev.tradesPerDay));
+      lines.push(...measureLines("history trades", ev.historyTrades));
+      lines.push(`  - LLM-derived signal: ${ev.llmDerivedSignal}; history recorded live: ${ev.historyRecordedLive}`);
+      if (r.testability) {
+        lines.push(`  - optimistic: ${boundText(r.testability.optimistic)}`);
+        lines.push(`  - pessimistic: ${boundText(r.testability.pessimistic)}`);
+      }
       break;
-    case "time-to-first-dollar":
-      lines.push(...measureLines("days to first dollar", ev.days));
+    case "economics":
+      lines.push(...measureLines("fixed monthly cost (USD)", ev.fixedMonthlyCostUsd));
       break;
   }
   return lines;
@@ -113,10 +117,28 @@ function lensBlock(r: LensResult): string[] {
   return [`- **${r.lens}**: ${r.verdict} — ${r.reason}`, ...evidenceLines(r)];
 }
 
-function profitLine(a: Assessment): string {
-  const build = a.buildCostPct === null ? "unknown" : `${a.buildCostPct}%`;
-  const days = a.daysToFirstDollar === null ? "unknown" : `${a.daysToFirstDollar}`;
-  return `Month-6 profit ${money(a.profit.low)} to ${money(a.profit.high)} per month; build cost ${build} of weekly quota; score ${a.score.toFixed(2)}; days to first dollar ${days}.`;
+/** The edge, cost, required-trade and days-to-verdict figures the core recorded; says so when none were computed. */
+function figureLines(a: Assessment): string[] {
+  const edge = a.lenses.find((r) => r.lens === "edge");
+  const test = a.lenses.find((r) => r.lens === "testability");
+  const lines: string[] = [];
+  const ev = edge?.evidence;
+  if (ev?.lens === "edge" && edge?.netEdge && ev.grossEdge && ev.roundTripCost) {
+    lines.push(
+      `Edge per trade: gross ${rangeText(ev.grossEdge.low, ev.grossEdge.high)}; round-trip cost ${rangeText(ev.roundTripCost.low, ev.roundTripCost.high)}; net margin ${rangeText(edge.netEdge.low, edge.netEdge.high)}.`,
+    );
+  } else {
+    lines.push("Edge per trade: unevidenced.");
+  }
+  if (test?.testability) {
+    const { optimistic, pessimistic } = test.testability;
+    lines.push(
+      `Required trades: ${tradesText(optimistic.requiredTrades)} optimistic, ${tradesText(pessimistic.requiredTrades)} pessimistic. Days to a verdict: ${daysText(optimistic.days)} optimistic, ${daysText(pessimistic.days)} pessimistic.`,
+    );
+  } else {
+    lines.push("Required trades and days to a verdict: unevidenced.");
+  }
+  return lines;
 }
 
 function gapLines(a: Assessment): string[] {
@@ -124,14 +146,14 @@ function gapLines(a: Assessment): string[] {
   return ["Evidence gaps:", ...a.evidenceGaps.map((g) => `- ${g.lens} / ${g.field}: ${g.reason}`)];
 }
 
-/** One Prospect's Assessment as markdown: every lens verdict, profit range and evidence gaps. */
+/** One Prospect's Assessment as markdown: every lens verdict, the edge figures and evidence gaps. */
 export function renderAssessment(a: Assessment): string {
   const out = [
     `### ${a.prospect.name}`,
     "",
-    `Revenue model: ${a.prospect.revenueModel}`,
+    ...profileLines(a.prospect.profile),
     "",
-    profitLine(a),
+    ...figureLines(a),
     "",
     a.killedBy ? `Killed by ${a.killedBy.lens}: ${a.killedBy.reason}` : "Not killed by any lens.",
     "",
@@ -150,16 +172,16 @@ function fullEntry(e: SlateFullEntry): string {
   return [
     `### ${e.rank}. ${a.prospect.name}`,
     "",
-    `Revenue model: ${a.prospect.revenueModel}`,
+    ...profileLines(a.prospect.profile),
     "",
-    profitLine(a),
+    ...figureLines(a),
     "",
     "Lens verdicts:",
     ...a.lenses.flatMap(lensBlock),
     "",
     ...gapLines(a),
     "",
-    "Validation experiment (designed, never run):",
+    "Validation experiment (a throwaway data study, designed and never run):",
     `- Hypothesis: ${x.hypothesis}`,
     `- Method: ${x.method}`,
     `- Cost: ${money(x.costUsd)}; duration: ${x.durationDays} days`,
@@ -208,8 +230,8 @@ export function renderSlate(slate: Slate, ctx: RenderContext): string {
   if (slate.rows.length === 0) {
     out.push("None.");
   } else {
-    out.push("| Prospect | Revenue model | Rank or killing lens |", "|---|---|---|");
-    for (const r of slate.rows) out.push(`| ${cell(r.name)} | ${cell(r.revenueModel)} | ${cell(r.note)} |`);
+    out.push("| Prospect | Trading profile | Rank or killing lens |", "|---|---|---|");
+    for (const r of slate.rows) out.push(`| ${cell(r.name)} | ${cell(profileSummary(r.profile))} | ${cell(r.note)} |`);
   }
   out.push("", `${MARKER_PREFIX}${encodeNames(slateNames(slate))} -->`, "");
   return out.join("\n");

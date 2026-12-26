@@ -8,7 +8,7 @@ import {
   type SpawnFn,
 } from "../claude-cli/exec.ts";
 import { logger } from "../logger.ts";
-import { emptyEvidence, MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "./lenses.ts";
+import { BANKROLL_USD, emptyEvidence, MAX_DAYS_TO_VERDICT } from "./lenses.ts";
 import {
   jsonSchemaFor,
   LENS_SCHEMAS,
@@ -16,13 +16,16 @@ import {
   parseProposal,
   PROPOSAL_SCHEMA,
 } from "./researcher-schema.ts";
-import type {
-  Brief,
-  BudgetExhausted,
-  Lens,
-  LensEvidence,
-  Prospect,
-  ProspectResearcher,
+import { LISTED_TARGET_PROFILES } from "./target-profiles.ts";
+import {
+  EDGE_SOURCES,
+  INSTRUMENT_CLASSES,
+  type Brief,
+  type BudgetExhausted,
+  type LensEvidence,
+  type Prospect,
+  type ProspectResearcher,
+  type ResearchedLens,
 } from "./types.ts";
 
 /**
@@ -55,25 +58,17 @@ export interface WeeklyMeterReading {
 
 type WeeklyMeter = () => Promise<WeeklyMeterReading | null>;
 
-/** Diagnostic code for one proposed item the proposal parser dropped as ungrounded. */
-export const UNGROUNDED_PROPOSAL_CODE = "ungrounded-proposal";
-
-/**
- * Diagnostic code for a supplied list (factors, comparables, comparable names) that was malformed
- * and so read as empty. The rest of the answer is kept.
- */
-export const DISCARDED_LIST_CODE = "discarded-list";
+/** Diagnostic code for one proposed item the proposal parser dropped for an incomplete or out-of-list trading profile. */
+export const INCOMPLETE_PROFILE_CODE = "incomplete-profile";
 
 /**
  * Every diagnostic a researcher call can record. Discriminate on this, never on `detail`. Only a
- * code recorded by a spawned investigate call counts toward `degradation()`, a discarded list
- * included: the answer is kept but evidence was lost. Anything recorded by `propose` (a dropped
- * item, a discarded list) and a `meter-unavailable` refusal, which never spawns, are recorded but
- * are not degradations.
+ * code recorded by a spawned investigate call counts toward `degradation()`. Anything recorded by
+ * `propose` (a dropped item) and a `meter-unavailable` refusal, which never spawns, are recorded
+ * but are not degradations.
  */
 type ResearcherDiagnosticCode =
-  | typeof UNGROUNDED_PROPOSAL_CODE
-  | typeof DISCARDED_LIST_CODE
+  | typeof INCOMPLETE_PROFILE_CODE
   | "spawn-failed"
   | "claude-cli-timeout"
   | "cli-exit-nonzero"
@@ -155,31 +150,17 @@ export function createHttpWeeklyMeter(
 const OPERATOR_JURISDICTION = "the United States";
 
 /**
- * The one definition of a unit of reach. The Reach and Yield guides both embed it, so a comparable's
- * size and a yield's factors are stated per the same unit.
+ * The one statement of the unit edge, cost and dispersion are given in. The Edge and Testability
+ * guides both embed it, so a gross edge, a round-trip cost and a dispersion are stated per the same unit.
  */
-export const REACH_UNIT =
-  "A unit of reach is one person who reaches the product in a month (a visitor, installer or viewer), not a paying customer.";
+export const TRADE_UNIT =
+  "Edge, cost and dispersion are per trade, as a fraction of the capital committed to that trade (0.002 means 0.2%).";
 
-/** The Lenses whose prompt carries the comparable names a Prospect was proposed with. */
-export const COMPARABLE_NAME_LENSES: readonly Lens[] = ["reach", "yield"];
-
-/** What a discarded-list diagnostic says after naming the field or the proposal item. */
-const DISCARDED_LIST_DETAIL = "the supplied list was malformed and was read as empty";
-
-const LENS_GUIDE: Record<Lens, string> = {
-  fragility:
-    `Does the business depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does a venue or platform the revenue model REQUIRES restrict the operator's access TODAY (venueAccessRestricted): a ban, a geo-restriction, or close-only/reduce-only status for an operator in ${OPERATOR_JURISDICTION} or its account class? A venue that is open today but could revoke access is NOT this flag; that is singleChannel. Does it rely on a single acquisition or revenue channel (singleChannel)?`,
-  "hydra-fit":
-    `Name the API through which revenue is readable (Stripe, AdSense, Ad Manager, affiliate reporting) or null if none. Give the operator hours per week the business needs at month 6 (operatorHoursPerWeek). An operator hour is human-only work the agent cannot do itself: support inbox, content upkeep and rule updates count only their human share. The business does not exist yet, so do not return null just because it has no hours of its own: cite the weekly hours that the owner of a comparable existing business reports, with its url and quote, and set the range to cover how it differs. Occasional human work is a cost, not a disqualification; only a business needing above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week even at the low end is ruled out. Give the build cost as a percent of one weekly Claude quota (buildCostPct).`,
-  demand: "Give a measurable demand signal (searches per month, waitlists, comparable sales) as demandSignal.",
-  reach:
-    `Does the revenue model need an audience at all (needsAudience)? Set it false for a business that earns on its own capital (e.g. trading), where incumbentsOwnResults and aiAnswersAbsorbQuery are then ignored. Do incumbents own the results (incumbentsOwnResults)? Incumbent-owned results are not disqualifying on their own: a niche is ruled out only if the reach left to it cannot cover its run cost at its yield. Do AI answers absorb the query (aiAnswersAbsorbQuery)? ${REACH_UNIT} The business does not exist yet, so no page states its reach, and that is no reason to leave the answer empty. For an audience business, list in comparables at least ${MIN_COMPARABLES} named existing comparable products, each with its published size in that same unit (people reaching it per month: monthly users, visitors, installs or sales) as low and high, with its own url, retrievedAt and quote. Leave out a comparable whose size you cannot cite. The reach is derived from the comparables, pessimistically. Set reach itself only when a source states the month-6 monthly reach of this business, else null. When needsAudience is false the comparables are ignored: give reach as the deployable capacity (e.g. dollars of own capital the venue's liquidity can absorb per month).`,
-  yield:
-    `${REACH_UNIT} Yield is the dollars per month that one such unit brings in. No page states that for a business that does not exist yet, so give it as factors: a list of labelled, separately cited numbers whose product is dollars per unit of reach per month. Examples: a comparable product's monthly price times a published free-to-paid conversion rate; an ad rate stated per single view; an affiliate commission rate times an average order value times a click-to-purchase rate. Because a unit of reach is not a paying customer, the factors of a paid product must include a conversion rate. State each factor per single unit (an ad rate of 5 dollars per thousand views is 0.005), never negative, each with its own label, low, high, url, retrievedAt and quote; they are multiplied together. If a factor the product needs cannot be cited, return an empty factors list instead of leaving that factor out: a partial product overstates the yield. Set yieldPerUnit only when a source states the yield directly, else null; when reach is capacity it is the monthly return per dollar of capacity and may be negative. Also give the minimum monthly run cost (runCostFloor, dollars).`,
-  "run-cost": "Give the all-in monthly run cost in dollars (runCost).",
-  "time-to-first-dollar":
-    "Give days from start to first revenue (days), and a validation experiment (costUsd at most 100, durationDays at most 14, with a kill criterion written in advance). Design it only; it is never run.",
+const LENS_GUIDE: Record<ResearchedLens, string> = {
+  access: `Can an operator in ${OPERATOR_JURISDICTION} trade this through an API with a $${BANKROLL_USD} account? Does it depend on violating a platform's terms of service or the law (dependsOnTosOrLegalViolation)? Does the venue ban, geo-restrict or limit a resident of ${OPERATOR_JURISDICTION} to close-only or reduce-only status TODAY (venueAccessRestricted)? A venue that is open today but could revoke access is NOT this flag. Is there no trading API at all (noTradingApi)? Give the smallest account the venue or strategy needs in dollars (minAccountUsd).`,
+  edge: `Who is on the other side of this trade, and why do they keep paying (mechanism)? Name the counterparty and the reason in a sentence; null if you cannot name one. ${TRADE_UNIT} Give the gross edge (grossEdge, may be negative) and the round-trip cost (roundTripCost: fees, spread and slippage for opening and closing), each with its own citation. A published edge is usually before costs and after survivorship: give the range the sources support, not the best case.`,
+  testability: `How long until an honest answer about the edge? ${TRADE_UNIT} Give the per-trade standard deviation of the net return (dispersion), the trades per day the strategy would make (tradesPerDay), and the number of trades of point-in-time history that could already be tested without look-ahead (historyTrades; null if none). Is the signal produced or scored by a language model (llmDerivedSignal)? A model scoring an old post may know what happened next, so set historyRecordedLive true only when the signal history was stored at the time, with a timestamp and the model version. Also design a validation experiment: a throwaway data study of the edge, costUsd at most 100, durationDays at most 14, with a kill criterion written in advance. No Target repo is created until it passes. Design it only; it is never run. The core needs an answer within ${MAX_DAYS_TO_VERDICT} days.`,
+  economics: `Give the fixed monthly cost in dollars of running this at a $${BANKROLL_USD} bankroll: market data, platform or API fees that do not scale with trades, and hosting (fixedMonthlyCostUsd).`,
 };
 
 const EVIDENCE_RULE =
@@ -189,26 +170,27 @@ function header(): string {
   return `${PROSPECT_SENTINEL}\n`;
 }
 
+function profileSummary(p: Prospect["profile"]): string {
+  return `edge source ${p.edgeSource}, instrument class ${p.instrumentClass}, venue ${p.venue}, holding period ${p.holdingPeriod}, required data ${p.requiredData}`;
+}
+
 function proposePrompt(brief: Brief, today: string): string {
   const seeds = brief.seeds?.length ? `Operator seeds: ${brief.seeds.join("; ")}.` : "No operator seeds.";
   const exclude = brief.exclude?.length ? `Do not propose any of these: ${brief.exclude.join("; ")}.` : "";
+  const listed = LISTED_TARGET_PROFILES.map((t) => `${t.targetId} (${profileSummary(t.profile)})`).join("; ");
   return (
     header() +
-    `Today is ${today}. Use web search to propose 12 candidate small businesses that a software agent could build and run with little human labour. Any revenue model is in scope (ads, utility tools, affiliate, lead-gen, micro-SaaS, data/API, extensions, templates); do not assume one. Propose a specific product, not a category. Each candidate must name in comparableNames at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue; a candidate that names fewer is discarded. Search where prices and revenue are published: store and marketplace listings with prices, sales or install counts, pricing pages, and founders' public revenue reports. ${seeds} ${exclude}\n` +
+    `Today is ${today}. Use web search to propose 12 candidate trading apps that trade the operator's own capital, each different enough to be its own repo. Only own-capital trading: no small businesses and no audience products. Propose a specific strategy, not a category. Every candidate needs a complete trading profile: edgeSource (one of ${EDGE_SOURCES.join(", ")}), instrumentClass (one of ${INSTRUMENT_CLASSES.join(", ")}), venue, holdingPeriod and requiredData; a candidate with an incomplete profile or a value outside those lists is discarded. Use "other" only when no listed value fits: it never counts as distinct from a listed Target. Existing Targets, which a candidate must differ from in edge source or instrument class: ${listed}. A new Target needs a different source of edge, not the same signals on another market. ${seeds} ${exclude}\n` +
     `Respond with ONLY a JSON object matching this JSON schema, no prose:\n${jsonSchemaFor(PROPOSAL_SCHEMA)}`
   );
 }
 
-function investigatePrompt(lens: Lens, prospect: Prospect, today: string): string {
-  const comparableNames =
-    COMPARABLE_NAME_LENSES.includes(lens) && prospect.comparableNames?.length
-      ? ` Existing comparable products to start from: ${prospect.comparableNames.join("; ")}.`
-      : "";
+function investigatePrompt(lens: ResearchedLens, prospect: Prospect, today: string): string {
   return (
     header() +
-    `Today is ${today}. Use web search to research one lens of one candidate business.\n` +
+    `Today is ${today}. Use web search to research one lens of one candidate own-capital trading app.\n` +
     "You MUST run at least one WebSearch before answering; an answer given without searching is discarded.\n" +
-    `Business: ${prospect.name}. Revenue model: ${prospect.revenueModel}.${prospect.description ? ` Description: ${prospect.description}.` : ""}${comparableNames}\n` +
+    `Candidate: ${prospect.name}. Trading profile: ${profileSummary(prospect.profile)}.${prospect.description ? ` Description: ${prospect.description}.` : ""}\n` +
     `Lens: ${lens}. ${LENS_GUIDE[lens]}\n${EVIDENCE_RULE}\n` +
     `Report facts only; do not give a verdict. Respond with ONLY a JSON object matching this JSON schema, with "lens" set to "${lens}", no prose:\n${jsonSchemaFor(LENS_SCHEMAS[lens])}`
   );
@@ -423,19 +405,12 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
         record("propose", "schema-invalid", parsed.detail);
         return [];
       }
-      for (const name of parsed.value.discardedLists) {
-        record("propose", DISCARDED_LIST_CODE, `${name}: comparableNames: ${DISCARDED_LIST_DETAIL}`);
-      }
       for (const d of parsed.value.dropped) {
-        record(
-          "propose",
-          UNGROUNDED_PROPOSAL_CODE,
-          `${d.name}: gives ${d.comparableCount} distinct comparable names, ${MIN_COMPARABLES} needed`,
-        );
+        record("propose", INCOMPLETE_PROFILE_CODE, `${d.name}: missing or invalid profile fields: ${d.fields.join(", ")}`);
       }
       return parsed.value.prospects;
     },
-    async investigate(lens: Lens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
+    async investigate(lens: ResearchedLens, prospect: Prospect): Promise<LensEvidence | BudgetExhausted> {
       const call = `investigate:${lens}:${prospect.name}`;
       if (!(await withinBudget(call))) return EXHAUSTED;
       investigations.calls++;
@@ -448,10 +423,6 @@ export function createClaudeResearcher(opts: ClaudeResearcherOptions = {}): Clau
       if (parsed.ok === false) {
         recordInvestigation(call, "schema-invalid", parsed.detail);
         return emptyEvidence(lens);
-      }
-      // The answer stands, but a supplied list was lost: one degraded call, whatever the field count.
-      if (parsed.discardedLists.length > 0) {
-        recordInvestigation(call, DISCARDED_LIST_CODE, `${parsed.discardedLists.join(", ")}: ${DISCARDED_LIST_DETAIL}`);
       }
       return parsed.value;
     },

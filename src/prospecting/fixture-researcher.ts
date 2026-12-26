@@ -3,10 +3,10 @@ import { parseProposal } from "./researcher-schema.ts";
 import type {
   Brief,
   BudgetExhausted,
-  Lens,
   LensEvidence,
   Prospect,
   ProspectResearcher,
+  ResearchedLens,
 } from "./types.ts";
 
 export interface FixtureResearcherTable {
@@ -14,11 +14,11 @@ export interface FixtureResearcherTable {
   prospects: Prospect[] | BudgetExhausted;
   /**
    * Raw researcher JSON for `propose()`. When set it goes through the production proposal parser
-   * in place of `prospects`, so an ungrounded item is dropped exactly as the real adapter drops it.
+   * in place of `prospects`, so an incomplete item is dropped exactly as the real adapter drops it.
    */
   proposalJson?: unknown;
   /** Canned `investigate()` results keyed by prospect name, then lens. */
-  lenses?: Record<string, Partial<Record<Lens, LensEvidence>>>;
+  lenses?: Record<string, Partial<Record<ResearchedLens, LensEvidence>>>;
   /** After this many calls (propose included) every call returns `budget-exhausted`. */
   callBudget?: number;
 }
@@ -48,7 +48,7 @@ export function createFixtureResearcher(table: FixtureResearcherTable): FixtureR
       dropped.push(...parsed.value.dropped.map((d) => d.name));
       return parsed.value.prospects;
     },
-    async investigate(lens: Lens, prospect: Prospect) {
+    async investigate(lens: ResearchedLens, prospect: Prospect) {
       if (spent()) return BUDGET;
       calls.push(`${lens}:${prospect.name}`);
       return table.lenses?.[prospect.name]?.[lens] ?? emptyEvidence(lens);

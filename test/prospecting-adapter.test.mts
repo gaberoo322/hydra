@@ -2,31 +2,41 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { deriveSkill, parseSentinel } from "../src/cost/token-breakdown.ts";
-import { NO_EVIDENCED_REVENUE_REASON } from "../src/prospecting/fold.ts";
-import { LENSES, MAX_OPERATOR_HOURS_PER_WEEK, MIN_COMPARABLES } from "../src/prospecting/lenses.ts";
+import { BANKROLL_USD, MAX_DAYS_TO_VERDICT } from "../src/prospecting/lenses.ts";
+import { LISTED_TARGET_PROFILES } from "../src/prospecting/target-profiles.ts";
 import {
-  COMPARABLE_NAME_LENSES,
   createClaudeResearcher,
-  DISCARDED_LIST_CODE,
   createHttpWeeklyMeter,
+  INCOMPLETE_PROFILE_CODE,
   PROSPECT_SENTINEL,
-  REACH_UNIT,
-  UNGROUNDED_PROPOSAL_CODE,
+  TRADE_UNIT,
   type WeeklyMeterReading,
 } from "../src/prospecting/claude-researcher.ts";
 import {
   decodeSlateNames,
+  EDGE_SOURCES,
+  INSTRUMENT_CLASSES,
   renderSlate,
   scout,
-  type Lens,
   type Prospect,
+  type TradingProfile,
 } from "../src/prospecting/index.ts";
-import { runProspect, type GhPort, type ProspectDeps } from "../scripts/prospect.ts";
+import { profileFromFlags, runProspect, type GhPort, type ProspectDeps } from "../scripts/prospect.ts";
 
 const NOW = new Date("2026-12-01T00:00:00Z");
 
 const rec = () => ({ url: "https://example.com/s", retrievedAt: "2026-11-01", quote: "quoted passage" });
 const meas = (low: number, high = low) => ({ ...rec(), low, high });
+
+/** A profile no listed Target shares, so Distinctness passes. */
+const PROFILE: TradingProfile = {
+  edgeSource: "volatility-premium",
+  instrumentClass: "equity-option",
+  venue: "CBOE",
+  holdingPeriod: "one week",
+  requiredData: "option chains",
+};
+const prospect = (name: string): Prospect => ({ name, profile: PROFILE });
 
 /** A spawn mock: each call answers with the next scripted behaviour. */
 type Behaviour = { stdout: string; code?: number; stderr?: string } | { never: true } | { throws: Error };
@@ -67,17 +77,16 @@ const fixedMeter = (percent = 10) => async (): Promise<WeeklyMeterReading> => ({
   emergencyStop: false,
 });
 
-/** Just enough comparable names for the proposal parser to keep an item. */
-const grounding = Array.from({ length: MIN_COMPARABLES }, (_, i) => `Existing Product ${i + 1}`);
-
 const proposal = (names: string[]) => ({
-  prospects: names.map((name) => ({ name, revenueModel: "affiliate", comparableNames: grounding })),
+  prospects: names.map((name) => ({ name, profile: PROFILE })),
 });
+
+const economicsAnswer = { lens: "economics", evidence: [], fixedMonthlyCostUsd: null };
 
 describe("claude researcher adapter", () => {
   it("reports a schema-invalid, timed-out or error-envelope response as an unknown lens, never a pass", async () => {
     for (const bad of [
-      { stdout: envelope({ lens: "fragility", evidence: "not-an-array" }) },
+      { stdout: envelope({ lens: "access", evidence: "not-an-array" }) },
       { stdout: envelope("this is not json at all") },
       { stdout: envelope("boom", true) },
       { never: true as const },
@@ -92,67 +101,40 @@ describe("claude researcher adapter", () => {
       const slate = await scout({}, researcher, { now: NOW });
       assert.equal(slate.full.length, 0);
       assert.equal(slate.rows.length, 1);
-      assert.deepEqual(slate.rows[0].killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
+      assert.equal(slate.rows[0].killedBy, null);
+      assert.match(slate.rows[0].note, /^ranked 1; access \/ minAccountUsd/);
       assert.ok(researcher.diagnostics.length >= 1);
-      assert.equal(researcher.diagnostics[0].call, "investigate:fragility:P");
+      assert.equal(researcher.diagnostics[0].call, "investigate:access:P");
     }
   });
 
   it("returns an unknown (not pass) verdict for a lens mismatch", async () => {
-    const spawn = mockSpawn([
-      { stdout: envelope({ lens: "demand", evidence: [], demandSignal: null }) },
-    ]);
+    const spawn = mockSpawn([{ stdout: envelope({ lens: "edge", evidence: [], mechanism: null, grossEdge: null, roundTripCost: null }) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const out = await researcher.investigate("fragility", { name: "P", revenueModel: "x" });
-    assert.ok("lens" in out && out.lens === "fragility");
+    const out = await researcher.investigate("access", prospect("P"));
+    assert.ok("lens" in out && out.lens === "access");
     assert.deepEqual((out as { evidence: unknown[] }).evidence, []);
     assert.equal(researcher.diagnostics[0].code, "schema-invalid");
   });
 
   it("never lets the researcher supply a verdict: unknown keys are stripped", async () => {
-    const spawn = mockSpawn([
-      {
-        stdout: envelope({
-          lens: "run-cost",
-          evidence: [],
-          runCost: meas(20),
-          verdict: "pass",
-        }),
-      },
-    ]);
+    const spawn = mockSpawn([{ stdout: envelope({ ...economicsAnswer, fixedMonthlyCostUsd: meas(20), verdict: "pass" }) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const out = await researcher.investigate("run-cost", { name: "P", revenueModel: "x" });
+    const out = await researcher.investigate("economics", prospect("P"));
     assert.equal("verdict" in out, false);
   });
 
-  it("keeps the cited yield factors of a researcher answer", async () => {
-    const factors = [{ ...meas(10, 20), label: "price" }, { ...meas(0.02, 0.05), label: "conversion" }];
-    const spawn = mockSpawn([
-      { stdout: envelope({ lens: "yield", evidence: [], yieldPerUnit: null, factors, runCostFloor: null }) },
-    ]);
+  it("keeps the cited edge measures and mechanism of a researcher answer", async () => {
+    const answer = {
+      lens: "edge",
+      evidence: [],
+      mechanism: "market makers overpay for tail insurance",
+      grossEdge: meas(-0.001, 0.004),
+      roundTripCost: meas(0.001),
+    };
+    const spawn = mockSpawn([{ stdout: envelope(answer) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const out = await researcher.investigate("yield", { name: "P", revenueModel: "x" });
-    assert.deepEqual((out as { factors?: unknown }).factors, factors);
-  });
-
-  it("keeps the sized reach comparables of a researcher answer", async () => {
-    const comparables = [{ ...meas(5000, 9000), name: "Acme Notes" }, { ...meas(3000), name: "Beta Clipper" }];
-    const spawn = mockSpawn([
-      {
-        stdout: envelope({
-          lens: "reach",
-          evidence: [],
-          needsAudience: true,
-          incumbentsOwnResults: false,
-          aiAnswersAbsorbQuery: false,
-          reach: null,
-          comparables,
-        }),
-      },
-    ]);
-    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const out = await researcher.investigate("reach", { name: "P", revenueModel: "x" });
-    assert.deepEqual((out as { comparables?: unknown }).comparables, comparables);
+    assert.deepEqual(await researcher.investigate("edge", prospect("P")), answer);
   });
 
   it("accepts a fenced JSON response and spawns only through the claude CLI argv", async () => {
@@ -177,7 +159,16 @@ describe("claude researcher adapter", () => {
     });
     const spawn = mockSpawn([
       { stdout: envelope(proposal(["P1", "P2"])) },
-      { stdout: envelope({ lens: "fragility", evidence: [], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false }) },
+      {
+        stdout: envelope({
+          lens: "access",
+          evidence: [],
+          dependsOnTosOrLegalViolation: false,
+          venueAccessRestricted: false,
+          noTradingApi: false,
+          minAccountUsd: null,
+        }),
+      },
     ]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter, cwd: process.cwd() });
     const slate = await scout({}, researcher, { now: NOW });
@@ -202,11 +193,11 @@ describe("claude researcher adapter", () => {
       meter: async () => readings[i++],
       cwd: process.cwd(),
     });
-    const p = { name: "P", revenueModel: "x" };
+    const p = prospect("P");
     assert.ok(Array.isArray(await researcher.propose({})));
-    assert.ok(!("kind" in (await researcher.investigate("demand", p))));
-    assert.ok(!("kind" in (await researcher.investigate("demand", p))));
-    assert.deepEqual(await researcher.investigate("demand", p), { kind: "budget-exhausted" });
+    assert.ok(!("kind" in (await researcher.investigate("economics", p))));
+    assert.ok(!("kind" in (await researcher.investigate("economics", p))));
+    assert.deepEqual(await researcher.investigate("economics", p), { kind: "budget-exhausted" });
   });
 
   async function callsUntilRefused(readings: WeeklyMeterReading[]): Promise<number> {
@@ -216,11 +207,11 @@ describe("claude researcher adapter", () => {
       meter: async () => readings[i++],
       cwd: process.cwd(),
     });
-    const p = { name: "P", revenueModel: "x" };
+    const p = prospect("P");
     let served = 0;
     if (Array.isArray(await researcher.propose({}))) served++;
     for (let n = 0; n < readings.length; n++) {
-      const r = await researcher.investigate("demand", p);
+      const r = await researcher.investigate("economics", p);
       if ("kind" in r && r.kind === "budget-exhausted") break;
       served++;
     }
@@ -256,12 +247,12 @@ describe("claude researcher adapter", () => {
     for (const [label, meter, detail] of failures) {
       const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
       const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter, cwd: process.cwd() });
-      const first = await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+      const first = await researcher.investigate("economics", prospect("P"));
       assert.deepEqual(first, { kind: "budget-exhausted" }, label);
       assert.deepEqual(await researcher.propose({}), { kind: "budget-exhausted" }, label);
       assert.deepEqual(
         researcher.diagnostics.map((d) => [d.call, d.code]),
-        [["investigate:demand:P", "meter-unavailable"]],
+        [["investigate:economics:P", "meter-unavailable"]],
         label,
       );
       assert.match(researcher.diagnostics[0].detail, detail, label);
@@ -288,7 +279,7 @@ describe("claude researcher adapter", () => {
     const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
     await researcher.propose({});
-    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    await researcher.investigate("economics", prospect("P"));
     assert.equal(spawn.calls.length, 2);
     for (const args of spawn.calls) {
       const at = args.indexOf("--setting-sources");
@@ -301,17 +292,16 @@ describe("claude researcher adapter", () => {
   });
 
   it("names each failed run with its own diagnostic code and returns an unknown lens", async () => {
-    const answer = { lens: "demand", evidence: [], demandSignal: null };
     const cases: [Behaviour, string][] = [
       [{ stdout: "", code: 1, stderr: "auth expired" }, "cli-exit-nonzero"],
       [{ stdout: "garbage" }, "unparseable-response"],
       [{ stdout: envelope("quota", true), code: 1, stderr: "limit" }, "cli-error-envelope"],
-      [{ stdout: envelope(answer), code: 2 }, "cli-exit-nonzero"],
+      [{ stdout: envelope(economicsAnswer), code: 2 }, "cli-exit-nonzero"],
       [{ stdout: JSON.stringify({ is_error: false }) }, "unparseable-response"],
       [{ stdout: envelope("", false, { num_turns: 10, ...counters(0) }) }, "empty-result"],
       [{ stdout: envelope("not json", false, counters(0)) }, "unparseable-response"],
-      [{ stdout: envelope(answer, false, counters(0)) }, "no-research"],
-      [{ stdout: envelope({ lens: "demand" }, false, counters(1)) }, "schema-invalid"],
+      [{ stdout: envelope(economicsAnswer, false, counters(0)) }, "no-research"],
+      [{ stdout: envelope({ lens: "economics" }, false, counters(1)) }, "schema-invalid"],
       [{ throws: new Error("ENOENT") }, "spawn-failed"],
       [{ never: true }, "claude-cli-timeout"],
     ];
@@ -322,7 +312,7 @@ describe("claude researcher adapter", () => {
         cwd: process.cwd(),
         timeoutMs: 50,
       });
-      const out = await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+      const out = await researcher.investigate("economics", prospect("P"));
       assert.deepEqual((out as { evidence: unknown[] }).evidence, [], expected);
       assert.equal(researcher.diagnostics[0].code, expected);
       assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 1, codes: { [expected]: 1 } });
@@ -335,9 +325,9 @@ describe("claude researcher adapter", () => {
       { stdout: envelope("", false, { num_turns: 10, stop_reason: "end_turn" }) },
     ]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const p = { name: "P", revenueModel: "x" };
-    await researcher.investigate("demand", p);
-    await researcher.investigate("demand", p);
+    const p = prospect("P");
+    await researcher.investigate("economics", p);
+    await researcher.investigate("economics", p);
     const [exited, empty] = researcher.diagnostics.map((d) => d.detail);
     assert.match(exited, /exit 7/);
     assert.match(exited, /the real cause$/);
@@ -347,11 +337,10 @@ describe("claude researcher adapter", () => {
   });
 
   it("accepts an answer whose search was counted on a side-query model, or whose envelope has no counter", async () => {
-    const answer = { lens: "demand", evidence: [], demandSignal: null };
-    const spawn = mockSpawn([{ stdout: envelope(answer, false, counters(1)) }, { stdout: envelope(answer) }]);
+    const spawn = mockSpawn([{ stdout: envelope(economicsAnswer, false, counters(1)) }, { stdout: envelope(economicsAnswer) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
-    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    await researcher.investigate("economics", prospect("P"));
+    await researcher.investigate("economics", prospect("P"));
     assert.deepEqual(researcher.degradation(), { calls: 2, degraded: 0, codes: {} });
   });
 
@@ -360,7 +349,7 @@ describe("claude researcher adapter", () => {
     const proposing = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
     await proposing.propose({});
     const stopped = createClaudeResearcher({ spawnImpl: spawn.impl, meter: async () => null, cwd: process.cwd() });
-    await stopped.investigate("demand", { name: "P", revenueModel: "x" });
+    await stopped.investigate("economics", prospect("P"));
     for (const r of [proposing, stopped]) assert.deepEqual(r.degradation(), { calls: 0, degraded: 0, codes: {} });
   });
 
@@ -368,7 +357,7 @@ describe("claude researcher adapter", () => {
     const spawn = mockSpawn([{ stdout: envelope(proposal(["P"])) }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
     await researcher.propose({});
-    await researcher.investigate("demand", { name: "P", revenueModel: "x" });
+    await researcher.investigate("economics", prospect("P"));
     for (const args of spawn.calls) {
       const prompt = args[args.length - 1];
       assert.equal(prompt.split("\n")[0], "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
@@ -376,16 +365,18 @@ describe("claude researcher adapter", () => {
       assert.equal(parseSentinel(prompt)?.dispatchId, null);
       assert.equal(parseSentinel(prompt)?.runId, null);
     }
-    assert.equal(PROSPECT_SENTINEL, "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
+    assert.equal(parseSentinel(PROSPECT_SENTINEL)?.dispatchId, null);
   });
 });
 
-describe("grounded proposals at the adapter", () => {
-  const ungrounded = {
+describe("incomplete trading profiles at the adapter", () => {
+  const mixed = {
     prospects: [
-      { name: "Grounded", revenueModel: "micro-SaaS", comparableNames: grounding },
-      { name: "Thin", revenueModel: "ads", comparableNames: grounding.slice(1) },
-      { name: "Bare", revenueModel: "ads" },
+      { name: "Complete", description: "d", profile: PROFILE },
+      { name: "No venue", profile: { ...PROFILE, venue: "  " } },
+      { name: "Off list", profile: { ...PROFILE, edgeSource: "astrology" } },
+      { name: "No profile" },
+      { name: "Bad instrument", profile: { ...PROFILE, instrumentClass: "stamps" } },
     ],
   };
   const proposing = (raw: unknown) => {
@@ -394,172 +385,81 @@ describe("grounded proposals at the adapter", () => {
     return { spawn, researcher };
   };
 
-  it("keeps the grounded items of a proposal that also holds ungrounded ones, with their comparable names", async () => {
-    const { researcher } = proposing(ungrounded);
+  it("keeps the complete items of a proposal that also holds incomplete ones", async () => {
+    const { researcher } = proposing(mixed);
     const out = (await researcher.propose({})) as Prospect[];
-    assert.deepEqual(out.map((p) => [p.name, p.comparableNames]), [["Grounded", grounding]]);
+    assert.deepEqual(out, [{ name: "Complete", description: "d", profile: PROFILE }]);
   });
 
-  it("records each dropped proposal item as a diagnostic under its own code", async () => {
-    const { researcher } = proposing(ungrounded);
+  it("records each dropped item once under the incomplete-profile code, naming the item and its failing fields", async () => {
+    const { researcher } = proposing(mixed);
     await researcher.propose({});
     assert.deepEqual(
-      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
+      researcher.diagnostics.map((d) => [d.call, d.code, d.detail]),
       [
-        ["propose", UNGROUNDED_PROPOSAL_CODE, "Thin"],
-        ["propose", UNGROUNDED_PROPOSAL_CODE, "Bare"],
+        ["propose", INCOMPLETE_PROFILE_CODE, "No venue: missing or invalid profile fields: profile.venue"],
+        ["propose", INCOMPLETE_PROFILE_CODE, "Off list: missing or invalid profile fields: profile.edgeSource"],
+        ["propose", INCOMPLETE_PROFILE_CODE, "No profile: missing or invalid profile fields: profile"],
+        ["propose", INCOMPLETE_PROFILE_CODE, "Bad instrument: missing or invalid profile fields: profile.instrumentClass"],
       ],
     );
   });
 
   it("does not count a dropped proposal item as a degraded investigate call", async () => {
-    const { researcher } = proposing(ungrounded);
+    const { researcher } = proposing(mixed);
     await researcher.propose({});
     assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} });
   });
 
-  it("records a proposal item's malformed comparable-names list as a discarded-list diagnostic naming the item", async () => {
-    const { researcher } = proposing({
-      prospects: [{ name: "Bad entry", revenueModel: "ads", comparableNames: [...grounding, 7] }],
-    });
-    await researcher.propose({});
-    assert.deepEqual(
-      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
-      [
-        ["propose", DISCARDED_LIST_CODE, "Bad entry"],
-        ["propose", UNGROUNDED_PROPOSAL_CODE, "Bad entry"],
-      ],
-    );
-  });
-
-  it("records no discarded-list diagnostic for a proposal item whose comparable-names list is null", async () => {
-    const { researcher } = proposing({ prospects: [{ name: "Null list", revenueModel: "ads", comparableNames: null }] });
-    await researcher.propose({});
-    assert.deepEqual(researcher.diagnostics.map((d) => d.code), [UNGROUNDED_PROPOSAL_CODE]);
-  });
-
-  it("does not count a list discarded from a proposal as a degraded investigate call", async () => {
-    const { researcher } = proposing({
-      prospects: [{ name: "Bad entry", revenueModel: "ads", comparableNames: [...grounding, 7] }],
-    });
-    await researcher.propose({});
-    assert.deepEqual(researcher.degradation(), { calls: 0, degraded: 0, codes: {} });
-  });
-
-  it("states the minimum number of comparable names from its home in the propose prompt", async () => {
+  it("lists every closed-list value, the own-capital scope and each listed Target in the propose prompt", async () => {
     const { spawn, researcher } = proposing(proposal(["P"]));
     await researcher.propose({});
     const prompt = spawn.calls[0][spawn.calls[0].length - 1];
-    assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} existing products that already charge money or disclose revenue`));
-  });
-});
-
-describe("a discarded list at the adapter", () => {
-  const yieldAnswer = (factors: unknown) => ({
-    lens: "yield",
-    evidence: [],
-    yieldPerUnit: meas(1, 2),
-    factors,
-    runCostFloor: meas(10),
-  });
-  const investigating = async (factors: unknown) => {
-    const spawn = mockSpawn([{ stdout: envelope(yieldAnswer(factors)) }]);
-    const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    const out = await researcher.investigate("yield", { name: "P", revenueModel: "x" });
-    return { researcher, out: out as Record<string, unknown> };
-  };
-  const malformed = [{ ...meas(10, 20), label: "price" }, { label: "no number" }];
-
-  it("keeps the rest of an answer whose list was discarded", async () => {
-    const { out } = await investigating(malformed);
-    assert.deepEqual(out, yieldAnswer([]));
-  });
-
-  it("records a discarded list as a diagnostic under its own code, naming the field", async () => {
-    const { researcher } = await investigating(malformed);
-    assert.deepEqual(
-      researcher.diagnostics.map((d) => [d.call, d.code, d.detail.split(":")[0]]),
-      [["investigate:yield:P", DISCARDED_LIST_CODE, "factors"]],
-    );
-  });
-
-  it("counts an investigate call that lost a list as degraded", async () => {
-    const { researcher } = await investigating(malformed);
-    assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 1, codes: { [DISCARDED_LIST_CODE]: 1 } });
-  });
-
-  it("records nothing and counts no degradation for a null list", async () => {
-    const { researcher } = await investigating(null);
-    assert.deepEqual(researcher.diagnostics, []);
-    assert.deepEqual(researcher.degradation(), { calls: 1, degraded: 0, codes: {} });
+    for (const v of [...EDGE_SOURCES, ...INSTRUMENT_CLASSES]) assert.ok(prompt.includes(v), v);
+    for (const t of LISTED_TARGET_PROFILES) assert.ok(prompt.includes(t.targetId), t.targetId);
+    assert.match(prompt, /own capital/);
+    assert.doesNotMatch(prompt, /revenue model|comparableNames/);
   });
 });
 
 describe("researcher lens prompts", () => {
   /** The prompt one investigate call spawns with. */
-  async function promptFor(lens: Lens, prospect: Prospect): Promise<string> {
+  async function promptFor(lens: "access" | "edge" | "testability" | "economics", p: Prospect): Promise<string> {
     const spawn = mockSpawn([{ stdout: envelope("not json") }]);
     const researcher = createClaudeResearcher({ spawnImpl: spawn.impl, meter: fixedMeter(), cwd: process.cwd() });
-    await researcher.investigate(lens, prospect);
+    await researcher.investigate(lens, p);
     return spawn.calls[0][spawn.calls[0].length - 1];
   }
-  const bare: Prospect = { name: "P", revenueModel: "x" };
-  const grounded: Prospect = { ...bare, comparableNames: ["Acme Notes", "Beta Clipper"] };
-  const groundedNames = grounded.comparableNames ?? [];
 
-  it("asks hydra-fit for operator hours and states the threshold from its home", async () => {
-    const prompt = await promptFor("hydra-fit", bare);
-    assert.ok(prompt.includes("(operatorHoursPerWeek)"));
-    assert.ok(prompt.includes(`above ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`));
-  });
-
-  it("embeds the one unit-of-reach definition in both the Reach and the Yield prompt", async () => {
-    // The Reach and Yield guides embed the definition themselves; no exported list drives it.
-    for (const lens of ["reach", "yield"] as const) {
-      assert.ok((await promptFor(lens, bare)).includes(REACH_UNIT), lens);
+  it("embeds the one per-trade unit statement in both the Edge and the Testability prompt", async () => {
+    for (const lens of ["edge", "testability"] as const) {
+      assert.ok((await promptFor(lens, prospect("P"))).includes(TRADE_UNIT), lens);
     }
   });
 
-  it("tells the Yield researcher that a paid product's factors include a conversion rate", async () => {
-    assert.match(await promptFor("yield", bare), /factors of a paid product must include a conversion rate/);
-  });
-
-  it("asks the Reach researcher for the minimum number of sized comparables from its home", async () => {
-    const prompt = await promptFor("reach", bare);
-    assert.ok(prompt.includes(`at least ${MIN_COMPARABLES} named existing comparable products`));
-  });
-
-  it("embeds a Prospect's comparable names in the prompt of every Lens that receives them", async () => {
-    assert.ok(COMPARABLE_NAME_LENSES.length > 0);
-    for (const lens of COMPARABLE_NAME_LENSES) {
-      const prompt = await promptFor(lens, grounded);
-      for (const name of groundedNames) assert.ok(prompt.includes(name), `${lens}: ${name}`);
+  it("states the bankroll from its home in the Access and Economics prompts", async () => {
+    for (const lens of ["access", "economics"] as const) {
+      assert.ok((await promptFor(lens, prospect("P"))).includes(`$${BANKROLL_USD}`), lens);
     }
   });
 
-  it("hands the Reach researcher a Prospect's comparable names", async () => {
-    const prompt = await promptFor("reach", grounded);
-    for (const name of groundedNames) assert.ok(prompt.includes(name), name);
+  it("states the verdict horizon from its home and the recorded-live rule in the Testability prompt", async () => {
+    const prompt = await promptFor("testability", prospect("P"));
+    assert.ok(prompt.includes(`within ${MAX_DAYS_TO_VERDICT} days`));
+    assert.match(prompt, /stored at the time, with a timestamp and the model version/);
+    assert.match(prompt, /throwaway data study/);
   });
 
-  it("hands the Yield researcher a Prospect's comparable names", async () => {
-    const prompt = await promptFor("yield", grounded);
-    for (const name of groundedNames) assert.ok(prompt.includes(name), name);
-  });
-
-  it("keeps a Prospect's comparable names out of every other Lens prompt", async () => {
-    const others = LENSES.filter((l) => !COMPARABLE_NAME_LENSES.includes(l));
-    // Demand never receives the names, so the scan below can never be empty.
-    assert.ok(others.includes("demand"));
-    for (const lens of others) {
-      const prompt = await promptFor(lens, grounded);
-      for (const name of groundedNames) assert.equal(prompt.includes(name), false, `${lens}: ${name}`);
+  it("describes the Prospect by its trading profile in every researched Lens prompt", async () => {
+    const p: Prospect = { ...prospect("Vol Harvest"), description: "sell weekly puts" };
+    for (const lens of ["access", "edge", "testability", "economics"] as const) {
+      const prompt = await promptFor(lens, p);
+      assert.ok(prompt.includes("Vol Harvest"), lens);
+      assert.ok(prompt.includes(`edge source ${PROFILE.edgeSource}`), lens);
+      assert.ok(prompt.includes(`venue ${PROFILE.venue}`), lens);
+      assert.ok(prompt.includes("sell weekly puts"), lens);
+      assert.doesNotMatch(prompt, /revenue model/i, lens);
     }
-  });
-
-  it("gives a Prospect with no comparable names the Reach prompt of one with an empty list", async () => {
-    assert.equal(await promptFor("reach", bare), await promptFor("reach", { ...bare, comparableNames: [] }));
-    assert.notEqual(await promptFor("reach", bare), await promptFor("reach", grounded));
   });
 });
 
@@ -651,18 +551,32 @@ function ghHarness(opts: { slateBodies?: string[]; listFails?: boolean } = {}): 
 }
 
 const lensJson = {
-  fragility: { lens: "fragility", evidence: [rec()], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false },
-  "hydra-fit": { lens: "hydra-fit", evidence: [rec()], revenueApi: "stripe", operatorHoursPerWeek: meas(1), buildCostPct: meas(2) },
-  demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
-  reach: { lens: "reach", evidence: [rec()], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: meas(1000, 2000) },
-  yield: { lens: "yield", evidence: [], yieldPerUnit: meas(1, 2), runCostFloor: meas(10) },
-  "run-cost": { lens: "run-cost", evidence: [], runCost: meas(20, 30) },
-  "time-to-first-dollar": {
-    lens: "time-to-first-dollar",
+  access: {
+    lens: "access",
+    evidence: [rec()],
+    dependsOnTosOrLegalViolation: false,
+    venueAccessRestricted: false,
+    noTradingApi: false,
+    minAccountUsd: meas(2000),
+  },
+  edge: {
+    lens: "edge",
+    evidence: [rec()],
+    mechanism: "market makers overpay for tail insurance",
+    grossEdge: meas(0.004, 0.006),
+    roundTripCost: meas(0.001, 0.002),
+  },
+  testability: {
+    lens: "testability",
     evidence: [],
-    days: meas(30),
+    dispersion: meas(0.01),
+    tradesPerDay: meas(5),
+    historyTrades: null,
+    llmDerivedSignal: false,
+    historyRecordedLive: false,
     experiment: { hypothesis: "h", method: "m", costUsd: 50, durationDays: 7, successMetric: "s", killCriterion: "k" },
   },
+  economics: { lens: "economics", evidence: [], fixedMonthlyCostUsd: meas(100) },
 };
 
 function goodSpawn(names: string[]) {
@@ -692,6 +606,14 @@ function deps(h: GhHarness, names: string[], out: string[], spawnImpl = goodSpaw
   };
 }
 
+const assessFlags = [
+  "--edge-source", PROFILE.edgeSource,
+  "--instrument-class", PROFILE.instrumentClass,
+  "--venue", PROFILE.venue,
+  "--holding-period", PROFILE.holdingPeriod,
+  "--required-data", PROFILE.requiredData,
+];
+
 describe("scripts/prospect.ts", () => {
   it("dry-run writes nothing to GitHub", async () => {
     const h = ghHarness();
@@ -714,12 +636,41 @@ describe("scripts/prospect.ts", () => {
     assert.deepEqual(labels, ["prospect-slate", "keep-open"]);
   });
 
+  it("renders a full Slate entry with the edge, cost, required-trade and days-to-verdict figures and each citation", async () => {
+    const out: string[] = [];
+    await runProspect([], deps(ghHarness(), ["Alpha"], out));
+    const md = out.join("\n");
+    assert.match(md, /### 1\. Alpha/);
+    assert.match(md, /Edge per trade: gross 0\.004 to 0\.006; round-trip cost 0\.001 to 0\.002; net margin 0\.002 to 0\.005\./);
+    assert.match(md, /Required trades: 25 optimistic, 155 pessimistic\. Days to a verdict: 5 optimistic, 31 pessimistic\./);
+    assert.match(md, /gross edge per trade: 0\.004 to 0\.006 — https:\/\/example\.com\/s \(retrieved 2026-11-01\): "quoted passage"/);
+    assert.match(md, /round-trip cost per trade: 0\.001 to 0\.002 — https:\/\/example\.com\/s/);
+  });
+
+  it("shows the trading profile, not a revenue model, in the Slate table", async () => {
+    const out: string[] = [];
+    const killing = goodSpawn([]);
+    // A Prospect that is the listed claw-street-bets shape dies on Distinctness and so takes a table row.
+    const csb = LISTED_TARGET_PROFILES[0].profile;
+    const spawnImpl = ((bin: string, args: string[]) => {
+      if (!/"lens" set to/.test(args[args.length - 1])) {
+        const proposing = mockSpawn([{ stdout: envelope({ prospects: [{ name: "Twin", profile: csb }] }) }]).impl;
+        return (proposing as never as (b: string, a: string[]) => unknown)(bin, args);
+      }
+      return (killing as never as (b: string, a: string[]) => unknown)(bin, args);
+    }) as never;
+    await runProspect([], deps(ghHarness(), [], out, spawnImpl));
+    const md = out.join("\n");
+    assert.match(md, /\| Prospect \| Trading profile \| Rank or killing lens \|/);
+    assert.match(md, /\| Twin \| price-pattern \/ crypto \/ Coinbase Advanced Trade \/ intraday \| killed by distinctness: .*claw-street-bets/);
+  });
+
   it("excludes every Prospect named in earlier open and closed slates", async () => {
     const earlier = (names: string[]) =>
       renderSlate(
         {
           full: [],
-          rows: names.map((name) => ({ name, revenueModel: "x", rank: null, killedBy: null, note: "n" })),
+          rows: names.map((name) => ({ name, profile: PROFILE, rank: null, killedBy: null, note: "n" })),
           budgetExhausted: false,
         },
         { date: "2026-11-01" },
@@ -765,22 +716,79 @@ describe("scripts/prospect.ts", () => {
     assert.ok(out.length > 0);
   });
 
-  it("--assess without --revenue-model exits 1 and never posts", async () => {
+  it("--assess without the trading profile flags exits 1 before any researcher exists and never posts", async () => {
     const h = ghHarness();
-    const code = await runProspect(["--assess", "a pitch"], deps(h, [], []));
+    let created = 0;
+    const d = deps(h, [], []);
+    const code = await runProspect(["--assess", "a pitch"], {
+      ...d,
+      createResearcher: () => {
+        created++;
+        return d.createResearcher();
+      },
+    });
     assert.equal(code, 1);
+    assert.equal(created, 0);
     assert.equal(h.execCalls.length, 0);
+  });
+
+  it("--revenue-model is no longer a known flag", async () => {
+    const code = await runProspect(["--assess", "a pitch", ...assessFlags, "--revenue-model", "affiliate"], deps(ghHarness(), [], []));
+    assert.equal(code, 1);
   });
 
   it("--assess prints one Assessment and never posts", async () => {
     const h = ghHarness();
     const out: string[] = [];
-    const code = await runProspect(["--assess", "a pitch", "--revenue-model", "affiliate", "--post"], deps(h, [], out));
+    const code = await runProspect(["--assess", "a pitch", ...assessFlags, "--post"], deps(h, [], out));
     assert.equal(code, 0);
     assert.equal(h.execCalls.length, 0);
     assert.equal(h.listCalls, 0);
     assert.match(out.join("\n"), /### a pitch/);
-    assert.match(out.join("\n"), /operator hours per week \(month 6\): 1 /);
+    assert.match(out.join("\n"), /mechanism: market makers overpay for tail insurance/);
+  });
+});
+
+describe("profileFromFlags", () => {
+  const full = {
+    edgeSource: "carry",
+    instrumentClass: "fx",
+    venue: "OANDA",
+    holdingPeriod: "weeks",
+    requiredData: "rates",
+  };
+
+  it("returns the validated profile when every field is present and in its list", () => {
+    assert.deepEqual(profileFromFlags(full), full);
+  });
+
+  it("refuses each missing field by its flag name", () => {
+    const flagOf: Record<string, string> = {
+      edgeSource: "--edge-source",
+      instrumentClass: "--instrument-class",
+      venue: "--venue",
+      holdingPeriod: "--holding-period",
+      requiredData: "--required-data",
+    };
+    for (const [field, flag] of Object.entries(flagOf)) {
+      const partial: Record<string, string> = { ...full };
+      delete partial[field];
+      assert.throws(
+        () => profileFromFlags(partial),
+        (err: { code?: string; message?: string }) => err.code === "invalid-argument" && (err.message ?? "").includes(flag),
+        flag,
+      );
+    }
+  });
+
+  it("refuses a value outside a closed list by its flag name and lists the allowed values", () => {
+    assert.throws(
+      () => profileFromFlags({ ...full, edgeSource: "astrology" }),
+      (err: { code?: string; message?: string }) =>
+        err.code === "invalid-argument" &&
+        (err.message ?? "").includes("--edge-source") &&
+        EDGE_SOURCES.every((s) => (err.message ?? "").includes(s)),
+    );
   });
 });
 
@@ -796,7 +804,7 @@ function degradingSpawn(names: string[], broken: (lens: string) => boolean) {
 }
 
 describe("scripts/prospect.ts researcher degradation", () => {
-  const assessArgs = ["--assess", "a pitch", "--revenue-model", "affiliate"];
+  const assessArgs = ["--assess", "a pitch", ...assessFlags];
 
   it("refuses an --assess whose every investigate call degraded and renders no Assessment", async () => {
     const out: string[] = [];
@@ -818,7 +826,7 @@ describe("scripts/prospect.ts researcher degradation", () => {
 
   it("renders a partially degraded --assess with the degradation count", async () => {
     const out: string[] = [];
-    const code = await runProspect(assessArgs, deps(ghHarness(), [], out, degradingSpawn([], (l) => l === "demand")));
+    const code = await runProspect(assessArgs, deps(ghHarness(), [], out, degradingSpawn([], (l) => l === "economics")));
     assert.equal(code, 0);
     assert.match(out.join("\n"), /### a pitch/);
     assert.match(out.join("\n"), /Researcher degraded on 1 of \d+ investigate calls \(empty-result: 1\)/);
@@ -826,7 +834,7 @@ describe("scripts/prospect.ts researcher degradation", () => {
 
   it("appends the degradation count to a posted partially degraded Slate", async () => {
     const h = ghHarness();
-    const code = await runProspect(["--post"], deps(h, [], [], degradingSpawn(["Alpha"], (l) => l === "demand")));
+    const code = await runProspect(["--post"], deps(h, [], [], degradingSpawn(["Alpha"], (l) => l === "economics")));
     assert.equal(code, 0);
     const create = h.execCalls[1];
     const body = create[create.indexOf("--body") + 1];
@@ -852,7 +860,7 @@ describe("renderSlate names marker", () => {
     const md = renderSlate(
       {
         full: [],
-        rows: names.map((name) => ({ name, revenueModel: "x", rank: null, killedBy: null, note: "n" })),
+        rows: names.map((name) => ({ name, profile: PROFILE, rank: null, killedBy: null, note: "n" })),
         budgetExhausted: false,
       },
       { date: "2026-12-01" },
