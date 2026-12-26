@@ -177,7 +177,7 @@ describe("dispatch: composite verb (INV-6, INV-8)", () => {
     assert.equal("trigger" in (w.claim(10) as object), false);
   });
 
-  test("the #6184 sequence: two needs-dev-resume forward-fix claims on a PR with green CI never park the issue at the third", async () => {
+  test("two needs-dev-resume forward-fix claims on a PR with green CI never park the issue at the third", async () => {
     const { w, seam } = world();
     w.seed(10, ["needs-dev-resume"]);
     w.board.seedPr({ number: 6213, state: "OPEN", reviews: [] });

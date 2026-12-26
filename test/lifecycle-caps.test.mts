@@ -294,14 +294,20 @@ describe("one comparator, per-arm counts (INV-2, INV-3)", () => {
     }
   });
 
-  test("a legacy forward-fix entry with no trigger is not counted toward red-ci-forward-fix", () => {
+  test("a forward-fix entry with no trigger counts toward red-ci-forward-fix (the cap fails closed)", () => {
     const legacy = [1, 2].map(() => opened("dev_orch", { purpose: "forward-fix", pr: "9" }));
     const ev = evalArms(legacy, claimAttempt({ purpose: "forward-fix", trigger: "red-ci", pr: 9 }));
-    assert.equal(countOf(ev, "red-ci-forward-fix"), 0);
-    assert.equal(ev.over, null);
+    assert.equal(countOf(ev, "red-ci-forward-fix"), 2);
+    assert.equal(ev.over?.arm, "red-ci-forward-fix");
   });
 
-  test("replaying the #6184 sequence: two needs-dev-resume forward-fix claims with green CI admit the third", () => {
+  test("a forward-fix attempt with no trigger is gated by red-ci-forward-fix", () => {
+    const red = { purpose: "forward-fix", trigger: "red-ci", pr: "9" };
+    const two = [opened("dev_orch", red), opened("dev_orch", red)];
+    assert.equal(evalArms(two, claimAttempt({ purpose: "forward-fix", pr: 9 })).over?.arm, "red-ci-forward-fix");
+  });
+
+  test("two needs-dev-resume forward-fix claims with green CI admit the third", () => {
     const resume = { purpose: "forward-fix", trigger: "needs-dev-resume", pr: "9", state: "needs-dev-resume" };
     const two = [opened("dev_orch", resume), opened("dev_orch", resume)];
     const third = claimAttempt({ purpose: "forward-fix", trigger: "needs-dev-resume", state: "needs-dev-resume", pr: 9 });

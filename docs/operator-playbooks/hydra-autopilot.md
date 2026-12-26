@@ -340,7 +340,7 @@ committed portion of the prior attempt.
 
 **Red-PR forward-fix dispatch contract (issues #4460, #5058).** When the
 `dev_orch` selector's dispatch action carries
-a `ForwardFixRed`, `ForwardFixConflict` or `ForwardFixConflictWithFail` intent (anchor + PR + branch,
+a `ForwardFix*` intent (the family `render-dispatch.py` renders) (anchor + PR + branch,
 emitted for an open PR of ANY provenance whose closing issue is `needs-dev-resume`
 or that is stranded red on a required check — see the provenance-agnostic
 `orch_dev_resume_pick` signal, produced by the Turn Snapshot `pr-gate` collector), the dispatch
