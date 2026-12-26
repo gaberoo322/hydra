@@ -22,6 +22,11 @@ describe("buildReframePlan", () => {
     assert.equal(plan.event.type, "target:reframe-save");
   });
 
+  test("a Target id rides on the planned move so the reframe lands on that Target's board", () => {
+    const plan = buildReframePlan({ targetId: "beta", anchorNum: "431", anchorRef: "issue-431", reason: "r", hits: "" });
+    assert.deepEqual(plan.move, { issue: 431, targetId: "beta", to: "reframe", fromAny: true });
+  });
+
   test("no anchor number means no relabel, and a missing ref reads as unknown", () => {
     const plan = buildReframePlan({ reason: "r", hits: "x" });
     assert.equal(plan.move, null);

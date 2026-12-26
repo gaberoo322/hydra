@@ -224,7 +224,7 @@ git push origin "HEAD:${RESUME_BRANCH}"
 After a successful push, hand the new head back to QA — the label flip is the idempotency key the whole resume loop keys on:
 
 ```bash
-npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$RESUME_ISSUE" needs-qa
+npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$RESUME_ISSUE" needs-qa --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"
 ```
 
 A non-zero exit is final: print the JSON line, take no other relabel (never a raw `gh` label write), and report the refusal in the summary and the friction report.
@@ -291,7 +291,7 @@ If operator gave a task, use it. Otherwise priority order:
      # Claim it: move ready-for-agent -> in-progress through the Target board
      # move command (REST under the hood — no GraphQL on the hot path). A refusal is
      # final: never fall back to a raw label write; drop the anchor and fall through.
-     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" in-progress || { ANCHOR_NUM=""; ANCHOR_REF=""; }
+     npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" in-progress --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" || { ANCHOR_NUM=""; ANCHOR_REF=""; }
    fi
    # No open `ready-for-agent` issue -> fall through to the priorities doc.
    ```
@@ -762,7 +762,7 @@ If "ADR impact" is not `none`:
 
 ```bash
 CHILD_NUM="<child issue number>"
-npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CHILD_NUM" in-progress
+npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$CHILD_NUM" in-progress --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"
 ```
 
 A non-zero exit is final: still open the PR, report `child-first-state-refused:<code>` in the summary and friction report, and never write the label by hand or in the child's create request. Write the child number literally into the merge-flow fence's `CLOSES_NUM` binding; after `gh pr create`, the child continues `in-progress` -> `needs-qa` at merge-flow Step 7 through the same single invocation as an anchor.
@@ -840,8 +840,8 @@ failure mode.
 
 **Releasing the claim with no PR (fresh builds only).** This applies when a FRESH build ends with no PR and no partial-delivery child, its anchor is still `in-progress` under its own claim, and what is left is not something another build can do. A resume dispatch never runs it (its issue carries `needs-dev-resume` and holds no claim). A failed or crashed build, and a suspected-shipped anchor skip, are not this case. `$ANCHOR_NUM` is the anchor's issue number. FIRST post one comment saying what is left and, for `ready-for-human`, the exact choice or measurement the operator must supply; `gh issue comment "$ANCHOR_NUM" --repo "$TARGET_GH_REPO" --body "<what is left>"`. Open the comment with "Held: waiting on ..." and never write the phrase "Operator decision" in it: the scope-reading step reads that phrase, whoever wrote it, as a binding decision. If the comment command exits non-zero, run no move and report the failure in the summary and the friction report. THEN run exactly one move, straight from `in-progress`:
 
-- Left waiting on an operator choice or operator measurement: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-human`
-- Left waiting on another issue: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" blocked`
+- Left waiting on an operator choice or operator measurement: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" ready-for-human --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"`
+- Left waiting on another issue: `npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" blocked --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}"`
 
 The `blocked` move reads the blocker from the anchor's issue body, not your comment, and refuses unless the body declares a blocker that is an open issue which does not itself declare the anchor; on `blocker-unconfirmed`, run the `ready-for-human` move instead. Any other non-zero exit is final: report the refusal code in the summary and the friction report, and never write a label by hand.
 
