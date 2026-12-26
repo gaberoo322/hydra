@@ -403,22 +403,26 @@ export async function runPrePrPacket(
 
 /**
  * The pre-PR CLI body after argument parsing. Never throws (INV-6): a failure anywhere (switch load,
- * ports construction, schema parse) degrades to arm `off` with a named reason, so the CLI exits 0 and the PR opens.
+ * ports construction, schema parse) degrades with a named reason, so the CLI exits 0 and the PR opens; the arm survives
+ * a crash once the switch has loaded, and `off` only when the switch itself cannot be read.
  */
 export async function runPrePrCli(
   input: { issue: number; body: string | null; armOnly: boolean },
   buildPorts: () => Promise<PlumbingPorts>,
 ): Promise<PrePrPacketResult> {
+  // The arm is resolved first so a later crash keeps it: a crashed trial-arm PR still gets its ran=no record line (INV-6).
+  let arm: PrePrPacketResult["arm"] = "off";
   try {
     // HYDRA_QA_ROLLOUT_ROOT: the repo root whose qa-rollout.json decides the arm (tests point it at a fixture).
     const switches = await loadRolloutSwitches(process.env.HYDRA_QA_ROLLOUT_ROOT || process.cwd());
+    arm = resolvePrePrArm(switches["pre-pr-review"], input.issue);
     const ports = await buildPorts();
     return PrePrPacketResultSchema.parse(
       await runPrePrPacket({ ...input, switchValue: switches["pre-pr-review"] }, ports, { loadStandards: loadCodingStandards }),
     );
   } catch (err) {
     console.error("[hydra-dev] WARN: pre-PR packet mode crashed — the PR opens with ran=no:", err);
-    return PrePrPacketResultSchema.parse(prePrResult("off", ["packet-crashed"]));
+    return PrePrPacketResultSchema.parse(prePrResult(arm, ["packet-crashed"]));
   }
 }
 

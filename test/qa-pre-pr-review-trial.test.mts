@@ -5,7 +5,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -226,19 +226,55 @@ describe("packet --pre-pr (runPrePrPacket)", () => {
     });
   });
 
-  test("a ports construction failure resolves off with the packet-crashed reason instead of throwing", async () => {
+  const withRolloutRoot = async (value: string | null, fn: () => Promise<void>): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), "pre-pr-root-"));
+    const prev = process.env.HYDRA_QA_ROLLOUT_ROOT;
     const quiet = console.error;
-    console.error = () => {};
     try {
-      const res = await runPrePrCli({ issue: 6188, body: "x", armOnly: false }, async () => {
-        throw new Error("ports boom");
-      });
-      assert.equal(res.arm, "off");
-      assert.deepEqual(res.degraded, ["packet-crashed"]);
-      assert.equal(res.reviewPacketPath, null);
+      if (value !== null) {
+        mkdirSync(join(dir, "config", "orchestrator"), { recursive: true });
+        writeFileSync(join(dir, "config", "orchestrator", "qa-rollout.json"), JSON.stringify({ "pre-pr-review": value }));
+      }
+      process.env.HYDRA_QA_ROLLOUT_ROOT = dir;
+      console.error = () => {};
+      await fn();
     } finally {
       console.error = quiet;
+      if (prev === undefined) delete process.env.HYDRA_QA_ROLLOUT_ROOT;
+      else process.env.HYDRA_QA_ROLLOUT_ROOT = prev;
+      rmSync(dir, { recursive: true, force: true });
     }
+  };
+  const boom = async (): Promise<PlumbingPorts> => {
+    throw new Error("ports boom");
+  };
+
+  test("a ports construction failure on the trial arm keeps the arm and renders the ran=no record line", async () => {
+    await withRolloutRoot("trial", async () => {
+      const res = await runPrePrCli({ issue: 6188, body: "x", armOnly: false }, boom);
+      assert.equal(res.arm, "trial");
+      assert.deepEqual(res.degraded, ["packet-crashed"]);
+      assert.equal(res.recordLineNotRun, renderPrePrRecord("trial", false));
+      assert.equal(res.reviewPacketPath, null);
+    });
+  });
+
+  test("a ports construction failure on the control arm keeps the control record line", async () => {
+    await withRolloutRoot("trial", async () => {
+      const res = await runPrePrCli({ issue: 6187, body: "x", armOnly: false }, boom);
+      assert.equal(res.arm, "control");
+      assert.deepEqual(res.degraded, ["packet-crashed"]);
+      assert.equal(res.recordLineNotRun, renderPrePrRecord("control", false));
+    });
+  });
+
+  test("a ports construction failure with the switch off resolves off with the packet-crashed reason", async () => {
+    await withRolloutRoot(null, async () => {
+      const res = await runPrePrCli({ issue: 6188, body: "x", armOnly: false }, boom);
+      assert.equal(res.arm, "off");
+      assert.deepEqual(res.degraded, ["packet-crashed"]);
+      assert.equal(res.recordLineNotRun, null);
+    });
   });
 
   test("a working ports builder still resolves the arm through the CLI body", async () => {
