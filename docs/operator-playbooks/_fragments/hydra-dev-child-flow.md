@@ -444,7 +444,7 @@ did not run never blocks the PR.
 ## Tier classification — live API (issue #406)
 
 Run `scripts/ci/pr-tier-line.ts`: it classifies the paths changed on HEAD through the live
-tier service (client: `scripts/lib/tier-lookup.ts`; the path list travels in a request body, so a
+tier service (`POST /api/tier`, client `scripts/lib/tier-lookup.ts`; the path list travels in a request body, so a
 PR touching hundreds of files is not rejected by the header limit) and prints one JSON line with
 `tierLine` and `labelFlag`. Use `tierLine` verbatim. Never infer tier from path patterns. A
 non-zero exit means the changed paths could not be read: fix the checkout, do not guess.
