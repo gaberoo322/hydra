@@ -371,6 +371,7 @@ export const DOCS_ONLY: Readonly<Record<string, string>> = Object.freeze({
   "hydra-epic-sprint": "operator-attended in-session epic driver (ADR-0044); started by hand, never recommended",
   "hydra-pr-rebase": "merge-queue hygiene the operator runs after a master move; no admission line names it",
   "hydra-prd": "demoted renderer library called by hydra-tickets (ADR-0030); never run by hand",
+  "hydra-next": "read-only recommender the operator asks for; it points at the other skills, no feed line recommends it",
   "hydra-prospect": "operator-invoked Prospecting run (epic #5881); never an autopilot class, no feed line recommends it",
   "hydra-target-onboard": "operator-invoked Target Onboarding (ADR-0048 D2); never an autopilot class, no feed line recommends it",
   "hydra-research": "orchestrator-self research the operator starts by hand; not a dispatch class",

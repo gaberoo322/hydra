@@ -995,8 +995,6 @@ export function collectArchitecture(raw: unknown): CollectorResult<ArchitectureS
 
 /** Rows the attention collector keeps; `total` counts the ones past it. */
 export const ATTENTION_ITEM_CAP = 40;
-/** Rows the parked collector keeps, oldest first. */
-export const PARKED_SAMPLE_CAP = 5;
 
 export interface AttentionSummary {
   total: number;
@@ -1049,7 +1047,8 @@ export function collectAttention(raw: unknown): CollectorResult<AttentionSummary
 export interface ParkedSummary {
   count: number;
   capReached: boolean;
-  oldest: Array<{ number: number; title: string; url: string; createdAt: string }>;
+  /** Every row of the lane, oldest first. */
+  items: Array<{ number: number; title: string; url: string; createdAt: string }>;
 }
 
 /** Summarise `/api/autopilot/hitl-grill`; a lane whose source failed is a failure, never an empty lane. */
@@ -1057,12 +1056,10 @@ export function collectParked(raw: unknown): CollectorResult<ParkedSummary> {
   const lane = obj(raw);
   if (!lane || !Array.isArray(lane.items)) return fail("bad-input", "parked lane carries no items list");
   if (lane.sourcesOk !== true) return fail("source-failed", "the parked lane could not be read from GitHub");
-  const items = objects(lane.items);
-  const oldest = [...items]
+  const items = objects(lane.items)
     .sort((a, b) => str(a.createdAt).localeCompare(str(b.createdAt)))
-    .slice(0, PARKED_SAMPLE_CAP)
     .map((i) => ({ number: num(i.number), title: str(i.title), url: str(i.url), createdAt: str(i.createdAt) }));
-  return { ok: true, data: { count: items.length, capReached: lane.capReached === true, oldest } };
+  return { ok: true, data: { count: items.length, capReached: lane.capReached === true, items } };
 }
 
 // ---------------------------------------------------------------------------

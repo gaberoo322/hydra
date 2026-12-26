@@ -438,7 +438,7 @@ export const COLLECTORS: Record<string, Collector> = {
     run: (ctx) => viaJson(ctx, "/api/attention/feed", collectAttention),
   },
   parked: {
-    help: "/api/autopilot/hitl-grill. Fields: count, capReached (producers drop new findings while true), oldest[]{number, title, url, createdAt}. Fails when the lane could not be read.",
+    help: "/api/autopilot/hitl-grill. Fields: count, capReached (producers drop new findings while true), items[]{number, title, url, createdAt} (all of them, oldest first). Fails when the lane could not be read.",
     run: (ctx) => viaJson(ctx, "/api/autopilot/hitl-grill", collectParked),
   },
   allocation: {

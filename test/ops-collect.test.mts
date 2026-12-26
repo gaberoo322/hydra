@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ATTENTION_ITEM_CAP,
-  PARKED_SAMPLE_CAP,
   REDIS_BACKUP_STALE_HOURS,
   WIRING_GRACE_DAYS,
   WIRING_SLO_DAYS,
@@ -671,12 +670,12 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     assert.equal(d.total, ATTENTION_ITEM_CAP + 3);
   });
 
-  test("parked counts the lane and samples its oldest rows first", () => {
-    const items = Array.from({ length: PARKED_SAMPLE_CAP + 1 }, (_, i) => ({ number: i, title: `t${i}`, url: "u", createdAt: daysAgo(i) }));
+  test("parked returns every row of the lane, oldest first", () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({ number: i, title: `t${i}`, url: "u", createdAt: daysAgo(i) }));
     const d = data(collectParked({ items, sourcesOk: true, capReached: true }));
     assert.equal(d.count, items.length);
     assert.equal(d.capReached, true);
-    assert.deepEqual(d.oldest.map((o) => o.number), items.map((i) => i.number).reverse().slice(0, PARKED_SAMPLE_CAP));
+    assert.deepEqual(d.items.map((o) => o.number), items.map((i) => i.number).reverse());
   });
 
   test("a parked lane whose source failed is a failure, not an empty lane", () => {

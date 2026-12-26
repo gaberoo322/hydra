@@ -20,7 +20,9 @@ Answer one question: **what should the operator do next, and why that before any
 cd ~/hydra && npx tsx scripts/ops-collect.ts --collectors attention,parked,allocation,outcomes,target-boards,board,scheduler,alerts || echo "ops-collect unavailable"
 ```
 
-One JSON document, one result per collector; field meanings: `npx tsx scripts/ops-collect.ts --help`. A result with `ok: false` is unknown, never empty or healthy: carry it to the answer's **Not checked** line. `ops-collect unavailable` means the CLI crashed: report its error and stop, because a recommendation without data is a guess.
+One JSON document, one result per collector; field meanings: `npx tsx scripts/ops-collect.ts --help`. A result with `ok: false` is unknown, never empty or healthy, and so is any source a successful result lists as unreadable, failed or truncated: retry it once, then carry it to the answer's **Not checked** line. `ops-collect unavailable` means the CLI crashed: report its error and stop, because a recommendation without data is a guess.
+
+The boards carry only a few sample issues per label. When a label that matters has more, list them with `gh issue list`.
 
 Then read the direction of each repo in `target-boards.boards`, on its default branch, plus `config/orchestrator/vision.md` for the Orchestrator:
 
@@ -32,13 +34,15 @@ A failed read goes on the **Not checked** line. A dated Operator ruling in a dir
 
 ## 2. Find the constraint
 
-Do not score items, and do not take the first attention row: the feed's order is a drain order, not an impact ranking. Ask these in order and stop at the first that yields an action surviving step 3:
+Do not score items, and do not take the first attention row: the feed's order is a drain order, not an impact ranking. Ask these in order and stop at the first that yields an action you cannot disprove below:
 
 1. **Broken or unsafe.** Is the machine stopped, or is an alert reporting live harm?
 2. **A whole line stalled on the operator.** Does the Orchestrator or a Target have nothing to build because of a decision only the operator can make? An allocation line using far less than its set share is the symptom; the direction document and the waiting issues name the cause.
 3. **The decision that frees the most.** Which waiting item, once answered, unblocks the most work toward a declared Outcome or the current priorities? Follow the blocker chain to its root and recommend the root.
 4. **Cheap finished work.** Is something complete and only waiting to land?
 5. **Lost signal.** Is the parked lane at its cap, so that new findings are dropped?
+
+A single parked idea can also be the decision that frees the most, whatever the lane's size.
 
 Rows with one cause are one action: several issues waiting on the same decision count once.
 
@@ -47,16 +51,16 @@ Rows with one cause are one action: several issues waiting on the same decision 
 Open each candidate, including runners-up, before naming it:
 
 ```bash
-gh issue view <number> --repo <owner/name> --comments
+gh issue view <number> --repo <owner/name> --json title,state,labels,body,comments
 ```
 
-Use `gh pr view` for a pull request. Drop the candidate, and return to step 2, when any of these holds:
+For a pull request use `gh pr view`, and open its closing issue too: the state label and the QA verdict live there, and a green pull request can still be waiting on a fix. Drop the candidate, and return to the questions above, when any of these holds:
 
 - **Already decided.** The operator has ruled in a comment or a direction document and only the label is stale. The decision is not the action; clearing the stale label is at most a runner-up.
 - **Hydra has it.** Its labels or latest comments show an autopilot lane owns the next move. `docs/agents/triage-labels.md` says which labels those are.
-- **Not actionable yet.** It waits on a date or on a blocker that is still open.
+- **Not actionable yet.** It waits on a date or on an open blocker, including one that is only described in its comments.
 
-What only the operator can do is the closed escalation list in `docs/adr/0005-operator-escalation-is-narrow.md`, plus the items the attention feed admits.
+What only the operator can do is the closed escalation list in `docs/adr/0005-operator-escalation-is-narrow.md`, plus any issue in a human-hold state (the triage-labels document defines them) and the pull requests the attention feed admits.
 
 ## 4. Answer
 
@@ -75,8 +79,9 @@ What only the operator can do is the closed escalation list in `docs/adr/0005-op
 
 - Link every issue and pull request.
 - State what you verified as fact and what you infer as inference.
-- When nothing survives step 3, answer `## Next: nothing needs you` and say what Hydra is working on. Never invent an action to fill the slot. With a source on the **Not checked** line, say `nothing found` instead: an unread source may hold the action.
-- Name the skill that does the work and stop there:
+- When every candidate is dropped, the heading is `## Next: nothing needs you`, followed by **Already moving** and **Not checked** only. Never invent an action to fill the slot. With a source on the **Not checked** line the heading is `## Next: nothing found`, because an unread source may hold the action.
+- For a vision choice, give the options and any research lean; the choice stays the operator's.
+- Name the skill that does the work and stop there. This table outranks the command on an attention row:
 
 | The action is | Hand off to |
 |---------------|-------------|
@@ -86,4 +91,4 @@ What only the operator can do is the closed escalation list in `docs/adr/0005-op
 | Choosing what to build after a Target | `/hydra-prospect` |
 | Bringing up a chosen Target | `/hydra-target-onboard` |
 | Diagnosing a broken service | `/hydra-doctor` |
-| A single ruling | the issue itself, answered in a comment |
+| A single ruling | the issue itself, answered in a comment, then `/hydra-review` to clear its label: a comment alone releases nothing |
