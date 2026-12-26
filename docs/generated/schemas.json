@@ -1313,6 +1313,19 @@
       }
     },
     {
+      "name": "TierBodySchema",
+      "file": "src/schemas/tier.ts",
+      "importedBy": [
+        "src/api/tier.ts"
+      ],
+      "routes": [
+        "POST /api/tier"
+      ],
+      "source": {
+        "path": "src/schemas/tier.ts"
+      }
+    },
+    {
       "name": "TierQuerySchema",
       "file": "src/schemas/tier.ts",
       "importedBy": [

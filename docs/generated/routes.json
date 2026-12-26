@@ -2327,6 +2327,21 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/api/tier",
+      "stability": "stable",
+      "stabilityNote": null,
+      "consumers": [],
+      "home": "/api/tier",
+      "areas": [
+        "src/schemas/",
+        "src/tier-classifier.ts"
+      ],
+      "source": {
+        "path": "src/api/tier.ts"
+      }
+    },
+    {
       "method": "GET",
       "path": "/api/today/summary",
       "stability": "stable",

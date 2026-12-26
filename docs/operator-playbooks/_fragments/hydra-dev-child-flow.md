@@ -443,38 +443,27 @@ did not run never blocks the PR.
 
 ## Tier classification — live API (issue #406)
 
-The service exposes a deterministic classifier at
-`GET http://localhost:4000/api/tier?files=<comma-separated repo-relative paths>`.
-Call it with the exact files you changed and use the returned `tier` verbatim.
-Never infer tier from path patterns. Response (200):
-`{ "tier": 1|2|3|4, "reason": "<string>", "perFile": [...] }`; (400) missing-files.
+The service exposes a deterministic classifier. Run `scripts/ci/pr-tier-line.ts`:
+it reads the paths changed on HEAD against `origin/master`, classifies them through
+`scripts/lib/tier-lookup.ts` (the `POST /api/tier` client, which carries the path list in a
+JSON body so a PR touching hundreds of files is not rejected by the request-header limit) and
+prints one JSON line with `tierLine` and `labelFlag`. Use the returned `tierLine` verbatim.
+Never infer tier from path patterns. The script exits 0 with a line produced and 1 when the
+changed paths could not be read (fix the checkout; do not guess).
 ```bash
-# After committing on the feature branch, before opening the PR. Diff against
-# origin/master, never local master (the shared gitdir's local master goes stale
+# After committing on the feature branch, before opening the PR. The script diffs
+# against origin/master, never local master (the shared gitdir's local master goes stale
 # as sibling PRs merge; cue: stale-local-master-ref).
 git fetch origin --quiet
-CHANGED=$(git diff --name-only origin/master...HEAD | paste -sd, -)
-# Guard-compatible form (issue #3896): encode CHANGED into a plain variable first
-# to avoid nested `$( ... $(...) ...)` in the curl URL.
-CHANGED_ENC=$(printf '%s' "$CHANGED" | jq -sRr @uri)
-TIER_JSON=$(curl -sf --max-time 5 \
-  "http://localhost:4000/api/tier?files=${CHANGED_ENC}")
-if [ -z "$TIER_JSON" ]; then
-  TIER_LINE="Tier: unknown (live classifier unreachable; needs operator triage)"
-  TIER_LABEL_FLAG="--label needs-triage"
-else
-  TIER_VALUE=$(printf '%s' "$TIER_JSON" | jq -r '.tier')
-  TIER_REASON=$(printf '%s' "$TIER_JSON" | jq -r '.reason')
-  TIER_LINE="Tier: ${TIER_VALUE} (${TIER_REASON})"
-  TIER_LABEL_FLAG=""
-fi
+node --experimental-strip-types scripts/ci/pr-tier-line.ts > tier-line.json
+TIER_LINE=$(jq -r '.tierLine' tier-line.json)
+TIER_LABEL_FLAG=$(jq -r '.labelFlag' tier-line.json)
 ```
 `gh pr create` MUST include `$TIER_LINE` as its own line (near the top, starting
-`Tier:`) and pass `$TIER_LABEL_FLAG` so an unreachable classifier yields a
-`needs-triage` label, not a silently-wrong tier. GET not POST — `src/api/tier.ts`
-reads `req.query.files`; a POST body returns 400. The authoritative logic is
-`src/tier-classifier.ts` (the only tier source CI consults) — a
-self-asserted tier that disagrees wastes a QA cycle.
+`Tier:`) and pass `$TIER_LABEL_FLAG`: a rejected or unreachable classifier yields a
+`Tier: unknown` line (naming the HTTP status when there is one) and a `needs-triage` label,
+not a silently-wrong tier. The authoritative logic is `src/tier-classifier.ts` (the only
+tier source CI consults) — a self-asserted tier that disagrees wastes a QA cycle.
 
 ## Friction Report (ALWAYS, even on success)
 

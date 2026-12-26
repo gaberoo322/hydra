@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { classifyChange } from "../tier-classifier.ts";
-import { TierQuerySchema } from "../schemas/tier.ts";
+import { TierBodySchema, TierQuerySchema } from "../schemas/tier.ts";
 import { schemaValidationError } from "./route-helpers.ts";
 
 /**
@@ -38,6 +38,17 @@ export function createTierRouter() {
     const files = list.map(s => s.trim()).filter(s => s.length > 0);
     const result = classifyChange(files);
     res.json(result);
+  });
+
+  // POST /tier {files:[...]} — the same classification as the GET form, with the
+  // path list in the body so a PR touching hundreds of files is not rejected by
+  // the request-header limit (issue #6248). Read-only: no Redis, no event.
+  router.post("/tier", (req, res) => {
+    const parsed = TierBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json(schemaValidationError(parsed.error));
+    }
+    res.json(classifyChange(parsed.data.files));
   });
 
   return router;

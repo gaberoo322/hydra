@@ -280,6 +280,42 @@ describe("preflight (steps 1-6.7 in one read-only call)", () => {
     PreflightResultSchema.parse(r);
   });
 
+  test("preflight: a lookup the tier service rejects is tier-rejected with the HTTP status in the warning, never tier-unreachable", async () => {
+    const http: PlumbingPorts["http"] = async (path) => (path.startsWith("/api/tier") ? { status: 431, body: "" } : httpFound(2)(path));
+    const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http });
+    const warnings: string[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => { warnings.push(a.join(" ")); };
+    let r;
+    try { r = await runPreflight(PRE_OPTS, h.ports); } finally { console.error = orig; }
+    assert.equal(r.tier.num, null);
+    assert.equal(r.tier.adversarial, true);
+    assert.ok(r.degraded.includes("tier-rejected"));
+    assert.ok(!r.degraded.includes("tier-unreachable"));
+    assert.ok(warnings.some((w) => w.includes("HTTP 431")), "the warning names the status");
+  });
+
+  test("preflight: 300 long changed paths resolve to a numeric tier through the live tier route", async () => {
+    const { default: express } = await import("express");
+    const { createTierRouter } = await import("../src/api/tier.ts");
+    const { apiHttp } = await import("../scripts/lib/tier-lookup.ts");
+    const app = express();
+    app.use("/api/tier", express.json({ limit: "1mb" }));
+    app.use("/api", createTierRouter());
+    const srv: any = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    try {
+      const paths = Array.from({ length: 300 }, (_, i) => `test/fixtures/turn-snapshot/fixture-${String(i).padStart(4, "0")}-padding-padding.json`).join("\n") + "\n";
+      const live = apiHttp(`http://127.0.0.1:${srv.address().port}`);
+      const http: PlumbingPorts["http"] = async (path, init) => (path.startsWith("/api/tier") ? live(path, init) : httpFound(2)(path));
+      const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(paths), http });
+      const r = await runPreflight(PRE_OPTS, h.ports);
+      assert.equal(typeof r.tier.num, "number");
+      assert.ok(!r.degraded.some((d) => d.startsWith("tier-")));
+    } finally {
+      srv.close();
+    }
+  });
+
   test("preflight: changedPaths comes from fixedSha...headSha, never the worktree HEAD (#5520)", async () => {
     const h = harness({ ghHandler: preflightGh(), gitHandler: preflightGit(), http: httpFound(2) });
     await runPreflight(PRE_OPTS, h.ports);

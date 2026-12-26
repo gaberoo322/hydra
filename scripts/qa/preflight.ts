@@ -18,6 +18,7 @@
  * `runQaVerdictPhase`; nothing is re-implemented here.
  */
 
+import { lookupTier } from "../lib/tier-lookup.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import {
   DEFAULT_API_BASE,
@@ -287,10 +288,13 @@ async function runPreflightCore(opts: PreflightOptions, ports: PlumbingPorts): P
 
   // 6.5 Modification tier — the live tier API, the single authority.
   let tierNum: number | null = null;
-  const tierRes = await ports.http(`/api/tier?files=${encodeURIComponent(changedPaths.join(","))}`);
-  const tierJson = tierRes && tierRes.status === 200 ? tryParse(tierRes.body) : undefined;
-  if (isRecord(tierJson) && typeof tierJson.tier === "number") tierNum = tierJson.tier;
-  if (tierNum === null) {
+  const tierLookup = await lookupTier(changedPaths, ports.http);
+  if (tierLookup.kind === "ok") {
+    tierNum = tierLookup.tier;
+  } else if (tierLookup.kind === "rejected") {
+    console.error(`WARN: tier classifier rejected the lookup with HTTP ${tierLookup.status} — defaulting to T3 adversarial QA (over-verify).`);
+    degraded.push("tier-rejected");
+  } else {
     console.error("WARN: tier classifier unreachable — defaulting to T3 adversarial QA (over-verify).");
     degraded.push("tier-unreachable");
   }
