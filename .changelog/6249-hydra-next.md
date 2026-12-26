@@ -1,0 +1,1 @@
+- feat: add /hydra-next, a read-only skill that recommends the operator's one next action across Hydra and its Targets (#6249)
