@@ -29,8 +29,8 @@ from decide_base import (
     _signal_present,
     _stamp_zero_yield,
     _target_dev_resume_pick_signal,
-    _target_set_fingerprint,
     _zero_yield_entry,
+    _zero_yield_set_fingerprint,
     make_dispatch,
     ZERO_YIELD_BACKOFF_LADDER,
 )
@@ -467,7 +467,7 @@ def _select_slot_dev_target(
         # TargetFresh return — resumes, suppressed turns and selector-None turns
         # never reach it. The stamp carries the current R/P fingerprint.
         entry = _zero_yield_entry(state, cls)
-        _stamp_zero_yield(state, cls, now, fingerprint=_target_set_fingerprint(state, events))
+        _stamp_zero_yield(state, cls, now, fingerprint=_zero_yield_set_fingerprint(state, events, cls))
         reason = "target work queue non-empty"
         if entry["streak"] >= ZERO_YIELD_BACKOFF_LADDER[0][0]:
             reason += (

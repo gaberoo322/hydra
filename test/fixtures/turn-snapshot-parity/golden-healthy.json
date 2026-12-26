@@ -3,6 +3,14 @@
   "generated_at": "2026-10-07T12:00:00.000Z",
   "signals": {
     "orch_work_available": true,
+    "orch_ready_issue_numbers": [
+      4931,
+      4934
+    ],
+    "orch_open_pr_numbers": [
+      4900,
+      4938
+    ],
     "needs_qa_orch": true,
     "needs_research": true,
     "needs_triage_orch": false,

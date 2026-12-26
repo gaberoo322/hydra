@@ -1388,7 +1388,7 @@ describe("turn-snapshot CLI — picks collector contract (ADR-0043 D2, slice 3)"
     const github = { ...fakeGithub([], {}, { merged: 0 }), listReadyForAgentIssues: async (): Promise<GhJsonRead> => Promise.reject(new Error("boom")) };
     const code = await main(["--collectors", "pr-gate,picks", "--format", "values"], { github, hydra: fakeHydra({ designConceptBody: async () => "" }), now: () => NOW_MS, sleep: async () => {} }, io(sink));
     assert.equal(code, 0);
-    assert.deepEqual(JSON.parse(sink.stdout).picks, { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], boardDegraded: true });
+    assert.deepEqual(JSON.parse(sink.stdout).picks, { grillPick: null, devReadyPick: null, candidateExclusions: [], activeDevOrch: 0, readyInflightExcluded: [], readyNumbers: null, boardDegraded: true });
     assert.match(sink.stderr, /orch turn-snapshot picks collector crashed \(boom\)/);
   });
 
@@ -1504,6 +1504,21 @@ describe("Turn Snapshot picks — a malformed payload degrades, never throws (#5
     assert.equal(o.value.grillPick, 41);
     assert.equal(o.value.boardDegraded, false);
     assert.equal(o.value.activeDevOrch, 0);
+  });
+
+  test("a saturated ready-for-agent page yields a null ready set, never a partial one, and does not flag the board degraded", async () => {
+    const rows = [41, 42].map((number) => ({ number, labels: [], title: "Real work", body: "", updatedAt: "2026-10-07T00:00:00Z" }));
+    const github = everyRead(ok([]), { listReadyForAgentIssues: async () => ok(rows) });
+    const o = await collectPicks({ github, hydra: fakeHydra(), now: () => NOW_MS, ghListLimit: 2, inflight: { union: [], branch: [], body: [] }, boardState: null });
+    assert.equal(o.value.readyNumbers, null);
+    assert.equal(o.value.boardDegraded, false);
+  });
+
+  test("a ready-for-agent page one row under the limit is still a complete ready set", async () => {
+    const rows = [41, 42].map((number) => ({ number, labels: [], title: "Real work", body: "", updatedAt: "2026-10-07T00:00:00Z" }));
+    const github = everyRead(ok([]), { listReadyForAgentIssues: async () => ok(rows) });
+    const o = await collectPicks({ github, hydra: fakeHydra(), now: () => NOW_MS, ghListLimit: 3, inflight: { union: [], branch: [], body: [] }, boardState: null });
+    assert.deepEqual(o.value.readyNumbers, [41, 42]);
   });
 
   test("a design-concept body's `createdAt` reads 0 when it is an EMPTY list or object (never a fresh artifact)", async () => {

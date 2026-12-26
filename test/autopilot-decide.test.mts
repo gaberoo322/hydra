@@ -5635,6 +5635,188 @@ describe("decide.py — dev_target zero-yield back-off (issue #5957)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// dev_orch zero-yield back-off (issue #6170) — enrolled in the #4999 ladder.
+// Idle = work available and no pin of any kind; reset = the Orchestrator R/P set changed.
+// ---------------------------------------------------------------------------
+describe("decide.py — dev_orch zero-yield back-off (issue #6170)", () => {
+  const isDevOrch = (a: any) => a.type === "dispatch" && a.slot === "dev_orch";
+  const decision = (plan: any) =>
+    (plan.events ?? []).find((e: any) => e.event === "dispatch_decision" && e.class === "dev_orch");
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const HOUR = 3600;
+  const FP = "r=6068,6069|p=6169,6170";
+  const sets = { orch_ready_issue_numbers: [6069, 6068, 6068], orch_open_pr_numbers: [6170, 6169] };
+  const idle = { orch_work_available: true, ...sets };
+  const zy = (streak: number, lastFired: number, fingerprint?: string) => ({
+    dev_orch: { streak, last_fired: lastFired, ...(fingerprint === undefined ? {} : { fingerprint }) },
+  });
+  const persistedEntry = (t: any) => JSON.parse(readFileSync(t.state, "utf-8")).zero_yield_backoff.dev_orch;
+
+  test("a first unpinned Fresh dispatch stamps streak=1 with the canonical fingerprint (set order and duplicates never change it)", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({ signals: idle }), null, [], t);
+      assert.ok(findAction(plan, isDevOrch), "streak 0 dispatches");
+      assert.deepEqual([persistedEntry(t).streak, persistedEntry(t).fingerprint], [1, FP]);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 3 inside 4h with an unchanged R/P set holds the unpinned pick with a cooldown naming the back-off", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - 2 * HOUR;
+      const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, last, FP) }), null, [], t);
+      assert.equal(findAction(plan, isDevOrch), undefined);
+      const ev = decision(plan);
+      assert.equal(ev.outcome, "cooldown");
+      assert.match(String(ev.reason), /zero-yield back-off \(#4999\): streak=3, \d+s remaining/);
+      assert.deepEqual(plan.debug.dev_orch_backoff, { streak: 3, last_fired: last, required_sec: 4 * HOUR });
+      assert.deepEqual(persistedEntry(t), { streak: 3, last_fired: last, fingerprint: FP }, "a held turn leaves the ledger byte-identical");
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("streak 3 past 4h dispatches, annotates the reason with the new streak and persists streak=4", () => {
+    const t = makeTmp();
+    try {
+      const plan = runDecide(ledgerState({ signals: idle, zero_yield_backoff: zy(3, nowSec() - 5 * HOUR, FP) }), null, [], t);
+      const d = findAction(plan, isDevOrch);
+      assert.ok(d);
+      assert.match(String(d.reason), /zero-yield back-off rung elapsed, streak=4/);
+      assert.equal(persistedEntry(t).streak, 4);
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a changed ready set releases the hold on the next turn", () => {
+    const t = makeTmp();
+    try {
+      const signals = { ...idle, orch_ready_issue_numbers: [6068, 6069, 6200] };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, nowSec() - HOUR, FP) }), null, [], t);
+      assert.ok(findAction(plan, isDevOrch), "a new ready issue is evidence the board moved");
+      assert.equal(persistedEntry(t).streak, 1, "reset to 0 then the dispatch stamps 1");
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a changed open-PR set releases the hold on the next turn", () => {
+    const signals = { ...idle, orch_open_pr_numbers: [6169] };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, nowSec() - HOUR, FP) }), null);
+    assert.ok(findAction(plan, isDevOrch));
+  });
+
+  test("a failed ready-set read (null) neither resets nor advances the ladder", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, orch_ready_issue_numbers: null };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, last, FP) }), null, [], t);
+      assert.equal(findAction(plan, isDevOrch), undefined);
+      assert.deepEqual(persistedEntry(t), { streak: 5, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed open-PR read (null) neither resets nor advances the ladder", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, orch_open_pr_numbers: null };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(5, last, FP) }), null, [], t);
+      assert.equal(findAction(plan, isDevOrch), undefined);
+      assert.deepEqual(persistedEntry(t), { streak: 5, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Fresh dispatch pinned to the grill-clear anchor is held like the bare pick", () => {
+    const signals = { ...idle, orch_pending_grill_anchor: "issue-6200", orch_dev_ready_anchor: "issue-6068" };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(3, nowSec() - HOUR, FP) }), null);
+    assert.equal(findAction(plan, isDevOrch), undefined);
+    assert.equal(plan.debug.dev_orch_backoff.streak, 3);
+  });
+
+  test("a Fresh dispatch on an unreadable set below the first rung is emitted without stamping the ladder", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, orch_open_pr_numbers: null };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(1, last, FP) }), null, [], t);
+      assert.ok(findAction(plan, isDevOrch), "below the first rung the gate lets it through");
+      assert.deepEqual(persistedEntry(t), { streak: 1, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a turn where the selector finds no Fresh work leaves the ladder untouched", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      runDecide(ledgerState({ signals: { ...idle, orch_work_available: false }, zero_yield_backoff: zy(2, last, FP) }), null, [], t);
+      assert.deepEqual(persistedEntry(t), { streak: 2, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a durable resume pin dispatches inside the 24h rung and never stamps the ladder", () => {
+    const t = makeTmp();
+    try {
+      const last = nowSec() - HOUR;
+      const signals = { ...idle, orch_dev_resume_pick: "issue-6168:6169:worktree-agent-a5706403c05633ec3" };
+      const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(6, last, FP) }), null, [], t);
+      const d = findAction(plan, isDevOrch);
+      assert.ok(d, "the resume dispatches");
+      assert.notEqual(d.intent.kind, "Fresh");
+      assert.deepEqual(persistedEntry(t), { streak: 6, last_fired: last, fingerprint: FP });
+    } finally {
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a dirty forward-fix pin dispatches inside the 24h rung", () => {
+    const signals = { ...idle, orch_dirty_forward_fix: "issue-6168:6169:worktree-agent-a5706403c05633ec3" };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(6, nowSec() - HOUR, FP) }), null);
+    const d = findAction(plan, isDevOrch);
+    assert.ok(d);
+    assert.notEqual(d.intent.kind, "Fresh");
+  });
+
+  test("a no-PR durable resume pin dispatches inside the 24h rung", () => {
+    const signals = { ...idle, orch_dev_resume_nopr_anchor: "issue-6168" };
+    const plan = runDecide(ledgerState({ signals, zero_yield_backoff: zy(6, nowSec() - HOUR, FP) }), null);
+    const d = findAction(plan, isDevOrch);
+    assert.ok(d);
+    assert.notEqual(d.intent.kind, "Fresh");
+  });
+
+  test("a queued stall record dispatches inside the 24h rung", () => {
+    const state = ledgerState({ signals: idle, zero_yield_backoff: zy(6, nowSec() - HOUR, FP) });
+    state.dev_resume_pending = [{ anchor: "issue-6168" }];
+    const d = findAction(runDecide(state, null), isDevOrch);
+    assert.ok(d);
+    assert.notEqual(d.intent.kind, "Fresh");
+  });
+
+  test("without work available the ladder gate stays silent (generic idle attribution)", () => {
+    const plan = runDecide(ledgerState({
+      signals: { orch_work_available: false, ...sets },
+      zero_yield_backoff: zy(6, nowSec() - HOUR, FP),
+    }), null);
+    assert.equal(plan.debug.dev_orch_backoff, undefined);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
 // research_target zero-yield back-off (issue #6163) — enrolled in the #4999 ladder.
 // Idle = the board-empty trigger; reset = ready work only (never needs-triage).
 // ---------------------------------------------------------------------------

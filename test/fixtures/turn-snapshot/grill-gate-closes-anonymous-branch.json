@@ -107,6 +107,7 @@
           851
         ]
       },
+      "openPrNumbers": null,
       "ciTriggerStale": {
         "ok": true,
         "value": false

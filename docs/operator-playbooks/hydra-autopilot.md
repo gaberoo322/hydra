@@ -172,7 +172,7 @@ slot semantics, just cooldowns.
 
 **Zero-yield back-off ladder (issue #4999).** A class whose trigger stays true
 while its dispatches yield nothing (`discover_target` on idle,
-`dev_target` on available work) can re-fire forever.
+`dev_target` and `dev_orch` on available work) can re-fire forever.
 `decide.py` keeps a per-class ladder in `state.zero_yield_backoff.<class> =
 {streak, last_fired}`: streak 0-2 → base behaviour, 3-5 consecutive zero-yield
 fires → 4h between fires, 6+ → 24h (`BACKFILL_STARVATION_FLOOR_SEC`, never fully dark). The streak increments only on a real
@@ -183,9 +183,9 @@ and survives relaunches via the Run Ledger carry-forward. Suppressed turns surfa
 `dispatch_decision` cooldown reason (`zero-yield back-off (#4999): streak=N,
 Ns remaining`) plus `plan.debug.<class>_backoff`. `discover_target`
 and `cleanup_target` (#5051; same idle signal and reset set, the 1h cooldown
-still ANDs with the ladder) are enrolled, as is `dev_target`: idle means work
-available with no Target resume pin (a resume never stamps), only a fresh
-dispatch increments, and the reset is a SET CHANGE — in the Target ready lane
+still ANDs with the ladder) are enrolled, as are `dev_target` and `dev_orch`:
+idle means work available with no resume pin, only a fresh
+dispatch increments, and the reset is a SET CHANGE in the class's ready lane
 or open PRs; an unreadable set HOLDS the ladder. `decide.py` is authoritative
 for the predicates and the enrolled classes. `research_target` is enrolled too:
 its re-fire interval ANDs with the ladder, and only ready work resets it.
