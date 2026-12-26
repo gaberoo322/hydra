@@ -198,21 +198,23 @@ run_node_modules_integrity() {
   if [[ -n "${HYDRA_WATCHDOG_NM_ROOTS:-}" ]]; then
     IFS=':' read -r -a roots <<< "$HYDRA_WATCHDOG_NM_ROOTS"
   else
-    # The orchestrator root always; the LIVE Target's best-effort through the
-    # target seam (#4608) — fail OPEN on Target coverage only.
+    # The orchestrator root always; every ACTIVE Target's best-effort through the
+    # target seam (#4608, #6200) — one call prints every root, so the appSubdir
+    # path rule stays in tested TypeScript. Fail OPEN on Target coverage only: a
+    # Target the script skips, or a registry that does not load, is a logged WARN
+    # and never stops the other roots from being watched.
     roots=("$HOME/hydra/node_modules")
-    local facts target_root
-    facts="$(cd "$HOME/hydra" 2>/dev/null && npx tsx scripts/target/print-target-facts.ts 2>/dev/null || true)"
-    target_root="$(printf '%s' "$facts" | jq -r '
-      if (.workspace // "") == "" then empty
-      elif (.manifest.appSubdir // "") == "" then .workspace + "/node_modules"
-      else .workspace + "/" + (.manifest.appSubdir | sub("/+$"; "")) + "/node_modules"
-      end' 2>/dev/null || true)"
-    if [[ -n "$target_root" ]]; then
-      roots+=("$target_root")
-    else
-      log "$NM_LOG" "WARN — Target node_modules root unresolved via scripts/target/print-target-facts.ts; watching only the orchestrator root this tick"
-    fi
+    local out line
+    out="$(cd "${HYDRA_ROOT:-$HOME/hydra}" 2>/dev/null && npx tsx scripts/target/print-target-roots.ts --node-modules-roots 2>&1 || true)"
+    [[ -n "$out" ]] || log "$NM_LOG" "WARN — no Target node_modules roots printed by scripts/target/print-target-roots.ts; watching only the orchestrator root this tick"
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      if [[ "$line" == /* ]]; then
+        roots+=("$line")
+      else
+        log "$NM_LOG" "WARN — Target node_modules root not watched this tick (scripts/target/print-target-roots.ts): $line"
+      fi
+    done <<< "$out"
   fi
 
   local now_ms
