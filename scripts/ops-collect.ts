@@ -435,7 +435,7 @@ export const COLLECTORS: Record<string, Collector> = {
     run: (ctx) => viaJson(ctx, "/api/architecture", collectArchitecture),
   },
   attention: {
-    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), detail (what it waits on, such as its blocker), causes[]{line, detail, action} (an aggregate row's single causes), action{label, command} (null when it has no action outside the dashboard)}, unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
+    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), detail (what it waits on, such as its blocker), causes[]{line, detail, action} (an aggregate row's single causes), action{label, command} (null when it has no action outside the dashboard)}, truncated (true when items stops at the row cap; total still counts every row), unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
     run: (ctx) => viaJson(ctx, "/api/attention/feed", collectAttention),
   },
   parked: {
@@ -443,7 +443,7 @@ export const COLLECTORS: Record<string, Collector> = {
     run: (ctx) => viaJson(ctx, "/api/autopilot/hitl-grill", collectParked),
   },
   allocation: {
-    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (has work to run now; null = registry unreadable), paused (null = pause read failed), setSharePct, actualSharePct (null while unmetered)}. Every null here is unknown, never no or zero. Fails when the allocation file is invalid.",
+    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (had work in the newest recorded autopilot turn; null = registry unreadable; false on every line can also mean that no turn record was readable), paused (null = pause read failed), setSharePct, actualSharePct (null while unmetered)}. Every null here is unknown, never no or zero. Fails when the allocation file is invalid.",
     run: (ctx) => viaJson(ctx, "/api/allocation", collectAllocation),
   },
   outcomes: {

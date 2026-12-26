@@ -56,7 +56,7 @@ import { createTurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/gith
 const HITL_GRILL_READ_LIMIT = 200;
 import { parseIssueNumber } from "../../src/lifecycle/file.ts";
 import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
-import { loadTargetRegistry, lookupTarget } from "../../src/target-registry.ts";
+import { listActiveTargets, lookupTarget } from "../../src/target-registry.ts";
 import { ensureFromTargetLabel } from "../../src/pattern-memory/escalation.ts";
 import { canonicalizeCue } from "../../src/pattern-memory/cue-policy.ts";
 import { loadPatterns } from "../../src/pattern-memory/pattern-store.ts";
@@ -398,9 +398,9 @@ function productionPorts(): RecordEmitPorts {
       return found.ok ? found.target.repo : null;
     },
     activeTargets: () => {
-      const loaded = loadTargetRegistry();
-      if (loaded.ok === false) return null;
-      return loaded.targets.filter((t) => t.lifecycle === "active").map((t) => ({ id: t.id, repo: t.repo }));
+      const active = listActiveTargets();
+      if (active.ok === false) return null;
+      return active.targets.map((t) => ({ id: t.id, repo: t.repo }));
     },
     fileTargetIssue: async (targetRepo, title, body) => {
       const res = await ghExec(["issue", "create", "--repo", targetRepo, "--label", TARGET_BOARD_LABELS.needs_triage, "--title", title, "--body", body]);

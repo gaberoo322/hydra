@@ -91,5 +91,7 @@ What only the operator can do is the closed escalation list in `docs/adr/0005-op
 | Choosing what to build after a Target | `/hydra-prospect` |
 | Bringing up a chosen Target | `/hydra-target-onboard` |
 | Diagnosing a broken service | `/hydra-doctor` |
-| Answering a `needs-info` issue | the issue itself, answered in a comment, then the board's relabel route (`src/api/autopilot-board.ts`) back to `needs-triage` |
+| Answering an Orchestrator `needs-info` issue | the issue itself, answered in a comment, then the board's relabel route (`src/api/autopilot-board.ts`) back to `needs-triage` |
 | A ruling on any other issue | the issue itself, answered in a comment, then `/hydra-review` to clear its label: a comment alone releases nothing |
+
+The relabel route writes to the Orchestrator's board only, so never give it a Target's issue number. A Target issue held on `needs-info` has no scripted exit (`src/target/board-move.ts` owns the legal moves): recommend the comment, and say the label still holds the issue.

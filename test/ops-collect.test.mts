@@ -43,6 +43,7 @@ import {
   type CollectorResult,
 } from "../scripts/ops-collect-logic.ts";
 import { COLLECTORS, helpText, listDirFiles, run, type Adapters } from "../scripts/ops-collect.ts";
+import type { UnmeteredReason } from "../src/schemas/allocation-query.ts";
 import { decideRedisBackup } from "../src/watchdog/redis-backup.ts";
 import { writeTargetRegistry } from "./_helpers/target-registry.mts";
 
@@ -679,10 +680,16 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     assert.deepEqual(d.unreadable, [{ bucket: "b", errors: ["gh down"] }]);
   });
 
-  test("attention caps the rows it returns and still reports the full count", () => {
+  test("attention caps the rows it returns, says so, and still reports the full count", () => {
     const d = data(collectAttention({ buckets: [], items: Array.from({ length: ATTENTION_ITEM_CAP + 3 }, () => ({})) }));
     assert.equal(d.items.length, ATTENTION_ITEM_CAP);
     assert.equal(d.total, ATTENTION_ITEM_CAP + 3);
+    assert.equal(d.truncated, true);
+  });
+
+  test("attention at exactly the row cap is not truncated", () => {
+    const d = data(collectAttention({ buckets: [], items: Array.from({ length: ATTENTION_ITEM_CAP }, () => ({})) }));
+    assert.equal(d.truncated, false);
   });
 
   test("parked returns every row of the lane, oldest first", () => {
@@ -704,28 +711,38 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     const d = data(
       collectAllocation({ metered: true, windowMs: 7 * DAY, lines: [{ line: "acme", setShare: 75, actualShare: 0.1089, active: false, paused: true }] }),
     );
+    assert.equal(d.metered, true);
     assert.equal(d.windowHours, 168);
     assert.deepEqual(d.lines, [{ line: "acme", active: false, paused: true, setSharePct: 75, actualSharePct: 11 }]);
   });
 
   test("allocation reports used share as unknown while usage is unmetered", () => {
-    const d = data(collectAllocation({ metered: false, unmeteredReason: "stalled", lines: [{ line: "acme", setShare: 75, actualShare: 0 }] }));
-    assert.equal(d.unmeteredReason, "stalled");
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "ledger-stalled" satisfies UnmeteredReason, lines: [{ line: "acme", setShare: 75, actualShare: 0 }] }));
+    assert.equal(d.metered, false);
+    assert.equal(d.unmeteredReason, "ledger-stalled");
     assert.equal(d.lines[0].actualSharePct, null);
   });
 
-  test("a pause read that failed is unknown, and a line with no pause of its own is not paused", () => {
-    const d = data(collectAllocation({ metered: true, lines: [{ line: "acme", paused: null }, { line: "orchestrator" }] }));
-    assert.deepEqual(d.lines.map((l) => l.paused), [null, false]);
+  test("allocation tells a line with work from one without", () => {
+    const d = data(collectAllocation({ metered: true, lines: [{ line: "a", active: true }, { line: "b", active: false }] }));
+    assert.deepEqual(d.lines.map((l) => l.active), [true, false]);
+  });
+
+  test("a pause read that failed is unknown", () => {
+    assert.equal(data(collectAllocation({ metered: true, lines: [{ line: "acme", paused: null }] })).lines[0].paused, null);
+  });
+
+  test("a line with no pause of its own is not paused", () => {
+    assert.equal(data(collectAllocation({ metered: true, lines: [{ line: "orchestrator" }] })).lines[0].paused, false);
   });
 
   test("an unreadable registry leaves every line's activity unknown", () => {
-    const d = data(collectAllocation({ metered: false, unmeteredReason: "registry-unreadable", lines: [{ line: "acme", active: false }] }));
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "registry-unreadable" satisfies UnmeteredReason, lines: [{ line: "acme", active: false }] }));
     assert.equal(d.lines[0].active, null);
   });
 
   test("an invalid allocation file is a failure, not an allocation with no lines", () => {
-    assert.equal(failure(collectAllocation({ metered: false, unmeteredReason: "allocation-invalid", lines: [] })).code, "allocation-invalid");
+    assert.equal(failure(collectAllocation({ metered: false, unmeteredReason: "allocation-invalid" satisfies UnmeteredReason, lines: [] })).code, "allocation-invalid");
   });
 
   test("outcomes judges each reading in its declared direction", () => {

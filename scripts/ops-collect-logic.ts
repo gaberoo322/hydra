@@ -1011,6 +1011,8 @@ function runnableAction(raw: unknown): RunnableAction | null {
 
 export interface AttentionSummary {
   total: number;
+  /** True when `items` stops at {@link ATTENTION_ITEM_CAP}. */
+  truncated: boolean;
   /** In the feed's own order: bucket rank, then age. Not an impact ranking. */
   items: Array<{
     bucket: string;
@@ -1041,6 +1043,7 @@ export function collectAttention(raw: unknown): CollectorResult<AttentionSummary
     ok: true,
     data: {
       total: items.length,
+      truncated: items.length > ATTENTION_ITEM_CAP,
       items: items.slice(0, ATTENTION_ITEM_CAP).map((item) => ({
         bucket: str(item.bucket),
         key: str(item.key),
