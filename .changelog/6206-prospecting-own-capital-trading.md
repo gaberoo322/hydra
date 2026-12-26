@@ -1,0 +1,1 @@
+- feat: Prospecting scouts only own-capital trading apps, judged on access, distinctness, edge, testability and economics (#6206)
