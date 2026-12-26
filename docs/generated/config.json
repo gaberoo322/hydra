@@ -224,6 +224,7 @@
       "readBy": [
         "docs/operator-playbooks/hydra-architect.md",
         "docs/operator-playbooks/hydra-autopilot.md",
+        "docs/operator-playbooks/hydra-next.md",
         "scripts/docs/inventories/corpus.ts"
       ],
       "unread": false,

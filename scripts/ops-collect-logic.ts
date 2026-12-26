@@ -990,6 +990,207 @@ export function collectArchitecture(raw: unknown): CollectorResult<ArchitectureS
 }
 
 // ---------------------------------------------------------------------------
+// attention, parked
+// ---------------------------------------------------------------------------
+
+/** Rows the attention collector keeps; `total` counts the ones past it. */
+export const ATTENTION_ITEM_CAP = 40;
+/** Rows the parked collector keeps, oldest first. */
+export const PARKED_SAMPLE_CAP = 5;
+
+export interface AttentionSummary {
+  total: number;
+  /** In the feed's own order: bucket rank, then age. Not an impact ranking. */
+  items: Array<{
+    bucket: string;
+    key: string;
+    title: string;
+    url: string | null;
+    since: string | null;
+    why: string;
+    /** First action runnable outside the dashboard; null when the entry has none. */
+    action: { label: string; command: string } | null;
+  }>;
+  /** Buckets whose sources failed: their emptiness proves nothing. */
+  unreadable: Array<{ bucket: string; errors: string[] }>;
+}
+
+/** Summarise `/api/attention/feed`. */
+export function collectAttention(raw: unknown): CollectorResult<AttentionSummary> {
+  const feed = obj(raw);
+  if (!feed || !Array.isArray(feed.items) || !Array.isArray(feed.buckets)) {
+    return fail("bad-input", "attention feed carries no items or buckets list");
+  }
+  const items = objects(feed.items);
+  return {
+    ok: true,
+    data: {
+      total: items.length,
+      items: items.slice(0, ATTENTION_ITEM_CAP).map((item) => {
+        const entry = obj(item.action);
+        const runnable = [obj(entry?.recommended), ...objects(entry?.alternatives)].find((a) => str(a?.command));
+        return {
+          bucket: str(item.bucket),
+          key: str(item.key),
+          title: str(item.title),
+          url: str(item.url) || null,
+          since: str(item.crossedAt) || null,
+          why: str(item.thresholdLabel),
+          action: runnable ? { label: str(runnable.label), command: str(runnable.command) } : null,
+        };
+      }),
+      unreadable: objects(feed.buckets)
+        .filter((b) => b.sourcesOk !== true)
+        .map((b) => ({ bucket: str(b.bucket), errors: strings(b.sourceErrors) })),
+    },
+  };
+}
+
+export interface ParkedSummary {
+  count: number;
+  capReached: boolean;
+  oldest: Array<{ number: number; title: string; url: string; createdAt: string }>;
+}
+
+/** Summarise `/api/autopilot/hitl-grill`; a lane whose source failed is a failure, never an empty lane. */
+export function collectParked(raw: unknown): CollectorResult<ParkedSummary> {
+  const lane = obj(raw);
+  if (!lane || !Array.isArray(lane.items)) return fail("bad-input", "parked lane carries no items list");
+  if (lane.sourcesOk !== true) return fail("source-failed", "the parked lane could not be read from GitHub");
+  const items = objects(lane.items);
+  const oldest = [...items]
+    .sort((a, b) => str(a.createdAt).localeCompare(str(b.createdAt)))
+    .slice(0, PARKED_SAMPLE_CAP)
+    .map((i) => ({ number: num(i.number), title: str(i.title), url: str(i.url), createdAt: str(i.createdAt) }));
+  return { ok: true, data: { count: items.length, capReached: lane.capReached === true, oldest } };
+}
+
+// ---------------------------------------------------------------------------
+// allocation, outcomes, target-boards
+// ---------------------------------------------------------------------------
+
+const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+export interface AllocationSummary {
+  metered: boolean;
+  unmeteredReason: string | null;
+  windowHours: number | null;
+  lines: Array<{
+    line: string;
+    active: boolean;
+    paused: boolean;
+    setSharePct: number | null;
+    /** Null while usage is unmetered: unknown, not zero. */
+    actualSharePct: number | null;
+  }>;
+}
+
+/** Summarise `/api/allocation`: each line's configured share against the share it used. */
+export function collectAllocation(raw: unknown): CollectorResult<AllocationSummary> {
+  const a = obj(raw);
+  if (!a || !Array.isArray(a.lines)) return fail("bad-input", "allocation response carries no lines list");
+  const metered = a.metered === true;
+  const windowMs = finite(a.windowMs);
+  return {
+    ok: true,
+    data: {
+      metered,
+      unmeteredReason: str(a.unmeteredReason) || null,
+      windowHours: windowMs === null ? null : Math.round(windowMs / HOUR_MS),
+      lines: objects(a.lines).map((l) => {
+        const actual = metered ? finite(l.actualShare) : null;
+        return {
+          line: str(l.line),
+          active: l.active === true,
+          paused: l.paused === true,
+          setSharePct: finite(l.setShare),
+          actualSharePct: actual === null ? null : Math.round(actual * 100),
+        };
+      }),
+    },
+  };
+}
+
+export interface OutcomesSummary {
+  declared: number;
+  met: number;
+  unmet: number;
+  /** Outcomes with no reading: neither met nor unmet. */
+  unmeasured: number;
+  outcomes: Array<{
+    name: string;
+    kind: string;
+    direction: string;
+    baseline: number | null;
+    target: number | null;
+    current: number | null;
+    ts: string | null;
+    status: "met" | "unmet" | "unmeasured";
+  }>;
+}
+
+/** Summarise `/api/outcomes`: each declared outcome against its target. */
+export function collectOutcomes(raw: unknown): CollectorResult<OutcomesSummary> {
+  const body = obj(raw);
+  if (!body || !Array.isArray(body.outcomes)) return fail("bad-input", "outcomes response carries no outcomes list");
+  const outcomes = objects(body.outcomes).map((o) => {
+    const direction = str(o.direction);
+    const target = finite(o.target);
+    const current = finite(o.current);
+    const reached = current !== null && target !== null && (direction === "down" ? current <= target : current >= target);
+    const status: OutcomesSummary["outcomes"][number]["status"] =
+      current === null || target === null ? "unmeasured" : reached ? "met" : "unmet";
+    return { name: str(o.name), kind: str(o.kind), direction, baseline: finite(o.baseline), target, current, ts: str(o.ts) || null, status };
+  });
+  const count = (status: string) => outcomes.filter((o) => o.status === status).length;
+  return {
+    ok: true,
+    data: { declared: outcomes.length, met: count("met"), unmet: count("unmet"), unmeasured: count("unmeasured"), outcomes },
+  };
+}
+
+/** A registry row of `/api/targets`. */
+export interface TargetRef {
+  id: string;
+  repo: string;
+  lifecycle: string;
+}
+
+/** The Targets of `/api/targets`; a degraded registry is a failure, never an empty fleet. */
+export function parseTargets(raw: unknown): CollectorResult<TargetRef[]> {
+  const body = obj(raw);
+  if (!body || !Array.isArray(body.targets)) return fail("bad-input", "targets response carries no targets list");
+  if (body.ok !== true) return fail(str(body.code) || "registry-degraded", "the Target Registry could not be read");
+  return { ok: true, data: objects(body.targets).map((t) => ({ id: str(t.id), repo: str(t.repo), lifecycle: str(t.lifecycle) })) };
+}
+
+/** One active Target's open-issue read. */
+export type TargetBoardRead = { target: TargetRef } & ({ rows: unknown[] } | { error: string });
+
+export interface TargetBoardsSummary {
+  boards: Array<{ id: string; repo: string } & BoardSummary>;
+  failed: Array<{ id: string; repo: string; code: string }>;
+  /** Registered Targets that are not active; their boards are not read. */
+  inactive: Array<{ id: string; lifecycle: string }>;
+}
+
+/** Label counts per active Target. Fails as a whole only when every read failed. */
+export function collectTargetBoards(reads: TargetBoardRead[], inactive: TargetRef[], limit: number): CollectorResult<TargetBoardsSummary> {
+  const boards: TargetBoardsSummary["boards"] = [];
+  const failed: TargetBoardsSummary["failed"] = [];
+  for (const read of reads) {
+    const { id, repo } = read.target;
+    const board = "error" in read ? fail(read.error, "open-issue read failed") : collectBoard(read.rows, limit);
+    if (board.ok === true) boards.push({ id, repo, ...board.data });
+    else failed.push({ id, repo, code: board.code });
+  }
+  if (reads.length > 0 && boards.length === 0) {
+    return fail("target-boards-unavailable", failed.map((f) => `${f.id}: ${f.code}`).join("; "));
+  }
+  return { ok: true, data: { boards, failed, inactive: inactive.map((t) => ({ id: t.id, lifecycle: t.lifecycle })) } };
+}
+
+// ---------------------------------------------------------------------------
 // text rendering
 // ---------------------------------------------------------------------------
 

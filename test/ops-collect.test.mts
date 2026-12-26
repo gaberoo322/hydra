@@ -5,28 +5,36 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ATTENTION_ITEM_CAP,
+  PARKED_SAMPLE_CAP,
   REDIS_BACKUP_STALE_HOURS,
   WIRING_GRACE_DAYS,
   WIRING_SLO_DAYS,
   collectAgentMemory,
   collectAlerts,
+  collectAllocation,
   collectArchitecture,
+  collectAttention,
   collectBoard,
   collectCostByClass,
   collectCycles,
   collectJournalErrors,
   collectKillChain,
   collectMemory,
+  collectOutcomes,
+  collectParked,
   collectRedisBackup,
   collectRedisServer,
   collectReframeSaves,
   collectScheduler,
+  collectTargetBoards,
   collectTargetGit,
   collectTimers,
   collectToday,
   daysPastGrace,
   fail,
   learningAgents,
+  parseTargets,
   renderText,
   repoTimerUnits,
   skip,
@@ -622,6 +630,117 @@ describe("reframe-saves, cost-by-class, today, architecture", () => {
   });
 });
 
+describe("attention, parked, allocation, outcomes, target-boards", () => {
+  const bucket = (name: string, over = {}) => ({ bucket: name, sourcesOk: true, sourceErrors: [], ...over });
+
+  test("attention keeps the feed's order and the line each item crossed", () => {
+    const d = data(
+      collectAttention({
+        buckets: [bucket("prs-not-landing")],
+        items: [
+          { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", crossedAt: "2026-06-14", thresholdLabel: "why1", action: null },
+          { bucket: "target-items", key: "k2", title: "second" },
+        ],
+      }),
+    );
+    assert.deepEqual(d.items, [
+      { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", since: "2026-06-14", why: "why1", action: null },
+      { bucket: "target-items", key: "k2", title: "second", url: null, since: null, why: "", action: null },
+    ]);
+  });
+
+  test("attention takes the first action runnable outside the dashboard, with its own label", () => {
+    const action = {
+      recommended: { label: "Unblock", route: "/x" },
+      alternatives: [{ label: "Close", route: "/y" }, { label: "Walk it", command: "/hydra-review" }],
+    };
+    const d = data(collectAttention({ buckets: [], items: [{ action }] }));
+    assert.deepEqual(d.items[0].action, { label: "Walk it", command: "/hydra-review" });
+  });
+
+  test("attention names a bucket whose source failed, so its emptiness is not read as clear", () => {
+    const d = data(
+      collectAttention({ items: [], buckets: [bucket("a"), bucket("b", { sourcesOk: false, sourceErrors: ["gh down"] })] }),
+    );
+    assert.deepEqual(d.unreadable, [{ bucket: "b", errors: ["gh down"] }]);
+  });
+
+  test("attention caps the rows it returns and still reports the full count", () => {
+    const d = data(collectAttention({ buckets: [], items: Array.from({ length: ATTENTION_ITEM_CAP + 3 }, () => ({})) }));
+    assert.equal(d.items.length, ATTENTION_ITEM_CAP);
+    assert.equal(d.total, ATTENTION_ITEM_CAP + 3);
+  });
+
+  test("parked counts the lane and samples its oldest rows first", () => {
+    const items = Array.from({ length: PARKED_SAMPLE_CAP + 1 }, (_, i) => ({ number: i, title: `t${i}`, url: "u", createdAt: daysAgo(i) }));
+    const d = data(collectParked({ items, sourcesOk: true, capReached: true }));
+    assert.equal(d.count, items.length);
+    assert.equal(d.capReached, true);
+    assert.deepEqual(d.oldest.map((o) => o.number), items.map((i) => i.number).reverse().slice(0, PARKED_SAMPLE_CAP));
+  });
+
+  test("a parked lane whose source failed is a failure, not an empty lane", () => {
+    assert.equal(failure(collectParked({ items: [], sourcesOk: false })).code, "source-failed");
+  });
+
+  test("allocation sets each line's configured share against the share it used", () => {
+    const d = data(
+      collectAllocation({ metered: true, windowMs: 7 * DAY, lines: [{ line: "acme", setShare: 75, actualShare: 0.1089, active: false, paused: true }] }),
+    );
+    assert.equal(d.windowHours, 168);
+    assert.deepEqual(d.lines, [{ line: "acme", active: false, paused: true, setSharePct: 75, actualSharePct: 11 }]);
+  });
+
+  test("allocation reports used share as unknown while usage is unmetered", () => {
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "stalled", lines: [{ line: "acme", setShare: 75, actualShare: 0 }] }));
+    assert.equal(d.unmeteredReason, "stalled");
+    assert.equal(d.lines[0].actualSharePct, null);
+  });
+
+  test("outcomes judges each reading in its declared direction", () => {
+    const d = data(
+      collectOutcomes({
+        outcomes: [
+          { name: "up-met", direction: "up", target: 2, current: 2 },
+          { name: "up-unmet", direction: "up", target: 2, current: 1 },
+          { name: "down-met", direction: "down", target: 20, current: 9 },
+          { name: "down-unmet", direction: "down", target: 20, current: 21 },
+        ],
+      }),
+    );
+    assert.deepEqual(d.outcomes.map((o) => o.status), ["met", "unmet", "met", "unmet"]);
+    assert.deepEqual([d.met, d.unmet], [2, 2]);
+  });
+
+  test("an outcome with no reading is unmeasured, neither met nor unmet", () => {
+    const d = data(collectOutcomes({ outcomes: [{ name: "x", direction: "down", target: 20, current: null }] }));
+    assert.deepEqual([d.met, d.unmet, d.unmeasured], [0, 0, 1]);
+  });
+
+  test("a degraded registry is a failure with its own code, not a fleet of zero Targets", () => {
+    assert.equal(failure(parseTargets({ ok: false, code: "registry-missing", targets: [] })).code, "registry-missing");
+  });
+
+  test("target-boards keeps the readable boards and lists the failed ones", () => {
+    const target = (id: string) => ({ id, repo: `o/${id}`, lifecycle: "active" });
+    const d = data(collectTargetBoards([{ target: target("a"), rows: [{ number: 1, labels: ["x"] }] }, { target: target("b"), error: "gh-failed" }], [], 200));
+    assert.deepEqual(d.boards.map((b) => [b.id, b.byLabel]), [["a", { x: 1 }]]);
+    assert.deepEqual(d.failed, [{ id: "b", repo: "o/b", code: "gh-failed" }]);
+  });
+
+  test("target-boards with no active Target is an empty fleet, while every read failing is a failure", () => {
+    assert.deepEqual(data(collectTargetBoards([], [], 200)).boards, []);
+    const target = { id: "a", repo: "o/a", lifecycle: "active" };
+    assert.equal(failure(collectTargetBoards([{ target, error: "gh-failed" }], [], 200)).code, "target-boards-unavailable");
+  });
+
+  test("a response of the wrong shape is a coded failure for each of them", () => {
+    for (const collect of [collectAttention, collectParked, collectAllocation, collectOutcomes, parseTargets]) {
+      for (const raw of [null, {}, []]) assert.equal(failure(collect(raw)).code, "bad-input", collect.name);
+    }
+  });
+});
+
 describe("--text renderers for cycles, board and memory", () => {
   /** One unindented summary line, then only two-space-indented rows. */
   function assertShape(name: string, out: string) {
@@ -936,6 +1055,31 @@ describe("ops-collect CLI, in process", () => {
     assert.match(out.collectors.today.data.mergesNote, /http-error/);
   });
 
+  test("target-boards reads the board of every active Target and only names the others", async () => {
+    const asked: Array<string | undefined> = [];
+    const out = await runJson(["--collectors", "target-boards"], {
+      getJson: async () => ({
+        ok: true,
+        data: {
+          ok: true,
+          targets: [
+            { id: "a", repo: "o/a", lifecycle: "active" },
+            { id: "b", repo: "o/b", lifecycle: "active" },
+            { id: "old", repo: "o/old", lifecycle: "retired" },
+          ],
+        },
+      }),
+      openIssues: async (_limit, repo) => {
+        asked.push(repo);
+        return { rows: [] };
+      },
+    });
+    assert.deepEqual(asked, ["o/a", "o/b"]);
+    const d = out.collectors["target-boards"].data;
+    assert.deepEqual(d.boards.map((b: { id: string }) => b.id), ["a", "b"]);
+    assert.deepEqual(d.inactive, [{ id: "old", lifecycle: "retired" }]);
+  });
+
   test("today flags a merge list that hit the request limit inside the window", async () => {
     const items = Array.from({ length: 50 }, (_, i) => ({ prNumber: i, mergedAt: new Date(NOW - (i + 1) * 60_000).toISOString() }));
     const out = await runJson(["--collectors", "today"], {
@@ -1029,10 +1173,10 @@ function fencedBlocks(markdown: string): string[] {
 }
 
 describe("operator playbooks that read through ops-collect", () => {
-  const playbooks = ["hydra-architect.md", "hydra-doctor.md"];
+  const playbooks = ["hydra-architect.md", "hydra-doctor.md", "hydra-next.md"];
 
-  test("the doctor and digest command lines keep stderr visible and keep the unavailable fallback", () => {
-    for (const name of ["hydra-doctor.md", "hydra-digest.md"]) {
+  test("the doctor, digest and next command lines keep stderr visible and keep the unavailable fallback", () => {
+    for (const name of ["hydra-doctor.md", "hydra-digest.md", "hydra-next.md"]) {
       const body = readFileSync(new URL(`../docs/operator-playbooks/${name}`, import.meta.url), "utf8");
       const cmds = body.split("\n").filter((l) => l.includes("scripts/ops-collect.ts") && l.startsWith("cd ~/hydra"));
       assert.ok(cmds.length > 0, name);

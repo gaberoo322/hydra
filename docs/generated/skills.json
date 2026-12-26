@@ -265,6 +265,18 @@
       }
     },
     {
+      "name": "hydra-next",
+      "path": "docs/operator-playbooks/hydra-next.md",
+      "stage": "operator-interactive",
+      "description": "Recommend the one action the operator should take next for the most impact across Hydra and its Targets, with evidence and the exact command. Read-only; it hands off to the skill that does the work.",
+      "dispatchedBy": [],
+      "composedFrom": [],
+      "route": "/docs/skill/hydra-next",
+      "source": {
+        "path": "docs/operator-playbooks/hydra-next.md"
+      }
+    },
+    {
       "name": "hydra-pr-rebase",
       "path": "docs/operator-playbooks/hydra-pr-rebase.md",
       "stage": "operator-interactive",

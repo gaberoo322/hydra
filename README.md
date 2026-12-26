@@ -78,7 +78,7 @@ The intended rhythm: the autopilot runs unattended (overnight operation is the d
 - **Vision documents** — edit the Target's `.hydra/direction/vision.md` (target) or `config/orchestrator/vision.md` (builder trade-offs)
 - **Outcomes** — declare named metrics in the Target's `.hydra/direction/outcomes.yaml` (role, direction, baseline, target); consumed by the dashboard and the Outcome Holdback producer and chores
 - **Priorities** — curate the Target's `.hydra/direction/priorities.md`; for "do this next", label the issue `ready-for-agent` — `hydra-dev` self-selects from that label (there is no queue endpoint)
-- **Review skills** — `/hydra-review` drains the decision queue, `/hydra-hitl-grill` drains the parked-idea lane, `/hydra-digest` summarizes activity, `/hydra-doctor` diagnoses health
+- **Review skills** — `/hydra-next` names the one action worth taking next, `/hydra-review` drains the decision queue, `/hydra-hitl-grill` drains the parked-idea lane, `/hydra-digest` summarizes activity, `/hydra-doctor` diagnoses health
 
 The dashboard (React + Vite, served by Express from `dashboard/dist/` — gitignored build output) names its sidebar entries by label: the journey group is Today, Health, Work, Runs, Builder and Now, and a separate reference group holds Docs (the cockpit that renders this documentation corpus, [ADR-0034](./docs/adr/0034-orchestrator-dashboard-page-inventory.md) §10). Run and transcript detail views and legacy redirects sit outside the nav. The page list is generated into [`docs/generated/pages.json`](./docs/generated/pages.json). `/now` is an in-nav journey-group page.
 

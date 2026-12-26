@@ -35,22 +35,28 @@ import {
   WIRING_GRACE_DAYS,
   WIRING_SLO_DAYS,
   collectAlerts,
+  collectAllocation,
   collectArchitecture,
+  collectAttention,
   collectBoard,
   collectCostByClass,
   collectCycles,
   collectJournalErrors,
   collectKillChain,
   collectMemory,
+  collectOutcomes,
+  collectParked,
   collectRedisBackup,
   collectRedisServer,
   collectReframeSaves,
   collectScheduler,
+  collectTargetBoards,
   collectTargetGit,
   collectTimers,
   collectToday,
   fail,
   learningAgents,
+  parseTargets,
   renderTargetText,
   renderText,
   repoTimerUnits,
@@ -62,6 +68,7 @@ import {
   type CollectorResult,
   type LiveTimer,
   type MergesRead,
+  type TargetBoardRead,
   type TargetSummary,
 } from "./ops-collect-logic.ts";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
@@ -94,7 +101,8 @@ export interface Adapters {
   classesDoc(): unknown;
   /** One agent's consolidated `:patterns` string (null = key absent). May reject. */
   memoryPatterns(agent: string): Promise<string | null>;
-  openIssues(limit: number): Promise<{ rows: unknown[] } | ReadFailure>;
+  /** Open issues of `repo` (owner/name), or of the orchestrator repo when omitted. */
+  openIssues(limit: number, repo?: string): Promise<{ rows: unknown[] } | ReadFailure>;
   closedIssuesSince(iso: string, limit: number): Promise<{ rows: unknown[] } | ReadFailure>;
   /** Redis `INFO <section>` text. May reject. */
   redisInfo(section: string): Promise<string>;
@@ -159,8 +167,8 @@ export const liveAdapters: Adapters = {
   getJson: liveGetJson,
   classesDoc: () => JSON.parse(readFileSync(join(HERE, "autopilot", "classes.json"), "utf8")),
   memoryPatterns: (agent) => getMemoryPatterns(agent),
-  openIssues: async (limit) => {
-    const r = await listOpenIssues({ limit, fields: "number,title,labels", timeout: ADAPTER_TIMEOUT_MS });
+  openIssues: async (limit, repo) => {
+    const r = await listOpenIssues({ repo, limit, fields: "number,title,labels", timeout: ADAPTER_TIMEOUT_MS });
     return isIssueReadFailure(r) ? { error: r.code } : { rows: r.rows };
   },
   closedIssuesSince: async (iso, limit) => {
@@ -424,6 +432,36 @@ export const COLLECTORS: Record<string, Collector> = {
   architecture: {
     help: "/api/architecture. Fields: scannedAt, moduleCount, edgeCount, tangled[10]{id, group, fanIn, fanOut, fanTotal, cycleSize}.",
     run: (ctx) => viaJson(ctx, "/api/architecture", collectArchitecture),
+  },
+  attention: {
+    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), action{label, command} (null when it has no action outside the dashboard)}, unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
+    run: (ctx) => viaJson(ctx, "/api/attention/feed", collectAttention),
+  },
+  parked: {
+    help: "/api/autopilot/hitl-grill. Fields: count, capReached (producers drop new findings while true), oldest[]{number, title, url, createdAt}. Fails when the lane could not be read.",
+    run: (ctx) => viaJson(ctx, "/api/autopilot/hitl-grill", collectParked),
+  },
+  allocation: {
+    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (has work to run now), paused, setSharePct, actualSharePct (null while unmetered: unknown, not zero)}.",
+    run: (ctx) => viaJson(ctx, "/api/allocation", collectAllocation),
+  },
+  outcomes: {
+    help: "/api/outcomes, which serves the current Target only. Fields: declared, met, unmet, unmeasured, outcomes[]{name, kind, direction, baseline, target, current, ts, status: met|unmet|unmeasured} (unmeasured = no reading, not a miss).",
+    run: (ctx) => viaJson(ctx, "/api/outcomes", collectOutcomes),
+  },
+  "target-boards": {
+    help: `Open issues of every active Target in the registry (first ${ISSUE_LIMIT} each). Fields: boards[]{id, repo, open, truncated, byLabel, samples} (as \`board\`), failed[]{id, repo, code}, inactive[]{id, lifecycle}. Fails as a whole when the registry or every board is unreadable.`,
+    run: async (ctx) => {
+      const response = await ctx.a.getJson("/api/targets");
+      if (response.ok !== true) return response;
+      const targets = parseTargets(response.data);
+      if (targets.ok !== true) return targets;
+      const active = targets.data.filter((t) => t.lifecycle === "active");
+      const reads = await Promise.all(
+        active.map(async (target): Promise<TargetBoardRead> => ({ target, ...(await ctx.a.openIssues(ISSUE_LIMIT, target.repo)) })),
+      );
+      return collectTargetBoards(reads, targets.data.filter((t) => t.lifecycle !== "active"), ISSUE_LIMIT);
+    },
   },
 };
 
