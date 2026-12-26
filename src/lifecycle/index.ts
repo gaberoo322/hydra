@@ -77,6 +77,7 @@ export {
 export {
   CLAIM_OUTCOMES,
   CLAIM_PURPOSES,
+  CLAIM_TRIGGERS,
   LEGACY_BACKFILL_CLASS,
   dispatch,
   openClaim,
@@ -84,6 +85,7 @@ export {
   releaseClaimByDispatch,
   type ClaimOutcome,
   type ClaimPurpose,
+  type ClaimTrigger,
   type DispatchInput,
   type DispatchResult,
 } from "./claim.ts";

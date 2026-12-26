@@ -213,8 +213,17 @@ _CLAIM_PURPOSES = {
     "ResumeBranch": "resume",
     "ResumeSalvage": "resume",
     "ForwardFixRed": "forward-fix",
+    "ForwardFixResume": "forward-fix",
     "ForwardFixConflict": "forward-fix",
     "ForwardFixConflictWithFail": "forward-fix",
+}
+# Why a forward-fix dispatch was made, by intent kind (src/lifecycle/claim.ts CLAIM_TRIGGERS).
+# Only `red-ci` counts toward the seam's red-ci-forward-fix cap.
+_CLAIM_TRIGGERS = {
+    "ForwardFixRed": "red-ci",
+    "ForwardFixResume": "needs-dev-resume",
+    "ForwardFixConflict": "conflict",
+    "ForwardFixConflictWithFail": "conflict",
 }
 
 
@@ -260,6 +269,9 @@ def build_claim_argv(state: dict, action: dict, slot: str) -> list[str]:
     if pr is not None:
         argv += ["--pr", str(pr)]
     argv += ["--purpose", purpose]
+    trigger = _CLAIM_TRIGGERS.get(getattr(intent, "kind", ""))
+    if trigger is not None:
+        argv += ["--trigger", trigger]
     return argv
 
 

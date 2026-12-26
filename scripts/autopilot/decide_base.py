@@ -293,10 +293,32 @@ class ResumeSalvage:
 
 @dataclass(frozen=True)
 class ForwardFixRed:
-    """Forward-fix an open PR: both arms of the #5058 `orch_dev_resume_pick`
-    (needs-dev-resume, or red on a required check)."""
+    """Forward-fix an open PR that is red on a required check: the red-CI arm of the
+    #5058 `orch_dev_resume_pick`. Its claim carries trigger `red-ci`, the only trigger
+    the seam's `red-ci-forward-fix` cap counts."""
 
     kind: ClassVar[str] = "ForwardFixRed"
+    anchor: str
+    pr: int
+    branch: str
+
+    def __post_init__(self):
+        _need_anchor(self.kind, self.anchor)
+        _need_pr(self.kind, self.pr)
+        _need_str(self.kind, "branch", self.branch)
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "anchor": self.anchor, "pr": self.pr, "branch": self.branch}
+
+
+@dataclass(frozen=True)
+class ForwardFixResume:
+    """Forward-fix an open PR whose issue is labelled `needs-dev-resume`: the label arm of
+    the #5058 `orch_dev_resume_pick`. Its claim carries trigger `needs-dev-resume`, so it is
+    bounded by the seam's `needs-dev-resume-claims`, `qa-fail-rounds` and `total-claims`
+    arms and never by `red-ci-forward-fix`."""
+
+    kind: ClassVar[str] = "ForwardFixResume"
     anchor: str
     pr: int
     branch: str
@@ -538,6 +560,7 @@ DEV_INTENT_CLASSES = (
     ResumeBranch,
     ResumeSalvage,
     ForwardFixRed,
+    ForwardFixResume,
     ForwardFixConflict,
     ForwardFixConflictWithFail,
 )
@@ -837,8 +860,8 @@ def _dirty_fix_fail_pr(state: dict, events: list[dict]) -> int | None:
 def _red_resume_prs(state: dict, events: list[dict]) -> set[int]:
     """The `orch_prs_red_resume` set (issue #5058): resume-pick candidates that
     qualified ONLY through the red-CI arm (different dispatch reason than the label arm).
-    Absent / malformed -> empty (fail toward the uncapped label arm, never a
-    phantom exhausted cap). Pure."""
+    Absent / malformed -> empty (fail toward the label arm, `ForwardFixResume`, which
+    the `red-ci-forward-fix` cap does not count, so never a phantom exhausted cap). Pure."""
     return set(ts.pr_numbers(state, events, "orch_prs_red_resume"))
 
 

@@ -10,7 +10,7 @@
  *   npx tsx scripts/lifecycle.ts claim <issue> --dispatch ID --class C --run R [--artifact-hash H]
  *   npx tsx scripts/lifecycle.ts release [<issue>] --dispatch ID [--outcome O]
  *   npx tsx scripts/lifecycle.ts claim-show <issue>
- *   npx tsx scripts/lifecycle.ts dispatch <issue> --dispatch ID --class C --run R [--pr N] [--purpose P]
+ *   npx tsx scripts/lifecycle.ts dispatch <issue> --dispatch ID --class C --run R [--pr N] [--purpose P [--trigger T]]
  *   npx tsx scripts/lifecycle.ts reconcile [--dry-run | --report]
  *
  * Talks to GitHub (gh) and Redis directly: no :4000 dependency. Prints one JSON
@@ -32,13 +32,14 @@ import {
   releaseClaimByDispatch,
   type ClaimOutcome,
   type ClaimPurpose,
+  type ClaimTrigger,
 } from "../src/lifecycle/index.ts";
-import { CLAIM_PURPOSES } from "../src/lifecycle/index.ts";
+import { CLAIM_PURPOSES, CLAIM_TRIGGERS } from "../src/lifecycle/index.ts";
 
 const USAGE =
   "[lifecycle] usage: file --title <t> --body-file <f> --actor <a> | advance <issue> <to> | claim <issue> --dispatch <id> ... | " +
   "release [<issue>] --dispatch <id> [--outcome <o>] | claim-show <issue> | " +
-  "dispatch <issue> --dispatch <id> --class <c> --run <r> [--pr N] [--purpose p] | reconcile";
+  "dispatch <issue> --dispatch <id> --class <c> --run <r> [--pr N] [--purpose p [--trigger t]] | reconcile";
 import { closeRedisConnections } from "../src/redis/connection.ts";
 import { resolveGithubRepo } from "../src/github/issues.ts";
 import { readReconcileReport } from "../src/redis/lifecycle-journal.ts";
@@ -194,13 +195,22 @@ export async function main(argv: readonly string[]): Promise<number> {
       console.error(`[lifecycle] unknown --purpose '${purpose}' (expected ${CLAIM_PURPOSES.join("|")})`);
       return 2;
     }
+    const trigger = parsed.flags.trigger;
+    if (trigger !== undefined && !(CLAIM_TRIGGERS as readonly string[]).includes(trigger)) {
+      console.error(`[lifecycle] unknown --trigger '${trigger}' (expected ${CLAIM_TRIGGERS.join("|")})`);
+      return 2;
+    }
+    if (trigger !== undefined && purpose !== "forward-fix") {
+      console.error("[lifecycle] --trigger is only valid with --purpose forward-fix");
+      return 2;
+    }
     const pr = parsed.flags.pr === undefined ? undefined : parseIssue(parsed.flags.pr);
     if (pr === null) {
       console.error("[lifecycle] --pr expects a positive integer");
       return 2;
     }
     const res = await dispatch(
-      { issue: issue as number, dispatchId, class: cls, run, actor: parsed.flags.actor, pr, purpose: purpose as ClaimPurpose | undefined },
+      { issue: issue as number, dispatchId, class: cls, run, actor: parsed.flags.actor, pr, purpose: purpose as ClaimPurpose | undefined, trigger: trigger as ClaimTrigger | undefined },
       deps,
     );
     emit(res);
