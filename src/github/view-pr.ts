@@ -38,9 +38,10 @@
  * unchanged by the move.
  */
 
-import { ghJson } from "./gh.ts";
-import { isGhFailure } from "./exec.ts";
+import { ghJson, ghExec } from "./gh.ts";
+import { isGhFailure, type GhErrorCode } from "./exec.ts";
 import type { IssueQueryOptions } from "./issues.ts";
+import { logger } from "../logger.ts";
 
 /**
  * Transport for the single-PR read ({@link viewPr}):
@@ -390,4 +391,68 @@ export async function viewPr<T = unknown>(
   // Cache only successful reads — a transient failure must not pin a null.
   cache.set(key, value, ttl);
   return value;
+}
+
+// ---------------------------------------------------------------------------
+// Discussion-body reads (issue #6189) — fail-closed, REST pool only
+// ---------------------------------------------------------------------------
+
+/**
+ * The bodies of one PR's or issue's discussion. Unlike {@link viewPr}'s REST
+ * sub-calls (which degrade a failed read to an empty list), a failed sub-call
+ * here is the `ok: false` arm: an unread discussion must never read as "no
+ * recorded rescue".
+ */
+export type DiscussionBodiesResult =
+  | { ok: true; bodies: string[] }
+  | { ok: false; code: GhErrorCode };
+
+/** One paginated REST list read, each element's `body` emitted as one JSON string per line. */
+async function readBodiesVia(
+  endpoint: string,
+  opts: IssueQueryOptions,
+): Promise<DiscussionBodiesResult> {
+  const res = await ghExec(
+    ["api", "--paginate", `${endpoint}?per_page=100`, "--jq", '.[] | (.body // "") | tojson'],
+    { timeout: opts.timeout ?? 30_000, maxBuffer: opts.maxBuffer ?? DEFAULT_MAX_BUFFER * 4 },
+  );
+  if (isGhFailure(res)) return { ok: false, code: res.code };
+  const bodies: string[] = [];
+  for (const line of res.data.stdout.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    try {
+      const parsed: unknown = JSON.parse(t);
+      if (typeof parsed === "string") bodies.push(parsed);
+    } catch (err) {
+      logger.error({ err, endpoint }, "[github/view-pr] malformed discussion-body line");
+      return { ok: false, code: "gh-malformed-json" };
+    }
+  }
+  return { ok: true, bodies };
+}
+
+/**
+ * Every issue-comment body and every review body on a PR: two REST reads
+ * (`/issues/<n>/comments`, `/pulls/<n>/reviews`). Never throws.
+ */
+export async function readPrDiscussionBodies(
+  repo: string,
+  prNumber: number,
+  opts: IssueQueryOptions = {},
+): Promise<DiscussionBodiesResult> {
+  const comments = await readBodiesVia(`repos/${repo}/issues/${prNumber}/comments`, opts);
+  if (comments.ok === false) return comments;
+  const reviews = await readBodiesVia(`repos/${repo}/pulls/${prNumber}/reviews`, opts);
+  if (reviews.ok === false) return reviews;
+  return { ok: true, bodies: [...comments.bodies, ...reviews.bodies] };
+}
+
+/** Every comment body on an issue: one REST read. Never throws. */
+export function readIssueCommentBodies(
+  repo: string,
+  issue: number,
+  opts: IssueQueryOptions = {},
+): Promise<DiscussionBodiesResult> {
+  return readBodiesVia(`repos/${repo}/issues/${issue}/comments`, opts);
 }

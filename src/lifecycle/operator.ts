@@ -9,7 +9,7 @@ import { logger } from "../logger.ts";
 import type { IssueActionWriteResult } from "../github/issue-actions.ts";
 import type { JournalSource, LifecycleJournalEntry } from "../redis/lifecycle-journal.ts";
 import { isPullRequestUrl } from "./gates.ts";
-import { resetsCapsOnExit } from "./caps.ts";
+import { leavesCapHold } from "./caps.ts";
 import { postCapReset } from "./park.ts";
 import { entry, journalEntry as journal, normaliseCloseReason, observedOf, type AdvanceResult } from "./seam.ts";
 import type { SeamDeps } from "./seam-deps.ts";
@@ -92,7 +92,7 @@ export async function operatorAdvance(input: OperatorAdvanceInput, deps: SeamDep
   // early and there is no window where a claim counts the pre-reset FAIL rounds and re-parks (QA
   // r1 on #5457). The outcome is evidence only; a failed post never changes `ok`.
   let capReset: string | null = null;
-  if (removed.some(resetsCapsOnExit) && to !== "closed") {
+  if (leavesCapHold(removed, to)) {
     const res = await postCapReset(
       issue,
       { by: input.actor, ts: new Date(deps.now()).toISOString() },
