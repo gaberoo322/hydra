@@ -11,8 +11,6 @@ import { lastWrittenTransition } from "../src/lifecycle/reconcile.ts";
 import {
   advance,
   journalEntry,
-  operatorAdvance,
-  operatorReopen,
   gateAdr5,
   gateClaimReleased,
   gateUnblocked,
@@ -36,6 +34,7 @@ import {
   type GateInput,
   type GateRecords,
 } from "../src/lifecycle/index.ts";
+import { operatorAdvance, operatorReopen } from "../src/lifecycle/operator.ts";
 import { isUnsanctionedHoldExit } from "../src/lifecycle/hold-exit.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
 import { inMemoryBoard, type Board } from "./_helpers/lifecycle-board.mts";
