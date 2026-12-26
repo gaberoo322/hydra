@@ -111,7 +111,7 @@ export interface HealthDeepResponse {
   infrastructure: {
     disk: HealthSnapshot["disk"];
     memory: HealthSnapshot["mem"];
-    systemd: { orchestrator: string; watchdog: string; targetWeb: string };
+    systemd: { orchestrator: string; watchdog: string; targetWeb: string; targetWebByTarget: Record<string, string> };
   };
   intelligence: {
     patterns: HealthSnapshot["patterns"];
@@ -147,7 +147,7 @@ export function projectHealthDeepResponse(
 ): HealthDeepResponse {
   // Issue #3459: queueDepth + blCounts removed from destructure (no longer on snapshot).
   const { health, sched, patterns, reflCount, reflectionHealth, darkOutcomes, redisInfo, emergencyBrake, disk, mem, recent } = snapshot;
-  const { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb } = snapshot.sysd;
+  const { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb, targetWebByTarget: sysdWebByTarget } = snapshot.sysd;
 
   return {
     status, summary, checkedAt,
@@ -171,7 +171,7 @@ export function projectHealthDeepResponse(
     // always carried — the new raw counts (mergedN/noTaskN/revertN) on the
     // snapshot's `recent` are for rule guards, not the HTTP envelope.
     pipeline: { recentMetrics: { cycleCount: recent.cycleCount, mergeRate: recent.mergeRate, failedRate: recent.failedRate, noTaskRate: recent.noTaskRate, revertRate: recent.revertRate, avgDurationMs: recent.avgDurationMs, avgDurationHuman: recent.avgDurationHuman }, emergencyBrake },
-    infrastructure: { disk, memory: mem, systemd: { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb } },
+    infrastructure: { disk, memory: mem, systemd: { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb, targetWebByTarget: sysdWebByTarget } },
     // Issue #1440's three OV-quality fields (`ovSearch` live probe,
     // `ovSearchTrend` 24h rollup, `knowledgeContext` 7d availability) were
     // removed from the envelope with OpenViking.

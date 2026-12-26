@@ -291,7 +291,7 @@ describe("GET /health/deep — generatedAt alongside kept checkedAt (INV-1)", ()
         mem: null,
         sysdOrchestrator: null,
         sysdWatchdog: null,
-        sysdTargetWeb: null,
+        sysdTargetWebByTarget: null,
         patterns: null,
         reflections: null,
         attributionLedgerCount: null,

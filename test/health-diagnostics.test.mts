@@ -13,6 +13,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseProbes,
+  aggregateTargetWeb,
   derivePipelineMetrics,
   assessHealth,
   parseRedisInfoSnapshot,
@@ -76,7 +77,7 @@ function healthySnapshot(): HealthSnapshot {
     emergencyBrake: { engaged: false },
     disk: { availableGb: 120, totalGb: 500, usedPercent: 60 },
     mem: { totalGb: 32, availableGb: 20, usedPercent: 40 },
-    sysd: { orchestrator: "active", watchdog: "active", targetWeb: "active" },
+    sysd: { orchestrator: "active", watchdog: "active", targetWeb: "active", targetWebByTarget: { alpha: "active" } },
     recent: {
       cycleCount: 10,
       mergeRate: 80,
@@ -722,7 +723,7 @@ describe("parseProbes", () => {
       basicHealth: null, scheduler: null,
       metrics: null,
       disk: null, mem: null,
-      sysdOrchestrator: null, sysdWatchdog: null, sysdTargetWeb: null,
+      sysdOrchestrator: null, sysdWatchdog: null, sysdTargetWebByTarget: null,
       patterns: null, reflections: null,
       redisInfo: null, emergencyBrake: null,
       // Issue #2805: null = the fan-out could not run the dark-outcome check;
@@ -811,7 +812,7 @@ describe("parseProbes", () => {
       mem: null,
       sysdOrchestrator: "active",
       sysdWatchdog: "inactive",
-      sysdTargetWeb: "active",
+      sysdTargetWebByTarget: { alpha: "active" },
       patterns: { planner: 1, executor: 1, skeptic: 1 },
       reflections: 3,
       redisInfo: null,
@@ -852,7 +853,7 @@ describe("parseProbes", () => {
       mem: fv(mem),
       sysdOrchestrator: fv("active"),
       sysdWatchdog: fv("active"),
-      sysdTargetWeb: fv("inactive"),
+      sysdTargetWebByTarget: fv({ alpha: "inactive" }),
       patterns: fv({ planner: 5, executor: 3, skeptic: 1 }),
       reflections: fv(12),
       redisInfo: fv({ memoryHuman: "512M", connectedClients: 3, uptimeSeconds: 900 }),
@@ -1159,6 +1160,13 @@ describe("projectHealthDeepResponse", () => {
     assert.ok(!("revertN" in r.pipeline.recentMetrics));
   });
 
+  test("the aggregate Target web state is active only when every Target is active, else the first non-active state in order", () => {
+    assert.equal(aggregateTargetWeb({ alpha: "active", beta: "active" }), "active");
+    assert.equal(aggregateTargetWeb({ alpha: "active", beta: "inactive", gamma: "failed" }), "inactive");
+    assert.equal(aggregateTargetWeb({ alpha: "unknown", beta: "failed" }), "unknown");
+    assert.equal(aggregateTargetWeb({}), "unknown");
+  });
+
   test("infrastructure maps disk/mem/systemd (mem under the `memory` key)", () => {
     const r = project(healthySnapshot());
     assert.deepEqual(r.infrastructure.disk, { availableGb: 120, totalGb: 500, usedPercent: 60 });
@@ -1167,6 +1175,7 @@ describe("projectHealthDeepResponse", () => {
       orchestrator: "active",
       watchdog: "active",
       targetWeb: "active",
+      targetWebByTarget: { alpha: "active" },
     });
   });
 
