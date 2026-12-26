@@ -71,6 +71,7 @@
   "unguarded-await\tsrc/github/prs.ts\tcreatePr\ttransport": 1,
   "unguarded-await\tsrc/github/prs.ts\tlistOpenPrs\tghJson": 1,
   "unguarded-await\tsrc/github/prs.ts\tlistRequiredStatusContextsOrNull\tghJson": 1,
+  "unguarded-await\tsrc/github/view-pr.ts\treadPrDiscussionBodies\treadBodiesVia": 2,
   "unguarded-await\tsrc/github/view-pr.ts\tviewPr\tviewPrViaGraphql": 1,
   "unguarded-await\tsrc/github/view-pr.ts\tviewPr\tviewPrViaRest": 1,
   "unguarded-await\tsrc/glm/drainer-driver.ts\trunTick\trunAfterClaim": 1,
