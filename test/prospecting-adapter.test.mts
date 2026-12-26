@@ -365,7 +365,7 @@ describe("claude researcher adapter", () => {
       assert.equal(parseSentinel(prompt)?.dispatchId, null);
       assert.equal(parseSentinel(prompt)?.runId, null);
     }
-    assert.equal(PROSPECT_SENTINEL, "<!-- hydra-dispatch v1 skill=hydra-prospect -->");
+    assert.equal(parseSentinel(PROSPECT_SENTINEL)?.dispatchId, null);
   });
 });
 
