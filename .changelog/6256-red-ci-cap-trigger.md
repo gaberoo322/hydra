@@ -1,0 +1,1 @@
+- fix: stop counting QA-FAIL resumes and conflict fixes toward the red-CI forward-fix cap (#6256)

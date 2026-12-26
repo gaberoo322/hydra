@@ -286,6 +286,12 @@ describe("render-dispatch.py — preamble blocks come from the playbook fences (
       assert.equal(out.prompt.includes(NEVER_DEV_ORCH_TRIAL), false);
     });
 
+    test("a ForwardFixResume intent keeps the flat ban even for an even issue under the trial switch", () => {
+      const out = render("dev_orch", pinned(6188, "ForwardFixResume"), undefined, trialEnv());
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH));
+      assert.equal(out.prompt.includes(NEVER_DEV_ORCH_TRIAL), false);
+    });
+
     test("a failing arm probe is logged and the render still carries the flat ban", () => {
       const r = run("dev_orch", [pinned(6188)], undefined, [], { env: { ...trialEnv(), NODE_OPTIONS: "--require=/nonexistent-hydra-probe-fail.cjs" } });
       assert.equal(r.status, 0, r.stderr);
@@ -432,6 +438,7 @@ describe("render-dispatch.py — dev_orch is a pure function of the Dispatch Int
     ResumeBranch: /previously stalled without a landed result \(branch `b`\)/,
     ResumeSalvage: /no branch was recorded in the resume pin/,
     ForwardFixRed: /Red-PR forward-fix contract/,
+    ForwardFixResume: /Red-PR forward-fix contract/,
     ForwardFixConflict: /\*\*Conflict fix-forward delta \(issue #4807\)\.\*\*/,
     ForwardFixConflictWithFail: /\*\*Two-phase conflict fix-forward delta \(issue #5253\)\.\*\*/,
   };
@@ -801,6 +808,13 @@ describe("render-dispatch.py — the mandatory `## Task` sentences per prompt_ar
     const section = PLAYBOOK.slice(secStart, secEnd).replace(/\s+/g, " ");
     assert.ok(section.includes("scripts/pr-body-edit.ts <pr> --body-file <file>"));
     assert.doesNotMatch(section, /gh pr edit[^`]*--body-file/);
+  });
+
+  test("ForwardFixResume renders the same forward-fix contract as ForwardFixRed, with no delta", () => {
+    const base = { anchor: "issue-4728", branch: "worktree-agent-glm-4728", pr: 4776 };
+    const red = render("dev_orch", devAction({ kind: "ForwardFixRed", ...base })).prompt;
+    const resume = render("dev_orch", devAction({ kind: "ForwardFixResume", ...base })).prompt;
+    assert.equal(resume, red);
   });
 
   test("a QA-FAIL forward-fix reads hydra-qa's findings comment and green CI does not complete it (#4849)", () => {

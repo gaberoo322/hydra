@@ -165,6 +165,54 @@ describe("dispatch: composite verb (INV-6, INV-8)", () => {
     assert.equal(fresh.w.claim(10)?.pr, undefined);
   });
 
+  test("a forward-fix claim's trigger lands in the claim-opened evidence and never on the claim record", async () => {
+    const { w, seam } = world();
+    w.seed(10, ["needs-dev-resume"]);
+    await openClaim(
+      { issue: 10, dispatchId: "t1", class: "dev_orch", run: "r", pr: 5635, purpose: "forward-fix", trigger: "needs-dev-resume" },
+      seam,
+    );
+    const opened = w.journal.find((j) => j.entry.kind === "claim-opened");
+    assert.equal(opened?.entry.evidence.trigger, "needs-dev-resume");
+    assert.equal("trigger" in (w.claim(10) as object), false);
+  });
+
+  test("the #6184 sequence: two needs-dev-resume forward-fix claims on a PR with green CI never park the issue at the third", async () => {
+    const { w, seam } = world();
+    w.seed(10, ["needs-dev-resume"]);
+    w.board.seedPr({ number: 6213, state: "OPEN", reviews: [] });
+    for (const id of ["a", "b", "c"]) {
+      const res = await openClaim(
+        { issue: 10, dispatchId: id, class: "dev_orch", run: "r", pr: 6213, purpose: "forward-fix", trigger: "needs-dev-resume" },
+        seam,
+      );
+      assert.equal(res.ok, true, `claim ${id}: ${JSON.stringify(res)}`);
+      await releaseClaim(10, id, seam, "cli", "pr-opened");
+    }
+  });
+
+  test("two red-ci forward-fix claims on a PR park the issue at the third", async () => {
+    const { w, seam } = world();
+    w.seed(10, ["in-progress"]);
+    w.board.seedPr({ number: 6213, state: "OPEN", reviews: [] });
+    let last: unknown;
+    for (const id of ["a", "b", "c"]) {
+      last = await openClaim(
+        { issue: 10, dispatchId: id, class: "dev_orch", run: "r", pr: 6213, purpose: "forward-fix", trigger: "red-ci" },
+        seam,
+      );
+      if ((last as { ok: boolean }).ok) await releaseClaim(10, id, seam, "cli", "pr-opened");
+    }
+    assert.deepEqual(last, { ok: false, code: "parked:red-ci-forward-fix", written: true });
+  });
+
+  test("the CLI rejects an unknown --trigger and a --trigger without the forward-fix purpose with exit 2", async () => {
+    const base = ["dispatch", "10", "--dispatch", "d1", "--class", "dev_orch", "--run", "r"];
+    assert.equal(await lifecycleMain([...base, "--purpose", "forward-fix", "--trigger", "bogus"]), 2);
+    assert.equal(await lifecycleMain([...base, "--purpose", "fresh", "--trigger", "red-ci"]), 2);
+    assert.equal(await lifecycleMain([...base, "--trigger", "red-ci"]), 2);
+  });
+
   test("a qa role opens a label-free claim", async () => {
     const { w, seam } = world();
     w.seed(10, ["needs-qa"]);

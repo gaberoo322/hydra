@@ -143,10 +143,10 @@ resume path does not depend on it surviving. Four mechanisms:
    `dev_orch` selector pins it AFTER the in-state drain, regardless of
    `orch_work_available`, of whether `dev_resume_pending` holds a record, or of
    which run queued it. The action carries a `ForwardFixRed` intent (anchor, PR,
-   branch), so the forward-fix dispatch contract in SKILL.md applies verbatim:
+   branch) for the red-CI arm and a `ForwardFixResume` intent for the label arm, so the forward-fix dispatch contract in SKILL.md applies verbatim:
    continue the PR's head, push to the SAME branch, NEVER `gh pr create`. Only the
-   red-CI arm (`orch_prs_red_resume`) is capped, by the seam's `red-ci-forward-fix`
-   cap. Reap's needs-qa promotion clears the label.
+   red-CI arm (`orch_prs_red_resume`, trigger `red-ci`) counts toward the seam's
+   `red-ci-forward-fix` cap; the label arm is bounded by `needs-dev-resume-claims`. Reap's needs-qa promotion clears the label.
 4. **The label alone covers the no-PR case.** A `needs-dev-resume` issue with no
    open PR referencing it is invisible to mechanism 3, which keys off an open PR.
    The Turn Snapshot's `orch_dev_resume_nopr_anchor` is an anchor, not a pin (no

@@ -4115,7 +4115,23 @@ describe("decide.py — red-CI forward-fix arm of the unified resume pick (issue
     const d = devOrchDispatches(plan);
     assert.equal(d.length, 1);
     assert.match(d[0].reason, /durable dev resume/);
+    assert.deepEqual(d[0].intent, {
+      kind: "ForwardFixResume",
+      anchor: "issue-4240",
+      branch: "worktree-agent-glm-4240-1789",
+      pr: 4433,
+    });
     assert.equal((plan.actions ?? []).filter((a: any) => a.type === "surface-pr").length, 0);
+  });
+
+  test("an absent orch_prs_red_resume signal yields ForwardFixResume, the arm the red cap does not count", () => {
+    const s = glmState();
+    delete s.signals.orch_prs_red_resume;
+    assert.equal(devOrchDispatches(runDecide(s, null))[0].intent.kind, "ForwardFixResume");
+  });
+
+  test("a PR in orch_prs_red_resume yields ForwardFixRed", () => {
+    assert.equal(devOrchDispatches(runDecide(glmState(), null))[0].intent.kind, "ForwardFixRed");
   });
 
   test("#5319 belt: a red-arm pick whose issue is parked (the red-ci-forward-fix cap's outcome) never dispatches", () => {
@@ -4242,7 +4258,7 @@ describe("decide.py — durable dev resume pick (issues #4518, #5058)", () => {
     assert.equal(d.length, 1, `expected exactly one pinned dispatch: ${JSON.stringify(d)}`);
     assert.equal(d[0].skill, "hydra-dev");
     assert.deepEqual(d[0].intent, {
-      kind: "ForwardFixRed",
+      kind: "ForwardFixResume",
       anchor: "issue-4510",
       branch: "worktree-agent-a5706403c05633ec3",
       pr: 4532,
