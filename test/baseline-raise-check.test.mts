@@ -1,19 +1,22 @@
 /**
  * test/baseline-raise-check.test.mts — unit test of the pure baseline-raise
- * guard (issue #5553). Synthetic base/head pairs only: the required `test` job
- * has no PR body and no origin/master, so the live reader is the advisory
- * workflow step, never this file. Polarity comes from the Ratchet registry
+ * guard (issue #5553) over synthetic base/head pairs, and of the CLI's `main()`
+ * over a temporary git repository. The required `test` job has no PR body and no
+ * origin/master, so this file never checks the live PR. Polarity comes from the Ratchet registry
  * (scripts/ci/ratchets.ts): a ceiling loosens by growing, a floor by shrinking.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   evaluateBaselineRaise,
   buildFixturePairs,
   formatPacketUnavailable,
   formatPacketVerdict,
+  main,
   parseBaselineRaiseLines,
   withRegistryPolarity,
 } from "../scripts/ci/baseline-raise-check.ts";
@@ -486,6 +489,160 @@ describe("Baseline-raise disclosure round-trip (printed line fed back as the PR 
     assert.deepEqual(r.findings.map((f) => f.fixture).sort(), first.findings.filter((f) => f.fixture !== FA).map((f) => f.fixture).sort());
     assert.deepEqual(r.blanket, [FA]);
     assert.ok(formatPacketVerdict(r).includes(`- blanket: ${FA} `));
+  });
+});
+
+describe("author-side strict CLI (main) over a temporary git repository", () => {
+  const VOCAB = "scripts/ci/playbook-vocabulary-baseline.json";
+  const ROW = "docs/operator-playbooks/hydra-qa.md";
+  const repoWith = (baseRow: unknown, headRow: unknown, fixturePath: string = VOCAB) => {
+    const root = mkdtempSync(join(tmpdir(), "baseline-raise-"));
+    const git = (...a: string[]) => execFileSync("git", ["-C", root, ...a], { stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    mkdirSync(join(root, dirname(fixturePath)), { recursive: true });
+    writeFileSync(join(root, fixturePath), JSON.stringify(baseRow));
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("branch", "base");
+    writeFileSync(join(root, fixturePath), JSON.stringify(headRow));
+    writeFileSync(join(root, "docs.md"), "x");
+    git("add", "-A");
+    git("commit", "-q", "-m", "head");
+    return root;
+  };
+  const rows = (n: number) => ({ [ROW]: { "shell-lines": n } });
+  const withBody = (root: string, body: string) => {
+    const bodyFile = join(root, "body.txt");
+    writeFileSync(bodyFile, body);
+    return bodyFile;
+  };
+  const exec = (argv: string[], env: NodeJS.ProcessEnv = {}) => {
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      return { code: main(argv, env), out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+    }
+  };
+  const strict = (root: string, bodyFile: string, base = "base") =>
+    exec(["--base", base, "--head", "HEAD", "--root", root, "--strict", "--body-file", bodyFile]);
+  const cleanup = (root: string) => rmSync(root, { recursive: true, force: true });
+
+  test("strict: a raised row with no Baseline-raise line exits 1 and prints the paste-ready line", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const r = strict(root, withBody(root, "no disclosure"));
+      assert.equal(r.code, 1);
+      assert.match(r.out, /disclose with: Baseline-raise: scripts\/ci\/playbook-vocabulary-baseline\.json /);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: a line whose fixture and key are separated by a pipe exits 1 and is listed malformed", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const r = strict(root, withBody(root, `Baseline-raise: ${VOCAB} | ${ROW}/shell-lines — reviewed`));
+      assert.equal(r.code, 1);
+      assert.match(r.out, /malformed line: Baseline-raise: .* \| /);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: a well-formed line for the raised row exits 0", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const r = strict(root, withBody(root, `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — one new fenced line`));
+      assert.equal(r.code, 0);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("--body-file wins over env PR_BODY", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const good = withBody(root, `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason`);
+      const r = exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict", "--body-file", good], { PR_BODY: "none" });
+      assert.equal(r.code, 0);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: the tab-free <path>:<counter> spelling clears a raised tab-joined flat key, and an unrelated line does not", () => {
+    const fixture = duplicateRatchet.policy.baseline;
+    const file = "docs/operator-playbooks/b.md";
+    const root = repoWith({ [`${file}\tintra`]: 1 }, { [`${file}\tintra`]: 2 }, fixture);
+    try {
+      const cleared = strict(root, withBody(root, `Baseline-raise: ${fixture} ${file}:intra — reviewed`));
+      assert.equal(cleared.code, 0);
+      const wrong = strict(root, withBody(root, `Baseline-raise: ${fixture} ${file}:other — reviewed`));
+      assert.equal(wrong.code, 1);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: env PR_BODY is read when --body-file is absent", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const line = `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason`;
+      assert.equal(exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict"], { PR_BODY: line }).code, 0);
+      assert.equal(exec(["--base", "base", "--head", "HEAD", "--root", root, "--strict"], { PR_BODY: "" }).code, 1);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: an unresolvable --base exits 3, never 0", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const r = strict(root, withBody(root, ""), "no-such-ref");
+      assert.equal(r.code, 3);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: an unreadable --body-file exits 3", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      assert.equal(strict(root, join(root, "missing.txt")).code, 3);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("strict: --body-file with no value is a usage error, never a fallback to env PR_BODY", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const env = { PR_BODY: `Baseline-raise: ${VOCAB} ${ROW}/shell-lines — reason` };
+      const common = ["--base", "base", "--head", "HEAD", "--root", root];
+      assert.equal(exec([...common, "--strict", "--body-file"], env).code, 2);
+      assert.equal(exec([...common, "--body-file", "--strict"], env).code, 2);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test("non-strict: an unresolvable --base still exits 0 with a could-not-run warning", () => {
+    const root = repoWith(rows(1), rows(2));
+    try {
+      const r = exec(["--base", "no-such-ref", "--head", "HEAD", "--root", root], { PR_BODY: "" });
+      assert.equal(r.code, 0);
+      assert.match(r.out, /::warning title=baseline-raise::check could not run/);
+    } finally {
+      cleanup(root);
+    }
   });
 });
 
