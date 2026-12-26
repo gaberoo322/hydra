@@ -9,8 +9,8 @@
 #   concurrencyCap  global cap on concurrent dispatches (positive integer)
 #   lines           one item per line; `line` is `orchestrator` or a Target id
 #     line          lowercase slug; `orchestrator` is required
-#     share         integer percent 0-100; shares sum to exactly 100; the
-#                   orchestrator share is at least 10
+#     share         integer percent; the bounds, the required sum and the
+#                   orchestrator floor live in src/schemas/allocation.ts
 #
 # A Target missing from this file is at 0%.
 concurrencyCap: 8

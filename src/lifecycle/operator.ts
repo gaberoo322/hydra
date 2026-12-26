@@ -11,7 +11,7 @@ import type { JournalSource, LifecycleJournalEntry } from "../redis/lifecycle-jo
 import { isPullRequestUrl } from "./gates.ts";
 import { leavesCapHold } from "./caps.ts";
 import { postCapReset } from "./park.ts";
-import { entry, journalEntry as journal, normaliseCloseReason, observedOf, type AdvanceResult } from "./seam.ts";
+import { clearWorklessOnReady, entry, journalEntry as journal, normaliseCloseReason, observedOf, type AdvanceResult } from "./seam.ts";
 import type { SeamDeps } from "./seam-deps.ts";
 import {
   findOperatorTransition,
@@ -126,6 +126,8 @@ export async function operatorAdvance(input: OperatorAdvanceInput, deps: SeamDep
     await journal(deps, issue, operatorEntry(deps, { kind: "refused", from, result: "write-unverified", written: true, ...capEvidence }, input));
     return { ok: false, issue, code: "write-unverified", written: true };
   }
+
+  if (!selfMove) await clearWorklessOnReady(deps, issue, to);
 
   if (!selfMove) {
     await journal(
