@@ -35,6 +35,8 @@
 #                      value across the last `runs` observations is <= `value`. A
 #                      single value above the floor clears the alert — the check
 #                      is stateless, so a recovered source never sticks.
+#     target           (optional) the Target id whose web service serves `source`;
+#                      omit it only while exactly one Target is active
 #     description      (optional) why this output is critical
 #
 # The manifest is currently EMPTY by design (issue #4410, step 7 of the previous

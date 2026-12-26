@@ -24,6 +24,7 @@ import {
   type OutputSeriesResult,
 } from "../src/scheduler/chores/wiring-liveness-output.ts";
 import type { LivenessEntry, OutputEntry } from "../src/schemas/liveness.ts";
+import { useTargetRegistry } from "./_helpers/target-registry.mts";
 
 /** A minimal `Response`-like stand-in for the injected fetch. */
 function fakeResponse(opts: {
@@ -250,5 +251,97 @@ describe("wiring-liveness-output: productionOutputReader (issue #2578)", () => {
     const res = await evaluateOutputs([entry], reader);
     assert.deepEqual(res.belowFloor, []);
     assert.equal(res.outputVerdicts[0].status, "ok");
+  });
+});
+
+describe("wiring-liveness-output: entries naming a Target id", () => {
+  const entryFor = (target: string): OutputEntry => ({
+    ...outputEntry("/api/scanner/latest", "count", 0, 1),
+    target,
+  });
+  const recorded = () => {
+    const urls: string[] = [];
+    const appends: Array<{ value: number; target: string | undefined }> = [];
+    return {
+      urls,
+      appends,
+      deps: {
+        fetchImpl: (async (url: string | URL | Request) => {
+          urls.push(String(url));
+          if (String(url).includes(":4101")) throw new Error("ECONNREFUSED");
+          return fakeResponse({ ok: true, json: { count: 5 } });
+        }) as typeof fetch,
+        appendObservation: async (_s: string, _p: string, value: number, target?: string) => {
+          appends.push({ value, target });
+        },
+        readSeries: async () => [5],
+      },
+    };
+  };
+
+  test("with two active Targets each entry is read from its own Target's web service and series", async () => {
+    const undo = useTargetRegistry([
+      { id: "alpha", webUrl: "http://localhost:4101" },
+      { id: "beta", webUrl: "http://localhost:4102" },
+    ]);
+    try {
+      const r = recorded();
+      r.deps.fetchImpl = (async (url: string | URL | Request) => {
+        r.urls.push(String(url));
+        return fakeResponse({ ok: true, json: { count: 5 } });
+      }) as typeof fetch;
+      const reader = productionOutputReader(r.deps);
+      assert.equal((await reader(entryFor("alpha"))).ok, true);
+      assert.equal((await reader(entryFor("beta"))).ok, true);
+      assert.deepEqual(r.urls, ["http://localhost:4101/api/scanner/latest", "http://localhost:4102/api/scanner/latest"]);
+      assert.deepEqual(r.appends.map((a) => a.target), ["alpha", "beta"]);
+    } finally {
+      undo();
+    }
+  });
+
+  test("an unreachable Target makes only its own entries UNREADABLE; the other Target's entry is still read and appended", async () => {
+    const undo = useTargetRegistry([
+      { id: "alpha", webUrl: "http://localhost:4101" },
+      { id: "beta", webUrl: "http://localhost:4102" },
+    ]);
+    try {
+      const r = recorded();
+      const evaluation = await evaluateOutputs([entryFor("alpha"), entryFor("beta")], productionOutputReader(r.deps));
+      assert.deepEqual(evaluation.outputVerdicts.map((v) => v.status), ["unreadable", "ok"]);
+      assert.deepEqual(r.appends, [{ value: 5, target: "beta" }], "nothing is appended for the unreachable Target");
+    } finally {
+      undo();
+    }
+  });
+
+  test("an unknown Target id is UNREADABLE with the registry code, with no fetch and no append", async () => {
+    const undo = useTargetRegistry([{ id: "alpha", webUrl: "http://localhost:4101" }]);
+    try {
+      const r = recorded();
+      const res = await productionOutputReader(r.deps)(entryFor("ghost"));
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.match(res.reason, /Target unresolved: unknown-target/);
+      assert.deepEqual(r.urls, []);
+      assert.deepEqual(r.appends, []);
+    } finally {
+      undo();
+    }
+  });
+
+  test("an entry naming no Target is UNREADABLE when two Targets are active", async () => {
+    const undo = useTargetRegistry([
+      { id: "alpha", webUrl: "http://localhost:4101" },
+      { id: "beta", webUrl: "http://localhost:4102" },
+    ]);
+    try {
+      const r = recorded();
+      const res = await productionOutputReader(r.deps)(outputEntry("/api/scanner/latest", "count", 0, 1));
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.match(res.reason, /ambiguous-active-target/);
+      assert.deepEqual(r.urls, []);
+    } finally {
+      undo();
+    }
   });
 });
