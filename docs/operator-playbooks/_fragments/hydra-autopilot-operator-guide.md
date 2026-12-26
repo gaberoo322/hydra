@@ -192,15 +192,14 @@ points accrued over this run's own run-start baseline**:
 
 ### Workless-board backoff on an idle exit
 
-`endRun` stamps the workless-board hint on every `cause=idle` termination, so the
-Pace Gate's next tick does not launch a fresh session into a just-drained board:
+`endRun` stamps the workless-board hint on every `cause=idle` termination:
 
 | Idle exit | Window |
 |---|---|
 | dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC`, doubling per consecutive empty exit, capped |
 | dispatched work (`dispatches > 0`) | the shorter `HYDRA_WORKLESS_BACKOFF_POSTWORK_SEC`, because new QA-able output can arrive sooner after a drain |
 
-A run that dispatched resets the streak, and so does an issue reaching `ready-for-agent` through the lifecycle seam (the hint is cleared too, so the next tick can launch). Non-idle causes stamp nothing. The gate honours whatever instant
+A dispatching run resets the streak; an issue reaching `ready-for-agent` clears hint and streak. Non-idle causes stamp nothing. The gate honours whatever instant
 `reasons.worklessUntil` carries, and the hint is launcher-only: it never sets
 `allow=false` and never drains an in-flight or operator-launched session
 (ADR-0021 boundary).
