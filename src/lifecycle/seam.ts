@@ -299,6 +299,21 @@ export function normaliseCloseReason(raw: string | undefined): string | undefine
   return raw === undefined ? undefined : raw.trim().toLowerCase().replace(/[-_]+/g, " ");
 }
 
+/**
+ * The ONE trigger for clearing the workless back-off (#6232): a verified,
+ * written move whose target is `ready-for-agent`. Called by `advance()` and
+ * `operatorAdvance()` after the re-read verifies. Never throws and never
+ * changes the caller's result (STD-VERIFY-NEVER-THROW).
+ */
+export async function clearWorklessOnReady(deps: SeamDeps, issue: number, to: string): Promise<void> {
+  if (to !== "ready-for-agent" || deps.clearWorklessBackoff === undefined) return;
+  try {
+    await deps.clearWorklessBackoff();
+  } catch (err) {
+    logger.error({ err, issue }, "[lifecycle] workless back-off clear failed");
+  }
+}
+
 export async function advance(input: AdvanceInput, deps: SeamDeps): Promise<AdvanceResult> {
   const issue = input.issue;
   if (!isLifecycleState(input.to)) {
@@ -472,6 +487,8 @@ export async function advance(input: AdvanceInput, deps: SeamDeps): Promise<Adva
     await jr(entry(deps, { kind: "refused", from, result: "write-unverified", written: true }, input));
     return { ok: false, issue, code: "write-unverified", written: true };
   }
+
+  await clearWorklessOnReady(deps, issue, to);
 
   // 9. journal (after verify, so `result` reflects what GitHub shows)
   await jr(entry(deps, { kind: "transition", from, result: "ok", written: true }, input));

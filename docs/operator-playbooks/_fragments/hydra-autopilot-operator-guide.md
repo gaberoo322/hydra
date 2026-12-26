@@ -200,7 +200,7 @@ Pace Gate's next tick does not launch a fresh session into a just-drained board:
 | dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC`, doubling per consecutive empty exit, capped |
 | dispatched work (`dispatches > 0`) | the shorter `HYDRA_WORKLESS_BACKOFF_POSTWORK_SEC`, because new QA-able output can arrive sooner after a drain |
 
-A run that dispatched resets the streak. Non-idle causes stamp nothing. The gate honours whatever instant
+A run that dispatched resets the streak, and so does an issue reaching `ready-for-agent` through the lifecycle seam (the hint is cleared too, so the next tick can launch). Non-idle causes stamp nothing. The gate honours whatever instant
 `reasons.worklessUntil` carries, and the hint is launcher-only: it never sets
 `allow=false` and never drains an in-flight or operator-launched session
 (ADR-0021 boundary).

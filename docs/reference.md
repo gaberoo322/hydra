@@ -45,7 +45,7 @@ The active Target's `.hydra/direction/outcomes.yaml` (read fresh through the Tar
 
 ## Workless back-off (issue #6185)
 
-An autopilot run that ends idle with zero dispatches stamps a workless window that lengthens with each consecutive empty exit, up to a ceiling. The window rule is `worklessWindowSec` in `src/redis/workless-hint.ts`; the ceiling is overridden by `HYDRA_WORKLESS_BACKOFF_CEILING_SEC` (default and parse rule: `worklessBackoffCeilingSec` in the same file). The consecutive-empty-exit counter is the `hydra:autopilot:workless-streak` row of `docs/generated/redis-keys.json`; it is bumped from `endRun` in `src/autopilot/runs.ts`.
+An autopilot run that ends idle with zero dispatches stamps a workless window that lengthens with each consecutive empty exit, up to a ceiling. The window rule is `worklessWindowSec` in `src/redis/workless-hint.ts`; the ceiling is overridden by `HYDRA_WORKLESS_BACKOFF_CEILING_SEC` (default and parse rule: `worklessBackoffCeilingSec` in the same file). The consecutive-empty-exit counter is the `hydra:autopilot:workless-streak` row of `docs/generated/redis-keys.json`; it is bumped from `endRun` in `src/autopilot/runs.ts`. A verified move of an issue into `ready-for-agent` clears both the hint and the streak: the lifecycle seam calls `clearWorklessOnReady` (`src/lifecycle/seam.ts`) from `advance` and `operatorAdvance`, bound in `defaultSeamDeps` to `clearWorklessBackoff` (`src/redis/workless-hint.ts`).
 
 ## Class pause (issue #5936)
 

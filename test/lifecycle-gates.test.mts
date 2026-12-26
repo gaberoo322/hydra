@@ -1118,3 +1118,91 @@ describe("self-move no-op, PR guard and merged-PR fold (#5584)", () => {
     assert.equal(gateClose(input, { pr: { ok: true, value: unmerged } }).code, "pr-not-merged");
   });
 });
+
+describe("workless back-off clear on ready-for-agent (#6232)", () => {
+  /** A board whose clear port counts calls; `throws` makes it reject. */
+  function withClearPort(b: Board, throws = false): { calls: () => number } {
+    let n = 0;
+    b.deps.clearWorklessBackoff = async () => {
+      n += 1;
+      if (throws) throw new Error("redis down");
+    };
+    return { calls: () => n };
+  }
+
+  test("advance: a verified move into ready-for-agent clears the back-off once", async () => {
+    const b = boardWith(["in-progress"]);
+    const port = withClearPort(b);
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
+    assert.equal(res.ok, true);
+    assert.equal(port.calls(), 1);
+  });
+
+  test("advance: a verified move to any other state does not clear", async () => {
+    const b = boardWith(["ready-for-agent"]);
+    const port = withClearPort(b);
+    const res = await advance({ issue: 10, to: "in-progress" }, b.deps);
+    assert.equal(res.ok, true);
+    assert.equal(port.calls(), 0);
+  });
+
+  test("advance: a noop self-move into ready-for-agent does not clear", async () => {
+    const b = boardWith(["ready-for-agent"]);
+    const port = withClearPort(b);
+    const res = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
+    assert.equal((res as { noop?: boolean }).noop, true);
+    assert.equal(port.calls(), 0);
+  });
+
+  test("advance: a refused move into ready-for-agent does not clear", async () => {
+    const b = boardWith(["parked"]);
+    const port = withClearPort(b);
+    const res = await advance({ issue: 10, to: "ready-for-agent" }, b.deps);
+    assert.equal(res.ok, false);
+    assert.equal(port.calls(), 0);
+  });
+
+  test("advance: a write the re-read does not reflect does not clear", async () => {
+    const b = boardWith(["in-progress"]);
+    b.faults.add("edit-unreflected");
+    const port = withClearPort(b);
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
+    assert.equal((res as { code?: string }).code, "write-unverified");
+    assert.equal(port.calls(), 0);
+  });
+
+  test("advance: a throwing clear port leaves the ok result and the journal unchanged", async () => {
+    const plain = boardWith(["in-progress"]);
+    const expected = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, plain.deps);
+    const b = boardWith(["in-progress"]);
+    const port = withClearPort(b, true);
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
+    assert.equal(port.calls(), 1);
+    assert.deepEqual(res, expected);
+    assert.equal(b.journal(10).at(-1)!.result, "ok");
+  });
+
+  test("advance: an absent clear port is no clear and no error", async () => {
+    const b = boardWith(["in-progress"]);
+    delete b.deps.clearWorklessBackoff;
+    const res = await advance({ issue: 10, to: "ready-for-agent", from: "in-progress" }, b.deps);
+    assert.equal(res.ok, true);
+  });
+
+  test("operatorAdvance: leaving a human hold into ready-for-agent clears the back-off", async () => {
+    const b = boardWith(["parked"]);
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.equal(res.ok, true);
+    assert.equal(port.calls(), 1);
+  });
+
+  test("operatorAdvance: a self-move that writes nothing does not clear", async () => {
+    const b = boardWith(["ready-for-agent"]);
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.equal(res.ok, true);
+    assert.deepEqual(b.writes, []);
+    assert.equal(port.calls(), 0);
+  });
+});
