@@ -1288,6 +1288,7 @@
       "citedBy": [
         "CONTEXT-MAP.md",
         "config/orchestrator/architecture-review.md",
+        "docs/operator-playbooks/hydra-autopilot.md",
         "docs/operator-playbooks/hydra-qa.md",
         "docs/operator-playbooks/hydra-retro.md",
         "docs/operator-playbooks/hydra-target-qa.md"

@@ -79,14 +79,14 @@ function neverEndWaitingBlocks(
 
 const blocks = neverEndWaitingBlocks(autopilot);
 const devOrchBlock = blocks.find(
-  (b) => !b.heading.includes("dev_target") && !b.heading.includes("qa_orch"),
+  (b) => !b.heading.includes("dev_target") && !b.heading.includes("qa_orch") && !b.heading.includes("pre-PR review trial"),
 );
 const devTargetBlock = blocks.find((b) => b.heading.includes("dev_target"));
 const qaOrchBlock = blocks.find((b) => b.heading.includes("qa_orch"));
 
 describe("autopilot qa_orch forbidden-ending preamble — hazard-scoped variant exists, correctly ordered (#4272 INV-1)", () => {
-  test("exactly three NEVER END WAITING blocks exist", () => {
-    assert.equal(blocks.length, 3, `expected 3 blocks, found ${blocks.length}`);
+  test("exactly four NEVER END WAITING blocks exist", () => {
+    assert.equal(blocks.length, 4, `expected 4 blocks, found ${blocks.length}`);
   });
 
   test("the qa_orch block has the exact heading INV-3 requires", () => {

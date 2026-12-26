@@ -478,6 +478,7 @@
           "PacketResultSchema",
           "PatternBodySchema",
           "PollResultSchema",
+          "PrePrPacketResultSchema",
           "PreflightResultSchema",
           "PublishEventBodySchema",
           "QA_VERDICT_PHASES",

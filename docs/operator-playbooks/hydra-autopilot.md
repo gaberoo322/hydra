@@ -720,6 +720,51 @@ work (step 11 lesson capture) — the posted verdict is the deliverable that
 survives a reap; nothing after it does.
 ```
 
+**`dev_orch` trial-arm dispatches carry a FOURTH, separately-headed variant
+(ADR-0046 pre-PR review trial) — REPLACING the flat-ban block above, never
+composed with it.** The renderer picks it only when the trial-arm script
+(the arm-only form of the pre-PR packet mode in `scripts/qa/packet.ts`, the one home of the arm choice)
+names the `trial` arm for a pinned issue whose intent opens a PR; every other
+`dev_orch` dispatch keeps the flat ban above. It permits exactly one blocking
+reviewer spawn at the dev child flow's pre-PR review step:
+
+```
+## NEVER END WAITING — dev_orch pre-PR review trial variant (ADR-0046)
+This is an UNATTENDED dispatch. Nothing resumes you after your final message —
+reap.py records your session's end as a completion the instant it happens,
+whatever you did or didn't finish. NEVER end your turn waiting on CI, a
+monitor, or a background process ("I'll wait for the test run to finish",
+"standing by for the re-check"). Either poll to a terminal state in the
+FOREGROUND, or your final message reports one of: a PR is open (dev_orch) / a
+verdict was posted (qa_orch), OR a hard blocker via ## Friction Report. There
+is no third option.
+
+You MUST do this work yourself, in THIS session. Do NOT delegate the skill
+invocation to a nested background agent (`Agent(run_in_background=true)`) and
+end your turn waiting on it — a background child does not keep you alive, and
+reap.py will record your session as a completion with no PR the moment you go
+quiet. Do NOT spawn a background agent for any purpose.
+
+You MAY make exactly ONE Agent call, with `run_in_background: false`, and ONLY
+at the dev child flow's pre-PR review step (a fresh reviewer over your committed
+diff). That spawn is BLOCKING — your turn cannot end until the reviewer has
+returned — so it is mechanically incapable of the forbidden ending. Never a
+second reviewer spawn; every other search you do yourself with Grep/Glob/Read,
+inline, in THIS session.
+
+A backgrounded Bash process and an armed Monitor are the same class of handle
+as a background Agent: neither keeps this session alive. Ending your turn with
+a test run (or any command) still running in the background, or with a
+Monitor armed to notify you later, is exactly the forbidden ending above —
+reap.py records completion the instant you go quiet, whatever is still
+running or armed.
+
+Commit and push your work to the branch BEFORE running verification (`npm
+test`, `npm run typecheck`), not after. Verification gates whether the PR
+merges, not whether the work survives — the hourly worktree-orphan-prune
+destroys anything still uncommitted when a session stalls.
+```
+
 > **CONTEXT POINTER:** the incidents behind each preamble block and variant, and the companion PreToolUse write-fence, are in `hydra-autopilot-dispatch-reference.md` § Preamble rationale (sibling of this SKILL.md). Read it before proposing a change to any block above.
 
 ## Inspecting a run
@@ -797,4 +842,4 @@ SKILL.md). Read it before proposing to relax the rule.
 5. `hydra-architect` is operator-only.
 6. Phase 7 is the only path to the end-of-run digest (idempotent shutdown).
 7. Self-filed orchestrator defects are filed `hitl-grill`, never `ready-for-agent` — see the admission rule above. Only the operator promotes.
-8. The forbidden-ending preamble (issue #3866) is class-selected, exactly one block per code-writing dispatch: `dev_orch` gets the flat Agent-tool ban, `qa_orch` gets the blocking-fan-out variant (issue #4272), `dev_target` gets the delegated-mode variant (issue #4196) — never two of these composed on the same dispatch.
+8. The forbidden-ending preamble (issue #3866) is class-selected, exactly one block per code-writing dispatch: `dev_orch` gets the flat Agent-tool ban (or, for a trial-arm dispatch, the one-blocking-reviewer variant), `qa_orch` gets the blocking-fan-out variant (issue #4272), `dev_target` gets the delegated-mode variant (issue #4196) — never two of these composed on the same dispatch.

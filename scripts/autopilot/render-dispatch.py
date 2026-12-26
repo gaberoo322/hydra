@@ -222,7 +222,7 @@ def preamble_blocks(playbook: str, fragment: str) -> dict[str, str]:
 
     `default_guard`  — § Worktree-guard preamble, default variant
     `self_guard`     — the self-isolation variant (fragment)
-    `never_dev_orch` / `never_dev_target` / `never_qa_orch` — the three
+    `never_dev_orch` / `never_dev_orch_trial` / `never_dev_target` / `never_qa_orch` — the four
     `## NEVER END WAITING` fences, told apart by their headings exactly as
     test/autopilot-qa-orch-forbidden-ending-preamble.test.mts does.
     """
@@ -239,12 +239,14 @@ def preamble_blocks(playbook: str, fragment: str) -> dict[str, str]:
             continue
         if "dev_target" in heading:
             key = "never_dev_target"
+        elif "pre-PR review trial" in heading:
+            key = "never_dev_orch_trial"
         elif "qa_orch" in heading:
             key = "never_qa_orch"
         else:
             key = "never_dev_orch"
         never.setdefault(key, body.rstrip("\n"))
-    for key in ("never_dev_orch", "never_dev_target", "never_qa_orch"):
+    for key in ("never_dev_orch", "never_dev_orch_trial", "never_dev_target", "never_qa_orch"):
         if key not in never:
             raise RenderError(f"playbook: no `## NEVER END WAITING` fence for {key}")
     blocks.update(never)
@@ -505,6 +507,59 @@ def qa_orch_task(action: dict, skill: str | None) -> list[str]:
         f"head already has a verdict at its current head SHA, {move_on}",
         "Final message: the PR(s) reviewed, the verdict(s) posted (with head SHA), and the routing applied — or a `## Friction Report`.",
     ]
+
+
+# ---------------------------------------------------------------------------
+# dev_orch pre-PR review trial arm (ADR-0046 amendment)
+# ---------------------------------------------------------------------------
+
+# Intent kinds whose dispatch opens a PR; a ForwardFix* kind amends an existing one and never gets the trial block.
+TRIAL_ELIGIBLE_KINDS = ("Fresh", "ResumeBranch", "ResumeSalvage")
+ARM_PROBE_TIMEOUT_SECONDS = 30
+
+
+def pre_pr_arm(issue: int) -> str | None:
+    """The trial arm for one issue, from the arm-only form of the one script that owns the choice.
+
+    Returns the arm string, or None when the probe fails, times out or prints something unparsable
+    (logged to stderr; a probe failure never fails the render and never selects the trial block).
+    """
+    import subprocess
+
+    cmd = ["node", "--experimental-strip-types", "--no-warnings", os.path.join("scripts", "qa", "packet.ts"),
+           "--pre-pr", "--issue", str(issue), "--arm-only"]
+    try:
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=ARM_PROBE_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[render-dispatch] pre-PR arm probe failed for #{issue}: {exc}", file=sys.stderr)
+        return None
+    if proc.returncode != 0:
+        print(f"[render-dispatch] pre-PR arm probe exited {proc.returncode} for #{issue}: {proc.stderr.strip()[:200]}", file=sys.stderr)
+        return None
+    try:
+        arm = json.loads(proc.stdout).get("arm")
+    except (ValueError, AttributeError) as exc:
+        print(f"[render-dispatch] pre-PR arm probe printed unparsable output for #{issue}: {exc}", file=sys.stderr)
+        return None
+    if arm not in ("off", "control", "trial"):
+        print(f"[render-dispatch] pre-PR arm probe printed an unknown arm {arm!r} for #{issue}", file=sys.stderr)
+        return None
+    return arm
+
+
+def dev_orch_is_trial_arm(action: dict) -> bool:
+    """True iff this dev_orch dispatch carries the one-blocking-reviewer block."""
+    try:
+        intent = db.dispatch_intent(action)
+    except ValueError as exc:
+        print(f"render-dispatch: trial-arm: {exc}", file=sys.stderr)
+        return False
+    if intent is None or intent.kind not in TRIAL_ELIGIBLE_KINDS:
+        return False
+    n = _issue_number(getattr(intent, "anchor", None))
+    if not n:
+        return False
+    return pre_pr_arm(int(n)) == "trial"
 
 
 def dev_orch_task(action: dict, skill: str | None) -> list[str]:
@@ -805,7 +860,7 @@ def render_prompt(slot: str, action: dict, state: dict, blocks: dict[str, str], 
         parts.append(blocks["default_guard"])
 
     if slot == "dev_orch":
-        parts.append(blocks["never_dev_orch"])
+        parts.append(blocks["never_dev_orch_trial"] if dev_orch_is_trial_arm(action) else blocks["never_dev_orch"])
     elif slot == "dev_target":
         parts.append(blocks["never_dev_target"])
     elif slot == "qa_orch":

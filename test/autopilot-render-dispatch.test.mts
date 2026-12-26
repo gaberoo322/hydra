@@ -33,7 +33,7 @@
 import test, { describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { withTurnSnapshot } from "./_helpers/turn-snapshot-state.mts";
 import { ledgerState, type LedgerOverrides } from "./_helpers/decide-harness.mts";
 import { tmpdir } from "node:os";
@@ -67,10 +67,11 @@ const firstLine = (s: string) => s.split("\n")[0];
 const DEFAULT_GUARD = fences(PLAYBOOK).find((f) => firstLine(f) === "## CRITICAL SAFETY RULE — READ FIRST")!;
 const SELF_GUARD = fences(FRAGMENT).find((f) => firstLine(f).startsWith("## CRITICAL SAFETY RULE — READ FIRST (self-isolation variant"))!;
 const NEVER = fences(PLAYBOOK).filter((f) => firstLine(f).startsWith("## NEVER END WAITING"));
-const NEVER_DEV_ORCH = NEVER.find((f) => !firstLine(f).includes("dev_target") && !firstLine(f).includes("qa_orch"))!;
+const NEVER_DEV_ORCH = NEVER.find((f) => !firstLine(f).includes("dev_target") && !firstLine(f).includes("qa_orch") && !firstLine(f).includes("pre-PR review trial"))!;
+const NEVER_DEV_ORCH_TRIAL = NEVER.find((f) => firstLine(f).includes("pre-PR review trial"))!;
 const NEVER_DEV_TARGET = NEVER.find((f) => firstLine(f).includes("dev_target"))!;
 const NEVER_QA_ORCH = NEVER.find((f) => firstLine(f).includes("qa_orch"))!;
-assert.ok(DEFAULT_GUARD && SELF_GUARD && NEVER_DEV_ORCH && NEVER_DEV_TARGET && NEVER_QA_ORCH, "playbook fences present");
+assert.ok(DEFAULT_GUARD && SELF_GUARD && NEVER_DEV_ORCH && NEVER_DEV_ORCH_TRIAL && NEVER_DEV_TARGET && NEVER_QA_ORCH, "playbook fences present");
 
 const RUN_ID = "4dfd1dc9-e7ae-4729-af27-ab7fac74ef29";
 
@@ -241,6 +242,117 @@ describe("render-dispatch.py — preamble blocks come from the playbook fences (
     assert.equal(out.prompt.includes(SELF_GUARD), false, "never composed with the self-isolation variant");
     assert.equal(out.isolation, "worktree");
     assert.equal(out.run_in_background, true);
+  });
+
+  describe("dev_orch pre-PR review trial arm", () => {
+    const rolloutRoot = (cfg: unknown): string => {
+      const dir = mkdtempSync(join(tmpdir(), "render-rollout-"));
+      dirs.push(dir);
+      mkdirSync(join(dir, "config", "orchestrator"), { recursive: true });
+      if (cfg !== undefined) writeFileSync(join(dir, "config", "orchestrator", "qa-rollout.json"), JSON.stringify(cfg));
+      return dir;
+    };
+    const trialEnv = () => ({ HYDRA_QA_ROLLOUT_ROOT: rolloutRoot({ "pre-pr-review": "trial" }) });
+    const pinned = (n: number, kind = "Fresh") => devAction({ kind, anchor: `issue-${n}`, ...(kind === "ResumeBranch" || kind.startsWith("ForwardFix") ? { branch: "b", pr: 1 } : {}) });
+
+    test("an even pinned issue under the trial switch carries the trial block and no flat ban", () => {
+      const out = render("dev_orch", pinned(6188), undefined, trialEnv());
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH_TRIAL));
+      assert.equal(out.prompt.includes(NEVER_DEV_ORCH), false);
+      assert.equal(count(out.prompt, "## NEVER END WAITING"), 1);
+    });
+
+    test("an odd pinned issue under the trial switch keeps the flat ban", () => {
+      const out = render("dev_orch", pinned(6187), undefined, trialEnv());
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH));
+      assert.equal(out.prompt.includes(NEVER_DEV_ORCH_TRIAL), false);
+      assert.equal(count(out.prompt, "## NEVER END WAITING"), 1);
+    });
+
+    test("an even pinned issue with the switch off keeps the flat ban", () => {
+      const env = { HYDRA_QA_ROLLOUT_ROOT: rolloutRoot({ "pre-pr-review": "off" }) };
+      const out = render("dev_orch", pinned(6188), undefined, env);
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH));
+    });
+
+    test("an unpinned dispatch keeps the flat ban even under the trial switch", () => {
+      const out = render("dev_orch", devAction(), undefined, trialEnv());
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH));
+    });
+
+    test("a forward-fix intent keeps the flat ban even for an even issue under the trial switch", () => {
+      const out = render("dev_orch", pinned(6188, "ForwardFixRed"), undefined, trialEnv());
+      assert.ok(out.prompt.includes(NEVER_DEV_ORCH));
+      assert.equal(out.prompt.includes(NEVER_DEV_ORCH_TRIAL), false);
+    });
+
+    test("a failing arm probe is logged and the render still carries the flat ban", () => {
+      const r = run("dev_orch", [pinned(6188)], undefined, [], { env: { ...trialEnv(), NODE_OPTIONS: "--require=/nonexistent-hydra-probe-fail.cjs" } });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /pre-PR arm probe exited/);
+      assert.ok(JSON.parse(r.stdout.trim()).prompt.includes(NEVER_DEV_ORCH));
+    });
+  });
+
+  describe("dev_orch pre-PR review trial arm — probe and fence failures", () => {
+    /** Run a python snippet with render-dispatch.py loaded as module `rd`; returns stdout. */
+    const py = (body: string) => {
+      const prelude = [
+        "import importlib.util, sys, subprocess, json, types",
+        `sys.path.insert(0, ${JSON.stringify(join(REPO_ROOT, "scripts", "autopilot"))})`,
+        `spec = importlib.util.spec_from_file_location("rd", ${JSON.stringify(SCRIPT)})`,
+        "rd = importlib.util.module_from_spec(spec); spec.loader.exec_module(rd)",
+      ].join("\n");
+      const r = spawnSync("python3", ["-c", `${prelude}\n${body}`], { cwd: REPO_ROOT, encoding: "utf-8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+
+    test("a probe that times out selects no arm", () => {
+      const out = py(
+        [
+          "def boom(*a, **k): raise subprocess.TimeoutExpired('x', 1)",
+          "subprocess.run = boom",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "None");
+    });
+
+    test("a probe that prints unparsable output selects no arm", () => {
+      const out = py(
+        [
+          "subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout='not json', stderr='')",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "None");
+    });
+
+    test("a probe that names the trial arm is accepted", () => {
+      const out = py(
+        [
+          "subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=json.dumps({'arm': 'trial'}), stderr='')",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "trial");
+    });
+
+    test("a playbook with no trial-variant fence raises RenderError", () => {
+      const out = py(
+        [
+          `pb = open(${JSON.stringify(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md"))}).read()`,
+          `fr = open(${JSON.stringify(join(REPO_ROOT, "docs", "operator-playbooks", "_fragments", "target-self-isolation-preamble.md"))}).read()`,
+          "pb = pb.replace('pre-PR review trial variant', 'renamed variant')",
+          "try:",
+          "    rd.preamble_blocks(pb, fr); print('no-error')",
+          "except rd.RenderError as e:",
+          "    print('RenderError')",
+        ].join("\n"),
+      );
+      assert.equal(out, "RenderError");
+    });
   });
 
   test("qa_orch gets the blocking-fan-out variant, not the flat ban", () => {

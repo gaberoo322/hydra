@@ -1972,6 +1972,18 @@
       }
     },
     {
+      "name": "HYDRA_QA_ROLLOUT_ROOT",
+      "readSites": [
+        {
+          "path": "scripts/qa/packet.ts"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/qa/packet.ts"
+      }
+    },
+    {
       "name": "HYDRA_REAP_KILL_SINK",
       "readSites": [
         {

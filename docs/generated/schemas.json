@@ -860,6 +860,15 @@
       }
     },
     {
+      "name": "PrePrPacketResultSchema",
+      "file": "src/schemas/qa-plumbing-cli.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/qa-plumbing-cli.ts"
+      }
+    },
+    {
       "name": "PreflightResultSchema",
       "file": "src/schemas/qa-plumbing-cli.ts",
       "importedBy": [],

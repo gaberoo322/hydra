@@ -72,10 +72,10 @@ describe("qa rollout switch", () => {
     }
   });
 
-  it("the committed config resolves reviewer-commits off with no reasons", async () => {
+  it("the committed config resolves every switch off with no reasons", async () => {
     const root = fileURLToPath(new URL("..", import.meta.url));
     const r = await loadRolloutSwitches(root);
-    assert.deepEqual(r, { "reviewer-commits": "off", reasons: [] });
+    assert.deepEqual(r, { "reviewer-commits": "off", "pre-pr-review": "off", reasons: [] });
   });
 });
 

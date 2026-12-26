@@ -15,6 +15,13 @@
  * by the informational Baseline-raise verdict (#5928). An unreadable
  * standards catalog exits 1 BEFORE anything is written, so no reviewer is
  * spawned on a packet missing its rule set.
+ *
+ *   node --experimental-strip-types scripts/qa/packet.ts --pre-pr --issue <N> [--body-file <file> | --arm-only]
+ *
+ * The pre-PR mode (ADR-0046 pre-PR review trial) needs no PR: it resolves the trial arm
+ * (`src/qa/pre-pr-trial.ts`) and, for the trial arm only, builds the packet from the committed HEAD.
+ * It can never block a PR: every failure exits 0 with the arm, the `ran=no` record line and a degraded
+ * reason. `--arm-only` prints the arm and the record lines without building anything.
  */
 
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +32,8 @@ import {
   UsageError,
   createProductionPorts,
   flagValue,
+  hasFlag,
+  intFlag,
   isEntrypoint,
   runCli,
   tryParse,
@@ -35,9 +44,13 @@ import {
 import {
   PacketResultSchema,
   PreflightResultSchema,
+  PrePrPacketResultSchema,
   type PacketResult,
   type PreflightResult,
+  type PrePrPacketResult,
 } from "../../src/schemas/qa-plumbing-cli.ts";
+import { renderPrePrRecord, resolvePrePrArm, type PrePrReviewValue } from "../../src/qa/pre-pr-trial.ts";
+import { loadRolloutSwitches } from "../../src/qa/rollout-switches.ts";
 import { ensurePrHead } from "../../src/qa/pr-head.ts";
 import { compareMergeDanger, parseMergeDangerField } from "../../src/qa/change-shape.ts";
 import { isMechanicalCompanion } from "../../src/scope-section.ts";
@@ -274,9 +287,169 @@ export async function runPacket(
   };
 }
 
+export interface PrePrPacketInput {
+  issue: number;
+  /** The PR body as it will be submitted (the Baseline-raise check reads it); null in arm-only form. */
+  body: string | null;
+  switchValue: PrePrReviewValue;
+  armOnly: boolean;
+}
+
+function prePrResult(arm: PrePrPacketResult["arm"], degraded: string[], over: Partial<PrePrPacketResult> = {}): PrePrPacketResult {
+  return {
+    arm,
+    recordLineNotRun: renderPrePrRecord(arm, false),
+    recordLineRan: arm === "trial" ? renderPrePrRecord(arm, true) : null,
+    reviewPacketPath: null,
+    standardsPacketPath: null,
+    standardsFound: false,
+    specInputPath: null,
+    specSkippedReason: null,
+    degraded,
+    ...over,
+  };
+}
+
+/**
+ * The pre-PR packet: arm resolution plus, for the trial arm, the review / standards / spec material
+ * for the committed HEAD against its merge-base with origin/master. A pure read that writes only temp
+ * files and makes no GitHub write. NEVER throws and never fails the dev flow: anything that cannot be
+ * built is a named `degraded` reason with null paths (the caller then opens the PR with `ran=no`).
+ */
+export async function runPrePrPacket(
+  input: PrePrPacketInput,
+  ports: PlumbingPorts,
+  deps: PacketDeps,
+): Promise<PrePrPacketResult> {
+  const arm = resolvePrePrArm(input.switchValue, input.issue);
+  if (arm !== "trial" || input.armOnly) return prePrResult(arm, []);
+  const degraded: string[] = [];
+  try {
+    const standards = await deps.loadStandards(process.cwd());
+    if (!standards.ok) {
+      console.error("[hydra-dev] WARN: pre-PR review skipped — standards catalog unreadable:", (standards as { message: string }).message);
+      return prePrResult(arm, ["standards-unreadable"]);
+    }
+    const headRes = await ports.git(["rev-parse", "HEAD"]);
+    const baseRes = await ports.git(["merge-base", "origin/master", "HEAD"]);
+    if (!headRes.ok || !baseRes.ok) {
+      console.error("[hydra-dev] WARN: pre-PR review skipped — cannot resolve HEAD / merge-base:", headRes.ok ? baseRes.stderr : headRes.stderr);
+      return prePrResult(arm, ["git-unresolved"]);
+    }
+    const headSha = headRes.stdout.trim();
+    const baseSha = baseRes.stdout.trim();
+    const head12 = headSha.slice(0, 12);
+    const diff = await ports.git(["diff", `${baseSha}...${headSha}`]);
+    const names = await ports.git(["diff", "--name-only", `${baseSha}...${headSha}`]);
+    if (!diff.ok || !names.ok) {
+      console.error("[hydra-dev] WARN: pre-PR review skipped — git diff failed:", diff.ok ? names.stderr : diff.stderr);
+      return prePrResult(arm, ["git-diff-failed"]);
+    }
+    const changedNames = names.stdout.split("\n").filter((l) => l !== "");
+    let filesPacket = "";
+    for (const f of changedNames) {
+      const shown = await ports.git(["show", `${headSha}:${f}`]);
+      let body: string;
+      if (shown.ok) body = chomp(shown.stdout);
+      else if (PATH_ABSENT_RE.test(shown.stderr)) body = DELETED_SENTINEL;
+      else {
+        console.error(`[hydra-dev] WARN: show ${head12}:${f} failed — packet entry unavailable:`, shown.stderr.slice(0, 300));
+        degraded.push("changed-file-unreadable");
+        body = `(file contents unavailable — show failed: ${shown.stderr.slice(0, 120)})`;
+      }
+      filesPacket += `===== ${f} @ ${head12} =====\n${body}\n\n`;
+    }
+    const companions = changedNames.filter(isMechanicalCompanion);
+    const packet = `Diff (${baseSha.slice(0, 12)}…${head12}):\n\n${chomp(diff.stdout)}\n\nFull contents of every changed file at ${head12}:\n\n${filesPacket}\n\nMechanical companions in this diff (gate-forced regenerations — never scope creep; ratchet direction is still reviewed): ${companions.length > 0 ? companions.join(", ") : "none"}`;
+
+    const bodyRes: CmdResult = input.body === null ? { ok: false, stderr: "no PR body file" } : { ok: true, stdout: input.body };
+    const raises = await checkBaselineRaises(ports, { fixedSha: baseSha, headSha, changedNames, body: bodyRes });
+    if ("reason" in raises) {
+      degraded.push("baseline-raise");
+    }
+    const baselineBlock = "reason" in raises ? formatPacketUnavailable(raises.reason) : raises.block;
+
+    let specInput: unknown = null;
+    let specSkippedReason: string | null = null;
+    const res = await ports.http(`/api/design-concepts/${input.issue}/resolve`);
+    const parsed = res ? tryParse(res.body) : undefined;
+    if (parsed !== null && typeof parsed === "object" && (parsed as { found?: unknown }).found === true && (parsed as { concept?: unknown }).concept != null) {
+      specInput = (parsed as { concept: unknown }).concept;
+    } else {
+      specSkippedReason = "no design-concept artifact for the issue (Spec half skipped)";
+      degraded.push("spec-skipped");
+    }
+
+    const dir = deps.outDir ?? mkdtempSync(join(tmpdir(), "qa-prepr-packet-"));
+    const reviewPacketPath = join(dir, "review-packet.txt");
+    writeFileSync(reviewPacketPath, packet);
+    const standardsFound = standards.found === true;
+    const standardsPacketPath = join(dir, "standards-packet.txt");
+    writeFileSync(
+      standardsPacketPath,
+      `${standardsFound ? (standards as { text: string }).text : NO_STANDARDS_SENTINEL}\n\n${baselineBlock}\n`,
+    );
+    let specInputPath: string | null = null;
+    if (specInput !== null) {
+      specInputPath = join(dir, "spec-input.json");
+      writeFileSync(specInputPath, JSON.stringify(specInput));
+    }
+    return prePrResult(arm, degraded, { reviewPacketPath, standardsPacketPath, standardsFound, specInputPath, specSkippedReason });
+  } catch (err) {
+    console.error("[hydra-dev] WARN: pre-PR packet build crashed — the PR opens with ran=no:", err);
+    return prePrResult(arm, [...degraded, "packet-crashed"]);
+  }
+}
+
+/**
+ * The pre-PR CLI body after argument parsing. Never throws (INV-6): a failure anywhere (switch load,
+ * ports construction, schema parse) degrades with a named reason, so the CLI exits 0 and the PR opens; the arm survives
+ * a crash once the switch has loaded, and `off` only when the switch itself cannot be read.
+ */
+export async function runPrePrCli(
+  input: { issue: number; body: string | null; armOnly: boolean },
+  buildPorts: () => Promise<PlumbingPorts>,
+): Promise<PrePrPacketResult> {
+  // The arm is resolved first so a later crash keeps it: a crashed trial-arm PR still gets its ran=no record line (INV-6).
+  let arm: PrePrPacketResult["arm"] = "off";
+  try {
+    // HYDRA_QA_ROLLOUT_ROOT: the repo root whose qa-rollout.json decides the arm (tests point it at a fixture).
+    const switches = await loadRolloutSwitches(process.env.HYDRA_QA_ROLLOUT_ROOT || process.cwd());
+    arm = resolvePrePrArm(switches["pre-pr-review"], input.issue);
+    const ports = await buildPorts();
+    return PrePrPacketResultSchema.parse(
+      await runPrePrPacket({ ...input, switchValue: switches["pre-pr-review"] }, ports, { loadStandards: loadCodingStandards }),
+    );
+  } catch (err) {
+    console.error("[hydra-dev] WARN: pre-PR packet mode crashed — the PR opens with ran=no:", err);
+    return PrePrPacketResultSchema.parse(prePrResult(arm, ["packet-crashed"]));
+  }
+}
+
 if (isEntrypoint(import.meta.url)) {
   await runCli("qa-packet", async () => {
     const argv = process.argv.slice(2);
+    if (hasFlag(argv, "--pre-pr")) {
+      const issue = intFlag(argv, "--issue");
+      if (issue === undefined) throw new UsageError("usage: packet.ts --pre-pr --issue <N> [--body-file <file> | --arm-only]");
+      const armOnly = hasFlag(argv, "--arm-only");
+      const bodyFile = flagValue(argv, "--body-file");
+      let body: string | null = null;
+      if (bodyFile !== undefined) {
+        try {
+          body = readFileSync(bodyFile, "utf8");
+        } catch (err) {
+          // The pre-PR mode never blocks a PR: an unreadable body only disables the Baseline-raise check.
+          console.error(`[hydra-dev] WARN: cannot read --body-file ${bodyFile}:`, err);
+        }
+      } else if (!armOnly) {
+        throw new UsageError("--pre-pr needs --body-file <file> or --arm-only");
+      }
+      return await runPrePrCli(
+        { issue, body, armOnly },
+        async () => (armOnly ? ({} as PlumbingPorts) : createProductionPorts(resolveGithubRepo(), process.env.HYDRA_API_BASE || DEFAULT_API_BASE)),
+      );
+    }
     const file = flagValue(argv, "--preflight");
     if (file === undefined) throw new UsageError("usage: packet.ts --preflight <file> [--repo owner/name] [--target <id> [--allow-onboarding]]");
     const repo = flagValue(argv, "--repo") ?? resolveGithubRepo();
