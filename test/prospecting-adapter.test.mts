@@ -654,7 +654,8 @@ describe("scripts/prospect.ts", () => {
     const csb = LISTED_TARGET_PROFILES[0].profile;
     const spawnImpl = ((bin: string, args: string[]) => {
       if (!/"lens" set to/.test(args[args.length - 1])) {
-        return mockSpawn([{ stdout: envelope({ prospects: [{ name: "Twin", profile: csb }] }) }]).impl(bin, args);
+        const proposing = mockSpawn([{ stdout: envelope({ prospects: [{ name: "Twin", profile: csb }] }) }]).impl;
+        return (proposing as never as (b: string, a: string[]) => unknown)(bin, args);
       }
       return (killing as never as (b: string, a: string[]) => unknown)(bin, args);
     }) as never;

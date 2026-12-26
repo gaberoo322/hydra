@@ -83,7 +83,7 @@ interface Flags {
  */
 export function profileFromFlags(profile: Flags["profile"]): TradingProfile {
   const parsed = parseTradingProfile(profile);
-  if (parsed.ok) return parsed.value;
+  if (parsed.ok === true) return parsed.value;
   const named = parsed.fields.map((field) => {
     const flag = `--${PROFILE_FLAGS[field as keyof TradingProfile]}`;
     if (field === "edgeSource") return `${flag} (one of ${EDGE_SOURCES.join(", ")})`;
