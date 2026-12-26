@@ -45,8 +45,12 @@ const SERIES_MAX_LEN = 16;
  * those are harmless inside a Redis key but we keep the raw value so the key is
  * legible in `redis-cli KEYS hydra:wiring-liveness:output-series:*`.
  */
-function seriesKey(source: string, jsonPath: string): string {
-  return `hydra:wiring-liveness:output-series:${source}:${jsonPath}`;
+function seriesKey(source: string, jsonPath: string, targetId?: string): string {
+  // An entry naming a Target keeps its own series, so two Targets declaring the
+  // same source and jsonPath never share one; an entry with no Target keeps the
+  // original key.
+  const scope = targetId === undefined ? "" : `target:${targetId}:`;
+  return `hydra:wiring-liveness:output-series:${scope}${source}:${jsonPath}`;
 }
 
 /**
@@ -59,8 +63,9 @@ export async function appendOutputObservation(
   source: string,
   jsonPath: string,
   value: number,
+  targetId?: string,
 ): Promise<void> {
-  await boundedJsonList<number>(seriesKey(source, jsonPath), SERIES_MAX_LEN).push(value);
+  await boundedJsonList<number>(seriesKey(source, jsonPath, targetId), SERIES_MAX_LEN).push(value);
 }
 
 /**
@@ -75,9 +80,10 @@ export async function appendOutputObservation(
 export async function readOutputSeries(
   source: string,
   jsonPath: string,
+  targetId?: string,
 ): Promise<number[]> {
   const newestFirst = await boundedJsonList<number>(
-    seriesKey(source, jsonPath),
+    seriesKey(source, jsonPath, targetId),
     SERIES_MAX_LEN,
   ).read();
   const numeric = newestFirst.filter(

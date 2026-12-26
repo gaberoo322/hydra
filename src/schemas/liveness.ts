@@ -79,6 +79,12 @@ const OutputEntrySchema = z.object({
   jsonPath: z.string().min(1),
   /** The `{ value, runs }` floor across the trailing run window. */
   minOverRuns: MinOverRunsSchema,
+  /**
+   * The Target whose web service serves `source`, by Target id. Omitted means the
+   * single active Target; with several active Targets an entry naming none reads
+   * UNREADABLE.
+   */
+  target: z.string().min(1).optional(),
   /** Optional human-readable note about why this output is critical. */
   description: z.string().optional(),
 });

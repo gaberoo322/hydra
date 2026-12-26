@@ -17,7 +17,7 @@
  *
  * Usage:
  *   printf '%b' "$HITS" | npx tsx scripts/target/target-reframe.ts \
- *     --repo "$TARGET_GH_REPO" --anchor "$ANCHOR_NUM" --anchor-ref "$ANCHOR_REF" \
+ *     --repo "$TARGET_GH_REPO" --target "$TARGET_NAME" --anchor "$ANCHOR_NUM" --anchor-ref "$ANCHOR_REF" \
  *     --reason "<why>" --hits-stdin
  */
 
@@ -30,6 +30,8 @@ import { isEntrypoint } from "../lib/entrypoint.mjs";
 export interface ReframeInput {
   /** Accepted and ignored: the repo comes from the Target seam (#5781). */
   repo?: string;
+  /** The Target whose board holds the anchor; omitted means the single active Target. */
+  targetId?: string;
   /** The Target issue number; empty/undefined for a failing-test / priorities anchor. */
   anchorNum?: string;
   anchorRef?: string;
@@ -47,7 +49,14 @@ export interface ReframePlan {
 export function buildReframePlan(input: ReframeInput): ReframePlan {
   const anchorNum = (input.anchorNum ?? "").trim();
   return {
-    move: /^[1-9][0-9]*$/.test(anchorNum) ? { issue: Number(anchorNum), to: "reframe", fromAny: true } : null,
+    move: /^[1-9][0-9]*$/.test(anchorNum)
+      ? {
+          issue: Number(anchorNum),
+          ...(input.targetId ? { targetId: input.targetId } : {}),
+          to: "reframe",
+          fromAny: true,
+        }
+      : null,
     event: {
       type: "target:reframe-save",
       payload: {
@@ -98,6 +107,7 @@ function main(): number {
   const args = parseArgs(process.argv.slice(2));
   const hits = args["hits-stdin"] === true ? readFileSync(0, "utf8") : String(args.hits ?? "");
   const plan = buildReframePlan({
+    targetId: typeof args.target === "string" ? args.target : undefined,
     anchorNum: typeof args.anchor === "string" ? args.anchor : "",
     anchorRef: typeof args["anchor-ref"] === "string" ? args["anchor-ref"] : "",
     reason: String(args.reason ?? ""),

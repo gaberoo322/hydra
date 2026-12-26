@@ -354,6 +354,57 @@ describe("scripts/hydra-watchdog.sh — CLI-start alarm (issue #5099)", () => {
 });
 
 // =============================================================================
+// Target coverage — every active Target's node_modules root is watched (no Redis).
+// =============================================================================
+
+describe("node-modules-integrity — one root per active Target (issue #6200)", () => {
+  const manifest = JSON.stringify({
+    version: 1,
+    verify: { install: "true", test: "true", typecheck: "true", build: "true", appSubdir: "web/" },
+    riskCritical: { surface: ["gate/"], mutationKillFloor: 0 },
+  });
+  function fixtureRegistry(targets: { id: string; withManifest: boolean }[]): string {
+    const rows = targets.flatMap((t, i) => {
+      const ws = join(SCRATCH, `nm-ws-${t.id}`);
+      mkdirSync(join(ws, ".hydra"), { recursive: true });
+      if (t.withManifest) writeFileSync(join(ws, ".hydra", "manifest.json"), manifest);
+      return [
+        `  - id: ${t.id}`, `    repo: acme/${t.id}`, `    workspace: ${ws}`, "    baseBranch: main",
+        `    webUrl: http://localhost:${4100 + i}`, `    ciRunner: runner-${t.id}`, "    lifecycle: active",
+      ];
+    });
+    const path = join(SCRATCH, `nm-registry-${targets.map((t) => t.id).join("-")}.yaml`);
+    writeFileSync(path, ["targets:", ...rows, ""].join("\n"));
+    return path;
+  }
+  const tickWithRegistry = (registry: string) => {
+    resetLogs();
+    return runScript({
+      HYDRA_WATCHDOG_NM_ROOTS: "",
+      HYDRA_TARGET_REGISTRY_PATH: registry,
+      HYDRA_REDIS_HOST: "127.0.0.1",
+      HYDRA_REDIS_PORT: "9",
+    });
+  };
+
+  test("with two active Targets the orchestrator root plus both Target roots are watched", () => {
+    const r = tickWithRegistry(fixtureRegistry([{ id: "alpha", withManifest: true }, { id: "beta", withManifest: true }]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(nmLines(r.stdout), /node-modules-integrity tick processed \(3 root\(s\) watched/);
+    assert.match(nmLines(r.stdout), new RegExp(`'${join(SCRATCH, "nm-ws-alpha")}/web/node_modules' root-absent`));
+    assert.match(nmLines(r.stdout), new RegExp(`'${join(SCRATCH, "nm-ws-beta")}/web/node_modules' root-absent`));
+  });
+
+  test("a Target whose manifest does not load is skipped with a WARN naming it while the other Target is still watched", () => {
+    const r = tickWithRegistry(fixtureRegistry([{ id: "gamma", withManifest: false }, { id: "delta", withManifest: true }]));
+    assert.equal(r.status, 0, "a skipped Target never fails the tick");
+    assert.match(nmLines(r.stdout), /WARN — Target node_modules root not watched this tick .*WARN gamma: manifest unresolved/);
+    assert.match(nmLines(r.stdout), /\(2 root\(s\) watched/);
+    assert.match(nmLines(r.stdout), new RegExp(`'${join(SCRATCH, "nm-ws-delta")}/web/node_modules' root-absent`));
+  });
+});
+
+// =============================================================================
 // Behavioural cases for the nm block — gated on the docker Redis + an owned DB.
 // =============================================================================
 

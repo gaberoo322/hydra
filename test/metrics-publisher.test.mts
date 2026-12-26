@@ -16,15 +16,17 @@ import { join } from "node:path";
 
 import {
   isTargetMetricCandidateQuery,
+  publishAllTargetOutcomeMetrics,
   publishTargetOutcomeMetrics,
   writeMetricFile,
 } from "../src/metrics/publish.ts";
+import { useTargetRegistry, useTargetRegistryPath } from "./_helpers/target-registry.mts";
 import { getOutcomeValue, type Outcome } from "../src/outcomes.ts";
 import {
   createTargetOutcomesPublishState,
   runTargetOutcomesPublish,
 } from "../src/scheduler/chores/target-outcomes-publish.ts";
-import type { TargetOutcomesPublishResult } from "../src/metrics/publish.ts";
+import type { TargetOutcomesFleetResult, TargetOutcomesPublishResult } from "../src/metrics/publish.ts";
 import { logger } from "../src/logger.ts";
 
 let tmpDir: string;
@@ -407,7 +409,7 @@ describe("writeMetricFile — atomic write (issue #4477)", () => {
   });
 });
 
-describe("runTargetOutcomesPublish — log once per failure streak (issue #4477)", () => {
+describe("runTargetOutcomesPublish — log once per failure streak, per Target (issue #4477)", () => {
   const failure: TargetOutcomesPublishResult = {
     ok: false,
     reason: "fetch-failed",
@@ -423,22 +425,44 @@ describe("runTargetOutcomesPublish — log once per failure streak (issue #4477)
     missing: [],
     invalid: [],
   };
+  const fleet = (...results: Array<[string, TargetOutcomesPublishResult]>): TargetOutcomesFleetResult => ({
+    ok: true,
+    targets: results.map(([targetId, result]) => ({ targetId, result })),
+  });
 
   test("logs the failure once per streak and resets on the next success", async () => {
     const state = createTargetOutcomesPublishState();
     const seq = [failure, failure, failure, success, failure];
     let i = 0;
-    const publish = async () => seq[i++];
+    const publish = async () => fleet(["alpha", seq[i++]]);
     const { logs } = await withCapturedLogs(async () => {
       for (let n = 0; n < seq.length; n++) await runTargetOutcomesPublish({ publish, state });
     });
     const errors = logs.filter((l) => l.level === "error");
     assert.equal(errors.length, 2, "one error per failure streak (2 streaks)");
     assert.equal(logs.filter((l) => l.level === "info").length, 1, "one recovery line");
-    assert.equal(state.failing, true);
+    assert.deepEqual([...state.failing], ["alpha"]);
   });
 
-  test("never throws when the publisher throws — folds to a failure result", async () => {
+  test("a failing Target never silences or resets another Target's streak", async () => {
+    const state = createTargetOutcomesPublishState();
+    const passes: Array<TargetOutcomesFleetResult> = [
+      fleet(["alpha", failure], ["beta", success]),
+      fleet(["alpha", failure], ["beta", failure]),
+      fleet(["alpha", success], ["beta", failure]),
+    ];
+    let i = 0;
+    const { logs } = await withCapturedLogs(async () => {
+      for (let n = 0; n < passes.length; n++) await runTargetOutcomesPublish({ publish: async () => passes[i++], state });
+    });
+    const errorTargets = logs.filter((l) => l.level === "error").map((l) => l.obj?.targetId);
+    assert.deepEqual(errorTargets, ["alpha", "beta"], "each Target's streak logs its own first failure once");
+    const recovered = logs.filter((l) => l.level === "info").map((l) => l.obj?.targetId);
+    assert.deepEqual(recovered, ["alpha"]);
+    assert.deepEqual([...state.failing], ["beta"]);
+  });
+
+  test("never throws when the publisher throws — folds to a registry failure result", async () => {
     const state = createTargetOutcomesPublishState();
     const { result, logs } = await withCapturedLogs(() =>
       runTargetOutcomesPublish({
@@ -456,12 +480,147 @@ describe("runTargetOutcomesPublish — log once per failure streak (issue #4477)
     const state = createTargetOutcomesPublishState();
     const { logs } = await withCapturedLogs(() =>
       runTargetOutcomesPublish({
-        publish: async () => ({ ...success, missing: ["beta-count", "gamma"] }),
+        publish: async () => fleet(["alpha", { ...success, missing: ["beta-count", "gamma"] }]),
         state,
       }),
     );
     assert.equal(logs.filter((l) => l.level === "warn").length, 1);
     assert.equal(logs.filter((l) => l.level === "error").length, 0);
+  });
+});
+
+describe("publishAllTargetOutcomeMetrics — every active Target sampled in one pass", () => {
+  let base: string;
+  let undo: (() => void) | undefined;
+  const outcomesYaml = (name: string, query: string) =>
+    `outcomes:\n  - name: ${name}\n    kind: leading\n    direction: up\n    source: file\n    query: ${query}\n    baseline: 0\n    target: 1\n    noise_epsilon: 0\n`;
+
+  before(async () => {
+    base = await mkdtemp(join(tmpdir(), "hydra-fleet-outcomes-"));
+  });
+  after(async () => {
+    if (base) await rm(base, { recursive: true, force: true });
+  });
+
+  /** Two active fixture Targets; each workspace gets the given outcomes.yaml (null = none written). */
+  async function setupTargets(yamls: { alpha: string | null; beta: string | null }): Promise<{ root: string }> {
+    const dir = await mkdtemp(join(base, "case-"));
+    for (const id of ["alpha", "beta"] as const) {
+      const ws = join(dir, `ws-${id}`);
+      await mkdir(join(ws, ".hydra/direction"), { recursive: true });
+      const yaml = yamls[id];
+      if (yaml !== null) await writeFile(join(ws, ".hydra/direction/outcomes.yaml"), yaml, "utf-8");
+    }
+    undo = useTargetRegistry([
+      { id: "alpha", workspace: join(dir, "ws-alpha"), webUrl: "http://localhost:4101" },
+      { id: "beta", workspace: join(dir, "ws-beta"), webUrl: "http://localhost:4102" },
+    ]);
+    return { root: join(dir, "hydra-root") };
+  }
+  const fetchBy = (bodies: Record<string, () => Response>) => {
+    const calls: string[] = [];
+    const impl = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      const port = new URL(String(url)).port;
+      return bodies[port === "4101" ? "alpha" : "beta"]();
+    }) as typeof fetch;
+    return { calls, impl };
+  };
+  const entry = (res: TargetOutcomesFleetResult, id: string) => {
+    assert.equal(res.ok, true);
+    if (!res.ok) throw new Error("unreachable");
+    return res.targets.find((t) => t.targetId === id)!.result;
+  };
+
+  test("with two active Targets each Target's own outcomes.yaml is sampled against its own webUrl", async () => {
+    const { root } = await setupTargets({
+      alpha: outcomesYaml("alpha-rate", "metrics/alpha.txt"),
+      beta: outcomesYaml("beta-rate", "metrics/beta.txt"),
+    });
+    try {
+      const f = fetchBy({
+        alpha: () => jsonResponse({ "alpha-rate": 1.5 }),
+        beta: () => jsonResponse({ "beta-rate": 2.5 }),
+      });
+      const res = await publishAllTargetOutcomeMetrics({ fetchImpl: f.impl, root });
+      assert.deepEqual(f.calls, ["http://localhost:4101/api/outcomes", "http://localhost:4102/api/outcomes"]);
+      assert.deepEqual((entry(res, "alpha") as any).written, ["alpha-rate"]);
+      assert.deepEqual((entry(res, "beta") as any).written, ["beta-rate"]);
+      assert.equal(Number((await readFile(join(root, "metrics/alpha.txt"), "utf-8")).trim()), 1.5);
+      assert.equal(Number((await readFile(join(root, "metrics/beta.txt"), "utf-8")).trim()), 2.5);
+    } finally {
+      undo?.();
+    }
+  });
+
+  test("one unreachable Target writes nothing for itself and leaves the other's sample intact", async () => {
+    const { root } = await setupTargets({
+      alpha: outcomesYaml("alpha-rate", "metrics/alpha.txt"),
+      beta: outcomesYaml("beta-rate", "metrics/beta.txt"),
+    });
+    try {
+      const f = fetchBy({
+        alpha: () => {
+          throw new Error("ECONNREFUSED");
+        },
+        beta: () => jsonResponse({ "beta-rate": 2.5 }),
+      });
+      const { result: res } = await withCapturedLogs(() => publishAllTargetOutcomeMetrics({ fetchImpl: f.impl, root }));
+      const alpha = entry(res, "alpha");
+      assert.equal(alpha.ok, false);
+      if (!alpha.ok) assert.equal(alpha.reason, "fetch-failed");
+      assert.deepEqual((entry(res, "beta") as any).written, ["beta-rate"]);
+      assert.equal(await exists(join(root, "metrics/alpha.txt")), false);
+      assert.equal(Number((await readFile(join(root, "metrics/beta.txt"), "utf-8")).trim()), 2.5);
+    } finally {
+      undo?.();
+    }
+  });
+
+  test("a Target with no outcomes.yaml is outcomes-load-failed for it alone, never an empty candidate set", async () => {
+    const { root } = await setupTargets({ alpha: null, beta: outcomesYaml("beta-rate", "metrics/beta.txt") });
+    try {
+      const f = fetchBy({ alpha: () => jsonResponse({}), beta: () => jsonResponse({ "beta-rate": 4 }) });
+      const { result: res } = await withCapturedLogs(() => publishAllTargetOutcomeMetrics({ fetchImpl: f.impl, root }));
+      const alpha = entry(res, "alpha");
+      assert.equal(alpha.ok, false);
+      if (!alpha.ok) assert.equal(alpha.reason, "outcomes-load-failed");
+      assert.deepEqual((entry(res, "beta") as any).written, ["beta-rate"]);
+      assert.deepEqual(f.calls, ["http://localhost:4102/api/outcomes"]);
+    } finally {
+      undo?.();
+    }
+  });
+
+  test("a metric path an earlier Target wrote is not overwritten by a later Target", async () => {
+    const { root } = await setupTargets({
+      alpha: outcomesYaml("shared-a", "metrics/shared.txt"),
+      beta: outcomesYaml("shared-b", "metrics/shared.txt"),
+    });
+    try {
+      const f = fetchBy({ alpha: () => jsonResponse({ "shared-a": 1 }), beta: () => jsonResponse({ "shared-b": 9 }) });
+      const { result: res, logs } = await withCapturedLogs(() => publishAllTargetOutcomeMetrics({ fetchImpl: f.impl, root }));
+      assert.deepEqual((entry(res, "alpha") as any).written, ["shared-a"]);
+      assert.deepEqual((entry(res, "beta") as any).invalid, ["shared-b"]);
+      assert.equal(Number((await readFile(join(root, "metrics/shared.txt"), "utf-8")).trim()), 1);
+      const warn = logs.find((l) => l.level === "warn" && l.obj?.claimedBy === "alpha");
+      assert.equal(warn?.obj?.targetId, "beta");
+    } finally {
+      undo?.();
+    }
+  });
+
+  test("a Target registry that does not load is a registry failure, not a silent empty pass", async () => {
+    const dir = await mkdtemp(join(base, "badreg-"));
+    const path = join(dir, "targets.yaml");
+    await writeFile(path, "not: [valid", "utf-8");
+    const restore = useTargetRegistryPath(path);
+    try {
+      const { result: res } = await withCapturedLogs(() => publishAllTargetOutcomeMetrics({}));
+      assert.equal(res.ok, false);
+    } finally {
+      restore();
+    }
   });
 });
 

@@ -413,7 +413,7 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
     || REVIEWER_COMMIT_NOTE="Reviewer commit: no outcome recorded"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **PASS** (%s). %s\n\n%s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$REVIEWER_COMMIT_NOTE" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none --target "$TARGET_NAME"
   ```
 - `action: "bounce-to-reframe"` — post the FAIL verdict as an issue comment, then
   stamp the reframe label pair so `/hydra-review` (per-Target drain) picks it up. Do NOT escalate
@@ -423,7 +423,7 @@ Promise.all([import("node:fs"), import("./src/qa/fold.ts")]).then(([fs, f]) => {
   REPO="$TARGET_GH_REPO"
   gh issue comment "$ANCHOR_NUM" --repo "$REPO" \
     --body "$(printf 'QA verdict: **FAIL** (%s). Bounce-to-reframe: %s\n\n%s\n\n%s' "$PATH_TAKEN" "$VERDICT_REASON" "$FINDINGS_BLOCK" "$QA_VERDICT_TRAILER")"
-  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe
+  npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" reframe --target "$TARGET_NAME"
   ```
   (The move stamps the `reframe` + `ready-for-human` pair itself.) A refused move is final: the verdict already posted, so report the JSON line; never write the label by hand.
 

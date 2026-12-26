@@ -51,7 +51,7 @@ import { countReflectionKeys } from "../redis/reflections.ts";
 import { getLedgerLen } from "../redis/attribution-ledger.ts";
 import { getEmergencyBrake } from "../redis/emergency-brake.ts";
 import { targetServiceNameFor } from "../target-config.ts";
-import { resolveCurrentTarget } from "../target-registry.ts";
+import { listActiveTargets } from "../target-registry.ts";
 // Issue #2805: the live dark leading-outcome check. This is a direct
 // never-throwing read (not a Promise.allSettled probe),
 // so it runs in the fan-out I/O owner and is carried onto the snapshot via
@@ -226,8 +226,8 @@ export interface CollectProbeDeps {
    * metric files.
    */
   darkOutcomesEval?: typeof evaluateDarkOutcomes;
-  /** The current Target's web unit, or null when the registry names no single active Target. */
-  targetServiceName?: () => string | null;
+  /** Every active Target's web unit in registry order; empty when the registry names none or does not load. */
+  targetWebUnits?: () => Array<{ id: string; unit: string }>;
   // Issue #3626: the embed-backend Wake-on-LAN gate (`embedWakeGate`) was removed
   // from this deps bag. The WoL recovery no longer fires inside the fan-out — it
   // is an explicit post-assembly step (applyEmbedBackendRecovery, src/health/wol.ts)
@@ -235,14 +235,14 @@ export interface CollectProbeDeps {
   // pure enumerator: the 19-probe pipeline is now testable with ZERO WoL mocking.
 }
 
-/** The probed Target web unit; null (reported "unknown") when there is no single active Target. */
-function currentTargetServiceName(): string | null {
-  const current = resolveCurrentTarget();
-  if (current.ok === false) {
-    logger.warn({ code: current.code, errors: current.errors }, "[health] no single active Target; its web service reads unknown");
-    return null;
+/** The probed Target web units: one per active Target, registry order. Empty (every Target reads unknown) when the registry does not load. */
+function activeTargetWebUnits(): Array<{ id: string; unit: string }> {
+  const listed = listActiveTargets();
+  if (listed.ok === false) {
+    logger.warn({ code: listed.code, errors: listed.errors }, "[health] Target registry did not load; Target web services read unknown");
+    return [];
   }
-  return targetServiceNameFor(current.target.id);
+  return listed.targets.map((t) => ({ id: t.id, unit: targetServiceNameFor(t.id) }));
 }
 
 export async function collectProbeInputs(deps: CollectProbeDeps): Promise<ProbeInputs> {
@@ -261,7 +261,7 @@ export async function collectProbeInputs(deps: CollectProbeDeps): Promise<ProbeI
     emergencyBrake = getEmergencyBrake,
     redisInfoImpl = getRedisInfo,
     darkOutcomesEval = evaluateDarkOutcomes,
-    targetServiceName = currentTargetServiceName,
+    targetWebUnits = activeTargetWebUnits,
   } = deps;
 
   // Issue #3263/#3372: the unified probe registry — the SINGLE source of the
@@ -304,11 +304,18 @@ export async function collectProbeInputs(deps: CollectProbeDeps): Promise<ProbeI
     { kind: "async", key: "mem", run: () => mem().then(r => (isProbeFailure(r) ? null : r.data)) },
     { kind: "async", key: "sysdOrchestrator", run: () => serviceStatus("hydra-orchestrator.service").then(r => (isProbeFailure(r) ? "unknown" : r.data)) },
     { kind: "async", key: "sysdWatchdog", run: () => serviceStatus("hydra-watchdog.timer").then(r => (isProbeFailure(r) ? "unknown" : r.data)) },
-    { kind: "async", key: "sysdTargetWeb", run: async () => {
-      const unit = targetServiceName();
-      if (unit === null) return "unknown";
-      const r = await serviceStatus(unit);
-      return isProbeFailure(r) ? "unknown" : r.data;
+    { kind: "async", key: "sysdTargetWebByTarget", run: async () => {
+      // One probe per active Target. A failed or throwing probe reads "unknown" for THAT Target only.
+      const entries = await Promise.all(targetWebUnits().map(async ({ id, unit }) => {
+        try {
+          const r = await serviceStatus(unit);
+          return [id, isProbeFailure(r) ? "unknown" : r.data] as const;
+        } catch (err) {
+          logger.warn({ err, targetId: id, unit }, "[health] Target web service probe threw; reads unknown");
+          return [id, "unknown"] as const;
+        }
+      }));
+      return Object.fromEntries(entries);
     } },
     {
       kind: "async",

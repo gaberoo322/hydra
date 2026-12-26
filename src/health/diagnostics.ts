@@ -171,6 +171,17 @@ export function derivePipelineMetrics(
   };
 }
 
+/**
+ * The single-string Target web state: "active" only when every active Target's
+ * unit is "active", otherwise the first non-active state in registry order;
+ * "unknown" when no Target was probed.
+ */
+export function aggregateTargetWeb(byTarget: Record<string, string>): string {
+  const states = Object.values(byTarget);
+  if (states.length === 0) return "unknown";
+  return states.find((state) => state !== "active") ?? "active";
+}
+
 // ---- parseProbes — marshals ProbeInputs into a HealthSnapshot ------------
 //
 // Maps the ProbeInputs named record into a HealthSnapshot. Each field is
@@ -218,7 +229,8 @@ export function parseProbes(probes: ProbeInputs): HealthSnapshot {
   const mem = probes.mem || { totalGb: 0, availableGb: 0, usedPercent: 0 };
   const sysdOrch = probes.sysdOrchestrator || "unknown",
     sysdWatch = probes.sysdWatchdog || "unknown",
-    sysdWeb = probes.sysdTargetWeb || "unknown";
+    sysdWebByTarget = probes.sysdTargetWebByTarget ?? {},
+    sysdWeb = aggregateTargetWeb(sysdWebByTarget);
 
   // Pipeline metrics (issue #1936: derivation extracted to derivePipelineMetrics)
   const recent = derivePipelineMetrics(mData.trend || []);
@@ -244,7 +256,7 @@ export function parseProbes(probes: ProbeInputs): HealthSnapshot {
     emergencyBrake,
     disk,
     mem,
-    sysd: { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb },
+    sysd: { orchestrator: sysdOrch, watchdog: sysdWatch, targetWeb: sysdWeb, targetWebByTarget: sysdWebByTarget },
     recent,
   };
 }

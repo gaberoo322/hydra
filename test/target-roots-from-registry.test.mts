@@ -427,3 +427,50 @@ describe("no hardcoded Target root list in the five consumers (acceptance 4)", (
     });
   }
 });
+
+describe("print-target-roots --node-modules-roots", () => {
+  const manifest = (appSubdir: string) =>
+    JSON.stringify({
+      version: 1,
+      verify: { install: "true", test: "true", typecheck: "true", build: "true", appSubdir },
+      riskCritical: { surface: ["gate/"], mutationKillFloor: 0 },
+    });
+  function workspace(name: string, appSubdir: string | null): string {
+    const ws = join(DIR, `ws-${name}`);
+    mkdirSync(join(ws, ".hydra"), { recursive: true });
+    if (appSubdir !== null) writeFileSync(join(ws, ".hydra", "manifest.json"), manifest(appSubdir));
+    return ws;
+  }
+
+  test("prints one node_modules root per active Target in registry order, honouring each Target's appSubdir", () => {
+    const registry = registryFile("nm-two", [
+      entry("alpha", "acme/alpha-app", workspace("alpha", "web/"), "active"),
+      entry("beta", "acme/beta-app", workspace("beta", ""), "active"),
+      entry("gamma", "acme/gamma-app", workspace("gamma", ""), "onboarding"),
+    ]);
+    const r = runCli(["--node-modules-roots"], registry);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split("\n"), [`${join(DIR, "ws-alpha")}/web/node_modules`, `${join(DIR, "ws-beta")}/node_modules`]);
+  });
+
+  test("a Target whose manifest does not load is skipped with a WARN naming its id while the others are still printed", () => {
+    const registry = registryFile("nm-broken", [
+      entry("alpha", "acme/alpha-app", workspace("alpha2", null), "active"),
+      entry("beta", "acme/beta-app", workspace("beta2", ""), "active"),
+    ]);
+    const r = runCli(["--node-modules-roots"], registry);
+    assert.equal(r.status, 0, "a skipped Target never fails the call");
+    const out = r.stdout.trim().split("\n");
+    assert.equal(out.length, 2);
+    assert.match(out[0], /^WARN alpha: manifest unresolved/);
+    assert.equal(out[1], `${join(DIR, "ws-beta2")}/node_modules`);
+  });
+
+  test("a registry that does not load prints one WARN registry line and exits 1", () => {
+    const path = join(DIR, "nm-bad.yaml");
+    writeFileSync(path, "not: [valid\n");
+    const r = runCli(["--node-modules-roots"], path);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout.trim(), /^WARN registry: /);
+  });
+});

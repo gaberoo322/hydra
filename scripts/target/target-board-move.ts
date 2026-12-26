@@ -3,7 +3,10 @@
  * Target board move command (#5781). The decision core is
  * `src/target/board-move.ts`; this is the only place `gh` is spelled.
  *
- *   npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned]
+ *   npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned] [--target <id>]
+ *
+ * `--target <id>` names the Target whose board holds the issue; without it the
+ * single active Target is used and several active Targets refuse `target-unresolved`.
  *
  * Prints exactly one JSON line. Exit 0 ok / 1 refused-or-failed / 2 usage —
  * the scripts/lifecycle.ts contract. A refusal is final: never fall back to raw gh.
@@ -37,7 +40,15 @@ export const ghApiAdapter: GhAdapter = {
 export function parseMoveArgs(argv: readonly string[]): MoveRequest | { error: string } {
   const positional: string[] = [];
   let closeReason: string | undefined;
+  let targetId: string | undefined;
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--target") {
+      targetId = argv[++i];
+      if (targetId === undefined || targetId.startsWith("--") || targetId.trim() === "") {
+        return { error: "--target requires a Target id" };
+      }
+      continue;
+    }
     if (argv[i] === "--close-reason") {
       closeReason = argv[++i];
       if (closeReason === undefined) return { error: "--close-reason requires a value" };
@@ -48,11 +59,14 @@ export function parseMoveArgs(argv: readonly string[]): MoveRequest | { error: s
   if (positional.length !== 2) return { error: "expected <issue> <to>" };
   const issue = Number(positional[0]);
   if (!Number.isInteger(issue) || issue <= 0) return { error: "issue must be a positive integer" };
-  if (closeReason === undefined) return { issue, to: positional[1] };
+  const request: MoveRequest = { issue, to: positional[1] };
+  if (targetId !== undefined) request.targetId = targetId;
+  if (closeReason === undefined) return request;
   if (closeReason !== "completed" && closeReason !== "not_planned") {
     return { error: "--close-reason must be completed|not_planned" };
   }
-  return { issue, to: positional[1], closeReason };
+  request.closeReason = closeReason;
+  return request;
 }
 
 export function runMove(

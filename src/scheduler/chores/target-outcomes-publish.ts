@@ -22,73 +22,89 @@
 
 import { logger } from "../../logger.ts";
 import {
-  publishTargetOutcomeMetrics,
+  publishAllTargetOutcomeMetrics,
+  type TargetOutcomesFleetResult,
   type TargetOutcomesPublishResult,
 } from "../../metrics/publish.ts";
 
-/** Process-local failure-streak state. */
+/** Streak key for a failure that is not any one Target's (the registry did not load). */
+const REGISTRY_STREAK_KEY = "<registry>";
+
+/** Process-local failure-streak state, one streak per Target id. */
 export interface TargetOutcomesPublishState {
-  /** True while the most recent sample failed. */
-  failing: boolean;
+  /** Target ids whose most recent sample failed. */
+  failing: Set<string>;
 }
 
 /** Create a fresh (non-failing) streak state. */
 export function createTargetOutcomesPublishState(): TargetOutcomesPublishState {
-  return { failing: false };
+  return { failing: new Set() };
 }
 
 const defaultState: TargetOutcomesPublishState = createTargetOutcomesPublishState();
 
 export interface TargetOutcomesPublishChoreDeps {
-  /** The publisher. Defaults to the real `publishTargetOutcomeMetrics`. */
-  publish?: () => Promise<TargetOutcomesPublishResult>;
+  /** The fleet publisher. Defaults to the real `publishAllTargetOutcomeMetrics`. */
+  publish?: () => Promise<TargetOutcomesFleetResult>;
   /** Streak state. Defaults to a module-level singleton. */
   state?: TargetOutcomesPublishState;
 }
 
-/**
- * Run one Target outcomes sample. Returns the publisher result (or a synthetic
- * `fetch-failed` result if the publisher itself threw). Never throws.
- */
-export async function runTargetOutcomesPublish(
-  deps: TargetOutcomesPublishChoreDeps = {},
-): Promise<TargetOutcomesPublishResult> {
-  const publish = deps.publish ?? (() => publishTargetOutcomeMetrics());
-  const state = deps.state ?? defaultState;
-
-  let result: TargetOutcomesPublishResult;
-  try {
-    result = await publish();
-  } catch (err: any) {
-    result = { ok: false, reason: "fetch-failed", detail: err?.message || String(err), url: "" };
-  }
-
+/** Apply the log-once-per-streak policy to one streak key's result. */
+function logStreak(state: TargetOutcomesPublishState, key: string, result: TargetOutcomesPublishResult): void {
   if (result.ok === false) {
     const failure = result as Extract<TargetOutcomesPublishResult, { ok: false }>;
-    if (!state.failing) {
+    if (!state.failing.has(key)) {
       logger.error(
-        { reason: failure.reason, url: failure.url, detail: failure.detail },
+        { targetId: key, reason: failure.reason, url: failure.url, detail: failure.detail },
         "[target-outcomes-publish] target outcomes sample failed — nothing written (further consecutive failures are silent)",
       );
     }
-    state.failing = true;
-    return result;
+    state.failing.add(key);
+    return;
   }
 
-  if (state.failing) {
+  if (state.failing.has(key)) {
     logger.info(
-      { written: result.written.length, nulls: result.nulls.length },
+      { targetId: key, written: result.written.length, nulls: result.nulls.length },
       "[target-outcomes-publish] target outcomes sample recovered",
     );
   }
-  state.failing = false;
+  state.failing.delete(key);
 
   if (result.missing.length > 0) {
     logger.warn(
-      { missing: result.missing },
+      { targetId: key, missing: result.missing },
       "[target-outcomes-publish] declared outcomes absent from the target response — not written",
     );
   }
+}
 
-  return result;
+/**
+ * Run one outcomes sample of every active Target. Returns the fleet result (or a
+ * synthetic registry failure if the publisher itself threw). Each Target keeps its
+ * own failure streak, so one failing Target never silences or resets another's.
+ * Never throws.
+ */
+export async function runTargetOutcomesPublish(
+  deps: TargetOutcomesPublishChoreDeps = {},
+): Promise<TargetOutcomesFleetResult> {
+  const publish = deps.publish ?? (() => publishAllTargetOutcomeMetrics());
+  const state = deps.state ?? defaultState;
+
+  let fleet: TargetOutcomesFleetResult;
+  try {
+    fleet = await publish();
+  } catch (err: any) {
+    /* intentional: folded into a registry-unloadable result; logStreak below logs it once per streak */
+    fleet = { ok: false, reason: "registry-unloadable", detail: err?.message || String(err) };
+  }
+
+  if (fleet.ok === false) {
+    logStreak(state, REGISTRY_STREAK_KEY, { ok: false, reason: "outcomes-load-failed", detail: fleet.detail, url: "" });
+    return fleet;
+  }
+  state.failing.delete(REGISTRY_STREAK_KEY);
+  for (const { targetId, result } of fleet.targets) logStreak(state, targetId, result);
+  return fleet;
 }

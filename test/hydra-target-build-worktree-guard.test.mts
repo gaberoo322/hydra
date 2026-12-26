@@ -347,18 +347,6 @@ describe("issue #4608 — operator tooling resolves the Target through the seam,
     );
   });
 
-  test("watchdog NODE MODULES INTEGRITY default roots keep the orchestrator root and resolve the Target root through the seam", () => {
-    const start = watchdog.indexOf("run_node_modules_integrity()");
-    assert.ok(start >= 0, "run_node_modules_integrity() not found");
-    const body = watchdog.slice(start, start + watchdog.slice(start).search(/^}/m));
-    assert.match(body, /roots=\(/, "roots stay an array");
-    assert.match(body, /for root in "\$\{roots\[@\]\}"/, "the check still iterates the array");
-    assert.match(body, /HYDRA_WATCHDOG_NM_ROOTS/, "the colon-separated override still wins");
-    assert.match(body, /"\$HOME\/hydra\/node_modules"/, "the orchestrator root is always watched");
-    assert.match(body, /scripts\/target\/print-target-facts\.ts/, "the Target root is resolved through the seam");
-    assert.match(body, /\.manifest\.appSubdir/, "the Target root joins workspace with the manifest appSubdir");
-  });
-
   test("hydra-doctor.md carries no hydra-betting literal and no venue probes", () => {
     assert.doesNotMatch(doctor, /hydra-betting/);
     assert.doesNotMatch(doctor, /kalshi/i);

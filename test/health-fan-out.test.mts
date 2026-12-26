@@ -57,7 +57,7 @@ function happyDeps(overrides: Partial<CollectProbeDeps> = {}): CollectProbeDeps 
     // Issue #3270: stub the attribution ledger LLEN probe so the fan-out never
     // hits real Redis in tests. A non-zero count (7) makes the merge observable.
     attributionLedgerLen: (async () => 7) as any,
-    targetServiceName: () => "hydra-betting-web.service",
+    targetWebUnits: () => [{ id: "hydra-betting", unit: "hydra-betting-web.service" }],
     ...overrides,
   };
 }
@@ -87,10 +87,10 @@ describe("collectProbeInputs — full fan-out pipeline (issue #2089)", () => {
     assert.deepEqual(probes.disk, { availableGb: 50, totalGb: 500, usedPercent: 10 });
     assert.deepEqual(probes.mem, { totalGb: 32, availableGb: 20, usedPercent: 38 });
 
-    // indices 9,10,11 — service-status; targetServiceName routes index 11.
+    // indices 9,10,11 — service-status; targetWebUnits routes the Target entries.
     assert.equal(probes.sysdOrchestrator, "active");
     assert.equal(probes.sysdWatchdog, "active");
-    assert.equal(probes.sysdTargetWeb, "inactive");
+    assert.deepEqual(probes.sysdTargetWebByTarget, { "hydra-betting": "inactive" });
 
     // redis INFO snapshot parse.
     assert.equal((probes.redisInfo as any)?.memoryHuman, "512M");
@@ -106,24 +106,62 @@ describe("collectProbeInputs — full fan-out pipeline (issue #2089)", () => {
     assert.equal(probes.attributionLedgerCount, 7);
   });
 
-  test("the Target web unit follows the registry: the active Target's unit is probed, and with none it reads unknown unprobed", async () => {
-    for (const [lifecycle, state, probed] of [["active", "active", ["alpha-web.service"]], ["onboarding", "unknown", []]] as const) {
-      const undo = useTargetRegistry([{ id: "alpha", lifecycle }]);
+  test("the Target web units follow the registry: each active Target's unit is probed, and with none every Target reads unknown unprobed", async () => {
+    const cases = [
+      { lifecycles: ["active"], expected: { alpha: "active" }, probed: ["alpha-web.service"] },
+      { lifecycles: ["onboarding"], expected: {}, probed: [] },
+    ];
+    for (const { lifecycles, expected, probed } of cases) {
+      const undo = useTargetRegistry(lifecycles.map((lifecycle) => ({ id: "alpha", lifecycle })));
       const units: string[] = [];
       try {
         const probes = await collectProbeInputs(happyDeps({
-          targetServiceName: undefined,
+          targetWebUnits: undefined,
           serviceStatus: (async (unit: string) => {
             units.push(unit);
             return { ok: true, data: "active" };
           }) as any,
         }));
-        assert.equal(probes.sysdTargetWeb, state, lifecycle);
+        assert.deepEqual(probes.sysdTargetWebByTarget, expected, lifecycles[0]);
         assert.equal(probes.sysdOrchestrator, "active", "the orchestrator's own probe is unaffected");
       } finally {
         undo();
       }
-      assert.deepEqual(units.filter((u) => u.endsWith("-web.service")), probed, lifecycle);
+      assert.deepEqual(units.filter((u) => u.endsWith("-web.service")), probed, lifecycles[0]);
+    }
+  });
+
+  test("with two active Targets every Target's web unit is probed and reported by id", async () => {
+    const undo = useTargetRegistry([{ id: "alpha" }, { id: "beta" }]);
+    const units: string[] = [];
+    try {
+      const probes = await collectProbeInputs(happyDeps({
+        targetWebUnits: undefined,
+        serviceStatus: (async (unit: string) => {
+          units.push(unit);
+          return { ok: true, data: unit === "beta-web.service" ? "inactive" : "active" };
+        }) as any,
+      }));
+      assert.deepEqual(probes.sysdTargetWebByTarget, { alpha: "active", beta: "inactive" });
+    } finally {
+      undo();
+    }
+    assert.deepEqual(units.filter((u) => u.endsWith("-web.service")), ["alpha-web.service", "beta-web.service"]);
+  });
+
+  test("one Target's throwing web probe reads unknown for that Target only", async () => {
+    const undo = useTargetRegistry([{ id: "alpha" }, { id: "beta" }]);
+    try {
+      const probes = await collectProbeInputs(happyDeps({
+        targetWebUnits: undefined,
+        serviceStatus: (async (unit: string) => {
+          if (unit === "alpha-web.service") throw new Error("systemctl exploded");
+          return { ok: true, data: "active" };
+        }) as any,
+      }));
+      assert.deepEqual(probes.sysdTargetWebByTarget, { alpha: "unknown", beta: "active" });
+    } finally {
+      undo();
     }
   });
 
@@ -154,7 +192,7 @@ describe("collectProbeInputs — full fan-out pipeline (issue #2089)", () => {
     assert.equal(probes.mem, null);
     assert.equal(probes.sysdOrchestrator, "unknown");
     assert.equal(probes.sysdWatchdog, "unknown");
-    assert.equal(probes.sysdTargetWeb, "unknown");
+    assert.deepEqual(probes.sysdTargetWebByTarget, { "hydra-betting": "unknown" });
   });
 
   // Issue #3459: workQueueLen + backlogCounts probes removed. Coalesce-to-null
