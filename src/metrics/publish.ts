@@ -22,6 +22,7 @@ import { logger } from "../logger.ts";
 import { loadOutcomes } from "../outcomes.ts";
 import type { LoadOutcomesResult } from "../outcomes-types.ts";
 import { getTargetWebUrl } from "../target-config.ts";
+import { listActiveTargets, lookupTarget } from "../target-registry.ts";
 
 const HYDRA_ROOT = process.env.HYDRA_ROOT || resolve(process.env.HOME || "", "hydra");
 
@@ -126,10 +127,21 @@ export type TargetOutcomesPublishResult =
     };
 
 export interface TargetOutcomesPublishDeps {
-  /** Outcomes loader. Defaults to `loadOutcomes()`. */
+  /**
+   * The Target this sample is for. Names the Target whose `outcomes.yaml` and
+   * registry `webUrl` the defaults read; omitted means the single active Target.
+   */
+  targetId?: string;
+  /** Outcomes loader. Defaults to `loadOutcomes()` for `targetId`. */
   loadOutcomes?: () => Promise<LoadOutcomesResult>;
-  /** Base URL of the Target web service. Defaults to `getTargetWebUrl()`. */
+  /** Base URL of the Target web service. Defaults to `targetId`'s registry `webUrl`, else `getTargetWebUrl()`. */
   baseUrl?: string;
+  /**
+   * Metric file paths already written earlier in the same publish pass, mapped to
+   * the Target id that wrote them. A candidate whose path is claimed is not
+   * written (reported `invalid`); each successful write claims its path.
+   */
+  claimedPaths?: Map<string, string>;
   /** Fetch implementation. Defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
   /** Per-fetch timeout in ms. Defaults to 10s. */
@@ -170,12 +182,20 @@ function failSample(
   detail: string,
   url: string,
   err?: unknown,
+  targetId?: string,
 ): { ok: false; reason: TargetOutcomesFailureReason; detail: string; url: string } {
   logger.error(
-    { reason, url, detail, err },
+    { reason, url, detail, err, targetId },
     `[metrics-publisher] target outcomes sample failed (${reason})`,
   );
   return { ok: false, reason, detail, url };
+}
+
+/** `targetId`'s registry `webUrl` ("" when it declares none or is not an active entry); the single-Target read when no id. */
+function targetWebUrl(targetId: string | undefined): string {
+  if (targetId === undefined) return getTargetWebUrl();
+  const found = lookupTarget(targetId);
+  return found.ok ? (found.target.webUrl ?? "") : "";
 }
 
 /**
@@ -195,18 +215,21 @@ function failSample(
 export async function publishTargetOutcomeMetrics(
   deps: TargetOutcomesPublishDeps = {},
 ): Promise<TargetOutcomesPublishResult> {
-  const load = deps.loadOutcomes ?? (() => loadOutcomes());
+  const targetId = deps.targetId;
+  const load = deps.loadOutcomes ?? (() => loadOutcomes(undefined, targetId));
   const root = deps.root ?? HYDRA_ROOT;
+  const fail = (reason: TargetOutcomesFailureReason, detail: string, url: string, err?: unknown) =>
+    failSample(reason, detail, url, err, targetId);
 
   let loaded: LoadOutcomesResult;
   try {
     loaded = await load();
   } catch (err: any) {
-    return failSample("outcomes-load-failed", err?.message || String(err), "", err);
+    return fail("outcomes-load-failed", err?.message || String(err), "", err);
   }
   if (loaded.ok === false) {
     const errors = (loaded as { ok: false; errors: string[] }).errors;
-    return failSample("outcomes-load-failed", errors.join("; "), "");
+    return fail("outcomes-load-failed", errors.join("; "), "");
   }
 
   const candidates = loaded.outcomes.filter(
@@ -219,7 +242,7 @@ export async function publishTargetOutcomeMetrics(
   let url = "";
   let body: unknown;
   try {
-    const baseUrl = deps.baseUrl ?? getTargetWebUrl();
+    const baseUrl = deps.baseUrl ?? targetWebUrl(targetId);
     const fetchImpl = deps.fetchImpl ?? fetch;
     const timeoutMs = deps.timeoutMs ?? DEFAULT_TARGET_OUTCOMES_TIMEOUT_MS;
     url = `${baseUrl.replace(/\/+$/, "")}/api/outcomes`;
@@ -228,15 +251,15 @@ export async function publishTargetOutcomeMetrics(
     try {
       response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
     } catch (err: any) {
-      return failSample("fetch-failed", err?.message || String(err), url, err);
+      return fail("fetch-failed", err?.message || String(err), url, err);
     }
     if (!response.ok) {
-      return failSample("non-200", `HTTP ${response.status}`, url);
+      return fail("non-200", `HTTP ${response.status}`, url);
     }
     try {
       body = JSON.parse(await response.text());
     } catch (err: any) {
-      return failSample(
+      return fail(
         "malformed-response",
         `unparseable JSON: ${err?.message || String(err)}`,
         url,
@@ -244,12 +267,12 @@ export async function publishTargetOutcomeMetrics(
       );
     }
   } catch (err: any) {
-    return failSample("fetch-failed", err?.message || String(err), url, err);
+    return fail("fetch-failed", err?.message || String(err), url, err);
   }
 
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
     const shape = Array.isArray(body) ? "array" : body === null ? "null" : typeof body;
-    return failSample(
+    return fail(
       "malformed-response",
       `expected a flat JSON object keyed by outcome name, got ${shape}`,
       url,
@@ -280,10 +303,85 @@ export async function publishTargetOutcomeMetrics(
       invalid.push(outcome.name);
       continue;
     }
-    const ok = await writeMetricFile(value, resolve(root, posix.normalize(outcome.query)));
-    if (ok) written.push(outcome.name);
-    else invalid.push(outcome.name);
+    const metricPath = resolve(root, posix.normalize(outcome.query));
+    const claimedBy = deps.claimedPaths?.get(metricPath);
+    if (claimedBy !== undefined) {
+      logger.warn(
+        { outcome: outcome.name, path: metricPath, targetId, claimedBy },
+        "[metrics-publisher] metric path already written for an earlier Target in this pass — not overwritten",
+      );
+      invalid.push(outcome.name);
+      continue;
+    }
+    const ok = await writeMetricFile(value, metricPath);
+    if (ok) {
+      written.push(outcome.name);
+      if (targetId !== undefined) deps.claimedPaths?.set(metricPath, targetId);
+    } else invalid.push(outcome.name);
   }
 
   return { ok: true, candidates: candidates.length, fetched: true, written, nulls, missing, invalid };
+}
+
+/** One Target's outcome of a fleet publish pass. */
+export interface TargetOutcomesFleetEntry {
+  targetId: string;
+  result: TargetOutcomesPublishResult;
+}
+
+export type TargetOutcomesFleetResult =
+  | { ok: true; targets: TargetOutcomesFleetEntry[] }
+  | { ok: false; reason: "registry-unloadable"; detail: string };
+
+export interface TargetOutcomesFleetDeps {
+  /** Per-Target sampler. Defaults to {@link publishTargetOutcomeMetrics}. */
+  publishTarget?: (deps: TargetOutcomesPublishDeps) => Promise<TargetOutcomesPublishResult>;
+  /** Active Target ids in registry order. Defaults to the Target Registry's active entries. */
+  listTargetIds?: () => { ok: true; ids: string[] } | { ok: false; detail: string };
+  /** Passed through to every per-Target sample (tests). */
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  root?: string;
+}
+
+function listActiveTargetIds(): { ok: true; ids: string[] } | { ok: false; detail: string } {
+  const listed = listActiveTargets();
+  if (listed.ok === false) return { ok: false, detail: `${listed.code}: ${listed.errors.join("; ")}` };
+  return { ok: true, ids: listed.targets.map((t) => t.id) };
+}
+
+/**
+ * Sample every active Target once: each Target's own `outcomes.yaml` against its
+ * own registry `webUrl`. One Target's whole-sample failure writes nothing for it
+ * and never stops or alters another Target's sample. A metric path an earlier
+ * Target (registry order) wrote this pass is not written again for a later one.
+ * Never throws.
+ */
+export async function publishAllTargetOutcomeMetrics(
+  deps: TargetOutcomesFleetDeps = {},
+): Promise<TargetOutcomesFleetResult> {
+  const publishTarget = deps.publishTarget ?? publishTargetOutcomeMetrics;
+  const listed = (deps.listTargetIds ?? listActiveTargetIds)();
+  if (listed.ok === false) {
+    logger.error({ detail: listed.detail }, "[metrics-publisher] Target registry did not load — no Target sampled");
+    return { ok: false, reason: "registry-unloadable", detail: listed.detail };
+  }
+  const claimedPaths = new Map<string, string>();
+  const targets: TargetOutcomesFleetEntry[] = [];
+  for (const targetId of listed.ids) {
+    let result: TargetOutcomesPublishResult;
+    try {
+      result = await publishTarget({
+        targetId,
+        claimedPaths,
+        fetchImpl: deps.fetchImpl,
+        timeoutMs: deps.timeoutMs,
+        root: deps.root,
+      });
+    } catch (err: any) {
+      result = failSample("fetch-failed", err?.message || String(err), "", err, targetId);
+    }
+    targets.push({ targetId, result });
+  }
+  return { ok: true, targets };
 }
