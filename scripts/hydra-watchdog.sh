@@ -199,7 +199,7 @@ run_node_modules_integrity() {
     IFS=':' read -r -a roots <<< "$HYDRA_WATCHDOG_NM_ROOTS"
   else
     # The orchestrator root always; every ACTIVE Target's best-effort through the
-    # target seam (#4608, #6200) — one call prints every root, so the appSubdir
+    # target seam (#4608, #6200) — one call prints every root, so the app-subdirectory
     # path rule stays in tested TypeScript. Fail OPEN on Target coverage only: a
     # Target the script skips, or a registry that does not load, is a logged WARN
     # and never stops the other roots from being watched.

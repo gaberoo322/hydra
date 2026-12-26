@@ -225,6 +225,7 @@ export async function publishTargetOutcomeMetrics(
   try {
     loaded = await load();
   } catch (err: any) {
+    /* intentional: fail() logs at the fault site and returns the failure result */
     return fail("outcomes-load-failed", err?.message || String(err), "", err);
   }
   if (loaded.ok === false) {
@@ -251,6 +252,7 @@ export async function publishTargetOutcomeMetrics(
     try {
       response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
     } catch (err: any) {
+      /* intentional: fail() logs at the fault site and returns the failure result */
       return fail("fetch-failed", err?.message || String(err), url, err);
     }
     if (!response.ok) {
@@ -259,6 +261,7 @@ export async function publishTargetOutcomeMetrics(
     try {
       body = JSON.parse(await response.text());
     } catch (err: any) {
+      /* intentional: fail() logs at the fault site and returns the failure result */
       return fail(
         "malformed-response",
         `unparseable JSON: ${err?.message || String(err)}`,
@@ -267,6 +270,7 @@ export async function publishTargetOutcomeMetrics(
       );
     }
   } catch (err: any) {
+    /* intentional: fail() logs at the fault site and returns the failure result */
     return fail("fetch-failed", err?.message || String(err), url, err);
   }
 
@@ -379,6 +383,7 @@ export async function publishAllTargetOutcomeMetrics(
         root: deps.root,
       });
     } catch (err: any) {
+      /* intentional: failSample logs at the fault site and returns the failure result */
       result = failSample("fetch-failed", err?.message || String(err), "", err, targetId);
     }
     targets.push({ targetId, result });

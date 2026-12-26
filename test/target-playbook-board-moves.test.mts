@@ -167,6 +167,7 @@ describe("Target playbooks write board state only through the board move command
         TARGET_WT: o.clone,
         CYCLE_ID: "cycle-1",
         TARGET_GH_REPO: "example/target",
+        TARGET_NAME: "target",
         TARGET_BASE_BRANCH: "main",
         PR_BODY_FILE: join(sb.dir, "body.md"),
         HYDRA_ROOT: root,
@@ -179,7 +180,7 @@ describe("Target playbooks write board state only through the board move command
       const { result, sequence } = runStep7({ closesNum: "123" });
       assert.equal(result.status, 0, result.stderr);
       const create = sequence.findIndex((l) => l.startsWith("gh pr create"));
-      const move = sequence.findIndex((l) => /^npx tsx \S*target-board-move\.ts 123 needs-qa$/.test(l));
+      const move = sequence.findIndex((l) => /^npx tsx \S*target-board-move\.ts 123 needs-qa --target \S+$/.test(l));
       assert.ok(create >= 0, `no gh pr create in: ${sequence.join(" | ")}`);
       assert.ok(move > create, `the needs-qa move on 123 must follow gh pr create: ${sequence.join(" | ")}`);
     });

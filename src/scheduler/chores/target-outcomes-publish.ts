@@ -96,6 +96,7 @@ export async function runTargetOutcomesPublish(
   try {
     fleet = await publish();
   } catch (err: any) {
+    /* intentional: folded into a registry-unloadable result; logStreak below logs it once per streak */
     fleet = { ok: false, reason: "registry-unloadable", detail: err?.message || String(err) };
   }
 

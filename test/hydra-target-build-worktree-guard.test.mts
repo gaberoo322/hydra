@@ -355,8 +355,8 @@ describe("issue #4608 — operator tooling resolves the Target through the seam,
     assert.match(body, /for root in "\$\{roots\[@\]\}"/, "the check still iterates the array");
     assert.match(body, /HYDRA_WATCHDOG_NM_ROOTS/, "the colon-separated override still wins");
     assert.match(body, /"\$HOME\/hydra\/node_modules"/, "the orchestrator root is always watched");
-    assert.match(body, /scripts\/target\/print-target-facts\.ts/, "the Target root is resolved through the seam");
-    assert.match(body, /\.manifest\.appSubdir/, "the Target root joins workspace with the manifest appSubdir");
+    assert.match(body, /scripts\/target\/print-target-roots\.ts --node-modules-roots/, "every active Target's root is resolved through the seam");
+    assert.doesNotMatch(body, /appSubdir/, "the appSubdir path rule stays in the tested script, never in shell");
   });
 
   test("hydra-doctor.md carries no hydra-betting literal and no venue probes", () => {

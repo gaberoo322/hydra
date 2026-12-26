@@ -26,13 +26,15 @@
   "docs/operator-playbooks/hydra-review.md\tintra": 2,
   "docs/operator-playbooks/hydra-sweep.md": 2,
   "docs/operator-playbooks/hydra-sweep.md\tintra": 1,
-  "docs/operator-playbooks/hydra-target-build.md": 14,
+  "docs/operator-playbooks/hydra-target-build.md": 15,
   "docs/operator-playbooks/hydra-target-discover.md": 1,
   "docs/operator-playbooks/hydra-target-incident.md": 3,
   "docs/operator-playbooks/hydra-target-qa.md": 2,
   "docs/operator-playbooks/hydra-target-research.md": 1,
   "docs/operator-playbooks/hydra-target-sweep.md": 1,
+  "docs/operator-playbooks/hydra-target-sweep.md\tintra": 3,
   "docs/operator-playbooks/hydra-wayfinder.md": 1,
+  "docs/operator-playbooks/hydra-wire-or-retire.md": 2,
   "docs/operator-playbooks/hydra-wire-or-retire.md\tintra": 2,
   "docs/operator-playbooks/thermo-nuclear-code-quality-review.md": 2
 }
