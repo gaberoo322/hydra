@@ -228,6 +228,21 @@ describe("getBuilderHealthScorecard — composition", () => {
     assert.equal(card.autonomyRate?.total, 2);
   });
 
+  test("a rejecting autonomy source nulls every autonomy-fed slot", async () => {
+    const card = await getBuilderHealthScorecard(
+      happyDeps({
+        listPrLinksSince: async () => {
+          throw new Error("redis down");
+        },
+      }),
+    );
+    assert.equal(card.autonomyRate, null);
+    assert.equal(card.operatorRescuesPerMergedPr, null);
+    assert.equal(card.reviewRoundsPerMergedPr, null);
+    assert.equal(card.timeToMerge, null);
+    assert.notEqual(card.reworkRate, null);
+  });
+
   test("unmerged PRs are excluded from the autonomy denominator", async () => {
     const card = await getBuilderHealthScorecard(
       happyDeps({

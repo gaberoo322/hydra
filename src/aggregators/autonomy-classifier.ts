@@ -23,6 +23,7 @@
 
 import { leavesCapHold, parseCapResetTs, resetsCapsOnExit } from "../lifecycle/caps.ts";
 import type { LifecycleJournalEntry } from "../redis/lifecycle-journal.ts";
+import { logger } from "../logger.ts";
 import { parseQaOverrides } from "../qa/override-trailer.ts";
 import { parseQaVerdictTrailers } from "../qa/verdict-trailer.ts";
 
@@ -91,7 +92,11 @@ function releasesOf(journal: readonly LifecycleJournalEntry[], mergedAtMs: numbe
     if (!leavesCapHold(removed, to)) continue;
     const held = removed.find(resetsCapsOnExit);
     const kind = held === undefined ? null : releaseKindFor(held);
-    if (kind !== null) out.push({ tsMs: e.ts, kind });
+    if (kind === null) {
+      logger.warn({ held, ts: e.ts }, "[autonomy-classifier] cap-reset state has no rescue kind; release not counted");
+      continue;
+    }
+    out.push({ tsMs: e.ts, kind });
   }
   return out.sort((a, b) => a.tsMs - b.tsMs);
 }

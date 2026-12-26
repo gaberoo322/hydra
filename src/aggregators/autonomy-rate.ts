@@ -63,6 +63,27 @@ import { logger } from "../logger.ts";
 /** Look-back over the dispatch->PR link store, in days (also echoed as `windowDays`). */
 const LINK_LOOKBACK_DAYS = 30;
 
+/** Max merged PRs whose evidence is read at once (each PR costs several gh / Redis reads). */
+export const FANOUT_CONCURRENCY = 4;
+
+/** `Array.map` with at most `limit` calls in flight; results keep input order. */
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /** The Autonomy Rate metric slice: autonomous / total over the PR window. */
 export interface AutonomyRateMetric {
   rate: number;
@@ -203,29 +224,18 @@ export async function computeAutonomyRate(
   let mergedPrs = 0;
   let unreadable = 0;
 
-  for (const link of links) {
+  // Per-PR reads run with bounded concurrency; results are folded in link order so the
+  // breakdown and every mean are identical to a serial walk.
+  const fetchView = deps.fetchPrView ?? makeDefaultFetchPrView(deps);
+  const results = await mapBounded(links, FANOUT_CONCURRENCY, async (link) => {
     const prNumber = Number(link.prNumber);
-    if (!Number.isInteger(prNumber) || prNumber <= 0) continue;
+    if (!Number.isInteger(prNumber) || prNumber <= 0) return null;
     // View the PR in the repo its link was stamped under (ADR-0048 Decision 9),
     // never one global repo — a Target PR number must not be looked up on the
     // Orchestrator repo.
-    const view = await (deps.fetchPrView ?? makeDefaultFetchPrView(deps))(prNumber, link.repo);
-    if (!view) {
-      // No view — count as non-autonomous-unknown rather than dropping, so
-      // the rate doesn't silently inflate on transient GitHub failures.
-      decisions.push({ prNumber, autonomous: false, reason: "pr-view-unavailable" });
-      continue;
-    }
-    // Only merged PRs count toward the rate (a dispatch "reaches merged").
-    if (!view.mergedAt) continue;
-    mergedPrs += 1;
-
-    const openedMs = Number(link.openedAtMs);
+    const view = await fetchView(prNumber, link.repo);
+    if (!view || !view.mergedAt) return { prNumber, view, mergedMs: NaN, evidence: null };
     const mergedMs = Date.parse(view.mergedAt);
-    if (Number.isFinite(openedMs) && Number.isFinite(mergedMs) && mergedMs >= openedMs) {
-      latencies.push((mergedMs - openedMs) / 60000); // minutes
-    }
-
     let evidence: PrEvidence | null = null;
     try {
       evidence = await readPrEvidence(
@@ -238,6 +248,27 @@ export async function computeAutonomyRate(
     } catch (err) {
       logger.error({ err, prNumber }, "[autonomy-rate] rescue-evidence read threw");
     }
+    return { prNumber, view, mergedMs, evidence };
+  });
+
+  for (const [i, r] of results.entries()) {
+    if (r === null) continue;
+    const { prNumber, view, mergedMs, evidence } = r;
+    if (!view) {
+      // No view — count as non-autonomous-unknown rather than dropping, so
+      // the rate doesn't silently inflate on transient GitHub failures.
+      decisions.push({ prNumber, autonomous: false, reason: "pr-view-unavailable" });
+      continue;
+    }
+    // Only merged PRs count toward the rate (a dispatch "reaches merged").
+    if (!view.mergedAt) continue;
+    mergedPrs += 1;
+
+    const openedMs = Number(links[i].openedAtMs);
+    if (Number.isFinite(openedMs) && Number.isFinite(mergedMs) && mergedMs >= openedMs) {
+      latencies.push((mergedMs - openedMs) / 60000); // minutes
+    }
+
     if (evidence === null) {
       unreadable += 1;
       decisions.push({ prNumber, autonomous: false, reason: "rescue-evidence-unavailable" });

@@ -16,6 +16,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  FANOUT_CONCURRENCY,
   computeAutonomyRate,
   type AutonomyRateDeps,
 } from "../src/aggregators/autonomy-rate.ts";
@@ -29,7 +30,7 @@ import {
   type PrRescueEvidence,
   type RescueKind,
 } from "../src/aggregators/autonomy-classifier.ts";
-import { CAP_RESET_PREFIX } from "../src/lifecycle/caps.ts";
+import { CAP_RESET_EXIT_STATES, CAP_RESET_PREFIX } from "../src/lifecycle/caps.ts";
 import { renderQaOverrideLine } from "../src/qa/override-trailer.ts";
 import { QA_VERDICT_TRAILER_PREFIX } from "../src/qa/verdict-trailer.ts";
 import type { LifecycleJournalEntry } from "../src/redis/lifecycle-journal.ts";
@@ -176,6 +177,36 @@ describe("classifyAutonomy — recorded rescue evidence", () => {
     );
     assert.deepEqual(acts, []);
   });
+
+  test("a journal move of kind external out of a hold is a release", () => {
+    const acts = collectRescueActs(withIssue([journalEntry({ kind: "external" })]));
+    assert.deepEqual(acts.map((a) => a.kind), ["release-from-parked"]);
+  });
+
+  test("a marker stamped at the same instant as the release is absorbed into it", () => {
+    const ts = MERGED_MS - 60_000;
+    const acts = collectRescueActs(withIssue([journalEntry({ ts })], [marker(ts)]));
+    assert.deepEqual(acts.map((a) => a.kind), ["release-from-parked"]);
+  });
+
+  test("a comma-joined from naming a hold is a release out of that hold", () => {
+    const acts = collectRescueActs(
+      withIssue([journalEntry({ from: "needs-qa,ready-for-human", to: "needs-qa" })]),
+    );
+    assert.deepEqual(acts.map((a) => a.kind), ["release-from-ready-for-human"]);
+  });
+
+  test("a marker hand-posted on the PR itself counts as a cap-reset", () => {
+    const acts = collectRescueActs(evidence({ prBodies: [marker(MERGED_MS - 10_000)] }));
+    assert.deepEqual(acts.map((a) => a.kind), ["cap-reset"]);
+  });
+
+  for (const state of CAP_RESET_EXIT_STATES) {
+    test(`every cap-reset hold has a rescue kind: leaving ${state} is counted`, () => {
+      const acts = collectRescueActs(withIssue([journalEntry({ from: state })]));
+      assert.equal(acts.length, 1);
+    });
+  }
 
   test("an override naming a different PR is ignored; one sha counts once", () => {
     const acts = collectRescueActs(
@@ -462,6 +493,55 @@ describe("computeAutonomyRate — fan-out", () => {
     assert.equal(autonomy.total, 1);
     assert.equal(autonomy.window, 1);
     assert.equal(timeToMerge.window, 1);
+  });
+});
+
+describe("computeAutonomyRate — bounded fan-out", () => {
+  const N = FANOUT_CONCURRENCY * 3;
+  const links = Array.from({ length: N }, (_, i) => ({
+    prNumber: String(100 + i),
+    openedAtMs: String(NOW.getTime() - 60_000),
+  }));
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+
+  test("PR evidence reads run concurrently but never beyond the bound", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const { autonomy } = await computeAutonomyRate(
+      N,
+      deps({
+        listPrLinksSince: async () => links,
+        fetchPrView: async (pr: number) => ({ number: pr, mergedAt: NOW.toISOString(), body: "" }),
+        readPrBodies: async () => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await tick();
+          inFlight -= 1;
+          return { ok: true, bodies: [] };
+        },
+      }),
+    );
+    assert.equal(autonomy.total, N);
+    assert.ok(peak > 1, `expected parallel reads, peak ${peak}`);
+    assert.ok(peak <= FANOUT_CONCURRENCY, `peak ${peak} exceeds the bound`);
+  });
+
+  test("the breakdown keeps link order whatever order the reads finish in", async () => {
+    const { autonomy } = await computeAutonomyRate(
+      N,
+      deps({
+        listPrLinksSince: async () => links,
+        fetchPrView: async (pr: number) => {
+          // earlier links finish last
+          await new Promise((r) => setTimeout(r, (N - (pr - 100)) * 2));
+          return { number: pr, mergedAt: NOW.toISOString(), body: "" };
+        },
+      }),
+    );
+    assert.deepEqual(
+      autonomy.breakdown.map((d) => d.prNumber),
+      links.map((l) => Number(l.prNumber)),
+    );
   });
 });
 
