@@ -35,7 +35,11 @@ import {
 } from "../src/github/issues.ts";
 import * as repoHandle from "../src/github/repo-handle.ts";
 import { viewIssue } from "../src/github/issue-actions.ts";
-import { decodePrStateAndHeadRef } from "../src/github/view-pr.ts";
+import {
+  decodePrStateAndHeadRef,
+  readIssueCommentBodies,
+  readPrDiscussionBodies,
+} from "../src/github/view-pr.ts";
 import { fetchPrStateViaGh } from "../src/scheduler/chores/cycle-merge-reconcile.ts";
 import { fetchMergeStatusViaGh } from "../src/scheduler/chores/holdback-merge-watch.ts";
 
@@ -412,6 +416,15 @@ SCENARIO=\${FAKE_SCENARIO:-issues}
 printf '%s\\n' "$(printf '%s ' "$@")" >> "${log}"
 # REST transport: 'gh api repos/<repo>/pulls/<n>[/reviews|/commits]'
 if [ "\${1:-}" = "api" ]; then
+  # Discussion-body reads: 'gh api --paginate <url>?per_page=100 --jq ...' emits one JSON string per line.
+  if [ "\${2:-}" = "--paginate" ]; then
+    case "\${3:-}" in
+      */comments?*) echo '"first comment"'; echo '"second comment"'; exit 0 ;;
+      */reviews?*)
+        if [ "\${FAKE_REVIEWS_FAIL:-}" = "1" ]; then echo "boom" >&2; exit 1; fi
+        echo '"a review body"'; exit 0 ;;
+    esac
+  fi
   case "\${2:-}" in
     */reviews) echo '[{"user":{"login":"alice","type":"User"}}]'; exit 0 ;;
     */commits) echo '[{"author":{"login":"github-actions[bot]","type":"Bot"}}]'; exit 0 ;;
@@ -455,6 +468,7 @@ esac
     await writeFile(invocationsPath, "", "utf-8");
     delete process.env.FAKE_SCENARIO;
     delete process.env.FAKE_API_FAIL;
+    delete process.env.FAKE_REVIEWS_FAIL;
     _clearViewPrCache();
   });
 
@@ -542,6 +556,24 @@ esac
       !inv.some((l) => l.startsWith("pr view")),
       "must NOT use the GraphQL `gh pr view` transport by default",
     );
+  });
+
+  test("readPrDiscussionBodies returns issue-comment then review bodies from the REST pool", async () => {
+    const res = await readPrDiscussionBodies("acme/widgets", 33);
+    assert.deepEqual(res, { ok: true, bodies: ["first comment", "second comment", "a review body"] });
+    const inv = await readInvocations();
+    assert.ok(inv.every((l) => l.startsWith("api ")), "REST pool only, no `gh pr view`");
+  });
+
+  test("readPrDiscussionBodies fails closed when one sub-call fails, never an empty list", async () => {
+    process.env.FAKE_REVIEWS_FAIL = "1";
+    const res = await readPrDiscussionBodies("acme/widgets", 33);
+    assert.equal(res.ok, false);
+  });
+
+  test("readIssueCommentBodies returns the issue's comment bodies", async () => {
+    const res = await readIssueCommentBodies("acme/widgets", 50);
+    assert.deepEqual(res, { ok: true, bodies: ["first comment", "second comment"] });
   });
 
   test("viewPr fans out REST sub-calls only for reviews/commits", async () => {

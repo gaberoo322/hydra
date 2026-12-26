@@ -1,38 +1,32 @@
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { assess, scout } from "../src/prospecting/index.ts";
 import { renderAssessment, renderSlate } from "../src/prospecting/render.ts";
 import { createFixtureResearcher } from "../src/prospecting/fixture-researcher.ts";
+import { compareRanked, foldAssessment } from "../src/prospecting/fold.ts";
 import {
-  EVIDENCED_LOSS_REASON,
-  labourCost,
-  NO_EVIDENCED_REVENUE_REASON,
-  provisionalScore,
-} from "../src/prospecting/fold.ts";
-import {
-  effectiveReach,
-  effectiveYield,
+  BANKROLL_USD,
+  evaluateDistinctness,
   evaluateLens,
+  evaluateSynergy,
   LENSES,
-  MAX_OPERATOR_HOURS_PER_WEEK,
-  MIN_COMPARABLES,
-  NEW_ENTRANT_SHARE,
+  MAX_DAYS_TO_VERDICT,
+  RESEARCHED_LENSES,
+  requiredTrades,
   type ResultMap,
 } from "../src/prospecting/lenses.ts";
+import { LISTED_TARGET_PROFILES } from "../src/prospecting/target-profiles.ts";
 import { parseLensEvidence, parseProposal } from "../src/prospecting/researcher-schema.ts";
-import type {
-  Lens,
-  LensEvidence,
-  Measure,
-  Prospect,
-  ValidationExperiment,
-} from "../src/prospecting/index.ts";
-import type {
-  Assessment,
-  Brief,
-  ProspectResearcher,
-  ReachComparable,
-  YieldFactor,
+import {
+  EDGE_SOURCES,
+  INSTRUMENT_CLASSES,
+  type Assessment,
+  type LensEvidence,
+  type Measure,
+  type Prospect,
+  type ResearchedLens,
+  type TradingProfile,
+  type ValidationExperiment,
 } from "../src/prospecting/types.ts";
 
 const NOW = new Date("2026-12-01T00:00:00Z");
@@ -49,1261 +43,716 @@ const meas = (low: number, high = low, retrievedAt = "2026-11-01"): Measure => (
   high,
 });
 const experiment = (over: Partial<ValidationExperiment> = {}): ValidationExperiment => ({
-  hypothesis: "people pay",
-  method: "landing page",
+  hypothesis: "the edge is real",
+  method: "replay a week of quotes",
   costUsd: 50,
   durationDays: 7,
-  successMetric: "10 signups",
-  killCriterion: "fewer than 3 signups",
+  successMetric: "net edge above zero",
+  killCriterion: "net edge below zero after 200 trades",
   ...over,
 });
-const prospect = (name: string): Prospect => ({ name, revenueModel: "affiliate" });
 
-type Table = Record<Lens, LensEvidence>;
-
-/** A Prospect that passes every Lens: revenue 1000..4000, run cost 20..30, build 2%. */
-function good(over: Partial<Table> = {}): Table {
-  const base: Table = {
-    fragility: {
-      lens: "fragility",
-      evidence: [rec()],
-      dependsOnTosOrLegalViolation: false,
-      venueAccessRestricted: false,
-      singleChannel: false,
-    },
-    "hydra-fit": {
-      lens: "hydra-fit",
-      evidence: [rec()],
-      revenueApi: "stripe",
-      operatorHoursPerWeek: meas(0),
-      buildCostPct: meas(2),
-    },
-    demand: { lens: "demand", evidence: [], demandSignal: meas(100) },
-    reach: {
-      lens: "reach",
-      evidence: [rec()],
-      needsAudience: true,
-      incumbentsOwnResults: false,
-      aiAnswersAbsorbQuery: false,
-      reach: meas(1000, 2000),
-    },
-    yield: { lens: "yield", evidence: [], yieldPerUnit: meas(1, 2), runCostFloor: meas(10) },
-    "run-cost": { lens: "run-cost", evidence: [], runCost: meas(20, 30) },
-    "time-to-first-dollar": {
-      lens: "time-to-first-dollar",
-      evidence: [],
-      days: meas(30),
-      experiment: experiment(),
-    },
-  };
-  return { ...base, ...over };
-}
-
-/** Retrieved more than 12 months before NOW: fails the evidence rule. */
-const STALE = "2025-01-01";
-const cite = (tag: string, retrievedAt: string) => ({
-  url: `https://example.com/${tag}`,
-  retrievedAt,
-  quote: `passage about ${tag}`,
-});
-const factor = (label: string, low: number, high = low, retrievedAt = "2026-11-01"): YieldFactor => ({
-  ...cite(label, retrievedAt),
-  low,
-  high,
-  label,
-});
-const comparable = (name: string, low: number, high = low, retrievedAt = "2026-11-01"): ReachComparable => ({
-  ...cite(name, retrievedAt),
-  low,
-  high,
+/** A profile no listed Target shares. */
+const FREE: TradingProfile = {
+  edgeSource: "volatility-premium",
+  instrumentClass: "equity-option",
+  venue: "CBOE",
+  holdingPeriod: "one week",
+  requiredData: "option chains",
+};
+const prospect = (name: string, profile: Partial<TradingProfile> = {}): Prospect => ({
   name,
+  profile: { ...FREE, ...profile },
 });
 
-/** A monthly price of 10..20 dollars at a 2%..5% conversion: a yield of 0.2..1 per unit of reach. */
-const PRICE = factor("price", 10, 20);
-const CONVERSION = factor("conversion", 0.02, 0.05);
-const BIG = comparable("big-incumbent", 5000, 9000);
-const SMALL = comparable("small-incumbent", 3000, 4000);
+type Ev<L extends ResearchedLens> = Extract<LensEvidence, { lens: L }>;
 
-/** Yield evidence whose direct figure is `direct` (null by default), so only the factors can evidence it. */
-const yieldFrom = (factors: YieldFactor[] | undefined, direct: Measure | null = null): LensEvidence => ({
-  lens: "yield",
-  evidence: [],
-  yieldPerUnit: direct,
-  runCostFloor: meas(10),
-  ...(factors ? { factors } : {}),
+const access = (over: Partial<Ev<"access">> = {}): Ev<"access"> => ({
+  lens: "access",
+  evidence: [rec()],
+  dependsOnTosOrLegalViolation: false,
+  venueAccessRestricted: false,
+  noTradingApi: false,
+  minAccountUsd: meas(1000),
+  ...over,
 });
-/** Audience reach evidence with no direct figure, so only the comparables can evidence it. */
-const reachFrom = (comparables: ReachComparable[], over: Record<string, unknown> = {}): LensEvidence =>
-  ({ ...good().reach, reach: null, comparables, ...over }) as LensEvidence;
-const assessTable = (over: Partial<Table>): Promise<Assessment> =>
-  assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: good(over) } }), opts);
-const lensOf = (a: Assessment, lens: Lens) => a.lenses.find((l) => l.lens === lens);
+const edge = (over: Partial<Ev<"edge">> = {}): Ev<"edge"> => ({
+  lens: "edge",
+  evidence: [rec()],
+  mechanism: "retail overpays for tail insurance",
+  grossEdge: meas(0.0625),
+  roundTripCost: meas(0),
+  ...over,
+});
+/** Net edge 0.0625 and dispersion 0.2375: 90 required trades; at 0.5 trades per day that is exactly 180 days. */
+const testability = (over: Partial<Ev<"testability">> = {}): Ev<"testability"> => ({
+  lens: "testability",
+  evidence: [rec()],
+  dispersion: meas(0.2375),
+  tradesPerDay: meas(0.5),
+  historyTrades: null,
+  llmDerivedSignal: false,
+  historyRecordedLive: false,
+  experiment: experiment(),
+  ...over,
+});
+const economics = (over: Partial<Ev<"economics">> = {}): Ev<"economics"> => ({
+  lens: "economics",
+  evidence: [rec()],
+  fixedMonthlyCostUsd: meas(100),
+  ...over,
+});
 
-describe("assess", () => {
-  it("makes no further researcher calls after a fatal Lens", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: {
-        P: {
-          fragility: good({
-            fragility: {
-              lens: "fragility",
-              evidence: [rec()],
-              dependsOnTosOrLegalViolation: true,
-              venueAccessRestricted: false,
-              singleChannel: false,
-            },
-          }).fragility,
-        },
-      },
-    });
-    const a = await assess(prospect("P"), r, opts);
-    assert.deepEqual(r.calls, ["fragility:P"]);
-    assert.equal(a.killedBy?.lens, "fragility");
-    assert.equal(a.lenses.filter((l) => l.verdict === "not-run").length, 6);
-  });
+/** Evidence for every researched Lens that passes. */
+const passing = () => ({ access: access(), edge: edge(), testability: testability(), economics: economics() });
 
-  it("runs all seven Lenses in funnel order on a passing Prospect", async () => {
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() } });
-    const a = await assess(prospect("P"), r, opts);
-    assert.deepEqual(
-      r.calls.map((c) => c.split(":")[0]),
-      ["fragility", "hydra-fit", "demand", "reach", "yield", "run-cost", "time-to-first-dollar"],
-    );
-    assert.ok(a.lenses.every((l) => l.verdict === "pass"));
-    assert.equal(a.profit.low, 1000 - 30);
-    assert.equal(a.score, 970 / 2);
-  });
+/** Evaluate Edge on its own and return the result a later Lens reads. */
+const edgeResult = (over: Partial<Ev<"edge">> = {}) => evaluateLens("edge", edge(over), {}, NOW);
 
-  it("stops at the first budget-exhausted result and records unreached Lenses as not-run", async () => {
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() }, callBudget: 3 });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(r.calls.length, 3);
-    assert.equal(a.budgetExhausted, true);
-    const verdicts = a.lenses.map((l) => l.verdict);
-    assert.deepEqual(verdicts.slice(0, 3), ["pass", "pass", "pass"]);
-    assert.ok(verdicts.slice(3).every((v) => v === "not-run"));
-    assert.equal(verdicts.length, 7);
-    // Revenue and run cost were never reached: the cost gap clamps profit to zero or below.
-    assert.ok(a.profit.low <= 0);
-  });
+describe("Access lens", () => {
+  const fatalFlags: [string, Partial<Ev<"access">>][] = [
+    ["a legal or terms violation", { dependsOnTosOrLegalViolation: true }],
+    ["a venue that bans, restricts or limits a US resident to close-only", { venueAccessRestricted: true }],
+    ["no trading API", { noTradingApi: true }],
+  ];
 
-  it("treats a number without a citation as unknown, never pass, and lists the gap", async () => {
-    const stale = { ...meas(100), quote: "   " };
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: { P: { demand: { lens: "demand", evidence: [], demandSignal: stale } } },
-    });
-    const a = await assess(prospect("P"), r, opts);
-    const demand = a.lenses.find((l) => l.lens === "demand");
-    assert.equal(demand?.verdict, "unknown");
-    assert.ok(a.evidenceGaps.some((g) => g.lens === "demand" && g.field === "demandSignal"));
-  });
-
-  it("never kills on an unsourced qualitative flag", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: {
-        P: {
-          fragility: {
-            lens: "fragility",
-            evidence: [],
-            dependsOnTosOrLegalViolation: true,
-            venueAccessRestricted: false,
-            singleChannel: false,
-          },
-        },
-      },
-    });
-    const a = await assess(prospect("P"), r, opts);
-    // The unsourced flag is not a lens kill; only the missing revenue evidence kills, via the profit rule.
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-    assert.equal(a.lenses[0].verdict, "unknown");
-    assert.equal(r.calls.length, 7);
-  });
-
-  it("accepts evidence retrieved exactly 12 months ago and rejects one day older", async () => {
-    const run = async (date: string) => {
-      const r = createFixtureResearcher({
-        prospects: [],
-        lenses: { P: { demand: { lens: "demand", evidence: [], demandSignal: meas(5, 5, date) } } },
-      });
-      const a = await assess(prospect("P"), r, opts);
-      return a.lenses.find((l) => l.lens === "demand")?.verdict;
-    };
-    assert.equal(await run("2025-12-01T00:00:00Z"), "pass");
-    assert.equal(await run("2025-11-30T00:00:00Z"), "unknown");
-    assert.equal(await run("2026-12-02T00:00:00Z"), "unknown");
-  });
-
-  it("fatal on zero evidenced demand, unknown otherwise", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: { P: { demand: { lens: "demand", evidence: [], demandSignal: meas(0) } } },
-    });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.killedBy?.lens, "demand");
-  });
-
-  it("time-to-first-dollar: 90 days passes, 91 is fatal", async () => {
-    const days = async (n: number) => {
-      const r = createFixtureResearcher({
-        prospects: [],
-        lenses: {
-          P: good({
-            "time-to-first-dollar": {
-              lens: "time-to-first-dollar",
-              evidence: [],
-              days: meas(n),
-              experiment: experiment(),
-            },
-          }),
-        },
-      });
-      return (await assess(prospect("P"), r, opts)).killedBy;
-    };
-    assert.equal(await days(90), null);
-    assert.equal((await days(91))?.lens, "time-to-first-dollar");
-  });
-
-  it("yield is fatal only when yield x reach is below the evidenced run-cost floor", async () => {
-    const withYield = async (yieldHigh: number) => {
-      const r = createFixtureResearcher({
-        prospects: [],
-        lenses: {
-          P: good({
-            yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, yieldHigh), runCostFloor: meas(10) },
-            reach: good().reach,
-          }),
-        },
-      });
-      return (await assess(prospect("P"), r, opts)).killedBy?.lens ?? null;
-    };
-    // reach.high = 2000, floor.low = 10: 0.004 * 2000 = 8 < 10 kills; 0.005 * 2000 = 10 survives.
-    assert.equal(await withYield(0.004), "yield");
-    // At the floor the yield Lens survives; revenue high (10) then sits under run cost, so profit kills.
-    assert.equal(await withYield(0.005), "profit");
-  });
-
-  describe("signed yieldPerUnit", () => {
-    const yieldEv = (y: Measure | null, floor: Measure | null = meas(10)): LensEvidence => ({
-      lens: "yield",
-      evidence: [],
-      yieldPerUnit: y,
-      runCostFloor: floor,
-    });
-    const reachResult: ResultMap = { reach: evaluateLens("reach", good().reach, {}, NOW) };
-    const run = (ev: LensEvidence, prior: ResultMap = reachResult) => evaluateLens("yield", ev, prior, NOW);
-
-    it("a sourced all-negative yield is fatal 'yield is not positive'", () => {
-      const r = run(yieldEv(meas(-0.164, -0.011)));
-      assert.equal(r.verdict, "fatal");
-      assert.equal(r.reason, "yield is not positive");
-    });
-
-    it("a zero-high yield is fatal", () => {
-      assert.equal(run(yieldEv(meas(-1, 0))).verdict, "fatal");
-    });
-
-    it("a non-positive yield kills with reach unevidenced and the floor missing", () => {
-      const r = run(yieldEv(meas(-0.5, -0.1), null), {});
-      assert.equal(r.verdict, "fatal");
-      assert.ok(r.gaps.some((g) => g.field === "runCostFloor"));
-    });
-
-    it("a yield straddling zero is not killed by the non-positive rule", () => {
-      assert.equal(run(yieldEv(meas(-0.1, 0.5))).verdict, "pass");
-      assert.equal(run(yieldEv(meas(-0.1, 0.5)), {}).verdict, "unknown");
-    });
-
-    it("a malformed yield is a gap, never a kill", () => {
-      const r = run(yieldEv(meas(0.5, -0.5)));
-      assert.equal(r.verdict, "unknown");
-      assert.ok(r.gaps.some((g) => g.field === "yieldPerUnit" && g.reason === "bad-number"));
-    });
-
-    it("measures that cannot be negative still reject low < 0", () => {
-      const r = evaluateLens("run-cost", { lens: "run-cost", evidence: [], runCost: meas(-1, 5) }, {}, NOW);
-      assert.equal(r.verdict, "unknown");
-      assert.ok(r.gaps.some((g) => g.field === "runCost" && g.reason === "bad-number"));
-      const f = run(yieldEv(meas(0.5), meas(-1, 5)));
-      assert.ok(f.gaps.some((g) => g.field === "runCostFloor" && g.reason === "bad-number"));
-    });
-
-    it("a negative yield lowers score and profit versus treating it as unevidenced", async () => {
-      const a = async (y: Measure) =>
-        assess(
-          prospect("P"),
-          createFixtureResearcher({
-            prospects: [],
-            lenses: { P: good({ yield: yieldEv(y) }) },
-          }),
-          opts,
-        );
-      const neg = await a(meas(-0.1, 0.5));
-      // revenue low = -0.1 * reach.high (2000) = -200, not -0.1 * 1000
-      assert.equal(neg.profit.low, -200 - 30 - labourCost(0));
-      assert.equal(neg.profit.high, 0.5 * 2000 - 20 - labourCost(0));
-    });
-  });
-
-  it("a missing cost-side number can never raise the score", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: {
-        P: good({ "run-cost": { lens: "run-cost", evidence: [], runCost: null } }),
-        Q: good({
-          "hydra-fit": {
-            lens: "hydra-fit",
-            evidence: [rec()],
-            revenueApi: "stripe",
-            operatorHoursPerWeek: meas(0),
-            buildCostPct: null,
-          },
-        }),
-      },
-    });
-    const a = await assess(prospect("P"), r, opts);
-    const b = await assess(prospect("Q"), r, opts);
-    assert.ok(a.profit.low <= 0);
-    assert.ok(b.profit.low <= 0);
-    assert.ok(b.score <= 0);
-  });
-
-  it("rejects negative evidenced numbers so they can never raise a score or pass a gate", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: {
-        P: good({ "run-cost": { lens: "run-cost", evidence: [], runCost: meas(-5000, -5000) } }),
-        Q: good({
-          "time-to-first-dollar": {
-            lens: "time-to-first-dollar",
-            evidence: [],
-            days: meas(-10),
-            experiment: experiment(),
-          },
-        }),
-        R: good({ "run-cost": { lens: "run-cost", evidence: [], runCost: meas(0, 0) } }),
-      },
-    });
-    const p = await assess(prospect("P"), r, opts);
-    assert.ok(p.profit.low <= 0, "negative run cost must not inflate profit");
-    assert.ok(p.evidenceGaps.some((g) => g.lens === "run-cost"));
-    const q = await assess(prospect("Q"), r, opts);
-    assert.equal(q.lenses.find((l) => l.lens === "time-to-first-dollar")?.verdict, "unknown");
-    // sibling shape: zero is a valid evidenced number and keeps its verdict
-    const z = await assess(prospect("R"), r, opts);
-    assert.equal(z.lenses.find((l) => l.lens === "run-cost")?.verdict, "pass");
-  });
-
-  it("qualitative flags are fatal when sourced and unknown when unsourced", async () => {
-    const cases: Array<[Lens, Record<string, unknown>]> = [
-      ["hydra-fit", { revenueApi: null }],
-      ["reach", { aiAnswersAbsorbQuery: true }],
-      ["fragility", { venueAccessRestricted: true }],
-    ];
-    for (const [lens, flag] of cases) {
-      for (const sourced of [true, false]) {
-        const base = good()[lens] as Record<string, unknown>;
-        const ev = { ...base, ...flag, evidence: sourced ? [rec()] : [] } as unknown as LensEvidence;
-        const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ [lens]: ev }) } });
-        const a = await assess(prospect("P"), r, opts);
-        if (sourced) assert.equal(a.killedBy?.lens, lens, JSON.stringify(flag));
-        else assert.equal(a.killedBy, null, JSON.stringify(flag));
-      }
+  it("kills on each qualitative fatal when one well-formed evidence record backs it", () => {
+    for (const [label, over] of fatalFlags) {
+      assert.equal(evaluateLens("access", access(over), {}, NOW).verdict, "fatal", label);
     }
   });
 
-  const fit = (hours: Measure | null, over: Record<string, unknown> = {}): LensEvidence =>
-    ({ ...good()["hydra-fit"], operatorHoursPerWeek: hours, ...over }) as LensEvidence;
-  const incumbents = (over: Record<string, unknown> = {}): LensEvidence =>
-    ({ ...good().reach, incumbentsOwnResults: true, ...over }) as LensEvidence;
+  it("is unknown with a named gap, never a kill, when no well-formed evidence backs the fatal", () => {
+    for (const [label, over] of fatalFlags) {
+      const r = evaluateLens("access", access({ ...over, evidence: [] }), {}, NOW);
+      assert.equal(r.verdict, "unknown", label);
+      assert.ok(r.gaps.some((g) => g.reason === "no-well-formed-evidence"), label);
+    }
+  });
 
-  it("hydra-fit: about one operator hour per week passes", async () => {
-    const a = await assessTable({ "hydra-fit": fit(meas(1)) });
-    assert.equal(a.lenses.find((l) => l.lens === "hydra-fit")?.verdict, "pass");
+  it("kills when the cited minimum account low bound exceeds the bankroll, and passes at the bankroll", () => {
+    assert.equal(evaluateLens("access", access({ minAccountUsd: meas(BANKROLL_USD + 1) }), {}, NOW).verdict, "fatal");
+    assert.equal(evaluateLens("access", access({ minAccountUsd: meas(BANKROLL_USD) }), {}, NOW).verdict, "pass");
+  });
+
+  it("is unknown when the minimum account size is unevidenced, with a gap naming it", () => {
+    const r = evaluateLens("access", access({ minAccountUsd: null }), {}, NOW);
+    assert.equal(r.verdict, "unknown");
+    assert.deepEqual(r.gaps.map((g) => g.field), ["minAccountUsd"]);
+  });
+
+  it("is unknown without well-formed evidence even when nothing is flagged", () => {
+    const r = evaluateLens("access", access({ evidence: [] }), {}, NOW);
+    assert.equal(r.verdict, "unknown");
+    assert.ok(r.gaps.some((g) => g.field === "evidence"));
+  });
+});
+
+describe("Distinctness lens", () => {
+  it("kills a Prospect with the same edge source and instrument class as a listed Target, naming it and the Hypothesis route", () => {
+    for (const t of LISTED_TARGET_PROFILES) {
+      const r = evaluateDistinctness({ name: "Twin", profile: { ...FREE, ...t.profile } });
+      assert.equal(r.verdict, "fatal", t.targetId);
+      assert.ok(r.reason.includes(t.targetId), t.targetId);
+      assert.match(r.reason, /file a Hypothesis there/);
+    }
+  });
+
+  it("passes when only one of edge source or instrument class matches", () => {
+    const t = LISTED_TARGET_PROFILES[0].profile;
+    assert.equal(evaluateDistinctness(prospect("A", { edgeSource: t.edgeSource })).verdict, "pass");
+    assert.equal(evaluateDistinctness(prospect("B", { instrumentClass: t.instrumentClass })).verdict, "pass");
+  });
+
+  it("never matches on the other member of either closed list", () => {
+    const listed = [{ targetId: "odd", profile: { ...FREE, edgeSource: "other", instrumentClass: "other" } }] as const;
+    const r = evaluateDistinctness(prospect("O", { edgeSource: "other", instrumentClass: "other" }), listed);
+    assert.equal(r.verdict, "pass");
+  });
+
+  it("is not compared with the listed profile named like the pitch in assess(), ignoring case and spacing", async () => {
+    const csb = LISTED_TARGET_PROFILES[0];
+    const twin: Prospect = { name: "  Claw-Street-BETS ", profile: csb.profile };
+    const a = await assess(twin, createFixtureResearcher({ prospects: [], lenses: { [twin.name]: passing() } }), opts);
+    assert.equal(a.lenses.find((l) => l.lens === "distinctness")?.verdict, "pass");
+  });
+
+  it("still compares an assess() pitch with every other listed Target", async () => {
+    const hb = LISTED_TARGET_PROFILES[1];
+    const pitch: Prospect = { name: "claw-street-bets", profile: hb.profile };
+    const a = await assess(pitch, createFixtureResearcher({ prospects: [], lenses: { [pitch.name]: passing() } }), opts);
+    assert.equal(a.killedBy?.lens, "distinctness");
+    assert.ok(a.killedBy?.reason.includes(hb.targetId));
+  });
+
+  it("skips no listed profile in scout(), so a Prospect named like a Target still dies on Distinctness", async () => {
+    const csb = LISTED_TARGET_PROFILES[0];
+    const twin: Prospect = { name: csb.targetId, profile: csb.profile };
+    const slate = await scout({}, createFixtureResearcher({ prospects: [twin], lenses: { [twin.name]: passing() } }), opts);
+    assert.equal(slate.rows[0].killedBy?.lens, "distinctness");
+  });
+});
+
+describe("Edge lens", () => {
+  it("kills when no mechanism is named, with well-formed evidence", () => {
+    for (const mechanism of [null, "", "   "]) {
+      assert.equal(evaluateLens("edge", edge({ mechanism }), {}, NOW).verdict, "fatal", String(mechanism));
+    }
+  });
+
+  it("is unknown, never a kill, when no mechanism is named and nothing is well formed", () => {
+    const r = evaluateLens("edge", edge({ mechanism: null, evidence: [] }), {}, NOW);
+    assert.equal(r.verdict, "unknown");
+    assert.ok(r.gaps.some((g) => g.field === "mechanism"));
+  });
+
+  it("kills when the gross edge high bound equals the round-trip cost low bound, and passes just above it", () => {
+    assert.equal(edgeResult({ grossEdge: meas(0, 0.5), roundTripCost: meas(0.5, 0.75) }).verdict, "fatal");
+    assert.equal(edgeResult({ grossEdge: meas(0, 0.5625), roundTripCost: meas(0.5, 0.75) }).verdict, "pass");
+  });
+
+  it("accepts a negative gross edge low bound but rejects a negative round-trip cost", () => {
+    assert.equal(edgeResult({ grossEdge: meas(-0.25, 0.5) }).verdict, "pass");
+    const r = edgeResult({ roundTripCost: meas(-0.25, 0.1) });
+    assert.equal(r.verdict, "unknown");
+    assert.deepEqual(r.gaps.map((g) => [g.field, g.reason]), [["roundTripCost", "bad-number"]]);
+  });
+
+  it("is unknown with a gap naming the field when the gross edge or the cost is unevidenced", () => {
+    assert.deepEqual(edgeResult({ grossEdge: null }).gaps.map((g) => g.field), ["grossEdge"]);
+    assert.deepEqual(edgeResult({ roundTripCost: null }).gaps.map((g) => g.field), ["roundTripCost"]);
+    assert.equal(edgeResult({ grossEdge: null }).verdict, "unknown");
+  });
+
+  it("records the net-edge margin once: gross low minus cost high, gross high minus cost low", () => {
+    const r = edgeResult({ grossEdge: meas(0.5, 1), roundTripCost: meas(0.125, 0.25) });
+    assert.deepEqual(r.netEdge, { low: 0.25, high: 0.875 });
+  });
+
+  it("records no margin for a fatal or unevidenced Edge result", () => {
+    assert.equal(edgeResult({ grossEdge: meas(0, 0.25), roundTripCost: meas(0.5) }).netEdge, undefined);
+    assert.equal(edgeResult({ grossEdge: null }).netEdge, undefined);
+  });
+});
+
+describe("requiredTrades", () => {
+  it("rounds the one-sided 5% / 80% power sample size up", () => {
+    assert.equal(requiredTrades(0.0625, 0.2375), 90);
+    assert.equal(requiredTrades(0.005, 0.01), 25);
+  });
+
+  it("is infinite when the net edge is zero or negative", () => {
+    assert.equal(requiredTrades(0, 0.1), Number.POSITIVE_INFINITY);
+    assert.equal(requiredTrades(-0.01, 0.1), Number.POSITIVE_INFINITY);
+  });
+});
+
+describe("Testability lens", () => {
+  const prior = (e: Ev<"edge"> = edge()): ResultMap => ({ edge: evaluateLens("edge", e, {}, NOW) });
+  const run = (over: Partial<Ev<"testability">> = {}, p: ResultMap = prior()) =>
+    evaluateLens("testability", testability(over), p, NOW);
+
+  it("passes at exactly the verdict horizon on the optimistic bound", () => {
+    const r = run();
+    assert.equal(r.verdict, "pass");
+    assert.equal(r.testability?.optimistic.requiredTrades, 90);
+    assert.equal(r.testability?.optimistic.days, MAX_DAYS_TO_VERDICT);
+  });
+
+  it("kills when even the optimistic bound needs more than the verdict horizon", () => {
+    const r = run({ tradesPerDay: meas(0.49) });
+    assert.equal(r.verdict, "fatal");
+    assert.ok((r.testability?.optimistic.days ?? 0) > MAX_DAYS_TO_VERDICT);
+  });
+
+  it("waits zero days when usable history already holds the required trades", () => {
+    const r = run({ tradesPerDay: meas(0.01), historyTrades: meas(90) });
+    assert.equal(r.verdict, "pass");
+    assert.equal(r.testability?.optimistic.days, 0);
+  });
+
+  it("gives no partial credit for history shorter than the required trades", () => {
+    const r = run({ historyTrades: meas(89) });
+    assert.equal(r.testability?.optimistic.days, 180);
+    assert.equal(r.testability?.optimistic.usableHistory, 89);
+  });
+
+  it("counts history for an LLM-derived signal as zero unless it was recorded live", () => {
+    const stale = run({ tradesPerDay: meas(0.49), historyTrades: meas(1000), llmDerivedSignal: true });
+    assert.equal(stale.verdict, "fatal");
+    assert.equal(stale.testability?.optimistic.usableHistory, 0);
+    const live = run({
+      tradesPerDay: meas(0.49),
+      historyTrades: meas(1000),
+      llmDerivedSignal: true,
+      historyRecordedLive: true,
+    });
+    assert.equal(live.verdict, "pass");
+    assert.equal(live.testability?.optimistic.usableHistory, 1000);
+    const plain = run({ tradesPerDay: meas(0.49), historyTrades: meas(1000) });
+    assert.equal(plain.verdict, "pass");
+  });
+
+  it("uses the favourable inputs for the optimistic bound and the unfavourable ones for the pessimistic bound", () => {
+    const wide = edge({ grossEdge: meas(0.0625, 0.125), roundTripCost: meas(0) });
+    const r = run({ dispersion: meas(0.125, 0.25), tradesPerDay: meas(1, 2), historyTrades: meas(10, 40) }, prior(wide));
+    assert.equal(r.testability?.optimistic.usableHistory, 40);
+    assert.equal(r.testability?.pessimistic.usableHistory, 10);
+    assert.ok((r.testability?.optimistic.requiredTrades ?? Infinity) < (r.testability?.pessimistic.requiredTrades ?? 0));
+    assert.ok((r.testability?.optimistic.days ?? Infinity) < (r.testability?.pessimistic.days ?? 0));
+  });
+
+  it("has infinite required trades and days for a bound whose net edge is not positive", () => {
+    const flat = { edge: { ...edgeResult(), netEdge: { low: -0.125, high: 0.0625 } } };
+    const r = run({}, flat);
+    assert.equal(r.testability?.pessimistic.requiredTrades, Number.POSITIVE_INFINITY);
+    assert.equal(r.testability?.pessimistic.days, Number.POSITIVE_INFINITY);
+    assert.equal(r.verdict, "pass");
+    const dead = run({}, { edge: { ...edgeResult(), netEdge: { low: -0.25, high: 0 } } });
+    assert.equal(dead.verdict, "fatal");
+  });
+
+  it("is unknown with a gap naming each unevidenced input", () => {
+    const r = run({ dispersion: null, tradesPerDay: null }, {});
+    assert.equal(r.verdict, "unknown");
+    assert.deepEqual(r.gaps.map((g) => g.field), ["dispersion", "tradesPerDay", "netEdge"]);
+  });
+
+  it("records an evidenced trade rate on an unknown verdict so Economics reads it", () => {
+    const r = run({ dispersion: null, tradesPerDay: meas(0.25, 0.5) });
+    assert.equal(r.verdict, "unknown");
+    assert.deepEqual(r.tradesPerDay, { low: 0.25, high: 0.5 });
+  });
+
+  it("records no trade rate on an unknown verdict when the rate itself is unevidenced", () => {
+    assert.equal(run({ tradesPerDay: null }).tradesPerDay, undefined);
+  });
+
+  it("records the trades per day it used for Economics", () => {
+    assert.deepEqual(run({ tradesPerDay: meas(0.25, 0.5) }).tradesPerDay, { low: 0.25, high: 0.5 });
+  });
+});
+
+describe("Economics lens", () => {
+  const prior = (): ResultMap => {
+    const e = evaluateLens("edge", edge(), {}, NOW);
+    return { edge: e, testability: evaluateLens("testability", testability(), { edge: e }, NOW) };
+  };
+  // Net edge high 0.0625, 0.5 trades per day, 30 days, on the bankroll: 0.0625 * 10000 * 0.5 * 30 = 9375.
+  const monthlyProfit = 9375;
+
+  it("passes when the optimistic monthly profit equals the fixed monthly cost low bound", () => {
+    const r = evaluateLens("economics", economics({ fixedMonthlyCostUsd: meas(monthlyProfit) }), prior(), NOW);
+    assert.equal(r.verdict, "pass");
+  });
+
+  it("kills when the optimistic monthly profit is below the fixed monthly cost low bound", () => {
+    const r = evaluateLens("economics", economics({ fixedMonthlyCostUsd: meas(monthlyProfit + 1) }), prior(), NOW);
+    assert.equal(r.verdict, "fatal");
+  });
+
+  it("is unknown with gaps when the fixed cost, the edge margin or the trade rate is unevidenced", () => {
+    const noCost = evaluateLens("economics", economics({ fixedMonthlyCostUsd: null }), prior(), NOW);
+    assert.deepEqual(noCost.gaps.map((g) => g.field), ["fixedMonthlyCostUsd"]);
+    const alone = evaluateLens("economics", economics(), {}, NOW);
+    assert.equal(alone.verdict, "unknown");
+    assert.deepEqual(alone.gaps.map((g) => g.field), ["netEdge", "tradesPerDay"]);
+  });
+});
+
+describe("Synergy lens", () => {
+  const csb = LISTED_TARGET_PROFILES[0].profile;
+
+  it("counts the largest number of matching edge source, instrument class and venue over listed Targets", () => {
+    assert.equal(evaluateSynergy({ name: "P", profile: csb }).synergy, 3);
+    assert.equal(evaluateSynergy(prospect("P", { edgeSource: csb.edgeSource })).synergy, 1);
+    assert.equal(evaluateSynergy(prospect("P", { venue: ` ${csb.venue.toUpperCase()} ` })).synergy, 1);
+    assert.equal(evaluateSynergy(prospect("P")).synergy, 0);
+  });
+
+  it("never counts the other member of a closed list as a match", () => {
+    const listed = [{ targetId: "odd", profile: { ...FREE, edgeSource: "other", instrumentClass: "other" } }] as const;
+    assert.equal(evaluateSynergy(prospect("P", { edgeSource: "other", instrumentClass: "other", venue: "elsewhere" }), listed).synergy, 0);
+  });
+
+  it("is never fatal and never unknown", () => {
+    for (const p of [prospect("P"), { name: "Q", profile: csb }]) {
+      assert.equal(evaluateSynergy(p).verdict, "pass");
+    }
+  });
+});
+
+describe("the Lens list", () => {
+  it("orders access, distinctness, edge, testability, economics, synergy and researches only four of them", () => {
+    assert.deepEqual([...LENSES], ["access", "distinctness", "edge", "testability", "economics", "synergy"]);
+    assert.deepEqual([...RESEARCHED_LENSES], ["access", "edge", "testability", "economics"]);
+  });
+});
+
+describe("assess()", () => {
+  it("calls the researcher once per researched Lens and never for Distinctness or Synergy", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: passing() } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.deepEqual(r.calls, ["access:P", "edge:P", "testability:P", "economics:P"]);
     assert.equal(a.killedBy, null);
+    assert.deepEqual(a.lenses.map((l) => l.lens), [...LENSES]);
+    assert.deepEqual(a.lenses.map((l) => l.verdict), ["pass", "pass", "pass", "pass", "pass", "pass"]);
   });
 
-  it("hydra-fit: about twenty operator hours per week is killed", async () => {
-    const a = await assessTable({ "hydra-fit": fit(meas(20)) });
-    assert.equal(a.killedBy?.lens, "hydra-fit");
-    assert.match(a.killedBy?.reason ?? "", /operator hours/);
+  it("stops at the first fatal and leaves the later Lenses not-run", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: { ...passing(), access: access({ noTradingApi: true }) } } });
+    const a = await assess(prospect("P"), r, opts);
+    assert.deepEqual(r.calls, ["access:P"]);
+    assert.equal(a.killedBy?.lens, "access");
+    assert.deepEqual(
+      a.lenses.map((l) => l.verdict),
+      ["fatal", "not-run", "not-run", "not-run", "not-run", "pass"],
+    );
   });
 
-  it("hydra-fit: labour kills only when the low bound is above the threshold", async () => {
-    const atThreshold = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK, 40)) });
-    assert.equal(atThreshold.killedBy, null);
-    const above = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK + 0.5)) });
-    assert.equal(above.killedBy?.lens, "hydra-fit");
+  it("kills a hydra-betting-shaped pitch on Access, for the venue restriction", async () => {
+    const hb = LISTED_TARGET_PROFILES.find((t) => t.targetId === "hydra-betting");
+    assert.ok(hb);
+    const pitch: Prospect = { name: hb.targetId, profile: hb.profile };
+    const r = createFixtureResearcher({
+      prospects: [],
+      lenses: { [pitch.name]: { ...passing(), access: access({ venueAccessRestricted: true }) } },
+    });
+    const a = await assess(pitch, r, opts);
+    assert.equal(a.killedBy?.lens, "access");
+    assert.match(a.killedBy?.reason ?? "", /bans, restricts or limits/);
   });
 
-  it("hydra-fit: unsourced or null operator hours is a gap, never a kill or a pass", async () => {
-    for (const hours of [null, { ...meas(20), quote: " " }]) {
-      const a = await assessTable({ "hydra-fit": fit(hours) });
-      const f = a.lenses.find((l) => l.lens === "hydra-fit");
-      assert.equal(f?.verdict, "unknown");
-      assert.ok(f?.gaps.some((g) => g.field === "operatorHoursPerWeek"));
-      assert.equal(a.killedBy, null);
+  it("kills a claw-street-bets-shaped pitch on Edge, for a gross edge no larger than its costs", async () => {
+    const csb = LISTED_TARGET_PROFILES.find((t) => t.targetId === "claw-street-bets");
+    assert.ok(csb);
+    const pitch: Prospect = { name: csb.targetId, profile: csb.profile };
+    const r = createFixtureResearcher({
+      prospects: [],
+      lenses: { [pitch.name]: { ...passing(), edge: edge({ grossEdge: meas(0.0005, 0.001), roundTripCost: meas(0.001, 0.002) }) } },
+    });
+    const a = await assess(pitch, r, opts);
+    assert.equal(a.lenses.find((l) => l.lens === "access")?.verdict, "pass");
+    assert.equal(a.killedBy?.lens, "edge");
+  });
+
+  it("never turns missing evidence into a kill or a pass", async () => {
+    const a = await assess(prospect("P"), createFixtureResearcher({ prospects: [] }), opts);
+    assert.equal(a.killedBy, null);
+    for (const lens of RESEARCHED_LENSES) {
+      assert.equal(a.lenses.find((l) => l.lens === lens)?.verdict, "unknown", lens);
     }
+    assert.ok(a.evidenceGaps.length > 0);
   });
 
-  it("hydra-fit: an unreadable revenue API is the kill reason even when labour is also over", async () => {
-    const a = await assessTable({ "hydra-fit": fit(meas(20), { revenueApi: null }) });
-    assert.match(a.killedBy?.reason ?? "", /API/);
+  it("stops every further call once the budget is exhausted", async () => {
+    const r = createFixtureResearcher({ prospects: [], lenses: { P: passing() }, callBudget: 2 });
+    const a = await assess(prospect("P"), r, opts);
+    assert.deepEqual(r.calls, ["access:P", "edge:P"]);
+    assert.equal(a.budgetExhausted, true);
   });
+});
 
-  it("charges operator hours against profit as a monthly cost, high hours on the low bound", async () => {
-    const a = await assessTable({ "hydra-fit": fit(meas(1, 3)) });
-    assert.equal(a.profit.low, 1000 - 30 - labourCost(3));
-    assert.equal(a.profit.high, 4000 - 20 - labourCost(1));
-    assert.equal(a.score, a.profit.low / 2);
-  });
-
-  it("an unevidenced operator-hours measure clamps the profit low bound", async () => {
-    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
-    const a = await assessTable({ "hydra-fit": fit(null), yield: rich });
-    assert.equal(a.profit.low, 0);
-    assert.equal(a.score, 0);
-  });
-
-  it("an unevidenced operator-hours measure never outscores evidenced hours at the threshold", async () => {
-    const evidencedHours = await assessTable({ "hydra-fit": fit(meas(MAX_OPERATOR_HOURS_PER_WEEK)) });
-    const gap = await assessTable({ "hydra-fit": fit(null) });
-    assert.ok(evidencedHours.profit.low < 0);
-    assert.equal(gap.score, evidencedHours.score);
-  });
-
-  it("a loss scores the same at any build cost", async () => {
-    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
-    const cheap = await assessTable({ "hydra-fit": fit(hours, { buildCostPct: meas(1) }) });
-    const costly = await assessTable({ "hydra-fit": fit(hours, { buildCostPct: meas(20) }) });
-    assert.ok(cheap.profit.low < 0);
-    assert.equal(costly.score, cheap.score);
-    assert.equal(cheap.score, cheap.profit.low);
-  });
-
-  // Revenue low 1000 at build 2%.
-  const stageB = (hours: Measure | null, over: Partial<Table> = {}): number => {
-    const results: ResultMap = {};
-    const table = good({ "hydra-fit": fit(hours), ...over });
-    for (const lens of ["hydra-fit", "reach", "yield"] as const) {
-      results[lens] = evaluateLens(lens, table[lens], results, NOW);
-    }
-    return provisionalScore(results, NOW);
+describe("scout() funnel", () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `P${i + 1}`);
+  /** Prospects whose net edge rises with their number. */
+  const rising = (n: number) => {
+    const lenses: Record<string, ReturnType<typeof passing>> = {};
+    names(n).forEach((name, i) => {
+      lenses[name] = { ...passing(), edge: edge({ grossEdge: meas(0.0625 + i * 0.0625) }) };
+    });
+    return { prospects: names(n).map((name) => prospect(name)), lenses };
   };
 
-  it("provisional score charges the high operator hours against revenue", () => {
-    assert.equal(stageB(meas(1, 3)), (1000 - labourCost(3)) / 2);
+  it("runs Access on every Prospect, then Edge on the survivors, then Testability and Economics on the top 5 by pessimistic margin", async () => {
+    const r = createFixtureResearcher(rising(7));
+    await scout({}, r, opts);
+    const kinds = (lens: string) => r.calls.filter((c) => c.startsWith(`${lens}:`)).map((c) => c.split(":")[1]);
+    assert.deepEqual(kinds("access"), names(7));
+    assert.deepEqual(kinds("edge"), names(7));
+    assert.deepEqual(kinds("testability"), ["P7", "P6", "P5", "P4", "P3"]);
+    assert.deepEqual(kinds("economics"), ["P7", "P6", "P5", "P4", "P3"]);
+    assert.ok(r.calls.indexOf("edge:P1") > r.calls.indexOf("access:P7"), "stage B starts after stage A ends");
   });
 
-  it("provisional score of a loss does not rise with build cost", () => {
-    const hours = meas(MAX_OPERATOR_HOURS_PER_WEEK);
-    const at = (pct: number) => stageB(hours, { "hydra-fit": fit(hours, { buildCostPct: meas(pct) }) });
-    assert.ok(at(1) < 0);
-    assert.equal(at(20), at(1));
-  });
-
-  it("provisional score of a zero-labour prospect is revenue over build cost", () => {
-    assert.equal(stageB(meas(0)), 1000 / 2);
-  });
-
-  it("provisional score charges unevidenced operator hours at the threshold", () => {
-    assert.equal(stageB(null), stageB(meas(MAX_OPERATOR_HOURS_PER_WEEK)));
-  });
-
-  it("provisional score clamps a high-revenue operator-hours gap at zero", () => {
-    const rich: LensEvidence = { lens: "yield", evidence: [], yieldPerUnit: meas(10), runCostFloor: meas(10) };
-    assert.equal(stageB(null, { yield: rich }), 0);
-  });
-
-  it("reach: incumbents with evidenced reach fail without killing and research continues", async () => {
-    const a = await assessTable({ reach: incumbents() });
-    const reach = a.lenses.find((l) => l.lens === "reach");
-    assert.equal(reach?.verdict, "fail");
-    assert.match(reach?.reason ?? "", /incumbents/);
-    assert.equal(a.killedBy, null);
-    assert.equal(a.lenses.find((l) => l.lens === "yield")?.verdict, "pass");
-  });
-
-  it("reach: incumbents with an evidenced reach of zero is killed", async () => {
-    const a = await assessTable({ reach: incumbents({ reach: meas(0) }) });
-    assert.equal(a.killedBy?.lens, "reach");
-  });
-
-  it("reach: incumbents with unsourced reach is unknown with a reach gap, not a kill", async () => {
-    const a = await assessTable({ reach: incumbents({ reach: null }) });
-    const reach = a.lenses.find((l) => l.lens === "reach");
-    assert.equal(reach?.verdict, "unknown");
-    assert.ok(reach?.gaps.some((g) => g.field === "reach"));
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("reach: incumbents plus AI answers absorbing the query is still killed", async () => {
-    const a = await assessTable({ reach: incumbents({ aiAnswersAbsorbQuery: true }) });
-    assert.equal(a.killedBy?.lens, "reach");
-    assert.match(a.killedBy?.reason ?? "", /AI answers/);
-  });
-
-  it("fragility: sourced singleChannel fails without killing", async () => {
-    const ev: LensEvidence = {
-      lens: "fragility",
-      evidence: [rec()],
-      dependsOnTosOrLegalViolation: false,
-      venueAccessRestricted: false,
-      singleChannel: true,
-    };
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.lenses.find((l) => l.lens === "fragility")?.verdict, "fail");
-    assert.equal(a.killedBy, null);
-  });
-
-  it("fragility: a sourced venue restriction kills and the reason names venue access", async () => {
-    const ev = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.killedBy?.lens, "fragility");
-    assert.match(a.killedBy?.reason ?? "", /venue/);
-  });
-
-  it("fragility: an unsourced venue restriction is a gap, not a kill", async () => {
-    const ev = { ...good().fragility, venueAccessRestricted: true, evidence: [] } as LensEvidence;
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility: ev }) } });
-    const a = await assess(prospect("P"), r, opts);
-    const f = a.lenses.find((l) => l.lens === "fragility");
-    assert.equal(f?.verdict, "unknown");
-    assert.ok(f?.gaps.some((g) => g.field === "venueAccessRestricted"));
-    assert.equal(a.killedBy, null);
-  });
-
-  it("reach: a no-audience prospect is not killed by incumbents or AI answers", async () => {
-    const ev = {
-      ...good().reach,
-      needsAudience: false,
-      incumbentsOwnResults: true,
-      aiAnswersAbsorbQuery: true,
-    } as LensEvidence;
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
-    const a = await assess(prospect("P"), r, opts);
-    const reach = a.lenses.find((l) => l.lens === "reach");
-    assert.equal(reach?.verdict, "pass");
-    assert.match(reach?.reason ?? "", /no audience/);
-    assert.equal(a.killedBy, null);
-  });
-
-  it("reach: a no-audience prospect with an unsourced reach measure is unknown", async () => {
-    const ev = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ reach: ev }) } });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.lenses.find((l) => l.lens === "reach")?.verdict, "unknown");
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("a venue-restricted own-capital prospect is killed on fragility, before reach is researched", async () => {
-    const fragility = { ...good().fragility, venueAccessRestricted: true } as LensEvidence;
-    const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true } as LensEvidence;
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good({ fragility, reach }) } });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(a.killedBy?.lens, "fragility");
-    assert.ok(!r.calls.includes("reach:P"));
-  });
-
-  it("the researcher schema rejects fragility and reach payloads that omit the new flags", () => {
-    const { venueAccessRestricted: _v, ...fragility } = good().fragility as Record<string, unknown>;
-    const { needsAudience: _n, ...reach } = good().reach as Record<string, unknown>;
-    assert.equal(parseLensEvidence("fragility", fragility).ok, false);
-    assert.equal(parseLensEvidence("reach", reach).ok, false);
-    assert.equal(parseLensEvidence("fragility", good().fragility).ok, true);
-    assert.equal(parseLensEvidence("reach", good().reach).ok, true);
-  });
-
-  it("the researcher schema requires operator hours as a cited measure or null", () => {
-    const { operatorHoursPerWeek: _h, ...fit } = good()["hydra-fit"] as Record<string, unknown>;
-    assert.equal(parseLensEvidence("hydra-fit", fit).ok, false);
-    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: true }).ok, false);
-    assert.equal(parseLensEvidence("hydra-fit", { ...fit, operatorHoursPerWeek: null }).ok, true);
-    assert.equal(parseLensEvidence("hydra-fit", good()["hydra-fit"]).ok, true);
-  });
-
-  it("evidence with a non-http URL form is a gap, never a pass", async () => {
-    for (const url of ["not a url", "ftp://example.com/x", "file:///etc/passwd"]) {
-      const r = createFixtureResearcher({
-        prospects: [],
-        lenses: { P: { demand: { lens: "demand", evidence: [], demandSignal: { ...meas(100), url } } } },
-      });
-      const a = await assess(prospect("P"), r, opts);
-      assert.equal(a.lenses.find((l) => l.lens === "demand")?.verdict, "unknown", url);
-    }
-  });
-});
-
-describe("scout", () => {
-  it("runs Lenses 3-5 only on survivors and 6-7 only on the top 5", async () => {
-    const names = ["A", "B", "C", "D", "E", "F", "G", "H"];
-    const lenses: Record<string, Partial<Table>> = {};
-    names.forEach((n) => (lenses[n] = good()));
-    lenses.A = {
-      fragility: {
-        lens: "fragility",
-        evidence: [rec()],
-        dependsOnTosOrLegalViolation: true,
-        venueAccessRestricted: false,
-        singleChannel: false,
-      },
-    };
-    const r = createFixtureResearcher({ prospects: names.map(prospect), lenses });
-    const slate = await scout({}, r, opts);
-    assert.ok(!r.calls.includes("demand:A"));
-    assert.ok(r.calls.includes("demand:B"));
-    assert.equal(r.calls.filter((c) => c.startsWith("run-cost:")).length, 5);
-    assert.equal(r.calls.filter((c) => c.startsWith("time-to-first-dollar:")).length, 5);
-    assert.equal(slate.full.length, 3);
-    assert.equal(slate.full.length + slate.rows.length, names.length);
-    assert.equal(slate.rows.find((x) => x.name === "A")?.killedBy?.lens, "fragility");
-  });
-
-  it("ranks by low-bound profit / max(build cost, 1%) and breaks ties on shorter time-to-first-dollar", async () => {
-    const withBuild = (pct: number, days: number): Table =>
-      good({
-        "hydra-fit": {
-          lens: "hydra-fit",
-          evidence: [rec()],
-          revenueApi: "stripe",
-          operatorHoursPerWeek: meas(0),
-          buildCostPct: meas(pct),
-        },
-        "time-to-first-dollar": {
-          lens: "time-to-first-dollar",
-          evidence: [],
-          days: meas(days),
-          experiment: experiment(),
-        },
-      });
+  it("breaks a margin tie in the stage-C cut by propose order", async () => {
+    const same = names(6).map((n) => prospect(n));
     const r = createFixtureResearcher({
-      prospects: [prospect("half"), prospect("one"), prospect("two")],
-      lenses: { half: withBuild(0.5, 40), one: withBuild(1, 20), two: withBuild(2, 10) },
+      prospects: same,
+      lenses: Object.fromEntries(same.map((p) => [p.name, passing()])),
+    });
+    await scout({}, r, opts);
+    const staged = r.calls.filter((c) => c.startsWith("testability:")).map((c) => c.split(":")[1]);
+    assert.deepEqual(staged, ["P1", "P2", "P3", "P4", "P5"]);
+  });
+
+  it("ends research on a Prospect at its first fatal and never asks the researcher about Distinctness", async () => {
+    const csb = LISTED_TARGET_PROFILES[0].profile;
+    const twin: Prospect = { name: "Twin", profile: csb };
+    const bad = prospect("Bad");
+    const r = createFixtureResearcher({
+      prospects: [twin, bad],
+      lenses: { Twin: passing(), Bad: { ...passing(), access: access({ venueAccessRestricted: true }) } },
     });
     const slate = await scout({}, r, opts);
-    // half and one both divide by 1 (floor), so tie: one has the shorter time-to-first-dollar.
+    assert.deepEqual(r.calls, ["propose", "access:Twin", "access:Bad"]);
     assert.deepEqual(
-      slate.full.map((f) => f.assessment.prospect.name),
-      ["one", "half", "two"],
+      slate.rows.map((x) => [x.name, x.killedBy?.lens]),
+      [["Twin", "distinctness"], ["Bad", "access"]],
     );
-    assert.equal(slate.full[0].assessment.score, 970);
-    assert.equal(slate.full[2].assessment.score, 485);
   });
 
-  it("returns a Slate over whatever was assessed when the researcher runs out of budget", async () => {
-    const names = ["A", "B", "C"];
-    const lenses: Record<string, Partial<Table>> = {};
-    names.forEach((n) => (lenses[n] = good()));
-    const r = createFixtureResearcher({ prospects: names.map(prospect), lenses, callBudget: 8 });
+  it("makes no further call once the budget is exhausted and still ranks what was assessed", async () => {
+    const r = createFixtureResearcher({ ...rising(3), callBudget: 3 });
     const slate = await scout({}, r, opts);
+    assert.deepEqual(r.calls, ["propose", "access:P1", "access:P2"]);
     assert.equal(slate.budgetExhausted, true);
-    assert.equal(r.calls.length, 8);
-    assert.equal(slate.full.length + slate.rows.length, 3);
+    assert.equal(slate.rows.length + slate.full.length, 3);
   });
 
-  it("returns an empty exhausted Slate when propose is out of budget", async () => {
-    const r = createFixtureResearcher({ prospects: [prospect("A")], callBudget: 0 });
-    const slate = await scout({}, r, opts);
+  it("returns an empty exhausted Slate when the budget ends before the proposal", async () => {
+    const slate = await scout({}, createFixtureResearcher({ prospects: { kind: "budget-exhausted" } }), opts);
     assert.deepEqual(slate, { full: [], rows: [], budgetExhausted: true });
   });
 
-  it("excludes, dedupes and caps proposals at 12", async () => {
-    const names = Array.from({ length: 15 }, (_, i) => `P${i}`);
-    const proposed = [prospect("Seen"), prospect(" p0 "), ...names.map(prospect)];
-    const r = createFixtureResearcher({ prospects: proposed });
-    const slate = await scout({ exclude: ["seen"] }, r, opts);
-    const covered = [...slate.full.map((f) => f.assessment.prospect.name), ...slate.rows.map((x) => x.name)];
-    assert.equal(covered.length, 12);
-    assert.equal(new Set(covered.map((n) => n.trim().toLowerCase())).size, 12);
-    assert.ok(!covered.includes("Seen"));
+  it("excludes names from earlier Slates and de-duplicates by trimmed, case-folded name", async () => {
+    const r = createFixtureResearcher({ prospects: [prospect("Old"), prospect("new"), prospect(" NEW ")], lenses: {} });
+    await scout({ exclude: [" old "] }, r, opts);
+    assert.deepEqual(r.calls.filter((c) => c.startsWith("access:")), ["access:new"]);
   });
 
-  it("gives a full entry only to Prospects with a valid experiment ($100 / 14 days)", async () => {
-    const withExp = (over: Partial<ValidationExperiment>): Table =>
-      good({
-        "time-to-first-dollar": {
-          lens: "time-to-first-dollar",
-          evidence: [],
-          days: meas(30),
-          experiment: experiment(over),
-        },
-      });
-    const r = createFixtureResearcher({
-      prospects: ["ok100", "ok14", "over101", "over15"].map(prospect),
-      lenses: {
-        ok100: withExp({ costUsd: 100 }),
-        ok14: withExp({ durationDays: 14 }),
-        over101: withExp({ costUsd: 101 }),
-        over15: withExp({ durationDays: 15 }),
-      },
-    });
-    const slate = await scout({}, r, opts);
-    const fullNames = slate.full.map((f) => f.assessment.prospect.name).sort();
-    assert.deepEqual(fullNames, ["ok100", "ok14"]);
-    const row = slate.rows.find((x) => x.name === "over101");
-    assert.ok(row && row.rank !== null);
-    assert.match(row.note, /no valid validation experiment/);
+  it("proposes at most 12 Prospects", async () => {
+    const r = createFixtureResearcher({ prospects: names(15).map((n) => prospect(n)) });
+    await scout({}, r, opts);
+    assert.equal(r.calls.filter((c) => c.startsWith("access:")).length, 12);
   });
 
-  it("caps full entries at three", async () => {
-    const names = ["A", "B", "C", "D"];
-    const lenses: Record<string, Partial<Table>> = {};
-    names.forEach((n) => (lenses[n] = good()));
-    const r = createFixtureResearcher({ prospects: names.map(prospect), lenses });
-    const slate = await scout({}, r, opts);
-    assert.equal(slate.full.length, 3);
-    assert.equal(slate.rows.length, 1);
-    assert.equal(slate.rows[0].rank, 4);
+  it("makes at most 34 researcher calls for a full proposal", async () => {
+    const r = createFixtureResearcher(rising(12));
+    await scout({}, r, opts);
+    assert.equal(r.calls.filter((c) => c !== "propose").length, 12 + 12 + 5 + 5);
   });
 });
 
-describe("profit kill (month-6 profit high bound <= 0)", () => {
-  it("kills with the evidenced-loss reason when yield and reach are evidenced and profit.high <= 0", async () => {
-    // revenue high = 0.001 * 2000 = 2, below the run cost low: profit.high < 0 with both inputs evidenced.
-    const a = await assessTable({
-      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
-    });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
-    assert.ok(a.profit.high <= 0);
-  });
-
-  it("kills with the no-evidenced-revenue reason when yield is unevidenced", async () => {
-    const a = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("kills with the no-evidenced-revenue reason when reach is unevidenced", async () => {
-    const reach = { ...good().reach, needsAudience: false, incumbentsOwnResults: true, reach: null } as LensEvidence;
-    const a = await assessTable({ reach });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("does not kill a Prospect whose profit.high is above zero", async () => {
-    const a = await assessTable({});
-    assert.ok(a.profit.high > 0);
-    assert.equal(a.killedBy, null);
-  });
-
-  it("keeps a fatal Lens as the killer even when profit.high <= 0", async () => {
-    const a = await assessTable({
-      demand: { lens: "demand", evidence: [], demandSignal: meas(0) },
-      yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null },
-    });
-    assert.equal(a.killedBy?.lens, "demand");
-  });
-
-  it("does not kill when reach or yield was never reached", async () => {
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() }, callBudget: 3 });
-    const a = await assess(prospect("P"), r, opts);
-    assert.equal(lensOf(a, "yield")?.verdict, "not-run");
-    assert.ok(a.profit.high <= 0);
-    assert.equal(a.killedBy, null);
-  });
-
-  it("renders the two reasons differently on the Slate row and in the Assessment", async () => {
-    const loss = await assessTable({
-      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) },
-    });
-    const gap = await assessTable({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } });
-    assert.notEqual(renderAssessment(loss), renderAssessment(gap));
-    assert.match(renderAssessment(loss), new RegExp(EVIDENCED_LOSS_REASON.slice(0, 20)));
-    const slate = await scout(
-      {},
-      createFixtureResearcher({
-        prospects: [prospect("P"), prospect("Q")],
-        lenses: {
-          P: good({ yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.001), runCostFloor: meas(0) } }),
-          Q: good({ yield: { lens: "yield", evidence: [], yieldPerUnit: null, runCostFloor: null } }),
-        },
-      }),
-      opts,
-    );
-    assert.equal(slate.full.length, 0);
-    const notes = slate.rows.map((x) => x.note);
-    assert.ok(notes.includes(`killed by profit: ${EVIDENCED_LOSS_REASON}`));
-    assert.ok(notes.includes(`killed by profit: ${NO_EVIDENCED_REVENUE_REASON}`));
-  });
-
-  it("kills with the evidenced-loss reason when a derived yield and a derived reach leave profit.high <= 0", async () => {
-    // Derived reach high 3000 at a derived yield high of 0.002: revenue high 6, under the run cost low of 20.
-    const a = await assessTable({
-      reach: reachFrom([BIG, SMALL]),
-      yield: {
-        lens: "yield",
-        evidence: [],
-        yieldPerUnit: null,
-        factors: [factor("price", 1, 2), factor("conversion", 0.0005, 0.001)],
-        runCostFloor: meas(0),
-      },
-    });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: EVIDENCED_LOSS_REASON });
-  });
-
-  it("kills an own-capital Prospect with no cited yield for no evidenced revenue", async () => {
-    // Capacity is evidenced and comparables are supplied, but an own-capital yield has no factors to fall back on.
-    const reach = { ...good().reach, needsAudience: false, comparables: [BIG, SMALL] } as LensEvidence;
-    const a = await assessTable({ reach, yield: yieldFrom(undefined) });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-});
-
-describe("yield from cited factors", () => {
-  const priorReach: ResultMap = { reach: evaluateLens("reach", good().reach, {}, NOW) };
-  const yieldLens = (ev: LensEvidence) => evaluateLens("yield", ev, priorReach, NOW);
-
-  it("multiplies the low bounds and the high bounds of evidenced factors into the yield", () => {
-    const ev = yieldFrom([PRICE, CONVERSION]);
-    assert.ok(ev.lens === "yield");
-    assert.deepEqual(effectiveYield(ev, NOW).value, {
-      low: PRICE.low * CONVERSION.low,
-      high: PRICE.high * CONVERSION.high,
-      derived: true,
-    });
-  });
-
-  it("records on the Yield result the value the one yield derivation computes", () => {
-    const ev = yieldFrom([PRICE, CONVERSION]);
-    assert.ok(ev.lens === "yield");
-    assert.deepEqual(yieldLens(ev).effective, effectiveYield(ev, NOW).value);
-  });
-
-  it("passes the Yield Lens with no gap when every factor is evidenced", () => {
-    const r = yieldLens(yieldFrom([PRICE, CONVERSION]));
-    assert.equal(r.verdict, "pass");
-    assert.deepEqual(r.gaps, []);
-  });
-
-  it("folds the factor-derived yield into the month-6 profit range", async () => {
-    const a = await assessTable({ yield: yieldFrom([PRICE, CONVERSION]) });
-    // Reach 1000..2000 at the derived yield, less run cost 20..30.
-    assert.deepEqual(a.profit, {
-      low: PRICE.low * CONVERSION.low * 1000 - 30,
-      high: PRICE.high * CONVERSION.high * 2000 - 20,
-    });
-    assert.equal(a.killedBy, null);
-  });
-
-  it("ranks on the factor-derived yield in the provisional score", () => {
-    const results: ResultMap = {};
-    const table = good({ yield: yieldFrom([PRICE, CONVERSION]) });
-    for (const lens of ["hydra-fit", "reach", "yield"] as const) {
-      results[lens] = evaluateLens(lens, table[lens], results, NOW);
-    }
-    // Revenue low (derived yield low x reach low 1000) over the 2% build cost.
-    assert.equal(provisionalScore(results, NOW), (PRICE.low * CONVERSION.low * 1000) / 2);
-  });
-
-  it("uses an evidenced direct yield unchanged when factors are also present", async () => {
-    const direct = meas(1, 2);
-    const a = await assessTable({ yield: yieldFrom([PRICE, CONVERSION], direct) });
-    assert.deepEqual(lensOf(a, "yield")?.effective, { low: direct.low, high: direct.high, derived: false });
-  });
-
-  it("uses a negative direct yield unchanged when factors are also present", () => {
-    const direct = meas(-0.164, -0.011);
-    const r = yieldLens(yieldFrom([PRICE, CONVERSION], direct));
-    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
-    assert.equal(r.reason, "yield is not positive");
-  });
-
-  it("leaves the yield unevidenced when one factor fails the evidence rule", async () => {
-    const a = await assessTable({ yield: yieldFrom([PRICE, factor("conversion", 0.02, 0.05, STALE)]) });
-    assert.equal(lensOf(a, "yield")?.verdict, "unknown");
-    assert.equal(lensOf(a, "yield")?.effective, undefined);
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("names the failing factor by its label in the evidence gap", () => {
-    const r = yieldLens(yieldFrom([PRICE, factor("conversion", 0.02, 0.05, STALE)]));
-    const named = r.gaps.filter((g) => g.field.includes(CONVERSION.label));
-    assert.deepEqual(named.map((g) => g.reason), ["stale-date"]);
-    assert.ok(!r.gaps.some((g) => g.field.includes(PRICE.label)));
-  });
-
-  it("rejects a negative factor as a gap, never a multiplicand", () => {
-    const r = yieldLens(yieldFrom([PRICE, factor("refunds", -1, 2)]));
-    assert.equal(r.effective, undefined);
-    assert.ok(r.gaps.some((g) => g.field.includes("refunds") && g.reason === "bad-number"));
-  });
-
-  it("gives an empty factor list with no direct yield the verdict and gaps of a null yield", () => {
-    const empty = yieldLens(yieldFrom([]));
-    assert.equal(empty.verdict, "unknown");
-    assert.equal(empty.reason, "yield or run-cost floor unsourced");
-    assert.deepEqual(empty.gaps, [{ lens: "yield", field: "yieldPerUnit", reason: "missing" }]);
-    const absent = yieldLens(yieldFrom(undefined));
-    assert.deepEqual([absent.verdict, absent.reason, absent.gaps], [empty.verdict, empty.reason, empty.gaps]);
-  });
-
-  it("ignores a malformed direct yield beside fully evidenced factors, with no gap", () => {
-    const r = yieldLens(yieldFrom([PRICE, CONVERSION], meas(0.5, -0.5)));
-    assert.equal(r.effective?.derived, true);
-    assert.deepEqual(r.gaps, []);
-  });
-});
-
-describe("reach from named comparables", () => {
-  const reachLens = (ev: LensEvidence) => evaluateLens("reach", ev, {}, NOW);
-  /** One comparable short of the minimum a reach can be derived from. */
-  const tooFew = Array.from({ length: MIN_COMPARABLES - 1 }, (_, i) => comparable(`lone-${i}`, 1000 + i));
-
-  it("derives a reach whose high bound is the smallest evidenced comparable's low bound", () => {
-    const ev = reachFrom([BIG, SMALL]);
-    assert.ok(ev.lens === "reach");
-    const { value } = effectiveReach(ev, NOW);
-    assert.equal(value?.high, SMALL.low);
-    assert.equal(value?.derived, true);
-  });
-
-  it("records on the Reach result the value the one reach derivation computes", () => {
-    const ev = reachFrom([BIG, SMALL]);
-    assert.ok(ev.lens === "reach");
-    assert.deepEqual(reachLens(ev).effective, effectiveReach(ev, NOW).value);
-  });
-
-  it("sets the derived reach low bound to the high bound times the new-entrant share", () => {
-    const r = reachLens(reachFrom([BIG, SMALL]));
-    assert.equal(r.effective?.low, SMALL.low * NEW_ENTRANT_SHARE);
-    // A share below 1 keeps the pessimistic bound under the smallest comparable.
-    assert.ok((r.effective?.low ?? Number.NaN) < SMALL.low);
-  });
-
-  it("passes the Reach Lens with no gap on a derived reach", () => {
-    const r = reachLens(reachFrom([BIG, SMALL]));
-    assert.equal(r.verdict, "pass");
-    assert.deepEqual(r.gaps, []);
-  });
-
-  it("leaves a comparable that fails the evidence rule out of the derivation", () => {
-    const r = reachLens(reachFrom([BIG, comparable("tiny-but-stale", 10, 10, STALE), SMALL]));
-    assert.equal(r.effective?.high, SMALL.low);
-  });
-
-  it("uses an evidenced direct reach unchanged when comparables are also present", () => {
-    const direct = meas(1000, 2000);
-    const r = reachLens(reachFrom([BIG, SMALL], { reach: direct }));
-    assert.deepEqual(r.effective, { low: direct.low, high: direct.high, derived: false });
-  });
-
-  it("leaves reach unevidenced with a too-few-comparables gap below the minimum", () => {
-    const r = reachLens(reachFrom(tooFew));
-    assert.equal(r.verdict, "unknown");
-    assert.equal(r.effective, undefined);
-    assert.ok(r.gaps.some((g) => g.field === "comparables" && g.reason.startsWith("too-few-comparables")));
-  });
-
-  it("does not count a comparable that fails the evidence rule towards the minimum", () => {
-    const r = reachLens(reachFrom([...tooFew, comparable("stale", 5000, 5000, STALE)]));
-    assert.equal(r.effective, undefined);
-    assert.ok(r.gaps.some((g) => g.field === "comparables"));
-  });
-
-  it("kills a Prospect whose reach has too few comparables for no evidenced revenue", async () => {
-    const a = await assessTable({ reach: reachFrom(tooFew) });
-    assert.deepEqual(a.killedBy, { lens: "profit", reason: NO_EVIDENCED_REVENUE_REASON });
-  });
-
-  it("ignores comparables when the business needs no audience", () => {
-    const r = reachLens(reachFrom([BIG, SMALL], { needsAudience: false }));
-    assert.equal(r.effective, undefined);
-    assert.deepEqual(r.gaps, [{ lens: "reach", field: "reach", reason: "missing" }]);
-  });
-
-  it("folds the comparable-derived reach into the month-6 profit range", async () => {
-    const a = await assessTable({ reach: reachFrom([BIG, SMALL]) });
-    // Yield 1..2 on the derived reach, less run cost 20..30.
-    assert.deepEqual(a.profit, { low: SMALL.low * NEW_ENTRANT_SHARE - 30, high: 2 * SMALL.low - 20 });
-    assert.equal(a.killedBy, null);
-  });
-
-  it("compares the run-cost floor against the comparable-derived reach in the Yield Lens", async () => {
-    // Derived reach high is 3000: a yield high of 0.003 earns 9, under the floor of 10.
-    const a = await assessTable({
-      reach: reachFrom([BIG, SMALL]),
-      yield: { lens: "yield", evidence: [], yieldPerUnit: meas(0, 0.003), runCostFloor: meas(10) },
-    });
-    assert.deepEqual(a.killedBy, { lens: "yield", reason: "yield x realistic reach is below run cost" });
-  });
-});
-
-describe("researcher seam and call budget", () => {
-  const onePerLens = LENSES.map((lens) => `${lens}:P`);
-
-  it("makes exactly one investigate call per Lens when yield and reach are derived", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: { P: good({ reach: reachFrom([BIG, SMALL]), yield: yieldFrom([PRICE, CONVERSION]) }) },
-    });
-    await assess(prospect("P"), r, opts);
-    assert.deepEqual(r.calls, onePerLens);
-  });
-
-  it("makes no second investigate call for a Lens whose yield or reach stayed unevidenced", async () => {
-    const r = createFixtureResearcher({
-      prospects: [],
-      lenses: {
-        P: good({ reach: reachFrom([BIG]), yield: yieldFrom([factor("conversion", 0.02, 0.05, STALE)]) }),
-      },
-    });
-    await assess(prospect("P"), r, opts);
-    assert.deepEqual(r.calls, onePerLens);
-  });
-
-  it("calls the seam as propose(brief) and investigate(lens, prospect), with no further argument", async () => {
-    const inner = createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: good() } });
-    // One key per seam method: a third method on the seam is a type error here.
-    const arities: Record<keyof ProspectResearcher, number[]> = { propose: [], investigate: [] };
-    const spy: ProspectResearcher = {
-      propose(...args: [Brief]) {
-        arities.propose.push(args.length);
-        return inner.propose(...args);
-      },
-      investigate(...args: [Lens, Prospect]) {
-        arities.investigate.push(args.length);
-        return inner.investigate(...args);
-      },
-    };
-    await scout({}, spy, opts);
-    assert.deepEqual(arities.propose, [1]);
-    assert.deepEqual(arities.investigate, LENSES.map(() => 2));
-  });
-});
-
-describe("the Slate shows its working", () => {
-  const derivedTable = (): Table => good({ reach: reachFrom([BIG, SMALL]), yield: yieldFrom([PRICE, CONVERSION]) });
-  const derived = (): Promise<Assessment> => assessTable(derivedTable());
-  const lineWith = (md: string, text: string) => md.split("\n").find((l) => l.includes(text)) ?? "";
-  /** The evidence bullet that reports a derived value for `lens`, or "" when there is none. */
-  const derivedLine = (md: string, lens: "yield" | "reach") =>
-    md.split("\n").find((l) => l.startsWith(`  - ${lens}`) && l.includes("derived")) ?? "";
-
-  it("lists every yield factor with its label, URL, retrieval date and quote", async () => {
-    const md = renderAssessment(await derived());
-    for (const f of [PRICE, CONVERSION]) {
-      const line = lineWith(md, f.url);
-      for (const part of [f.label, f.retrievedAt, f.quote]) assert.ok(line.includes(part), `${f.label}: ${part}`);
-    }
-  });
-
-  it("lists every reach comparable with its name, URL, retrieval date and quote", async () => {
-    const md = renderAssessment(await derived());
-    for (const c of [BIG, SMALL]) {
-      const line = lineWith(md, c.url);
-      for (const part of [c.name, c.retrievedAt, c.quote]) assert.ok(line.includes(part), `${c.name}: ${part}`);
-    }
-  });
-
-  it("marks a factor-derived yield as derived and shows its range", async () => {
-    const line = derivedLine(renderAssessment(await derived()), "yield");
-    assert.ok(line.includes(`${PRICE.low * CONVERSION.low} to ${PRICE.high * CONVERSION.high}`), line);
-  });
-
-  it("marks a comparable-derived reach as derived and states the new-entrant share beside it", async () => {
-    const line = derivedLine(renderAssessment(await derived()), "reach");
-    assert.ok(line.includes(`${SMALL.low}`), line);
-    assert.ok(line.includes(`${NEW_ENTRANT_SHARE}`), line);
-  });
-
-  it("does not mark a directly cited yield or reach as derived", async () => {
-    const md = renderAssessment(await assessTable({}));
-    assert.equal(derivedLine(md, "yield"), "");
-    assert.equal(derivedLine(md, "reach"), "");
-  });
-
-  it("shows the factors, the comparables and the derived marks in a full Slate entry", async () => {
-    const slate = await scout(
-      {},
-      createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: derivedTable() } }),
-      opts,
-    );
+describe("scout() Slate", () => {
+  it("gives a full entry to a Prospect whose four researched Lenses pass and whose experiment is valid", async () => {
+    const slate = await scout({}, createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: passing() } }), opts);
     assert.equal(slate.full.length, 1);
-    const md = renderSlate(slate, { date: "2026-12-01" });
-    for (const cited of [PRICE, CONVERSION, BIG, SMALL]) assert.ok(lineWith(md, cited.url).includes(cited.quote));
-    assert.notEqual(derivedLine(md, "yield"), "");
-    assert.ok(derivedLine(md, "reach").includes(`${NEW_ENTRANT_SHARE}`));
+    assert.equal(slate.full[0].rank, 1);
+    assert.deepEqual(slate.rows, []);
+    assert.equal(slate.full[0].experiment.costUsd, 50);
   });
 
-  it("renders a derived value identically at any wall-clock time", async () => {
-    const a = await derived();
-    const rendered = renderAssessment(a);
-    assert.notEqual(derivedLine(rendered, "reach"), "");
-    // Every citation is stale by 2040: a renderer that re-checked evidence against a clock would drop the marks.
-    mock.timers.enable({ apis: ["Date"], now: new Date("2040-01-01T00:00:00Z") });
-    try {
-      assert.equal(renderAssessment(a), rendered);
-    } finally {
-      mock.timers.reset();
+  it("leaves a ranked row, not a full entry, when a researched Lens is unknown, naming the first gap", async () => {
+    const lenses = { P: { ...passing(), economics: economics({ fixedMonthlyCostUsd: null }) } };
+    const slate = await scout({}, createFixtureResearcher({ prospects: [prospect("P")], lenses }), opts);
+    assert.deepEqual(slate.full, []);
+    assert.equal(slate.rows[0].rank, 1);
+    assert.equal(slate.rows[0].note, "ranked 1; economics / fixedMonthlyCostUsd: missing");
+  });
+
+  it("leaves a ranked row naming the lens when a researched Lens was never reached", async () => {
+    const r = createFixtureResearcher({ prospects: [prospect("P")], lenses: { P: passing() }, callBudget: 2 });
+    const slate = await scout({}, r, opts);
+    assert.deepEqual(slate.full, []);
+    assert.equal(slate.rows[0].note, "ranked 1; edge not run");
+  });
+
+  it("leaves a ranked row when the experiment is missing or breaks the cost or duration cap", async () => {
+    for (const x of [null, experiment({ costUsd: 101 }), experiment({ durationDays: 15 }), experiment({ killCriterion: " " })]) {
+      const lenses = { P: { ...passing(), testability: testability({ experiment: x }) } };
+      const slate = await scout({}, createFixtureResearcher({ prospects: [prospect("P")], lenses }), opts);
+      assert.deepEqual(slate.full, [], JSON.stringify(x));
+      assert.equal(slate.rows[0].note, "ranked 1; no valid validation experiment", JSON.stringify(x));
     }
+    const edge100 = { P: { ...passing(), testability: testability({ experiment: experiment({ costUsd: 100, durationDays: 14 }) }) } };
+    const ok = await scout({}, createFixtureResearcher({ prospects: [prospect("P")], lenses: edge100 }), opts);
+    assert.equal(ok.full.length, 1);
+  });
+
+  it("gives at most three full entries and ranks the rest as rows", async () => {
+    const lenses: Record<string, ReturnType<typeof passing>> = {};
+    const ps = ["A", "B", "C", "D"].map((n, i) => {
+      lenses[n] = { ...passing(), edge: edge({ grossEdge: meas(0.0625 + i * 0.0625) }) };
+      return prospect(n);
+    });
+    const slate = await scout({}, createFixtureResearcher({ prospects: ps, lenses }), opts);
+    assert.deepEqual(slate.full.map((e) => [e.rank, e.assessment.prospect.name]), [[1, "D"], [2, "C"], [3, "B"]]);
+    assert.deepEqual(slate.rows.map((r) => [r.name, r.rank, r.note]), [["A", 4, "ranked 4"]]);
+  });
+
+  it("shows no killed Prospect in the ranking and attributes every kill to a Lens", async () => {
+    const lenses = {
+      Dead: { ...passing(), edge: edge({ mechanism: null }) },
+      Live: passing(),
+    };
+    const slate = await scout({}, createFixtureResearcher({ prospects: [prospect("Dead"), prospect("Live")], lenses }), opts);
+    const dead = slate.rows.find((r) => r.name === "Dead");
+    assert.equal(dead?.rank, null);
+    assert.equal(dead?.killedBy?.lens, "edge");
+    assert.equal(slate.full[0].assessment.prospect.name, "Live");
   });
 });
 
-describe("grounded proposals", () => {
-  const names = (n: number) => Array.from({ length: n }, (_, i) => `Existing Product ${i + 1}`);
-  const item = (name: string, comparableNames?: string[]) => ({
-    name,
-    revenueModel: "micro-SaaS",
-    ...(comparableNames ? { comparableNames } : {}),
+describe("ranking", () => {
+  /** An Assessment with only the ranking fields set. */
+  const ranked = (
+    order: number,
+    margin: number | null,
+    days: number | null,
+    synergy: number,
+  ): { assessment: Assessment; order: number } => ({
+    order,
+    assessment: {
+      netEdge: margin === null ? null : { low: margin, high: margin + 1 },
+      daysToVerdict: days === null ? null : { optimistic: 0, pessimistic: days },
+      synergy,
+    } as Assessment,
   });
-  const parsed = (items: unknown[]) => {
-    const r = parseProposal({ prospects: items });
-    if (r.ok === false) assert.fail(r.detail);
-    return r.value;
-  };
+  const order = (xs: ReturnType<typeof ranked>[]) => [...xs].sort(compareRanked).map((x) => x.order);
 
-  it("keeps a proposed item that gives the minimum number of comparable names, carrying them", () => {
-    const v = parsed([item("Grounded", names(MIN_COMPARABLES))]);
-    assert.deepEqual(v.prospects.map((p) => [p.name, p.comparableNames]), [["Grounded", names(MIN_COMPARABLES)]]);
-    assert.deepEqual(v.dropped, []);
+  it("ranks the larger pessimistic edge margin first", () => {
+    assert.deepEqual(order([ranked(0, 0.1, 1, 0), ranked(1, 0.2, 99, 0)]), [1, 0]);
   });
 
-  it("drops a proposed item giving fewer than the minimum comparable names and keeps the other items", () => {
-    const v = parsed([
-      item("Grounded", names(MIN_COMPARABLES)),
-      item("Thin", names(MIN_COMPARABLES - 1)),
-      item("Also grounded", names(MIN_COMPARABLES + 1)),
+  it("ranks an unevidenced margin after every evidenced one, even a negative one", () => {
+    assert.deepEqual(order([ranked(0, null, 1, 3), ranked(1, -5, 99, 0)]), [1, 0]);
+  });
+
+  it("breaks a margin tie by the shorter pessimistic days to a verdict", () => {
+    assert.deepEqual(order([ranked(0, 0.1, 50, 3), ranked(1, 0.1, 10, 0)]), [1, 0]);
+  });
+
+  it("ranks unevidenced days after any evidenced days on a margin tie", () => {
+    assert.deepEqual(order([ranked(0, 0.1, null, 3), ranked(1, 0.1, 1000, 0)]), [1, 0]);
+  });
+
+  it("breaks a margin and days tie by the higher Synergy", () => {
+    assert.deepEqual(order([ranked(0, 0.1, 10, 0), ranked(1, 0.1, 10, 2)]), [1, 0]);
+  });
+
+  it("breaks a full tie by propose order", () => {
+    assert.deepEqual(order([ranked(1, 0.1, 10, 1), ranked(0, 0.1, 10, 1)]), [0, 1]);
+  });
+
+  it("orders a scouted Slate by net-edge margin, then days, then Synergy", async () => {
+    const mk = (gross: number, rate: number) => ({
+      ...passing(),
+      edge: edge({ grossEdge: meas(gross) }),
+      testability: testability({ tradesPerDay: meas(rate) }),
+    });
+    const lenses = { Slow: mk(0.125, 1), Fast: mk(0.125, 2), Big: mk(0.25, 1) };
+    const ps = ["Slow", "Fast", "Big"].map((n) => prospect(n));
+    const slate = await scout({}, createFixtureResearcher({ prospects: ps, lenses }), opts);
+    assert.deepEqual(slate.full.map((e) => e.assessment.prospect.name), ["Big", "Fast", "Slow"]);
+  });
+});
+
+describe("foldAssessment", () => {
+  it("computes Synergy for a Prospect that no researched Lens reached", () => {
+    const csb = LISTED_TARGET_PROFILES[0].profile;
+    const a = foldAssessment({ name: "P", profile: csb }, {}, 0, false);
+    assert.equal(a.synergy, 3);
+    assert.equal(a.lenses.find((l) => l.lens === "synergy")?.verdict, "pass");
+    assert.equal(a.lenses.find((l) => l.lens === "access")?.verdict, "not-run");
+  });
+
+  it("records the net-edge margin and the days to a verdict from the Lens results", async () => {
+    const a = await assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: passing() } }), opts);
+    assert.deepEqual(a.netEdge, { low: 0.0625, high: 0.0625 });
+    assert.deepEqual(a.daysToVerdict, { optimistic: 180, pessimistic: 180 });
+  });
+});
+
+describe("proposal and Lens parsing", () => {
+  const item = (name: string, profile: unknown) => ({ name, profile });
+
+  it("keeps complete items and drops incomplete or out-of-list ones, naming the failing fields", () => {
+    const parsed = parseProposal({
+      prospects: [
+        item("Good", FREE),
+        item("No venue", { ...FREE, venue: "" }),
+        item("Off list", { ...FREE, instrumentClass: "stamps" }),
+        { name: "No profile" },
+        "not an object",
+      ],
+    });
+    assert.ok(parsed.ok);
+    assert.deepEqual(parsed.value.prospects.map((p) => p.name), ["Good"]);
+    assert.deepEqual(parsed.value.dropped, [
+      { name: "No venue", fields: ["profile.venue"] },
+      { name: "Off list", fields: ["profile.instrumentClass"] },
+      { name: "No profile", fields: ["profile"] },
+      { name: "item 5", fields: ["(item)"] },
     ]);
-    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded", "Also grounded"]);
-    assert.deepEqual(v.dropped.map((d) => d.name), ["Thin"]);
   });
 
-  it("drops a proposed item with no comparable-names list without failing the proposal", () => {
-    const v = parsed([item("No list"), item("Grounded", names(MIN_COMPARABLES))]);
-    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
-    assert.deepEqual(v.dropped.map((d) => d.name), ["No list"]);
+  it("accepts every member of both closed lists, other included", () => {
+    for (const edgeSource of EDGE_SOURCES) {
+      assert.ok(parseProposal({ prospects: [item("P", { ...FREE, edgeSource })] }).ok, edgeSource);
+    }
+    for (const instrumentClass of INSTRUMENT_CLASSES) {
+      const parsed = parseProposal({ prospects: [item("P", { ...FREE, instrumentClass })] });
+      assert.ok(parsed.ok && parsed.value.prospects.length === 1, instrumentClass);
+    }
+    assert.ok(EDGE_SOURCES.includes("other") && INSTRUMENT_CLASSES.includes("other"));
   });
 
-  it("counts a blank or repeated comparable name once", () => {
-    const padded = [...names(MIN_COMPARABLES - 1), "  ", names(1)[0].toUpperCase()];
-    assert.ok(padded.length >= MIN_COMPARABLES);
-    assert.deepEqual(parsed([item("Padded", padded)]).dropped.map((d) => d.name), ["Padded"]);
+  it("rejects a proposal that is not an object with a prospects array", () => {
+    assert.equal(parseProposal({ prospects: "nope" }).ok, false);
+    assert.equal(parseProposal(null).ok, false);
   });
 
-  it("never researches a proposal item the parser dropped", async () => {
+  it("strips a verdict the researcher volunteers and rejects another Lens's answer", () => {
+    const parsed = parseLensEvidence("economics", { lens: "economics", evidence: [], fixedMonthlyCostUsd: null, verdict: "pass" });
+    assert.ok(parsed.ok);
+    assert.equal("verdict" in parsed.value, false);
+    assert.equal(parseLensEvidence("economics", { lens: "edge", evidence: [] }).ok, false);
+  });
+
+  it("drops dropped proposal items in the fixture researcher the way the production parser does", async () => {
     const r = createFixtureResearcher({
       prospects: [],
-      proposalJson: { prospects: [item("Grounded", names(MIN_COMPARABLES)), item("Thin", [])] },
+      proposalJson: { prospects: [item("Good", FREE), item("Bad", { ...FREE, venue: " " })] },
     });
-    const slate = await scout({}, r, opts);
-    assert.deepEqual(r.dropped, ["Thin"]);
-    assert.deepEqual(slate.rows.map((x) => x.name), ["Grounded"]);
-    assert.ok(!r.calls.some((c) => c.endsWith(":Thin")));
-  });
-
-  it("assesses an operator pitch that carries no comparable names through every Lens", async () => {
-    const r = createFixtureResearcher({ prospects: [], lenses: { P: good() } });
-    const pitch: Prospect = { name: "P", revenueModel: "affiliate" };
-    const a = await assess(pitch, r, opts);
-    assert.deepEqual(r.calls, LENSES.map((lens) => `${lens}:P`));
-    assert.ok(a.lenses.every((l) => l.verdict === "pass"));
-  });
-
-  it("reads a null comparable-names list as empty, dropping that item and keeping the others", () => {
-    const v = parsed([
-      { name: "Null list", revenueModel: "ads", comparableNames: null },
-      item("Grounded", names(MIN_COMPARABLES)),
-    ]);
-    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
-    assert.deepEqual(v.dropped, [{ name: "Null list", comparableCount: 0 }]);
-  });
-
-  it("reads a comparable-names list holding a malformed entry as empty, keeping the other items", () => {
-    const v = parsed([
-      { name: "Bad entry", revenueModel: "ads", comparableNames: [...names(MIN_COMPARABLES), 7] },
-      item("Grounded", names(MIN_COMPARABLES)),
-    ]);
-    assert.deepEqual(v.prospects.map((p) => p.name), ["Grounded"]);
-    assert.deepEqual(v.dropped, [{ name: "Bad entry", comparableCount: 0 }]);
-  });
-
-  it("reports the item whose comparable-names list held a malformed entry as a discarded list", () => {
-    const v = parsed([
-      { name: "Bad entry", revenueModel: "ads", comparableNames: [...names(MIN_COMPARABLES), 7] },
-      item("Grounded", names(MIN_COMPARABLES)),
-    ]);
-    assert.deepEqual(v.discardedLists, ["Bad entry"]);
-  });
-
-  it("reports the item whose comparable-names value is not a list as a discarded list", () => {
-    const v = parsed([{ name: "Not a list", revenueModel: "ads", comparableNames: "Acme, Beta" }]);
-    assert.deepEqual(v.discardedLists, ["Not a list"]);
-  });
-
-  it("reports no discarded list for a proposal item whose comparable-names list is null or absent", () => {
-    const v = parsed([{ name: "Null list", revenueModel: "ads", comparableNames: null }, item("No list")]);
-    assert.deepEqual(v.discardedLists, []);
+    const out = await r.propose({});
+    assert.deepEqual((out as Prospect[]).map((p) => p.name), ["Good"]);
+    assert.deepEqual(r.dropped, ["Bad"]);
   });
 });
 
-describe("a researcher answer with an unusable list", () => {
-  const parsedAnswer = (lens: Lens, raw: unknown) => {
-    const r = parseLensEvidence(lens, raw);
-    if (r.ok === false) assert.fail(r.detail);
-    return r;
-  };
-  const answer = (lens: Lens, raw: unknown): Record<string, unknown> =>
-    parsedAnswer(lens, raw).value as unknown as Record<string, unknown>;
-  const reach = good().reach;
-  const yld = good().yield;
-
-  it("reports a Reach comparables list holding a malformed entry as discarded", () => {
-    const r = parsedAnswer("reach", { ...reach, comparables: [BIG, { name: "no size" }] });
-    assert.deepEqual(r.discardedLists, ["comparables"]);
+describe("rendering", () => {
+  it("renders the edge, cost, margin, required-trade and days figures with each citation for a passing Prospect", async () => {
+    const a = await assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: passing() } }), opts);
+    const md = renderAssessment(a);
+    assert.match(md, /Trading profile: edge source volatility-premium; instrument class equity-option; venue CBOE/);
+    assert.match(md, /Edge per trade: gross 0\.0625; round-trip cost 0; net margin 0\.0625\./);
+    assert.match(md, /Required trades: 90 optimistic, 90 pessimistic\. Days to a verdict: 180 optimistic, 180 pessimistic\./);
+    assert.match(md, /gross edge per trade: 0\.0625 — https:\/\/example\.com\/source \(retrieved 2026-11-01\): "a quoted passage"/);
+    assert.match(md, /mechanism: retail overpays for tail insurance/);
   });
 
-  it("reports a Yield factors list holding a malformed entry as discarded", () => {
-    const r = parsedAnswer("yield", { ...yld, factors: [PRICE, { label: "no number" }] });
-    assert.deepEqual(r.discardedLists, ["factors"]);
+  it("says the figures are unevidenced instead of printing numbers the core did not accept", async () => {
+    const a = await assess(prospect("P"), createFixtureResearcher({ prospects: [] }), opts);
+    const md = renderAssessment(a);
+    assert.match(md, /Edge per trade: unevidenced\./);
+    assert.match(md, /Required trades and days to a verdict: unevidenced\./);
+    assert.match(md, /Evidence gaps:/);
   });
 
-  it("reports a Yield factors value that is not a list as discarded", () => {
-    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: "price times conversion" }).discardedLists, ["factors"]);
+  it("names a bound whose net edge is not positive as never answerable", async () => {
+    const flat = { ...passing(), edge: edge({ grossEdge: meas(-0.0625, 0.0625) }) };
+    const a = await assess(prospect("P"), createFixtureResearcher({ prospects: [], lenses: { P: flat } }), opts);
+    assert.match(renderAssessment(a), /pessimistic: unbounded \(net edge at or below zero\) trades required, 0 usable history, never/);
   });
 
-  it("reports nothing discarded for a null or absent Reach comparables list", () => {
-    assert.deepEqual(parsedAnswer("reach", { ...reach, comparables: null }).discardedLists, []);
-    assert.deepEqual(parsedAnswer("reach", reach).discardedLists, []);
-  });
-
-  it("reports nothing discarded for a null or absent Yield factors list", () => {
-    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: null }).discardedLists, []);
-    assert.deepEqual(parsedAnswer("yield", yld).discardedLists, []);
-  });
-
-  it("reports nothing discarded for a well-formed list", () => {
-    assert.deepEqual(parsedAnswer("yield", { ...yld, factors: [PRICE, CONVERSION] }).discardedLists, []);
-  });
-
-  it("gives each answer whose list read as empty its own empty list", () => {
-    const first = answer("yield", { ...yld, factors: null });
-    const second = answer("yield", { ...yld, factors: null });
-    assert.notEqual(first.factors, second.factors);
-  });
-
-  it("reads a null Reach comparables list as empty and keeps the cited direct reach and the flags", () => {
-    assert.deepEqual(answer("reach", { ...reach, comparables: null }), { ...reach, comparables: [] });
-  });
-
-  it("reads a Reach comparables list holding a malformed entry as empty and keeps the cited direct reach", () => {
-    assert.deepEqual(answer("reach", { ...reach, comparables: [BIG, { name: "no size" }] }), {
-      ...reach,
-      comparables: [],
-    });
-  });
-
-  it("reads a null Yield factors list as empty and keeps the cited direct yield and run-cost floor", () => {
-    assert.deepEqual(answer("yield", { ...yld, factors: null }), { ...yld, factors: [] });
-  });
-
-  it("reads a Yield factors list holding a malformed entry as empty and keeps the cited direct yield", () => {
-    assert.deepEqual(answer("yield", { ...yld, factors: [PRICE, { label: "no number" }] }), { ...yld, factors: [] });
-  });
-
-  it("still rejects an answer whose other fields are malformed", () => {
-    assert.equal(parseLensEvidence("yield", { ...yld, factors: null, runCostFloor: "cheap" }).ok, false);
+  it("renders a Slate row with the profile summary and the killing lens, and a banner on an exhausted budget", async () => {
+    const csb = LISTED_TARGET_PROFILES[0].profile;
+    const r = createFixtureResearcher({ prospects: [{ name: "Twin", profile: csb }] });
+    const slate = await scout({}, r, opts);
+    const md = renderSlate({ ...slate, budgetExhausted: true }, { date: "2026-12-01", brief: { seeds: ["fx"] } });
+    assert.match(md, /Seeds: fx\./);
+    assert.match(md, /Budget exhausted/);
+    assert.match(md, /\| Twin \| price-pattern \/ crypto \/ Coinbase Advanced Trade \/ intraday \| killed by distinctness:/);
   });
 });

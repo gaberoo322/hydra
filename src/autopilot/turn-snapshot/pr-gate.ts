@@ -55,6 +55,7 @@
  * `DegradedMarker` plus a stderr note naming the same reason code.
  */
 import { DEGRADE, type Classified, type CollectorOutcome, type DegradeReason, type DegradedMarker } from "./collector.ts";
+import { rowNumberSet } from "./json-values.ts";
 import { DEFAULT_NOPR_RESUME_QUIESCENCE_SECONDS, type PrPick } from "./dev-resume.ts";
 import { type GhJsonRead, type TurnSnapshotGithub } from "./github-port.ts";
 import type { QaVerdictRunner } from "./host-port.ts";
@@ -85,6 +86,12 @@ export const PR_GATE_COLLECTOR = "pr-gate";
 
 export interface PrGateSnapshot {
   readonly inflight: InflightRefs;
+  /**
+   * #6170: P, every open Orchestrator PR number (ascending, distinct) — the set the
+   * dev_orch zero-yield back-off compares by value. `null` when the PR-list read
+   * failed: an unreadable set must never read as `[]`.
+   */
+  readonly openPrNumbers: readonly number[] | null;
   readonly dirty: readonly number[];
   readonly unchecked: readonly number[];
   readonly behind: readonly number[];
@@ -322,9 +329,12 @@ export async function collectPrGate(deps: PrGateDeps): Promise<CollectorOutcome<
   // 6. #5253: the two-phase dirty arm's predicate - AT MOST one guard run, for the single dirty pick.
   const dirtyFixFailPr = await collectDirtyFixFailPr(classified.value.dirtyFix, deps.host, notes);
 
+  // #6170 INV-8: a page that fills the limit may be truncated, so P is null, never a partial set.
+  const openPrNumbers = payload.kind === "ok" && Array.isArray(payload.data) && payload.data.length < limit ? rowNumberSet(payload.data) : null;
+
   return {
     collector: PR_GATE_COLLECTOR,
-    value: { inflight, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
+    value: { inflight, openPrNumbers, ...classified.value, qaVerdictRecheck, dirtyFixFailPr },
     degraded,
     notes,
   };
@@ -334,6 +344,7 @@ export async function collectPrGate(deps: PrGateDeps): Promise<CollectorOutcome<
 export function prGateFallbackSnapshot(reason: DegradeReason): PrGateSnapshot {
   return {
     inflight: EMPTY_INFLIGHT,
+    openPrNumbers: null,
     dirty: [],
     unchecked: [],
     behind: [],

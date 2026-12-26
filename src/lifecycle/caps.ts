@@ -128,11 +128,20 @@ export const CAP_RESET_PREFIX = "Hydra-Cap-Reset:";
  * An operator exit from either restarts every Cap Arm (ADR-0047 D6). Callers ask
  * `resetsCapsOnExit`, never a literal list.
  */
-const CAP_RESET_EXIT_STATES = ["parked", "ready-for-human"] as const;
+export const CAP_RESET_EXIT_STATES = ["parked", "ready-for-human"] as const;
 
 /** True when leaving `state` restarts the Cap Arms (one predicate for the board route and reconcile). */
 export function resetsCapsOnExit(state: string): boolean {
   return (CAP_RESET_EXIT_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * The one home of the release rule: a move that takes an item out of a cap-resetting hold
+ * (`removed` = the states the move drops) and does not close it. The board route posts the
+ * reset marker on it, and the Builder Health rescue reader counts it as a rescue.
+ */
+export function leavesCapHold(removed: readonly string[], to: string): boolean {
+  return removed.some(resetsCapsOnExit) && to !== "closed";
 }
 
 const RESET_LINE_RE = /^Hydra-Cap-Reset:[ \t]+by=(\S+)[ \t]+ts=(\S+)[ \t]*\r?$/;

@@ -46,6 +46,7 @@ import {
   worklessWindowSec,
   bumpWorklessStreak,
   resetWorklessStreak,
+  clearWorklessBackoff,
 } from "../src/redis/workless-hint.ts";
 import { overlayWorklessEligibility, projectEligibility } from "../src/cost/eligibility.ts";
 import type { UsageSnapshot } from "../src/cost/index.ts";
@@ -349,5 +350,30 @@ describe("workless streak Redis accessor (issue #6185)", () => {
     const ttl = await redis.ttl(redisKeys.autopilotWorklessStreak());
     assert.ok(ttl > 0 && ttl <= WORKLESS_BACKOFF_CEILING_DEFAULT_SEC * 2, `ttl ${ttl}`);
     assert.ok(ttl > WORKLESS_BACKOFF_CEILING_DEFAULT_SEC, `ttl ${ttl} outlives the ceiling`);
+  });
+});
+
+describe("workless back-off clear accessor (issue #6232)", () => {
+  const cleanBoth = async () => {
+    await redis.del(redisKeys.autopilotWorklessUntil(), redisKeys.autopilotWorklessStreak());
+  };
+  beforeEach(cleanBoth);
+  after(cleanBoth);
+
+  test("clearWorklessBackoff removes both the hint and the streak", async () => {
+    await setWorklessUntil(Date.now() + 600_000);
+    await bumpWorklessStreak();
+    await clearWorklessBackoff();
+    assert.equal(await redis.get(redisKeys.autopilotWorklessUntil()), null);
+    assert.equal(await redis.get(redisKeys.autopilotWorklessStreak()), null);
+  });
+
+  test("defaultSeamDeps binds the clear port to clearWorklessBackoff", async () => {
+    const { defaultSeamDeps } = await import("../src/lifecycle/seam-deps.ts");
+    await setWorklessUntil(Date.now() + 600_000);
+    await bumpWorklessStreak();
+    await defaultSeamDeps().clearWorklessBackoff?.();
+    assert.equal(await redis.get(redisKeys.autopilotWorklessUntil()), null);
+    assert.equal(await redis.get(redisKeys.autopilotWorklessStreak()), null);
   });
 });

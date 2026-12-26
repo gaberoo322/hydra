@@ -4,6 +4,7 @@
     "branch": [],
     "body": []
   },
+  "openPrNumbers": [],
   "dirty": [],
   "unchecked": [],
   "behind": [],
@@ -31,14 +32,14 @@
       "surface": []
     }
   },
-  "qaVerdictRecheck": {
-    "ok": true,
-    "value": []
-  },
-  "dirtyFixFailPr": null,
   "parkedIssues": {
     "ok": true,
     "value": {}
   },
-  "parkedPrs": {}
+  "parkedPrs": {},
+  "qaVerdictRecheck": {
+    "ok": true,
+    "value": []
+  },
+  "dirtyFixFailPr": null
 }

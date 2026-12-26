@@ -1,0 +1,1 @@
+- fix: clear the autopilot workless back-off when an issue reaches ready-for-agent (#6232)

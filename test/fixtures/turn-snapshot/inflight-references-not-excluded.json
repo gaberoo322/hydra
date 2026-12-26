@@ -89,6 +89,8 @@
       ]
     ],
     "sleeps": [],
-    "values": {}
+    "values": {
+      "openPrNumbers": null
+    }
   }
 }
