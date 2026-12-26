@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { MIN_COMPARABLES } from "./lenses.ts";
-import type { Lens, LensEvidence, Prospect } from "./types.ts";
+import { EDGE_SOURCES, INSTRUMENT_CLASSES } from "./types.ts";
+import type { LensEvidence, Prospect, ResearchedLens, TradingProfile } from "./types.ts";
 
 /**
  * zod contracts for the researcher's JSON. Pure data: the researcher supplies typed,
@@ -22,42 +22,7 @@ const measure = z.object({
   quote: z.string(),
 });
 
-/** A labelled multiplicand of a derived yield: a measure with its own citation. */
-const yieldFactor = measure.extend({ label: z.string() });
-
-/** A named existing product with its cited size. */
-const reachComparable = measure.extend({ name: z.string() });
-
 const evidenceList = z.array(evidenceRecord);
-
-/** The strict form of each list a researcher answer may get wrong without losing its other fields. */
-const comparableList = z.array(reachComparable);
-const factorList = z.array(yieldFactor);
-const comparableNameList = z.array(z.string());
-
-/**
- * A list the researcher may leave out, null or malform without voiding the rest of its answer:
- * anything but a well-formed list reads as a fresh empty list, for this field only. The discard is
- * never silent: `listWasDiscarded` detects it and the parsers report it to their caller.
- */
-function tolerant<T>(strict: z.ZodType<T[]>) {
-  // intentional: the parsers report every discarded list (`discardedLists`); the adapter records it
-  return strict.catch(() => []);
-}
-
-/**
- * True when `raw` was supplied but is not a well-formed list, so the tolerant schema replaced it
- * with an empty one. An absent or null list is the researcher saying "none": nothing was discarded.
- */
-function listWasDiscarded(strict: z.ZodType, raw: unknown): boolean {
-  return raw !== undefined && raw !== null && strict.safeParse(raw).success === false;
-}
-
-/** The one tolerant list each Lens answer carries, if any, by field name. */
-const LENS_LIST: Partial<Record<Lens, { field: string; strict: z.ZodType }>> = {
-  reach: { field: "comparables", strict: comparableList },
-  yield: { field: "factors", strict: factorList },
-};
 
 const experiment = z.object({
   hypothesis: z.string(),
@@ -69,65 +34,59 @@ const experiment = z.object({
 });
 
 export const LENS_SCHEMAS = {
-  fragility: z.object({
-    lens: z.literal("fragility"),
+  access: z.object({
+    lens: z.literal("access"),
     evidence: evidenceList,
     dependsOnTosOrLegalViolation: z.boolean(),
     venueAccessRestricted: z.boolean(),
-    singleChannel: z.boolean(),
+    noTradingApi: z.boolean(),
+    minAccountUsd: measure.nullable(),
   }),
-  "hydra-fit": z.object({
-    lens: z.literal("hydra-fit"),
+  edge: z.object({
+    lens: z.literal("edge"),
     evidence: evidenceList,
-    revenueApi: z.string().nullable(),
-    operatorHoursPerWeek: measure.nullable(),
-    buildCostPct: measure.nullable(),
+    mechanism: z.string().nullable(),
+    grossEdge: measure.nullable(),
+    roundTripCost: measure.nullable(),
   }),
-  demand: z.object({
-    lens: z.literal("demand"),
+  testability: z.object({
+    lens: z.literal("testability"),
     evidence: evidenceList,
-    demandSignal: measure.nullable(),
-  }),
-  reach: z.object({
-    lens: z.literal("reach"),
-    evidence: evidenceList,
-    needsAudience: z.boolean(),
-    incumbentsOwnResults: z.boolean(),
-    aiAnswersAbsorbQuery: z.boolean(),
-    reach: measure.nullable(),
-    comparables: tolerant(comparableList),
-  }),
-  yield: z.object({
-    lens: z.literal("yield"),
-    evidence: evidenceList,
-    yieldPerUnit: measure.nullable(),
-    factors: tolerant(factorList),
-    runCostFloor: measure.nullable(),
-  }),
-  "run-cost": z.object({
-    lens: z.literal("run-cost"),
-    evidence: evidenceList,
-    runCost: measure.nullable(),
-  }),
-  "time-to-first-dollar": z.object({
-    lens: z.literal("time-to-first-dollar"),
-    evidence: evidenceList,
-    days: measure.nullable(),
+    dispersion: measure.nullable(),
+    tradesPerDay: measure.nullable(),
+    historyTrades: measure.nullable(),
+    llmDerivedSignal: z.boolean(),
+    historyRecordedLive: z.boolean(),
     experiment: experiment.nullable(),
   }),
-} as const satisfies Record<Lens, z.ZodType>;
+  economics: z.object({
+    lens: z.literal("economics"),
+    evidence: evidenceList,
+    fixedMonthlyCostUsd: measure.nullable(),
+  }),
+} as const satisfies Record<ResearchedLens, z.ZodType>;
 
-export const PROPOSAL_SCHEMA = z.object({
-  prospects: z.array(
-    z.object({
-      name: z.string().min(1),
-      revenueModel: z.string().min(1),
-      description: z.string().optional(),
-      /** Names of existing products that already charge money or disclose revenue. Too few drops the item, not the proposal. */
-      comparableNames: tolerant(comparableNameList),
-    }),
-  ),
+const nonBlank = z.string().refine((s) => s.trim() !== "", { message: "must not be blank" });
+
+/** The one trading-profile schema: the proposal parser and the `--assess` flags both validate through it. */
+export const TRADING_PROFILE_SCHEMA = z.object({
+  edgeSource: z.enum(EDGE_SOURCES),
+  instrumentClass: z.enum(INSTRUMENT_CLASSES),
+  venue: nonBlank,
+  holdingPeriod: nonBlank,
+  requiredData: nonBlank,
 });
+
+const PROPOSED_ITEM_SCHEMA = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  profile: TRADING_PROFILE_SCHEMA,
+});
+
+/** The proposal as the prompt states it. Parsing goes item by item (see `parseProposal`). */
+export const PROPOSAL_SCHEMA = z.object({ prospects: z.array(PROPOSED_ITEM_SCHEMA) });
+
+const PROPOSAL_ENVELOPE = z.object({ prospects: z.array(z.unknown()) });
 
 /** The JSON-schema text embedded in a prompt, from the same source as the validator. */
 export function jsonSchemaFor(schema: z.ZodType): string {
@@ -136,72 +95,55 @@ export function jsonSchemaFor(schema: z.ZodType): string {
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; detail: string };
 
-/** A proposed item the parser dropped, with how many distinct comparable names it gave. */
+/** The dotted field names a failed parse names, deduplicated, in issue order. */
+function failingFields(error: z.ZodError): string[] {
+  return [...new Set(error.issues.map((i) => i.path.join(".") || "(item)"))];
+}
+
+/** Validate a trading profile (the `--assess` flags). A failure names each missing or invalid field. */
+export function parseTradingProfile(raw: unknown): { ok: true; value: TradingProfile } | { ok: false; fields: string[] } {
+  const r = TRADING_PROFILE_SCHEMA.safeParse(raw);
+  if (r.success) return { ok: true, value: r.data };
+  return { ok: false, fields: failingFields(r.error) };
+}
+
+/** A proposed item the parser dropped, with the fields that were missing or invalid. */
 interface DroppedProposal {
   name: string;
-  comparableCount: number;
+  fields: string[];
 }
 
 interface ParsedProposal {
   prospects: Prospect[];
-  /** Items giving fewer than MIN_COMPARABLES distinct comparable names, in proposal order. */
+  /** Items with an incomplete or out-of-list profile, in proposal order. */
   dropped: DroppedProposal[];
-  /** Names of the items whose supplied comparable-names list was malformed and so read as empty, in proposal order. */
-  discardedLists: string[];
 }
 
-/** A parsed Lens answer, with the field name of each supplied list that was malformed and so read as empty. */
-type ParsedLensEvidence = { ok: true; value: LensEvidence; discardedLists: string[] } | { ok: false; detail: string };
-
-/** One field of a raw answer the schema has already accepted as an object. */
-function rawField(raw: unknown, field: string): unknown {
-  return (raw as Record<string, unknown>)[field];
-}
-
-/** Distinct non-blank names in first-seen order: a blank or a repeat grounds nothing. */
-function distinctNames(names: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of names) {
-    const name = raw.trim();
-    const key = name.toLowerCase();
-    if (name === "" || seen.has(key)) continue;
-    seen.add(key);
-    out.push(name);
-  }
-  return out;
+function itemName(raw: unknown, index: number): string {
+  const name = (raw as { name?: unknown } | null)?.name;
+  return typeof name === "string" && name.trim() !== "" ? name : `item ${index + 1}`;
 }
 
 /**
- * Validate a proposal and keep only its grounded items: one that gives fewer than MIN_COMPARABLES
- * distinct comparable names is dropped and reported, and the other items are kept. An item whose
- * supplied list was malformed is also reported in `discardedLists`.
+ * Validate a proposal item by item: an item whose profile is incomplete or outside a closed list is
+ * dropped and reported with its failing fields, and the other items are kept.
  */
 export function parseProposal(raw: unknown): ParseResult<ParsedProposal> {
-  const r = PROPOSAL_SCHEMA.safeParse(raw);
-  if (r.success === false) return { ok: false, detail: r.error.message.slice(0, 300) };
-  const rawItems = rawField(raw, "prospects") as unknown[];
+  const envelope = PROPOSAL_ENVELOPE.safeParse(raw);
+  if (envelope.success === false) return { ok: false, detail: envelope.error.message.slice(0, 300) };
   const prospects: Prospect[] = [];
   const dropped: DroppedProposal[] = [];
-  const discardedLists: string[] = [];
-  r.data.prospects.forEach((item, i) => {
-    if (listWasDiscarded(comparableNameList, rawField(rawItems[i], "comparableNames"))) discardedLists.push(item.name);
-    const comparableNames = distinctNames(item.comparableNames);
-    if (comparableNames.length < MIN_COMPARABLES) {
-      dropped.push({ name: item.name, comparableCount: comparableNames.length });
-    } else prospects.push({ ...item, comparableNames });
+  envelope.data.prospects.forEach((item, i) => {
+    const r = PROPOSED_ITEM_SCHEMA.safeParse(item);
+    if (r.success) prospects.push(r.data);
+    else dropped.push({ name: itemName(item, i), fields: failingFields(r.error) });
   });
-  return { ok: true, value: { prospects, dropped, discardedLists } };
+  return { ok: true, value: { prospects, dropped } };
 }
 
-/**
- * Validate the researcher's JSON for `lens`. A response for any other lens is a mismatch. A
- * supplied list that was malformed reads as empty and is named in `discardedLists`.
- */
-export function parseLensEvidence(lens: Lens, raw: unknown): ParsedLensEvidence {
+/** Validate the researcher's JSON for `lens`. A response for any other lens is a mismatch. */
+export function parseLensEvidence(lens: ResearchedLens, raw: unknown): ParseResult<LensEvidence> {
   const r = LENS_SCHEMAS[lens].safeParse(raw);
   if (r.success === false) return { ok: false, detail: r.error.message.slice(0, 300) };
-  const list = LENS_LIST[lens];
-  const discardedLists = list && listWasDiscarded(list.strict, rawField(raw, list.field)) ? [list.field] : [];
-  return { ok: true, value: r.data as LensEvidence, discardedLists };
+  return { ok: true, value: r.data as LensEvidence };
 }

@@ -1,13 +1,16 @@
-import { compareRanked, foldAssessment, provisionalScore, validExperiment } from "./fold.ts";
-import { evaluateLens, LENSES, type ResultMap } from "./lenses.ts";
+import { compareRanked, firstGap, foldAssessment, pessimisticMargin, validExperiment } from "./fold.ts";
+import { evaluateDistinctness, evaluateLens, LENSES, RESEARCHED_LENSES, type ResultMap } from "./lenses.ts";
+import { LISTED_TARGET_PROFILES, type ListedTargetProfile } from "./target-profiles.ts";
 import type {
   Assessment,
   Brief,
   BudgetExhausted,
   Lens,
+  LensResult,
   Prospect,
   ProspectResearcher,
   ProspectingOptions,
+  ResearchedLens,
   Slate,
   SlateFullEntry,
   SlateRow,
@@ -18,14 +21,17 @@ const PROPOSE_LIMIT = 12;
 const STAGE_C_LIMIT = 5;
 const FULL_ENTRY_LIMIT = 3;
 
-const STAGE_A: readonly Lens[] = ["fragility", "hydra-fit"];
-const STAGE_B: readonly Lens[] = ["demand", "reach", "yield"];
-const STAGE_C: readonly Lens[] = ["run-cost", "time-to-first-dollar"];
+/** Stage A: Access (researched), then Distinctness (computed). Stage B: Edge. Stage C: Testability, Economics. */
+const STAGE_A: readonly Lens[] = ["access", "distinctness"];
+const STAGE_B: readonly Lens[] = ["edge"];
+const STAGE_C: readonly Lens[] = ["testability", "economics"];
 
 function stageOf(lens: Lens): number {
   if (STAGE_A.includes(lens)) return 1;
   return STAGE_B.includes(lens) ? 2 : 3;
 }
+
+const norm = (s: string): string => s.trim().toLowerCase();
 
 interface Run {
   researcher: ProspectResearcher;
@@ -38,6 +44,8 @@ interface Work {
   prospect: Prospect;
   order: number;
   results: ResultMap;
+  /** The listed Target profiles this Prospect is compared with. */
+  listed: readonly ListedTargetProfile[];
   depth: number;
   killed: boolean;
 }
@@ -46,16 +54,29 @@ function isBudgetExhausted(x: unknown): x is BudgetExhausted {
   return typeof x === "object" && x !== null && (x as { kind?: unknown }).kind === "budget-exhausted";
 }
 
+function isResearched(lens: Lens): lens is ResearchedLens {
+  return (RESEARCHED_LENSES as readonly Lens[]).includes(lens);
+}
+
 /** The one lens-runner shared by `scout()` and `assess()`. Returns true when the walk must stop. */
 async function runLens(run: Run, w: Work, lens: Lens): Promise<boolean> {
   if (run.exhausted) return true;
-  const out = await run.researcher.investigate(lens, w.prospect);
-  if (isBudgetExhausted(out)) {
-    run.exhausted = true;
-    return true;
+  let res: LensResult;
+  if (isResearched(lens)) {
+    const out = await run.researcher.investigate(lens, w.prospect);
+    if (isBudgetExhausted(out)) {
+      run.exhausted = true;
+      return true;
+    }
+    res = evaluateLens(lens, out, w.results, run.now);
+  } else if (lens === "distinctness") {
+    // Computed from the profiles: never reaches the researcher.
+    res = evaluateDistinctness(w.prospect, w.listed);
+  } else {
+    // Synergy is computed at fold time, for every Prospect.
+    return false;
   }
   w.depth = Math.max(w.depth, stageOf(lens));
-  const res = evaluateLens(lens, out, w.results, run.now);
   w.results[lens] = res;
   if (res.verdict === "fatal") {
     w.killed = true;
@@ -70,24 +91,28 @@ async function runLenses(run: Run, w: Work, lenses: readonly Lens[]): Promise<vo
   }
 }
 
-function newWork(prospect: Prospect, order: number): Work {
-  return { prospect, order, results: {}, depth: 0, killed: false };
+function newWork(prospect: Prospect, order: number, listed: readonly ListedTargetProfile[]): Work {
+  return { prospect, order, results: {}, listed, depth: 0, killed: false };
 }
 
-/** Run all seven Lenses in funnel order on one Prospect, stopping at the first fatal. */
+/**
+ * Run every Lens in funnel order on one Prospect, stopping at the first fatal. A pitch named after
+ * a listed Target is not compared with that Target's own profile, so the operator can calibrate
+ * on a known Target.
+ */
 export async function assess(
   prospect: Prospect,
   researcher: ProspectResearcher,
   opts: ProspectingOptions = {},
 ): Promise<Assessment> {
   const run: Run = { researcher, now: opts.now ?? new Date(), exhausted: false };
-  const w = newWork(prospect, 0);
+  const listed = LISTED_TARGET_PROFILES.filter((t) => norm(t.targetId) !== norm(prospect.name));
+  const w = newWork(prospect, 0, listed);
   await runLenses(run, w, LENSES);
-  return foldAssessment(prospect, w.results, w.depth, run.exhausted, run.now);
+  return foldAssessment(prospect, w.results, w.depth, run.exhausted, listed);
 }
 
 function dedupe(proposed: Prospect[], brief: Brief): Prospect[] {
-  const norm = (s: string) => s.trim().toLowerCase();
   const seen = new Set((brief.exclude ?? []).map(norm));
   const kept: Prospect[] = [];
   for (const p of proposed) {
@@ -101,11 +126,16 @@ function dedupe(proposed: Prospect[], brief: Brief): Prospect[] {
 }
 
 function experimentOf(a: Assessment): ValidationExperiment | null {
-  const ev = a.lenses.find((r) => r.lens === "time-to-first-dollar")?.evidence;
-  return ev?.lens === "time-to-first-dollar" && validExperiment(ev.experiment) ? ev.experiment : null;
+  const ev = a.lenses.find((r) => r.lens === "testability")?.evidence;
+  return ev?.lens === "testability" && validExperiment(ev.experiment) ? ev.experiment : null;
 }
 
-/** Propose Prospects, walk them through the funnel and return the ranked Slate. */
+/** True when every researched Lens passed. */
+function allResearchedPass(a: Assessment): boolean {
+  return RESEARCHED_LENSES.every((lens) => a.lenses.find((r) => r.lens === lens)?.verdict === "pass");
+}
+
+/** Propose Prospects, walk them through the funnel and return the ranked Slate. scout() skips no listed profile. */
 export async function scout(
   brief: Brief,
   researcher: ProspectResearcher,
@@ -115,26 +145,26 @@ export async function scout(
   const proposed = await researcher.propose(brief);
   if (isBudgetExhausted(proposed)) return { full: [], rows: [], budgetExhausted: true };
 
-  const works = dedupe(proposed, brief).map((p, i) => newWork(p, i));
+  const works = dedupe(proposed, brief).map((p, i) => newWork(p, i, LISTED_TARGET_PROFILES));
 
-  // Stage A: Fragility + Hydra-fit on every Prospect.
+  // Stage A: Access, then Distinctness, on every Prospect.
   for (const w of works) await runLenses(run, w, STAGE_A);
-  // Stage B: Demand, Reach, Yield on survivors.
+  // Stage B: Edge on survivors.
   for (const w of works) {
     if (w.killed || w.depth < 1) continue;
     await runLenses(run, w, STAGE_B);
   }
-  // Stage C: Run cost + Time-to-first-dollar on the top 5 stage-B survivors.
+  // Stage C: Testability + Economics on the top 5 stage-B survivors by pessimistic edge margin.
   const finalists = works
     .filter((w) => !w.killed && w.depth >= 2)
-    .map((w) => ({ w, score: provisionalScore(w.results, run.now) }))
-    .sort((a, b) => b.score - a.score || a.w.order - b.w.order)
+    .map((w) => ({ w, margin: pessimisticMargin(w.results.edge?.netEdge) }))
+    .sort((a, b) => (a.margin === b.margin ? 0 : b.margin - a.margin) || a.w.order - b.w.order)
     .slice(0, STAGE_C_LIMIT);
   for (const { w } of finalists) await runLenses(run, w, STAGE_C);
 
   const assessments = works.map((w) => ({
     w,
-    assessment: foldAssessment(w.prospect, w.results, w.depth, run.exhausted, run.now),
+    assessment: foldAssessment(w.prospect, w.results, w.depth, run.exhausted, w.listed),
   }));
   const ranked = assessments
     .filter((x) => !x.w.killed && !x.assessment.killedBy)
@@ -143,16 +173,14 @@ export async function scout(
   const rankOf = new Map(ranked.map((r, i) => [r.order, i + 1]));
 
   const full: SlateFullEntry[] = [];
-  const skipReason = new Map<number, string>();
   const fullOrders = new Set<number>();
   for (const r of ranked) {
-    const rank = rankOf.get(r.order) as number;
     if (full.length >= FULL_ENTRY_LIMIT) break;
     const experiment = experimentOf(r.assessment);
-    if (experiment) {
-      full.push({ rank, assessment: r.assessment, experiment });
+    if (experiment && allResearchedPass(r.assessment)) {
+      full.push({ rank: rankOf.get(r.order) as number, assessment: r.assessment, experiment });
       fullOrders.add(r.order);
-    } else skipReason.set(r.order, "no valid validation experiment");
+    }
   }
 
   const rows: SlateRow[] = [];
@@ -162,9 +190,12 @@ export async function scout(
     const killedBy = assessment.killedBy;
     let note: string;
     if (killedBy) note = `killed by ${killedBy.lens}: ${killedBy.reason}`;
-    else if (skipReason.has(w.order)) note = `ranked ${rank}; ${skipReason.get(w.order)}`;
-    else note = `ranked ${rank}`;
-    rows.push({ name: w.prospect.name, revenueModel: w.prospect.revenueModel, rank, killedBy, note });
+    else {
+      // A ranked Prospect without a full entry names what stopped it: its first gap, else the missing experiment.
+      const gap = firstGap(assessment) ?? (experimentOf(assessment) ? null : "no valid validation experiment");
+      note = gap ? `ranked ${rank}; ${gap}` : `ranked ${rank}`;
+    }
+    rows.push({ name: w.prospect.name, profile: w.prospect.profile, rank, killedBy, note });
   }
 
   return { full, rows, budgetExhausted: run.exhausted };

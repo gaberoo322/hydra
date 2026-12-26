@@ -2,7 +2,8 @@
  * scripts/prospect.ts: operator-invoked Prospecting entry point (#5879).
  *
  *   npx tsx scripts/prospect.ts [--seed <text>]... [--post]
- *   npx tsx scripts/prospect.ts --assess "<pitch>" --revenue-model "<model>"
+ *   npx tsx scripts/prospect.ts --assess "<pitch>" --edge-source <s> --instrument-class <c> \
+ *     --venue "<v>" --holding-period "<p>" --required-data "<d>"
  *
  * Dry-run by default: prints the Slate and writes nothing to GitHub. With --post it files
  * exactly one `prospect-slate` issue. Exit codes: 0 ok, 1 refused or failed.
@@ -19,11 +20,15 @@ import {
   assess,
   createClaudeResearcher,
   decodeSlateNames,
+  EDGE_SOURCES,
+  INSTRUMENT_CLASSES,
+  parseTradingProfile,
   renderAssessment,
   renderSlate,
   scout,
   type Brief,
   type ClaudeResearcher,
+  type TradingProfile,
 } from "../src/prospecting/index.ts";
 
 export const SLATE_LABEL = "prospect-slate";
@@ -55,11 +60,37 @@ export function defaultDeps(): ProspectDeps {
   };
 }
 
+/** The `--assess` flag that carries each trading-profile field. */
+const PROFILE_FLAGS = {
+  edgeSource: "edge-source",
+  instrumentClass: "instrument-class",
+  venue: "venue",
+  holdingPeriod: "holding-period",
+  requiredData: "required-data",
+} as const satisfies Record<keyof TradingProfile, string>;
+
 interface Flags {
   seeds: string[];
   post: boolean;
   assess: string | null;
-  revenueModel: string | null;
+  /** The raw `--assess` profile flags, by profile field; unset ones are absent. */
+  profile: Partial<Record<keyof TradingProfile, string>>;
+}
+
+/**
+ * The trading profile the `--assess` flags describe, validated by the same schema the proposal
+ * parser uses. A missing or invalid flag is refused by name, before any researcher exists.
+ */
+export function profileFromFlags(profile: Flags["profile"]): TradingProfile {
+  const parsed = parseTradingProfile(profile);
+  if (parsed.ok) return parsed.value;
+  const named = parsed.fields.map((field) => {
+    const flag = `--${PROFILE_FLAGS[field as keyof TradingProfile]}`;
+    if (field === "edgeSource") return `${flag} (one of ${EDGE_SOURCES.join(", ")})`;
+    if (field === "instrumentClass") return `${flag} (one of ${INSTRUMENT_CLASSES.join(", ")})`;
+    return flag;
+  });
+  throw new InvalidArgumentError(`--assess requires a complete trading profile; missing or invalid: ${named.join("; ")}`);
 }
 
 function parseFlags(argv: string[]): Flags {
@@ -71,7 +102,11 @@ function parseFlags(argv: string[]): Flags {
         seed: { type: "string", multiple: true },
         post: { type: "boolean" },
         assess: { type: "string" },
-        "revenue-model": { type: "string" },
+        "edge-source": { type: "string" },
+        "instrument-class": { type: "string" },
+        venue: { type: "string" },
+        "holding-period": { type: "string" },
+        "required-data": { type: "string" },
       },
       strict: true,
     }));
@@ -82,7 +117,13 @@ function parseFlags(argv: string[]): Flags {
     seeds: values.seed ?? [],
     post: values.post === true,
     assess: values.assess ?? null,
-    revenueModel: values["revenue-model"] ?? null,
+    profile: {
+      edgeSource: values["edge-source"],
+      instrumentClass: values["instrument-class"],
+      venue: values.venue,
+      holdingPeriod: values["holding-period"],
+      requiredData: values["required-data"],
+    },
   };
 }
 
@@ -141,12 +182,10 @@ function refuseDegraded(deps: ProspectDeps, refusal: string): number {
 }
 
 async function runAssess(flags: Flags, deps: ProspectDeps): Promise<number> {
-  if (!flags.revenueModel) {
-    throw new InvalidArgumentError('--assess requires --revenue-model "<model>" (the revenue model is never defaulted)');
-  }
+  const profile = profileFromFlags(flags.profile);
   const researcher = deps.createResearcher();
   try {
-    const prospect = { name: flags.assess as string, revenueModel: flags.revenueModel, description: flags.assess as string };
+    const prospect = { name: flags.assess as string, description: flags.assess as string, profile };
     const a = await assess(prospect, researcher, { now: deps.now() });
     reportDiagnostics(researcher);
     const { refusal, note } = degradationVerdict(researcher);

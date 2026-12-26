@@ -1,41 +1,44 @@
 import { checkMeasure, checkSignedMeasure, hasWellFormedEvidence } from "./evidence.ts";
-import type { EffectiveValue, EvidenceGap, Lens, LensEvidence, LensResult, Measure } from "./types.ts";
+import { LISTED_TARGET_PROFILES, type ListedTargetProfile } from "./target-profiles.ts";
+import type {
+  EvidenceGap,
+  Lens,
+  LensEvidence,
+  LensResult,
+  Measure,
+  Prospect,
+  Range,
+  ResearchedLens,
+  TestabilityFigures,
+  TradingProfile,
+  VerdictBound,
+} from "./types.ts";
 
 /** Funnel order. */
-export const LENSES: readonly Lens[] = [
-  "fragility",
-  "hydra-fit",
-  "demand",
-  "reach",
-  "yield",
-  "run-cost",
-  "time-to-first-dollar",
-];
+export const LENSES: readonly Lens[] = ["access", "distinctness", "edge", "testability", "economics", "synergy"];
 
-const MAX_DAYS_TO_FIRST_DOLLAR = 90;
+/** The Lenses that call the researcher, once each per Prospect. Distinctness and Synergy are computed from profiles. */
+export const RESEARCHED_LENSES: readonly ResearchedLens[] = ["access", "edge", "testability", "economics"];
 
-/** Hydra-fit kills when even the low bound of weekly operator hours is above this. */
-export const MAX_OPERATOR_HOURS_PER_WEEK = 5;
+/** Dollars each Target is assumed to trade with; matches the claw-street-bets canary cap. Used by Access and Economics. */
+export const BANKROLL_USD = 10_000;
 
-/**
- * The share of the smallest comparable's size a new entrant is assumed to win: a derived reach's
- * low bound is its high bound times this. Operator decision, 2026-12-16.
- */
-export const NEW_ENTRANT_SHARE = 0.1;
+/** One-sided 5% significance. */
+export const Z_SIGNIFICANCE = 1.6449;
+/** 80% power. */
+export const Z_POWER = 0.8416;
 
-/** The fewest evidenced comparables a reach is derived from, and so the fewest a proposal must name. */
-export const MIN_COMPARABLES = 2;
+/** Testability is fatal when even the optimistic bound needs longer than this to reach a verdict. */
+export const MAX_DAYS_TO_VERDICT = 180;
+
+export const DAYS_PER_MONTH = 30;
 
 /** Accumulated results for one Prospect, keyed by lens. */
 export type ResultMap = Partial<Record<Lens, LensResult>>;
 
 type Checked = { m: Measure; reason: null } | { m: null; reason: string };
 
-/**
- * A measure that passes `check` (the non-negative evidence check by default), or null with the
- * reason it does not. The one evidence-check-or-null helper: the Lenses and the profit fold share it.
- */
-export function checked(m: Measure | null | undefined, now: Date, check: typeof checkMeasure = checkMeasure): Checked {
+function checked(m: Measure | null | undefined, now: Date, check: typeof checkMeasure = checkMeasure): Checked {
   const c = check(m, now);
   if (c.ok === false) return { m: null, reason: c.reason };
   return m ? { m, reason: null } : { m: null, reason: "missing" };
@@ -54,62 +57,6 @@ function measureOk(
   return c.m;
 }
 
-/** An effective value, or the gaps that explain why there is none. */
-interface Derivation {
-  value: EffectiveValue | null;
-  /** Empty whenever `value` is set: a sourced value in force leaves no gap. */
-  gaps: Array<Pick<EvidenceGap, "field" | "reason">>;
-}
-
-const cited = (m: Measure): Derivation => ({ value: { low: m.low, high: m.high, derived: false }, gaps: [] });
-
-/**
- * The one home of the effective yield. A direct `yieldPerUnit` that passes the signed check wins
- * unchanged. Otherwise a non-empty factor list in which every factor passes the non-negative check
- * multiplies into the range (low bounds for low, high bounds for high). Otherwise the yield is
- * unevidenced, with a gap for the direct figure and one naming each failing factor by its label.
- */
-export function effectiveYield(ev: Extract<LensEvidence, { lens: "yield" }>, now: Date): Derivation {
-  const direct = checked(ev.yieldPerUnit, now, checkSignedMeasure);
-  if (direct.m !== null) return cited(direct.m);
-  const factors = ev.factors ?? [];
-  const failing = factors.flatMap((f) => {
-    const c = checked(f, now);
-    return c.m === null ? [{ field: `factor: ${f.label}`, reason: c.reason }] : [];
-  });
-  if (factors.length > 0 && failing.length === 0) {
-    const product = (bound: "low" | "high") => factors.reduce((acc, f) => acc * f[bound], 1);
-    return { value: { low: product("low"), high: product("high"), derived: true }, gaps: [] };
-  }
-  return { value: null, gaps: [{ field: "yieldPerUnit", reason: direct.reason }, ...failing] };
-}
-
-/**
- * The one home of the effective reach. A direct `reach` that passes the evidence check wins
- * unchanged. Otherwise an audience business with at least MIN_COMPARABLES evidenced comparables
- * gets a pessimistic range, because products that publish a size are the survivors: the high bound
- * is the smallest comparable low bound and the low bound is that times NEW_ENTRANT_SHARE.
- * Comparables are ignored when no audience is needed (reach is then deployable capacity).
- */
-export function effectiveReach(ev: Extract<LensEvidence, { lens: "reach" }>, now: Date): Derivation {
-  const direct = checked(ev.reach, now);
-  if (direct.m !== null) return cited(direct.m);
-  const gaps = [{ field: "reach", reason: direct.reason }];
-  if (!ev.needsAudience) return { value: null, gaps };
-  const sizes = (ev.comparables ?? []).filter((c) => checked(c, now).m !== null).map((c) => c.low);
-  if (sizes.length < MIN_COMPARABLES) {
-    const reason = `too-few-comparables: ${sizes.length} evidenced, ${MIN_COMPARABLES} needed`;
-    return { value: null, gaps: [...gaps, { field: "comparables", reason }] };
-  }
-  const smallest = Math.min(...sizes);
-  return { value: { low: smallest * NEW_ENTRANT_SHARE, high: smallest, derived: true }, gaps: [] };
-}
-
-/** Record a derivation's value on a Reach or Yield result, where the fold and the renderer read it. */
-function withEffective(r: LensResult, d: Derivation): LensResult {
-  return d.value ? { ...r, effective: d.value } : r;
-}
-
 function result(
   lens: Lens,
   verdict: LensResult["verdict"],
@@ -121,28 +68,108 @@ function result(
 }
 
 /** An evidence-less result for a lens: the adapter-failure shape. */
-export function emptyEvidence(lens: Lens): LensEvidence {
+export function emptyEvidence(lens: ResearchedLens): LensEvidence {
   switch (lens) {
-    case "fragility":
-      return { lens, evidence: [], dependsOnTosOrLegalViolation: false, venueAccessRestricted: false, singleChannel: false };
-    case "hydra-fit":
-      return { lens, evidence: [], revenueApi: "unknown", operatorHoursPerWeek: null, buildCostPct: null };
-    case "demand":
-      return { lens, evidence: [], demandSignal: null };
-    case "reach":
-      return { lens, evidence: [], needsAudience: true, incumbentsOwnResults: false, aiAnswersAbsorbQuery: false, reach: null };
-    case "yield":
-      return { lens, evidence: [], yieldPerUnit: null, runCostFloor: null };
-    case "run-cost":
-      return { lens, evidence: [], runCost: null };
-    case "time-to-first-dollar":
-      return { lens, evidence: [], days: null, experiment: null };
+    case "access":
+      return {
+        lens,
+        evidence: [],
+        dependsOnTosOrLegalViolation: false,
+        venueAccessRestricted: false,
+        noTradingApi: false,
+        minAccountUsd: null,
+      };
+    case "edge":
+      return { lens, evidence: [], mechanism: null, grossEdge: null, roundTripCost: null };
+    case "testability":
+      return {
+        lens,
+        evidence: [],
+        dispersion: null,
+        tradesPerDay: null,
+        historyTrades: null,
+        llmDerivedSignal: false,
+        historyRecordedLive: false,
+        experiment: null,
+      };
+    case "economics":
+      return { lens, evidence: [], fixedMonthlyCostUsd: null };
   }
 }
 
-/** Pure verdict computation: the researcher supplies typed fields, never a verdict. */
+/** Trades needed to detect `netEdge` against per-trade `dispersion`: a one-sided 5% test at 80% power. */
+export function requiredTrades(netEdge: number, dispersion: number): number {
+  if (!(netEdge > 0)) return Number.POSITIVE_INFINITY;
+  return Math.ceil(((Z_SIGNIFICANCE + Z_POWER) * dispersion / netEdge) ** 2);
+}
+
+/** Days to a verdict for one bound: zero when history already covers the sample, else the forward wait. No partial credit. */
+function verdictBound(netEdge: number, dispersion: number, tradesPerDay: number, history: number): VerdictBound {
+  const required = requiredTrades(netEdge, dispersion);
+  const days = history >= required ? 0 : required / tradesPerDay;
+  return { requiredTrades: required, usableHistory: history, days };
+}
+
+const norm = (s: string): string => s.trim().toLowerCase();
+
+/** Two profile values match when equal after trim and case-fold and neither is `other`. */
+function sameValue(a: string, b: string): boolean {
+  return norm(a) !== "other" && norm(a) === norm(b);
+}
+
+/**
+ * Distinctness: fatal when a listed Target has the same edge source AND the same instrument class.
+ * Computed from the profiles; `other` never matches.
+ */
+export function evaluateDistinctness(
+  prospect: Prospect,
+  listed: readonly ListedTargetProfile[] = LISTED_TARGET_PROFILES,
+): LensResult {
+  const p = prospect.profile;
+  const twin = listed.find(
+    (t) => sameValue(p.edgeSource, t.profile.edgeSource) && sameValue(p.instrumentClass, t.profile.instrumentClass),
+  );
+  if (twin) {
+    return result(
+      "distinctness",
+      "fatal",
+      `same edge source (${p.edgeSource}) and instrument class (${p.instrumentClass}) as Target ${twin.targetId}: file a Hypothesis there instead of a new Target`,
+      null,
+      [],
+    );
+  }
+  return result("distinctness", "pass", "different edge source or instrument class from every listed Target", null, []);
+}
+
+/** How many of edge source, instrument class and venue two profiles share. */
+function sharedDimensions(a: TradingProfile, b: TradingProfile): number {
+  return [
+    sameValue(a.edgeSource, b.edgeSource),
+    sameValue(a.instrumentClass, b.instrumentClass),
+    sameValue(a.venue, b.venue),
+  ].filter(Boolean).length;
+}
+
+/** Synergy: never fatal, never unknown. A tie-break score only. */
+export function evaluateSynergy(
+  prospect: Prospect,
+  listed: readonly ListedTargetProfile[] = LISTED_TARGET_PROFILES,
+): LensResult {
+  let best = 0;
+  let with_ = "no listed Target";
+  for (const t of listed) {
+    const n = sharedDimensions(prospect.profile, t.profile);
+    if (n > best) {
+      best = n;
+      with_ = t.targetId;
+    }
+  }
+  return { ...result("synergy", "pass", `shares ${best} of 3 dimensions with ${with_}`, null, []), synergy: best };
+}
+
+/** Pure verdict computation for a researched Lens: the researcher supplies typed fields, never a verdict. */
 export function evaluateLens(
-  lens: Lens,
+  lens: ResearchedLens,
   ev: LensEvidence | null,
   prior: ResultMap,
   now: Date,
@@ -161,94 +188,84 @@ export function evaluateLens(
   };
 
   switch (ev.lens) {
-    case "fragility": {
+    case "access": {
       if (ev.dependsOnTosOrLegalViolation) {
         return flagFatal("dependsOnTosOrLegalViolation", "depends on a terms-of-service or legal violation");
       }
       if (ev.venueAccessRestricted) {
         return flagFatal(
           "venueAccessRestricted",
-          "a required venue bans, geo-restricts or limits the operator to close-only",
+          "the venue bans, restricts or limits a US resident to close-only",
         );
       }
-      if (!wf) {
-        gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
-        return result(lens, "unknown", "no sourced evidence", ev, gaps);
+      if (ev.noTradingApi) return flagFatal("noTradingApi", "no trading API exists");
+      const account = measureOk(lens, "minAccountUsd", ev.minAccountUsd, now, gaps);
+      if (account && account.low > BANKROLL_USD) {
+        return result("access", "fatal", `minimum account size exceeds the $${BANKROLL_USD} bankroll`, ev, gaps);
       }
-      if (ev.singleChannel) return result(lens, "fail", "depends on a single channel", ev, gaps);
-      return result(lens, "pass", "no fatal fragility", ev, gaps);
-    }
-    case "hydra-fit": {
-      if (ev.revenueApi === null) return flagFatal("revenueApi", "revenue not readable through an API");
-      const hours = measureOk(lens, "operatorHoursPerWeek", ev.operatorHoursPerWeek, now, gaps);
-      if (hours && hours.low > MAX_OPERATOR_HOURS_PER_WEEK) {
-        return result(lens, "fatal", `needs more than ${MAX_OPERATOR_HOURS_PER_WEEK} operator hours per week`, ev, gaps);
-      }
-      const build = measureOk(lens, "buildCostPct", ev.buildCostPct, now, gaps);
       if (!wf) gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
-      if (!build || !hours || !wf) {
-        return result(lens, "unknown", "fit claims, operator hours or build cost unsourced", ev, gaps);
-      }
-      return result(lens, "pass", "revenue readable via API, operator hours within limit", ev, gaps);
+      if (!account || !wf) return result(lens, "unknown", "access claims or minimum account size unsourced", ev, gaps);
+      return result(lens, "pass", "tradable through an API at the bankroll", ev, gaps);
     }
-    case "demand": {
-      const m = measureOk(lens, "demandSignal", ev.demandSignal, now, gaps);
-      if (!m) return result(lens, "unknown", "demand signal unsourced", ev, gaps);
-      if (m.low === 0 && m.high === 0) return result(lens, "fatal", "zero measurable demand signal", ev, gaps);
-      return result(lens, "pass", "measurable demand signal", ev, gaps);
+    case "edge": {
+      if (ev.mechanism === null || ev.mechanism.trim() === "") {
+        return flagFatal("mechanism", "no named mechanism for who pays the edge and why");
+      }
+      const gross = measureOk(lens, "grossEdge", ev.grossEdge, now, gaps, checkSignedMeasure);
+      const cost = measureOk(lens, "roundTripCost", ev.roundTripCost, now, gaps);
+      if (!gross || !cost) return result(lens, "unknown", "gross edge or round-trip cost unsourced", ev, gaps);
+      if (gross.high <= cost.low) {
+        return result(lens, "fatal", "gross edge high bound is at or below round-trip cost low bound", ev, gaps);
+      }
+      // The one recorded net-edge margin: Testability, Economics, the fold, ranking and the renderer read it.
+      const netEdge: Range = { low: gross.low - cost.high, high: gross.high - cost.low };
+      if (!wf) gaps.push({ lens, field: "evidence", reason: "no-well-formed-evidence" });
+      const r = wf
+        ? result(lens, "pass", "named mechanism and gross edge above round-trip cost", ev, gaps)
+        : result(lens, "unknown", "no sourced evidence for the mechanism", ev, gaps);
+      return { ...r, netEdge };
     }
-    case "reach": {
-      const reach = effectiveReach(ev, now);
-      const done = (r: LensResult): LensResult => withEffective(r, reach);
-      // No audience needed: the audience flags are not evaluated, only the capacity measure.
-      if (ev.needsAudience && ev.aiAnswersAbsorbQuery) {
-        return done(flagFatal("aiAnswersAbsorbQuery", "AI answers absorb the query"));
+    case "testability": {
+      const dispersion = measureOk(lens, "dispersion", ev.dispersion, now, gaps);
+      const rate = measureOk(lens, "tradesPerDay", ev.tradesPerDay, now, gaps);
+      const netEdge = prior.edge?.netEdge;
+      if (!netEdge) gaps.push({ lens, field: "netEdge", reason: "edge-margin-unevidenced" });
+      if (!dispersion || !rate || !netEdge) {
+        return result(lens, "unknown", "dispersion, trade rate or edge margin unsourced", ev, gaps);
       }
-      for (const g of reach.gaps) gaps.push({ lens, ...g });
-      const m = reach.value;
-      if (!m) return result(lens, "unknown", "reach unsourced", ev, gaps);
-      // Incumbents with positive reach never kill: the Yield Lens owns the economic floor for the reach that is left.
-      if (ev.needsAudience && ev.incumbentsOwnResults) {
-        if (m.high === 0) return done(result(lens, "fatal", "incumbents own the results and reach is zero", ev, gaps));
-        return done(result(lens, "fail", "incumbents own the results", ev, gaps));
+      // History counts for an LLM-derived signal only when it was recorded live: a model scoring an
+      // old post may know what happened next.
+      const hist = checked(ev.historyTrades, now).m;
+      const lookAheadSafe = !ev.llmDerivedSignal || ev.historyRecordedLive;
+      const usable = (bound: "low" | "high"): number => (hist && lookAheadSafe ? hist[bound] : 0);
+      const figures: TestabilityFigures = {
+        optimistic: verdictBound(netEdge.high, dispersion.low, rate.high, usable("high")),
+        pessimistic: verdictBound(netEdge.low, dispersion.high, rate.low, usable("low")),
+      };
+      const done = (r: LensResult): LensResult => ({
+        ...r,
+        testability: figures,
+        tradesPerDay: { low: rate.low, high: rate.high },
+      });
+      if (figures.optimistic.days > MAX_DAYS_TO_VERDICT) {
+        return done(result(lens, "fatal", `no honest answer within ${MAX_DAYS_TO_VERDICT} days even on the optimistic bound`, ev, gaps));
       }
-      if (m.derived) return done(result(lens, "pass", "reach derived from comparables", ev, gaps));
-      return done(
-        result(lens, "pass", ev.needsAudience ? "reach evidenced" : "no audience needed, capacity evidenced", ev, gaps),
-      );
+      return done(result(lens, "pass", `an honest answer within ${MAX_DAYS_TO_VERDICT} days on the optimistic bound`, ev, gaps));
     }
-    case "yield": {
-      const yld = effectiveYield(ev, now);
-      const done = (r: LensResult): LensResult => withEffective(r, yld);
-      for (const g of yld.gaps) gaps.push({ lens, ...g });
-      const y = yld.value;
-      const floor = measureOk(lens, "runCostFloor", ev.runCostFloor, now, gaps);
-      // A sourced yield that cannot be positive kills regardless of floor or reach evidence.
-      if (y && y.high <= 0) return done(result(lens, "fatal", "yield is not positive", ev, gaps));
-      if (!y || !floor) return done(result(lens, "unknown", "yield or run-cost floor unsourced", ev, gaps));
-      // The effective reach the Reach Lens recorded: one value for this Lens, the fold and the renderer.
-      const reach = prior.reach?.effective;
-      if (!reach) {
-        gaps.push({ lens, field: "reach", reason: "reach-unevidenced" });
-        return done(result(lens, "unknown", "cannot compare without evidenced reach", ev, gaps));
+    case "economics": {
+      const cost = measureOk(lens, "fixedMonthlyCostUsd", ev.fixedMonthlyCostUsd, now, gaps);
+      const netEdge = prior.edge?.netEdge;
+      if (!netEdge) gaps.push({ lens, field: "netEdge", reason: "edge-margin-unevidenced" });
+      const rate = prior.testability?.tradesPerDay;
+      if (!rate) gaps.push({ lens, field: "tradesPerDay", reason: "trade-rate-unevidenced" });
+      if (!cost || !netEdge || !rate) {
+        return result(lens, "unknown", "fixed cost, edge margin or trade rate unsourced", ev, gaps);
       }
-      if (y.high * reach.high < floor.low) {
-        return done(result(lens, "fatal", "yield x realistic reach is below run cost", ev, gaps));
+      const profit = netEdge.high * BANKROLL_USD * rate.high * DAYS_PER_MONTH;
+      if (profit < cost.low) {
+        return result(lens, "fatal", "optimistic monthly trading profit does not cover fixed monthly costs", ev, gaps);
       }
-      return done(result(lens, "pass", "yield x reach covers run cost", ev, gaps));
-    }
-    case "run-cost": {
-      const m = measureOk(lens, "runCost", ev.runCost, now, gaps);
-      if (!m) return result(lens, "unknown", "run cost unsourced", ev, gaps);
-      return result(lens, "pass", "run cost evidenced", ev, gaps);
-    }
-    case "time-to-first-dollar": {
-      const m = measureOk(lens, "days", ev.days, now, gaps);
-      if (!m) return result(lens, "unknown", "time-to-first-dollar unsourced", ev, gaps);
-      if (m.low > MAX_DAYS_TO_FIRST_DOLLAR) {
-        return result(lens, "fatal", `first dollar later than ${MAX_DAYS_TO_FIRST_DOLLAR} days`, ev, gaps);
-      }
-      return result(lens, "pass", "first dollar within 90 days", ev, gaps);
+      return result(lens, "pass", "optimistic monthly trading profit covers fixed monthly costs", ev, gaps);
     }
   }
 }
