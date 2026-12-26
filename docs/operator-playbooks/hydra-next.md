@@ -30,7 +30,7 @@ Then read the direction of each repo in `target-boards.boards`, on its default b
 gh api "repos/<owner/name>/contents/.hydra/direction/priorities.md" -H "Accept: application/vnd.github.raw"
 ```
 
-A failed read goes on the **Not checked** line. A dated Operator ruling in a direction document outranks any label or issue title.
+A failed read goes on the **Not checked** line. A dated Operator ruling outranks any label or issue title; the newest one wins, whether it is in a direction document or an issue comment.
 
 ## 2. Find the constraint
 
@@ -86,9 +86,9 @@ What only the operator can do is the closed escalation list in `docs/adr/0005-op
 | The action is | Hand off to |
 |---------------|-------------|
 | Landing or unsticking pull requests and waiting issues | `/hydra-review` |
-| Draining parked ideas | `/hydra-hitl-grill` |
+| Parked ideas, including a ruling on one | `/hydra-hitl-grill` |
 | Charting a direction too big for one session | `/hydra-wayfinder` |
 | Choosing what to build after a Target | `/hydra-prospect` |
 | Bringing up a chosen Target | `/hydra-target-onboard` |
 | Diagnosing a broken service | `/hydra-doctor` |
-| A single ruling | the issue itself, answered in a comment, then `/hydra-review` to clear its label: a comment alone releases nothing |
+| A ruling on any other issue | the issue itself, answered in a comment, then `/hydra-review` to clear its label: a comment alone releases nothing |
