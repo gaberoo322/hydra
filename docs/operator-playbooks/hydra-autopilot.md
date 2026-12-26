@@ -380,14 +380,11 @@ checks pass AND resolve the blocking findings of its latest QA FAIL.
    the closing PR is confirmed.
 
 The cap (red-CI arm only): the lifecycle seam's `red-ci-forward-fix` cap
-(ADR-0047 D6, #5318) counts the `forward-fix` claims opened per PR with trigger
-`red-ci` and parks the closing issue at the cap's limit, so there is no
-autopilot-side counter and no `surface-pr` exhaustion arm; a parked issue drops
-out of the resume pick. The `needs-dev-resume` arm (`ForwardFixResume`, trigger
-`needs-dev-resume`) is not counted by that arm: the `needs-dev-resume-claims`,
-`qa-fail-rounds` and `total-claims` arms bound it, and the label is its
-idempotency key. The conflict kinds carry trigger `conflict`, bounded by the
-`conflict-fix-attempted` PR label and `total-claims`.
+(ADR-0047 D6, #5318) counts `forward-fix` claims with trigger `red-ci` per PR and
+parks the closing issue at its limit, so there is no autopilot-side counter and no
+`surface-pr` exhaustion arm; a parked issue drops out of the resume pick. The
+`needs-dev-resume` arm (`ForwardFixResume`) is bounded by `needs-dev-resume-claims`
+instead: the label is its idempotency key.
 
 **Conflict fix-forward delta (issue #4807).** This is the `orch_dirty_forward_fix` pin with no QA FAIL pending at the head: first apply `conflict-fix-attempted` to the PR via `gh api repos/gaberoo322/hydra/issues/<pr>/labels -f 'labels[]=conflict-fix-attempted'` (never `gh pr edit`), then carry the contract above with step 1's reset kept and: merge `origin/master` into the head (NEVER rebase, force-push or `gh pr create`); keep both sides' intent; regenerate `npm run docs:inventories`; run targeted tests + `typecheck` + `typecheck:test`; push to the SAME branch; do NOT address review findings. An unresolvable conflict ends with no push and one PR comment naming the paths; never remove the marker.
 
