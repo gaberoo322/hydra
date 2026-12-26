@@ -45,7 +45,7 @@ if [ -n "${ANCHOR_NUM:-}" ]; then
     # 1. NON-DESTRUCTIVE skip: NEVER close the board issue and
     #    never relabel it. The only board write is clearing our own claim
     #    label, released through the Target board move command (REST-only).
-    npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" >/dev/null 2>&1 || true
+    npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-board-move.ts" "$ANCHOR_NUM" none --target "$TARGET_NAME" >/dev/null 2>&1 || true
     # 2. Emit the friction cue (pattern-memory bookkeeping — MUST still fire
     #    on every positive verdict).
     hydra raw POST /memory/subagent-friction "{
@@ -154,7 +154,7 @@ if [ -n "$HIT_WOR" ]; then
   printf '%s\n' "$HIT_WOR"
   echo "Action: STOP-AND-REFRAME — a wire-or-retire decision is pending for these modules."
   echo "Do NOT build. Relabel the issue reframe and emit the event."
-  printf '%s\n' "$HIT_WOR" | npx tsx "$REFRAME" --repo "$TARGET_GH_REPO" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --anchor "${ANCHOR_NUM:-}" \
+  printf '%s\n' "$HIT_WOR" | npx tsx "$REFRAME" --repo "$TARGET_GH_REPO" --target "$TARGET_NAME" --anchor "${ANCHOR_NUM:-}" \
     --anchor-ref "${ANCHOR_REF:-}" --reason "wire-or-retire ledger hit — grounding preflight stopped the build" --hits-stdin
   exit 0
 
@@ -165,7 +165,7 @@ elif [ -n "$HIT_AW" ]; then
   echo "Action: STOP-AND-REFRAME — these modules are awaiting-wiring (built, not wired)."
   echo "The correct move is to wire the existing module, NOT rebuild it."
   echo "Reframe the plan toward a wiring task (add the runtime import / route / API call)."
-  printf '%s\n' "$HIT_AW" | npx tsx "$REFRAME" --repo "$TARGET_GH_REPO" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --anchor "${ANCHOR_NUM:-}" \
+  printf '%s\n' "$HIT_AW" | npx tsx "$REFRAME" --repo "$TARGET_GH_REPO" --target "$TARGET_NAME" --anchor "${ANCHOR_NUM:-}" \
     --anchor-ref "${ANCHOR_REF:-}" --reason "awaiting-wiring ledger hit — grounding preflight stopped rebuild, steering toward wiring" --hits-stdin
   exit 0
 
@@ -250,7 +250,7 @@ if [ -n "$HIT_DOCS" ]; then
   echo "Follow each banner's 'superseded by' pointer and re-plan against the current doc."
 
   printf '%b' "$HIT_DOCS" | npx tsx "${HYDRA_ROOT:-$HOME/hydra}/scripts/target/target-reframe.ts" \
-    --repo "$TARGET_GH_REPO" --target "${TARGET_NAME:?unset - re-run the seam preamble in this Bash call}" --anchor "${ANCHOR_NUM:-}" --anchor-ref "${ANCHOR_REF:-}" \
+    --repo "$TARGET_GH_REPO" --target "$TARGET_NAME" --anchor "${ANCHOR_NUM:-}" --anchor-ref "${ANCHOR_REF:-}" \
     --reason "superseded-doc banner hit — grounding preflight stopped the build" --hits-stdin
   exit 0
 else
