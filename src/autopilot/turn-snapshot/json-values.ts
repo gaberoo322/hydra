@@ -58,3 +58,29 @@ export function isSet(v: unknown): boolean {
 export function jsonText(v: unknown): string {
   return typeof v === "string" ? v : (JSON.stringify(v) ?? "null");
 }
+
+/**
+ * Ascending, deduplicated positive issue numbers; `null` in, or any invalid row,
+ * reads as a failed set — a partial set would fire a spurious zero-yield ladder
+ * reset (#5957, #6170). Shared by the Target and Orchestrator set collectors.
+ */
+export function sortedIssueNumbers(rows: readonly unknown[] | null): number[] | null {
+  if (rows === null) return null;
+  const out = new Set<number>();
+  for (const n of rows) {
+    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) return null;
+    out.add(n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** The `number` of every row of an open-issue/PR list, as a {@link sortedIssueNumbers} set; `null` when a row is not an object. */
+export function rowNumberSet(list: readonly unknown[]): number[] | null {
+  const nums: unknown[] = [];
+  for (const row of list) {
+    const r = asRow(row);
+    if (r === null) return null;
+    nums.push(r.number ?? null);
+  }
+  return sortedIssueNumbers(nums);
+}

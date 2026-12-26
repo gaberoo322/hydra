@@ -46,7 +46,9 @@
  * treats a past instant as "not workless".
  *
  * Write path: {@link setWorklessUntil}, called from {@link endRun} on a
- * zero-dispatch idle exit. Read path: the `/api/usage/eligibility` route folds
+ * zero-dispatch idle exit; {@link clearWorklessBackoff} clears the hint and
+ * the streak when the lifecycle seam moves an issue into `ready-for-agent`.
+ * Read path: the `/api/usage/eligibility` route folds
  * it into `reasons.worklessUntil` via
  * `overlayWorklessEligibility`. Fail-safe on a corrupt / unreadable value:
  * returns `null` (not workless) so a bad write can never hold the launcher down.
@@ -246,4 +248,15 @@ export async function bumpWorklessStreak(
 export async function resetWorklessStreak(): Promise<void> {
   const r = getRedisConnection();
   await r.del(redisKeys.autopilotWorklessStreak());
+}
+
+/**
+ * Clear the whole workless back-off: the hint first, then the streak (issue
+ * #6232). The order is load-bearing: a failed streak delete still leaves the
+ * hint cleared, and either key alone self-heals by TTL. Throws on a Redis
+ * error; the lifecycle seam's helper owns the catch.
+ */
+export async function clearWorklessBackoff(): Promise<void> {
+  await clearWorklessUntil();
+  await resetWorklessStreak();
 }

@@ -106,6 +106,7 @@
     ],
     "sleeps": [],
     "values": {
+      "openPrNumbers": null,
       "redResume": {
         "ok": false,
         "reason": "dev-resume-input-unavailable"

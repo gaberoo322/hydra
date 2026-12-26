@@ -41,6 +41,7 @@ import {
   type ReadJournalResult,
 } from "../redis/lifecycle-journal.ts";
 import { getDesignConceptHash } from "../redis/design-concept.ts";
+import { clearWorklessBackoff } from "../redis/workless-hint.ts";
 import {
   prRecordFromView,
   type BlockerRecord,
@@ -98,6 +99,11 @@ export interface SeamDeps {
     listClaims?: (repo: string) => Promise<ListClaimsResult>;
   };
   now: () => number;
+  /**
+   * Clear the launcher's workless back-off when an issue reaches `ready-for-agent` (#6232).
+   * Best-effort; absent = no clear and no error.
+   */
+  clearWorklessBackoff?: () => Promise<void>;
 }
 
 /** One `gh api` read of an issue comment; binds repo + issue from `issue_url`. Never throws. */
@@ -315,5 +321,6 @@ export function defaultSeamDeps(): SeamDeps {
       listClaims: listDispatchClaims,
     },
     now: () => Date.now(),
+    clearWorklessBackoff,
   };
 }

@@ -315,6 +315,9 @@ export function buildTurnSnapshot(v: TurnSnapshotValues, opts: { nowMs: number; 
   const signals: TurnSnapshotSignals = {
     // #5423: the base count minus ready rows an open PR already covers (same shape as the Target's adjustedReadyForAgent).
     orch_work_available: Math.max(0, orchBoardCount(v.orchBoard, "ready_for_agent") - v.picks.readyInflightExcluded.length) > 0,
+    // #6170: R and P, the sets the dev_orch zero-yield back-off compares by value; null = the read failed.
+    orch_ready_issue_numbers: v.picks.readyNumbers === null ? null : [...v.picks.readyNumbers],
+    orch_open_pr_numbers: v.prGate.openPrNumbers === null ? null : [...v.prGate.openPrNumbers],
     needs_qa_orch: orchBoardCount(v.orchBoard, "needs_qa") > 0,
     needs_research: orchBoardCount(v.orchBoard, "needs_research") > 0,
     needs_triage_orch: orchBoardCount(v.orchBoard, "needs_triage") > 0,

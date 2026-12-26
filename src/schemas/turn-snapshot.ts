@@ -98,6 +98,9 @@ const SignalsSchema = z
   .object({
     // orch board (board-state counts) + the orch needs-triage set
     orch_work_available: z.boolean(),
+    // #6170: R and P, the sets the dev_orch zero-yield back-off compares by value; null = the read failed
+    orch_ready_issue_numbers: NumberList.nullable(),
+    orch_open_pr_numbers: NumberList.nullable(),
     needs_qa_orch: z.boolean(),
     needs_research: z.boolean(),
     needs_triage_orch: z.boolean(),
@@ -232,6 +235,8 @@ export type TargetSignals = z.infer<typeof TargetSignalsSchema>;
  */
 export const ALL_DEGRADED_SIGNALS: TurnSnapshotSignals = Object.freeze({
   orch_work_available: false,
+  orch_ready_issue_numbers: null,
+  orch_open_pr_numbers: null,
   needs_qa_orch: false,
   needs_research: false,
   needs_triage_orch: false,

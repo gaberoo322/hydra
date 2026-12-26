@@ -1,0 +1,1 @@
+- feat: report review rounds and operator rescues per merged PR on the builder-health scorecard, and redefine autonomy from recorded rescues (#6189)

@@ -85,6 +85,7 @@
         "candidateExclusions": [],
         "activeDevOrch": 0,
         "readyInflightExcluded": [],
+        "readyNumbers": [],
         "boardDegraded": false
       }
     }

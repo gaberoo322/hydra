@@ -107,6 +107,7 @@
         ],
         "body": []
       },
+      "openPrNumbers": null,
       "ciTriggerStale": {
         "ok": true,
         "value": false

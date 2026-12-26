@@ -598,6 +598,28 @@ describe("per-Target streaks, item stamps and lane write-back (INV-5, INV-6)", (
     assert.deepEqual(stateAfter.zero_yield_backoff["dev_target@beta"], backoff);
   });
 
+  const ORCH_SETS = { orch_work_available: true, orch_ready_issue_numbers: [2], orch_open_pr_numbers: [] };
+  const ORCH_BACKOFF = (now: number) => ({ dev_orch: { streak: 5, last_fired: now - 60, fingerprint: "r=1|p=" } });
+
+  test("a changed Orchestrator set resets the dev_orch streak against the real state on an empty fleet", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { plan, stateAfter } = runDecideReadBack(fleetState({}, ORCH_SETS, { zero_yield_backoff: ORCH_BACKOFF(now) }), null);
+    assert.equal(dispatches(plan, "dev_orch").length, 1);
+    assert.equal(stateAfter.zero_yield_backoff.dev_orch.streak, 1, "reset to 0 then the dispatch stamps 1");
+  });
+
+  test("a changed Orchestrator set resets the dev_orch streak on a named fleet, leaving every Target streak alone", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const alphaBackoff = { streak: 3, last_fired: now, fingerprint: "r=1|p=" };
+    const state = fleetState({ alpha: entry({ ...WORK, target_ready_issue_numbers: [1], target_open_pr_numbers: [] }) }, ORCH_SETS, {
+      zero_yield_backoff: { ...ORCH_BACKOFF(now), "dev_target@alpha": alphaBackoff },
+    });
+    const { plan, stateAfter } = runDecideReadBack(state, null);
+    assert.equal(dispatches(plan, "dev_orch").length, 1);
+    assert.equal(stateAfter.zero_yield_backoff.dev_orch.streak, 1);
+    assert.deepEqual(stateAfter.zero_yield_backoff["dev_target@alpha"], alphaBackoff);
+  });
+
   test("a sweep reads, stamps and prunes only its own Target's item stamps", () => {
     const now = Math.floor(Date.now() / 1000);
     const triage = entry({ needs_triage_target: true, target_needs_triage_items: [11] });
