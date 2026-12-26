@@ -401,6 +401,27 @@ export async function runPrePrPacket(
   }
 }
 
+/**
+ * The pre-PR CLI body after argument parsing. Never throws (INV-6): a failure anywhere (switch load,
+ * ports construction, schema parse) degrades to arm `off` with a named reason, so the CLI exits 0 and the PR opens.
+ */
+export async function runPrePrCli(
+  input: { issue: number; body: string | null; armOnly: boolean },
+  buildPorts: () => Promise<PlumbingPorts>,
+): Promise<PrePrPacketResult> {
+  try {
+    // HYDRA_QA_ROLLOUT_ROOT: the repo root whose qa-rollout.json decides the arm (tests point it at a fixture).
+    const switches = await loadRolloutSwitches(process.env.HYDRA_QA_ROLLOUT_ROOT || process.cwd());
+    const ports = await buildPorts();
+    return PrePrPacketResultSchema.parse(
+      await runPrePrPacket({ ...input, switchValue: switches["pre-pr-review"] }, ports, { loadStandards: loadCodingStandards }),
+    );
+  } catch (err) {
+    console.error("[hydra-dev] WARN: pre-PR packet mode crashed — the PR opens with ran=no:", err);
+    return PrePrPacketResultSchema.parse(prePrResult("off", ["packet-crashed"]));
+  }
+}
+
 if (isEntrypoint(import.meta.url)) {
   await runCli("qa-packet", async () => {
     const argv = process.argv.slice(2);
@@ -420,13 +441,9 @@ if (isEntrypoint(import.meta.url)) {
       } else if (!armOnly) {
         throw new UsageError("--pre-pr needs --body-file <file> or --arm-only");
       }
-      // HYDRA_QA_ROLLOUT_ROOT: the repo root whose qa-rollout.json decides the arm (tests point it at a fixture).
-      const switches = await loadRolloutSwitches(process.env.HYDRA_QA_ROLLOUT_ROOT || process.cwd());
-      const ports = armOnly
-        ? ({} as PlumbingPorts)
-        : await createProductionPorts(resolveGithubRepo(), process.env.HYDRA_API_BASE || DEFAULT_API_BASE);
-      return PrePrPacketResultSchema.parse(
-        await runPrePrPacket({ issue, body, switchValue: switches["pre-pr-review"], armOnly }, ports, { loadStandards: loadCodingStandards }),
+      return await runPrePrCli(
+        { issue, body, armOnly },
+        async () => (armOnly ? ({} as PlumbingPorts) : createProductionPorts(resolveGithubRepo(), process.env.HYDRA_API_BASE || DEFAULT_API_BASE)),
       );
     }
     const file = flagValue(argv, "--preflight");

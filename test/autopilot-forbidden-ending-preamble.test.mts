@@ -164,4 +164,11 @@ describe("autopilot forbidden-ending preamble — the trial-arm variant permits 
     assert.match(trial, /^(?=.*Do NOT spawn a background agent for any purpose)(?=.*exactly ONE Agent call, with `run_in_background: false`)/);
     assert.doesNotMatch(trial, /Do NOT use the Agent tool at all/);
   });
+
+  test("the trial block keeps the Bash, Monitor and commit-before-verify prohibitions of the flat ban", () => {
+    assert.match(
+      trial,
+      /^(?=.*A backgrounded Bash process and an armed Monitor are the same class of handle)(?=.*Commit and push your work to the branch BEFORE running verification)/,
+    );
+  });
 });

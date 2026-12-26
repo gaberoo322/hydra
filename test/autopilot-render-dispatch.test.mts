@@ -294,6 +294,67 @@ describe("render-dispatch.py — preamble blocks come from the playbook fences (
     });
   });
 
+  describe("dev_orch pre-PR review trial arm — probe and fence failures", () => {
+    /** Run a python snippet with render-dispatch.py loaded as module `rd`; returns stdout. */
+    const py = (body: string) => {
+      const prelude = [
+        "import importlib.util, sys, subprocess, json, types",
+        `sys.path.insert(0, ${JSON.stringify(join(REPO_ROOT, "scripts", "autopilot"))})`,
+        `spec = importlib.util.spec_from_file_location("rd", ${JSON.stringify(SCRIPT)})`,
+        "rd = importlib.util.module_from_spec(spec); spec.loader.exec_module(rd)",
+      ].join("\n");
+      const r = spawnSync("python3", ["-c", `${prelude}\n${body}`], { cwd: REPO_ROOT, encoding: "utf-8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+
+    test("a probe that times out selects no arm", () => {
+      const out = py(
+        [
+          "def boom(*a, **k): raise subprocess.TimeoutExpired('x', 1)",
+          "subprocess.run = boom",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "None");
+    });
+
+    test("a probe that prints unparsable output selects no arm", () => {
+      const out = py(
+        [
+          "subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout='not json', stderr='')",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "None");
+    });
+
+    test("a probe that names the trial arm is accepted", () => {
+      const out = py(
+        [
+          "subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=json.dumps({'arm': 'trial'}), stderr='')",
+          "print(rd.pre_pr_arm(6188))",
+        ].join("\n"),
+      );
+      assert.equal(out, "trial");
+    });
+
+    test("a playbook with no trial-variant fence raises RenderError", () => {
+      const out = py(
+        [
+          `pb = open(${JSON.stringify(join(REPO_ROOT, "docs", "operator-playbooks", "hydra-autopilot.md"))}).read()`,
+          `fr = open(${JSON.stringify(join(REPO_ROOT, "docs", "operator-playbooks", "_fragments", "target-self-isolation-preamble.md"))}).read()`,
+          "pb = pb.replace('pre-PR review trial variant', 'renamed variant')",
+          "try:",
+          "    rd.preamble_blocks(pb, fr); print('no-error')",
+          "except rd.RenderError as e:",
+          "    print('RenderError')",
+        ].join("\n"),
+      );
+      assert.equal(out, "RenderError");
+    });
+  });
+
   test("qa_orch gets the blocking-fan-out variant, not the flat ban", () => {
     const out = render("qa_orch", qaAction());
     assert.ok(out.prompt.includes(NEVER_QA_ORCH));

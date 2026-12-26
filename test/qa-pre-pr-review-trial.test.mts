@@ -20,7 +20,7 @@ import {
   type TrialPrInput,
 } from "../src/qa/pre-pr-trial.ts";
 import { resolvePrePrReviewFromText, resolveRolloutSwitches } from "../src/qa/rollout-switches.ts";
-import { runPrePrPacket } from "../scripts/qa/packet.ts";
+import { runPrePrCli, runPrePrPacket } from "../scripts/qa/packet.ts";
 import { buildTrialReport } from "../scripts/qa/pre-pr-trial-report.ts";
 import { PrePrPacketResultSchema } from "../src/schemas/qa-plumbing-cli.ts";
 import type { CmdResult, PlumbingPorts } from "../scripts/qa/_lib.ts";
@@ -226,6 +226,27 @@ describe("packet --pre-pr (runPrePrPacket)", () => {
     });
   });
 
+  test("a ports construction failure resolves off with the packet-crashed reason instead of throwing", async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      const res = await runPrePrCli({ issue: 6188, body: "x", armOnly: false }, async () => {
+        throw new Error("ports boom");
+      });
+      assert.equal(res.arm, "off");
+      assert.deepEqual(res.degraded, ["packet-crashed"]);
+      assert.equal(res.reviewPacketPath, null);
+    } finally {
+      console.error = quiet;
+    }
+  });
+
+  test("a working ports builder still resolves the arm through the CLI body", async () => {
+    const res = await runPrePrCli({ issue: 6188, body: null, armOnly: true }, async () => ({}) as PlumbingPorts);
+    assert.deepEqual(res.degraded, []);
+    assert.equal(res.arm, "off");
+  });
+
   test("the spawned arm-only CLI reads the switch from HYDRA_QA_ROLLOUT_ROOT", () => {
     const dir = mkdtempSync(join(tmpdir(), "pre-pr-root-"));
     try {
@@ -364,5 +385,27 @@ describe("buildTrialReport", () => {
       10,
     );
     assert.equal(r.buckets.control.meanTokens, 4200);
+  });
+});
+
+describe("dev child flow — Pre-PR review section", () => {
+  const flow = readFileSync(join(ROOT, "docs", "operator-playbooks", "_fragments", "hydra-dev-child-flow.md"), "utf8");
+  const start = flow.indexOf("## Pre-PR review");
+  assert.ok(start !== -1, "hydra-dev-child-flow.md is missing the Pre-PR review section");
+  const next = flow.indexOf("\n## ", start + 1);
+  const section = flow.slice(start, next === -1 ? undefined : next).replace(/\s+/g, " ");
+
+  test("the section spawns one blocking reviewer, then re-runs the gates and never spawns a second", () => {
+    assert.match(section, /exactly ONE `general-purpose` sub-agent with `run_in_background: false`/);
+    assert.match(section, /re-run Gates 1 to 4 on the new HEAD/);
+    assert.match(section, /Never spawn a second reviewer/);
+  });
+
+  test("the section forbids a QA verdict from the pre-PR review", () => {
+    assert.match(section, /never a QA verdict: write no `QA-Verdict:` trailer/);
+  });
+
+  test("a review that did not run is recorded with the not-run line", () => {
+    assert.match(section, /a spawn error, an empty return or a missing findings block is a review that did not run, so use `\.recordLineNotRun`/);
   });
 });

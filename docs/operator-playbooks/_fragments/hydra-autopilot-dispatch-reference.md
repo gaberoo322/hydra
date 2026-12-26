@@ -338,6 +338,15 @@ it per the canonical recipe in `hydra-dev.md` ("Full `npm test` recipe":
 `run_in_background: true`, an explicit `timeout`, a sentinel line, foreground
 bounded polls) and keep the turn alive until `NPM_TEST_EXIT=` appears.
 
+### Why a trial-arm `dev_orch` dispatch swaps the flat ban for a one-reviewer variant
+
+The flat ban exists because a background child does not keep the session alive. The pre-PR review trial
+(ADR-0046) needs a fresh reviewer over the committed diff, and a BLOCKING spawn cannot end the turn early:
+the session is held until the reviewer returns. So the trial variant replaces the flat ban rather than
+composing with it (two blocks would contradict each other on the Agent tool), permits exactly one blocking
+spawn at the child flow's pre-PR review step, and keeps every other prohibition: no background agent, no
+backgrounded Bash or Monitor wait, and commit-before-verify. Any probe failure falls back to the flat ban.
+
 ### Why `dev_target` has its own variant
 
 **`dev_target` dispatches carry their OWN forbidden-ending preamble variant,
