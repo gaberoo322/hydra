@@ -26,6 +26,7 @@ import { isJournalSliceFailure, readJournalSlice } from "../src/journal/read.ts"
 import { closeRedisConnections } from "../src/redis/connection.ts";
 import { getMemoryPatterns } from "../src/redis/agent-memory.ts";
 import { redisDbSize, redisInfo } from "../src/redis/utility.ts";
+import { isActiveTarget } from "../src/target-registry.ts";
 import { collectTargetFacts } from "./target/print-target-facts.ts";
 import { currentTargetSelector } from "./target/target-risk-surface.ts";
 import { probeTargetCapabilities } from "./target/target-capabilities.ts";
@@ -434,7 +435,7 @@ export const COLLECTORS: Record<string, Collector> = {
     run: (ctx) => viaJson(ctx, "/api/architecture", collectArchitecture),
   },
   attention: {
-    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), action{label, command} (null when it has no action outside the dashboard)}, unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
+    help: "/api/attention/feed. Fields: total, items[]{bucket, key, title, url, since, why (the line it crossed), detail (what it waits on, such as its blocker), causes[]{line, detail, action} (an aggregate row's single causes), action{label, command} (null when it has no action outside the dashboard)}, unreadable[]{bucket, errors} (sources failed: that bucket's emptiness proves nothing). Items keep the feed's bucket-then-age order, which is not an impact ranking.",
     run: (ctx) => viaJson(ctx, "/api/attention/feed", collectAttention),
   },
   parked: {
@@ -442,11 +443,11 @@ export const COLLECTORS: Record<string, Collector> = {
     run: (ctx) => viaJson(ctx, "/api/autopilot/hitl-grill", collectParked),
   },
   allocation: {
-    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (has work to run now), paused, setSharePct, actualSharePct (null while unmetered: unknown, not zero)}.",
+    help: "/api/allocation. Fields: metered, unmeteredReason, windowHours, lines[]{line, active (has work to run now; null = registry unreadable), paused (null = pause read failed), setSharePct, actualSharePct (null while unmetered)}. Every null here is unknown, never no or zero. Fails when the allocation file is invalid.",
     run: (ctx) => viaJson(ctx, "/api/allocation", collectAllocation),
   },
   outcomes: {
-    help: "/api/outcomes, which serves the current Target only. Fields: declared, met, unmet, unmeasured, outcomes[]{name, kind, direction, baseline, target, current, ts, status: met|unmet|unmeasured} (unmeasured = no reading, not a miss).",
+    help: "/api/outcomes, which serves the current Target only. Fields: declared, met, unmet, unmeasured, outcomes[]{name, kind, direction, baseline, target, noiseEpsilon (a miss by less than this is a near miss), current, ts, status: met|unmet|unmeasured} (unmeasured = no reading, not a miss).",
     run: (ctx) => viaJson(ctx, "/api/outcomes", collectOutcomes),
   },
   "target-boards": {
@@ -456,11 +457,11 @@ export const COLLECTORS: Record<string, Collector> = {
       if (response.ok !== true) return response;
       const targets = parseTargets(response.data);
       if (targets.ok !== true) return targets;
-      const active = targets.data.filter((t) => t.lifecycle === "active");
+      const active = targets.data.filter(isActiveTarget);
       const reads = await Promise.all(
         active.map(async (target): Promise<TargetBoardRead> => ({ target, ...(await ctx.a.openIssues(ISSUE_LIMIT, target.repo)) })),
       );
-      return collectTargetBoards(reads, targets.data.filter((t) => t.lifecycle !== "active"), ISSUE_LIMIT);
+      return collectTargetBoards(reads, targets.data.filter((t) => !isActiveTarget(t)), ISSUE_LIMIT);
     },
   },
 };

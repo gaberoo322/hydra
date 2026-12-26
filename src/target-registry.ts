@@ -161,15 +161,19 @@ export type ListActiveTargetsResult =
   | { ok: true; targets: ResolvedTarget[] }
   | RegistryFailure<RegistryLoadFailureCode>;
 
+/** The one home of the active-Target rule: `onboarding` and `retired` entries are not active. */
+export function isActiveTarget(target: { lifecycle: string }): boolean {
+  return target.lifecycle === "active";
+}
+
 /**
- * Every `active` Target, in registry-file order, or the loader's failure
- * unchanged. The one home of the `lifecycle === "active"` filter: `onboarding`
- * and `retired` entries are never in the list. Never throws.
+ * Every `active` Target ({@link isActiveTarget}), in registry-file order, or the
+ * loader's failure unchanged. Never throws.
  */
 export function listActiveTargets(path?: string): ListActiveTargetsResult {
   const loaded = loadTargetRegistry(path);
   if (loaded.ok === false) return loaded;
-  return { ok: true, targets: loaded.targets.filter((t) => t.lifecycle === "active") };
+  return { ok: true, targets: loaded.targets.filter(isActiveTarget) };
 }
 
 /** The single `active` Target, for a caller that names no id. Never throws. */

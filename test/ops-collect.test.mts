@@ -632,19 +632,19 @@ describe("reframe-saves, cost-by-class, today, architecture", () => {
 describe("attention, parked, allocation, outcomes, target-boards", () => {
   const bucket = (name: string, over = {}) => ({ bucket: name, sourcesOk: true, sourceErrors: [], ...over });
 
-  test("attention keeps the feed's order and the line each item crossed", () => {
+  test("attention keeps the feed's order, the line each item crossed and what it waits on", () => {
     const d = data(
       collectAttention({
         buckets: [bucket("prs-not-landing")],
         items: [
-          { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", crossedAt: "2026-06-14", thresholdLabel: "why1", action: null },
+          { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", crossedAt: "2026-06-14", thresholdLabel: "why1", detail: "blocked on #5", action: null },
           { bucket: "target-items", key: "k2", title: "second" },
         ],
       }),
     );
     assert.deepEqual(d.items, [
-      { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", since: "2026-06-14", why: "why1", action: null },
-      { bucket: "target-items", key: "k2", title: "second", url: null, since: null, why: "", action: null },
+      { bucket: "prs-not-landing", key: "k1", title: "first", url: "u1", since: "2026-06-14", why: "why1", detail: "blocked on #5", causes: [], action: null },
+      { bucket: "target-items", key: "k2", title: "second", url: null, since: null, why: "", detail: null, causes: [], action: null },
     ]);
   });
 
@@ -655,6 +655,21 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     };
     const d = data(collectAttention({ buckets: [], items: [{ action }] }));
     assert.deepEqual(d.items[0].action, { label: "Walk it", command: "/hydra-review" });
+  });
+
+  test("attention prefers the recommended action when it has a command", () => {
+    const action = { recommended: { label: "Land it", command: "/a" }, alternatives: [{ label: "Close", command: "/b" }] };
+    const d = data(collectAttention({ buckets: [], items: [{ action }] }));
+    assert.deepEqual(d.items[0].action, { label: "Land it", command: "/a" });
+  });
+
+  test("attention keeps every cause of an aggregate row, each with its own action", () => {
+    const cause = (line: string) => ({ line, detail: `since ${line}`, action: { recommended: { label: line, command: `/${line}` } } });
+    const d = data(collectAttention({ buckets: [], items: [{ subLines: [cause("paused"), cause("sha-drift")] }] }));
+    assert.deepEqual(d.items[0].causes, [
+      { line: "paused", detail: "since paused", action: { label: "paused", command: "/paused" } },
+      { line: "sha-drift", detail: "since sha-drift", action: { label: "sha-drift", command: "/sha-drift" } },
+    ]);
   });
 
   test("attention names a bucket whose source failed, so its emptiness is not read as clear", () => {
@@ -672,10 +687,13 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
 
   test("parked returns every row of the lane, oldest first", () => {
     const items = Array.from({ length: 7 }, (_, i) => ({ number: i, title: `t${i}`, url: "u", createdAt: daysAgo(i) }));
-    const d = data(collectParked({ items, sourcesOk: true, capReached: true }));
+    const d = data(collectParked({ items, sourcesOk: true }));
     assert.equal(d.count, items.length);
-    assert.equal(d.capReached, true);
     assert.deepEqual(d.items.map((o) => o.number), items.map((i) => i.number).reverse());
+  });
+
+  test("parked reports whether the lane is at its cap", () => {
+    for (const capReached of [true, false]) assert.equal(data(collectParked({ items: [], sourcesOk: true, capReached })).capReached, capReached);
   });
 
   test("a parked lane whose source failed is a failure, not an empty lane", () => {
@@ -694,6 +712,20 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     const d = data(collectAllocation({ metered: false, unmeteredReason: "stalled", lines: [{ line: "acme", setShare: 75, actualShare: 0 }] }));
     assert.equal(d.unmeteredReason, "stalled");
     assert.equal(d.lines[0].actualSharePct, null);
+  });
+
+  test("a pause read that failed is unknown, and a line with no pause of its own is not paused", () => {
+    const d = data(collectAllocation({ metered: true, lines: [{ line: "acme", paused: null }, { line: "orchestrator" }] }));
+    assert.deepEqual(d.lines.map((l) => l.paused), [null, false]);
+  });
+
+  test("an unreadable registry leaves every line's activity unknown", () => {
+    const d = data(collectAllocation({ metered: false, unmeteredReason: "registry-unreadable", lines: [{ line: "acme", active: false }] }));
+    assert.equal(d.lines[0].active, null);
+  });
+
+  test("an invalid allocation file is a failure, not an allocation with no lines", () => {
+    assert.equal(failure(collectAllocation({ metered: false, unmeteredReason: "allocation-invalid", lines: [] })).code, "allocation-invalid");
   });
 
   test("outcomes judges each reading in its declared direction", () => {
@@ -716,6 +748,15 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     assert.deepEqual([d.met, d.unmet, d.unmeasured], [0, 0, 1]);
   });
 
+  test("an outcome with no target is unmeasured", () => {
+    assert.equal(data(collectOutcomes({ outcomes: [{ name: "x", direction: "up", target: null, current: 3 }] })).unmeasured, 1);
+  });
+
+  test("outcomes carries the declared noise, so a near miss can be told from a miss", () => {
+    const d = data(collectOutcomes({ outcomes: [{ direction: "down", target: 0, noise_epsilon: 12.75, current: 2.8 }] }));
+    assert.deepEqual([d.outcomes[0].status, d.outcomes[0].noiseEpsilon], ["unmet", 12.75]);
+  });
+
   test("a degraded registry is a failure with its own code, not a fleet of zero Targets", () => {
     assert.equal(failure(parseTargets({ ok: false, code: "registry-missing", targets: [] })).code, "registry-missing");
   });
@@ -727,8 +768,11 @@ describe("attention, parked, allocation, outcomes, target-boards", () => {
     assert.deepEqual(d.failed, [{ id: "b", repo: "o/b", code: "gh-failed" }]);
   });
 
-  test("target-boards with no active Target is an empty fleet, while every read failing is a failure", () => {
+  test("target-boards with no active Target is an empty fleet", () => {
     assert.deepEqual(data(collectTargetBoards([], [], 200)).boards, []);
+  });
+
+  test("target-boards fails as a whole when every board read failed", () => {
     const target = { id: "a", repo: "o/a", lifecycle: "active" };
     assert.equal(failure(collectTargetBoards([{ target, error: "gh-failed" }], [], 200)).code, "target-boards-unavailable");
   });
@@ -1052,6 +1096,41 @@ describe("ops-collect CLI, in process", () => {
     assert.equal(out.collectors.today.data.issuesClosed, null);
     assert.equal(out.collectors.today.data.mergesUnavailable, true);
     assert.match(out.collectors.today.data.mergesNote, /http-error/);
+  });
+
+  test("each operator-decision collector reads its own route and summarises that route's shape", async () => {
+    const responses: Record<string, [string, Record<string, unknown>]> = {
+      attention: ["/api/attention/feed", { items: [], buckets: [] }],
+      parked: ["/api/autopilot/hitl-grill", { items: [], sourcesOk: true }],
+      allocation: ["/api/allocation", { lines: [] }],
+      outcomes: ["/api/outcomes", { outcomes: [] }],
+      "target-boards": ["/api/targets", { ok: true, targets: [] }],
+    };
+    for (const [name, [route, body]] of Object.entries(responses)) {
+      const out = await runJson(["--collectors", name], {
+        getJson: async (path) => (path === route ? { ok: true, data: body } : fail("wrong-route", path)),
+      });
+      assert.equal(out.collectors[name].ok, true, `${name}: ${JSON.stringify(out.collectors[name])}`);
+    }
+  });
+
+  test("target-boards reads no board when the registry is unreachable or degraded", async () => {
+    const answers: Array<[string, Awaited<ReturnType<Adapters["getJson"]>>]> = [
+      ["unreachable", fail("unreachable", "down")],
+      ["registry-missing", { ok: true, data: { ok: false, code: "registry-missing", targets: [] } }],
+    ];
+    for (const [code, answer] of answers) {
+      let reads = 0;
+      const out = await runJson(["--collectors", "target-boards"], {
+        getJson: async () => answer,
+        openIssues: async () => {
+          reads++;
+          return { rows: [] };
+        },
+      });
+      assert.equal(out.collectors["target-boards"].code, code);
+      assert.equal(reads, 0);
+    }
   });
 
   test("target-boards reads the board of every active Target and only names the others", async () => {

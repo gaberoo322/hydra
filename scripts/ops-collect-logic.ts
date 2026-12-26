@@ -1,7 +1,7 @@
 /**
  * scripts/ops-collect-logic.ts — pure collectors behind the operator
- * diagnostics CLI (`scripts/ops-collect.ts`). The doctor, digest and architect
- * playbooks call the CLI instead of parsing JSON inline.
+ * diagnostics CLI (`scripts/ops-collect.ts`). The operator playbooks
+ * call the CLI instead of parsing JSON inline.
  *
  * Every collector is pure over already-fetched raw data and never throws: it
  * returns one {@link CollectorResult}. I/O (HTTP, Redis, gh, systemctl,
@@ -12,6 +12,7 @@ import {
   DEFAULT_REDIS_BACKUP_STALE_HOURS,
   decideRedisBackup,
 } from "../src/watchdog/redis-backup.ts";
+import type { UnmeteredReason } from "../src/schemas/allocation-query.ts";
 import { countsAsMerge } from "../src/metrics/merge-predicate.ts";
 import { computeRollingMergeRateFromTrend } from "../src/metrics/stats-projection.ts";
 
@@ -721,7 +722,7 @@ export interface KillChainSummary {
   baselineNote: string | null;
 }
 
-function countOrNull(v: unknown): number | null {
+function finiteOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
@@ -746,10 +747,10 @@ export function collectKillChain(
     try {
       const b = obj(JSON.parse(baselineText)) ?? {};
       out.baseline = {
-        unusedExports: countOrNull(b.unusedExports),
-        unreachableProductionFiles: countOrNull(b.unreachableProductionFiles),
-        testOnlyModules: countOrNull(b.testOnlyModules),
-        orphanModules: countOrNull(b.orphanModules),
+        unusedExports: finiteOrNull(b.unusedExports),
+        unreachableProductionFiles: finiteOrNull(b.unreachableProductionFiles),
+        testOnlyModules: finiteOrNull(b.testOnlyModules),
+        orphanModules: finiteOrNull(b.orphanModules),
       };
     } catch (err) {
       /* intentional: an unparseable baseline is reported in the note, the ledger still renders */
@@ -996,6 +997,18 @@ export function collectArchitecture(raw: unknown): CollectorResult<ArchitectureS
 /** Rows the attention collector keeps; `total` counts the ones past it. */
 export const ATTENTION_ITEM_CAP = 40;
 
+interface RunnableAction {
+  label: string;
+  command: string;
+}
+
+/** The recommended action when it has a command, else the first alternative that has one. */
+function runnableAction(raw: unknown): RunnableAction | null {
+  const entry = obj(raw);
+  const found = [obj(entry?.recommended), ...objects(entry?.alternatives)].find((a) => str(a?.command));
+  return found ? { label: str(found.label), command: str(found.command) } : null;
+}
+
 export interface AttentionSummary {
   total: number;
   /** In the feed's own order: bucket rank, then age. Not an impact ranking. */
@@ -1006,8 +1019,12 @@ export interface AttentionSummary {
     url: string | null;
     since: string | null;
     why: string;
+    /** What the row waits on (its blocker, or the stop's evidence); null when the feed gives none. */
+    detail: string | null;
+    /** The single causes behind an aggregate row; empty for every other row. */
+    causes: Array<{ line: string; detail: string; action: RunnableAction | null }>;
     /** First action runnable outside the dashboard; null when the entry has none. */
-    action: { label: string; command: string } | null;
+    action: RunnableAction | null;
   }>;
   /** Buckets whose sources failed: their emptiness proves nothing. */
   unreadable: Array<{ bucket: string; errors: string[] }>;
@@ -1024,19 +1041,17 @@ export function collectAttention(raw: unknown): CollectorResult<AttentionSummary
     ok: true,
     data: {
       total: items.length,
-      items: items.slice(0, ATTENTION_ITEM_CAP).map((item) => {
-        const entry = obj(item.action);
-        const runnable = [obj(entry?.recommended), ...objects(entry?.alternatives)].find((a) => str(a?.command));
-        return {
-          bucket: str(item.bucket),
-          key: str(item.key),
-          title: str(item.title),
-          url: str(item.url) || null,
-          since: str(item.crossedAt) || null,
-          why: str(item.thresholdLabel),
-          action: runnable ? { label: str(runnable.label), command: str(runnable.command) } : null,
-        };
-      }),
+      items: items.slice(0, ATTENTION_ITEM_CAP).map((item) => ({
+        bucket: str(item.bucket),
+        key: str(item.key),
+        title: str(item.title),
+        url: str(item.url) || null,
+        since: str(item.crossedAt) || null,
+        why: str(item.thresholdLabel),
+        detail: str(item.detail) || null,
+        causes: objects(item.subLines).map((c) => ({ line: str(c.line), detail: str(c.detail), action: runnableAction(c.action) })),
+        action: runnableAction(item.action),
+      })),
       unreadable: objects(feed.buckets)
         .filter((b) => b.sourcesOk !== true)
         .map((b) => ({ bucket: str(b.bucket), errors: strings(b.sourceErrors) })),
@@ -1066,7 +1081,8 @@ export function collectParked(raw: unknown): CollectorResult<ParkedSummary> {
 // allocation, outcomes, target-boards
 // ---------------------------------------------------------------------------
 
-const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const INVALID_ALLOCATION: UnmeteredReason = "allocation-invalid";
+const UNREADABLE_REGISTRY: UnmeteredReason = "registry-unreadable";
 
 export interface AllocationSummary {
   metered: boolean;
@@ -1074,8 +1090,10 @@ export interface AllocationSummary {
   windowHours: number | null;
   lines: Array<{
     line: string;
-    active: boolean;
-    paused: boolean;
+    /** Null when the Target Registry was unreadable. */
+    active: boolean | null;
+    /** Null when the pause read failed. */
+    paused: boolean | null;
     setSharePct: number | null;
     /** Null while usage is unmetered: unknown, not zero. */
     actualSharePct: number | null;
@@ -1086,21 +1104,23 @@ export interface AllocationSummary {
 export function collectAllocation(raw: unknown): CollectorResult<AllocationSummary> {
   const a = obj(raw);
   if (!a || !Array.isArray(a.lines)) return fail("bad-input", "allocation response carries no lines list");
+  const unmeteredReason = str(a.unmeteredReason) || null;
+  if (unmeteredReason === INVALID_ALLOCATION) return fail(unmeteredReason, "the allocation file is invalid, so no line is known");
   const metered = a.metered === true;
-  const windowMs = finite(a.windowMs);
+  const windowMs = finiteOrNull(a.windowMs);
   return {
     ok: true,
     data: {
       metered,
-      unmeteredReason: str(a.unmeteredReason) || null,
+      unmeteredReason,
       windowHours: windowMs === null ? null : Math.round(windowMs / HOUR_MS),
       lines: objects(a.lines).map((l) => {
-        const actual = metered ? finite(l.actualShare) : null;
+        const actual = metered ? finiteOrNull(l.actualShare) : null;
         return {
           line: str(l.line),
-          active: l.active === true,
-          paused: l.paused === true,
-          setSharePct: finite(l.setShare),
+          active: unmeteredReason === UNREADABLE_REGISTRY ? null : l.active === true,
+          paused: l.paused === null ? null : l.paused === true,
+          setSharePct: finiteOrNull(l.setShare),
           actualSharePct: actual === null ? null : Math.round(actual * 100),
         };
       }),
@@ -1120,6 +1140,8 @@ export interface OutcomesSummary {
     direction: string;
     baseline: number | null;
     target: number | null;
+    /** Declared measurement noise: a miss by less than this is a near miss. */
+    noiseEpsilon: number | null;
     current: number | null;
     ts: string | null;
     status: "met" | "unmet" | "unmeasured";
@@ -1132,12 +1154,12 @@ export function collectOutcomes(raw: unknown): CollectorResult<OutcomesSummary> 
   if (!body || !Array.isArray(body.outcomes)) return fail("bad-input", "outcomes response carries no outcomes list");
   const outcomes = objects(body.outcomes).map((o) => {
     const direction = str(o.direction);
-    const target = finite(o.target);
-    const current = finite(o.current);
+    const target = finiteOrNull(o.target);
+    const current = finiteOrNull(o.current);
     const reached = current !== null && target !== null && (direction === "down" ? current <= target : current >= target);
     const status: OutcomesSummary["outcomes"][number]["status"] =
       current === null || target === null ? "unmeasured" : reached ? "met" : "unmet";
-    return { name: str(o.name), kind: str(o.kind), direction, baseline: finite(o.baseline), target, current, ts: str(o.ts) || null, status };
+    return { name: str(o.name), kind: str(o.kind), direction, baseline: finiteOrNull(o.baseline), target, noiseEpsilon: finiteOrNull(o.noise_epsilon), current, ts: str(o.ts) || null, status };
   });
   const count = (status: string) => outcomes.filter((o) => o.status === status).length;
   return {
