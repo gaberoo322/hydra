@@ -74,7 +74,7 @@ The Spec axis reads the **design-concept artifact** for the issue, produced by `
 
 ## Tier-aware verification depth
 
-Depth is not restated here. The tier is `GET /api/tier` (the single tier
+Depth is not restated here. The tier is `/api/tier` (the single tier
 authority); the review depth and reviewer list are the preflight's
 `.fanout.mode` and `.fanout.reviewers` (`scripts/qa/preflight.ts`); the fold,
 trailer and round action are the qa-verdict engine (`scripts/ci/qa-verdict.ts`,

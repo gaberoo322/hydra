@@ -51,17 +51,16 @@ describe("hydra-dev playbook — live tier classifier (issue #406)", () => {
     );
   });
 
-  test("documents the GET shape with comma-separated files query param", () => {
-    // The endpoint at src/api/misc.ts is GET, not POST. An earlier draft
-    // described `curl -d @<file>`; a regression to that shape will 400.
+  test("runs the tier script, which classifies through POST /api/tier", () => {
+    // A GET query carrying a large PR's paths overflows the request-header
+    // limit (HTTP 431); the playbook calls the script that posts them in a body.
     assert.ok(
-      /GET[^\n]*\/api\/tier/.test(playbook) ||
-        /curl[^\n]*\/api\/tier\?files=/.test(playbook),
-      "Playbook must document GET /api/tier?files=... (the live endpoint rejects POST with JSON body)",
+      /scripts\/ci\/pr-tier-line\.ts/.test(playbook),
+      "Playbook must call scripts/ci/pr-tier-line.ts so the lookup never rides in a GET query",
     );
     assert.ok(
-      /files=/.test(playbook),
-      "Playbook must show the `files=` query parameter so the subagent constructs a valid URL",
+      !/api\/tier\?files=/.test(playbook),
+      "Playbook must not build the GET query form of the tier lookup",
     );
   });
 

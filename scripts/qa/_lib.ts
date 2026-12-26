@@ -23,7 +23,9 @@ import { parseQaVerdictInput, type QaVerdictPhase } from "../../src/schemas/qa-v
 /** The flag readers live in the stdlib-only leaf; re-exported so every `./_lib.ts` importer is unchanged. */
 export { flagValue, hasFlag };
 
-export const DEFAULT_API_BASE = "http://localhost:4000";
+import { apiHttp, DEFAULT_TIER_API_BASE, type TierHttp } from "../lib/tier-lookup.ts";
+
+export const DEFAULT_API_BASE = DEFAULT_TIER_API_BASE;
 
 /** Result of one `gh` / `git` invocation. Never throws. */
 export type CmdResult =
@@ -62,8 +64,8 @@ export interface PlumbingPorts {
   gh(args: string[]): Promise<CmdResult>;
   /** `git <args>` (no leading `git`), run in the process cwd. */
   git(args: string[]): Promise<CmdResult>;
-  /** GET against the orchestrator API; null when unreachable. */
-  http(path: string): Promise<HttpResult | null>;
+  /** A request against the orchestrator API (GET, or the one POST the tier lookup uses); null when unreachable. */
+  http: TierHttp;
   /** The engine's fact fetchers (gh/git in production, fixtures in tests). */
   fetchers: QaVerdictFetchers;
   /** Run one engine phase in-process. */
@@ -139,15 +141,7 @@ export async function createProductionPorts(repo: string, apiBase: string): Prom
     async git(args) {
       return toCmd(await gitExec(args));
     },
-    async http(path) {
-      try {
-        const res = await fetch(`${apiBase}${path}`, { signal: AbortSignal.timeout(5000) });
-        return { status: res.status, body: await res.text() };
-      } catch (err) {
-        console.error(`[qa-plumbing] GET ${path} unreachable:`, err);
-        return null;
-      }
-    },
+    http: apiHttp(apiBase),
     fetchers,
     phase: phaseRunner(fetchers),
   };

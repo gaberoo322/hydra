@@ -20,3 +20,13 @@ import { z } from "zod";
 export const TierQuerySchema = z.object({
   files: z.union([z.string(), z.array(z.string())]),
 });
+
+/**
+ * Schema for the `POST /api/tier` body (issue #6248): `{ files: string[] }`.
+ * The list travels in the body because a large PR's paths overflow the request
+ * header limit when sent as a GET query (HTTP 431). Strict; an empty array is
+ * accepted and classifies the empty change set, as the GET form does.
+ */
+export const TierBodySchema = z.object({
+  files: z.array(z.string().min(1)),
+}).strict();

@@ -78,6 +78,9 @@ function createApi(eventBus: EventBus) {
   // body-parser skips an already-parsed body, so no other route's limit changes.
   // The key guard runs first so unauthenticated callers never get a body parsed.
   app.use("/api/otel", otelKeyGuard, express.json({ limit: "4mb" }));
+  // POST /api/tier carries a whole PR's changed-path list (issue #6248), well
+  // past the 100kb default for a very large PR; same path-scoped precedent.
+  app.use("/api/tier", express.json({ limit: "1mb" }));
   app.use(express.json());
 
   // CORS — exact-match allowlist (issue #4047, split from #4000). The

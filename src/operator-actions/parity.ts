@@ -122,6 +122,8 @@ export const MACHINE_WRITES: Readonly<Record<string, string>> = Object.freeze({
     "the operator's own curl call (recipe in docs/reference.md \"Class pause\") — a rare operator-only pause; no dashboard control (#5936)",
   "POST /api/autopilot/target-pause/:targetId":
     "the operator's own curl call (recipe in docs/reference.md \"Target pause\") — a rare operator-only pause; no dashboard control (#6067)",
+  "POST /api/tier":
+    "scripts/lib/tier-lookup.ts (QA preflight + the hydra-dev child flow) — classifies a change's paths; writes nothing (#6248)",
   "POST /api/webhooks/sentry": "Sentry's outbound webhook (external) — alert ingestion",
   "POST /api/autopilot/cycle-record": "scripts/autopilot/dispatch.sh + hydra-target-build merge flow — cycle lifecycle record",
   "POST /api/metrics/record": "scripts/autopilot/reap.py + bin/hydra — cycle-metrics ingestion",
@@ -303,7 +305,7 @@ export const MACHINE_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /api/reflections": "hydra-dev child flow + hydra-target-build playbooks (the live reflection injection path)",
   "GET /api/scout/stats": "hydra-tool-scout playbook + hydra-autopilot class wiring",
   "GET /api/scout/dispatches": "hydra-tool-scout playbook",
-  "GET /api/tier": "hydra-dev / hydra-epic-sprint / hydra-architecture-scan playbooks",
+  "GET /api/tier": "hydra-epic-sprint / hydra-architecture-scan playbooks and small ad-hoc lookups (QA preflight and the hydra-dev child flow use POST)",
 });
 
 /**
