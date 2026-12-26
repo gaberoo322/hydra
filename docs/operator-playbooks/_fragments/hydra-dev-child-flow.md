@@ -443,13 +443,11 @@ did not run never blocks the PR.
 
 ## Tier classification — live API (issue #406)
 
-The service exposes a deterministic classifier. Run `scripts/ci/pr-tier-line.ts`:
-it reads the paths changed on HEAD against `origin/master`, classifies them through
-`scripts/lib/tier-lookup.ts` (the `POST /api/tier` client, which carries the path list in a
-JSON body so a PR touching hundreds of files is not rejected by the request-header limit) and
-prints one JSON line with `tierLine` and `labelFlag`. Use the returned `tierLine` verbatim.
-Never infer tier from path patterns. The script exits 0 with a line produced and 1 when the
-changed paths could not be read (fix the checkout; do not guess).
+Run `scripts/ci/pr-tier-line.ts`: it classifies the paths changed on HEAD through the live
+tier service (client: `scripts/lib/tier-lookup.ts`; the path list travels in a request body, so a
+PR touching hundreds of files is not rejected by the header limit) and prints one JSON line with
+`tierLine` and `labelFlag`. Use `tierLine` verbatim. Never infer tier from path patterns. A
+non-zero exit means the changed paths could not be read: fix the checkout, do not guess.
 ```bash
 # After committing on the feature branch, before opening the PR. The script diffs
 # against origin/master, never local master (the shared gitdir's local master goes stale
