@@ -314,6 +314,16 @@ describe("never-throw-scan scanSource", () => {
     );
   });
 
+  it("a helper that returns a plain data parameter stays proven catching", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe<T>(fn: () => Promise<T>, fallback: T) { try { return await fn(); } catch { return fallback; } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g(), 0); }`,
+      ),
+      [],
+    );
+  });
+
   it("a helper whose catch arm returns Promise.reject is not proven catching", () => {
     assert.deepEqual(
       kinds(

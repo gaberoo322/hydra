@@ -260,7 +260,7 @@ function isCatchingHelper(fn: ts.FunctionLikeDeclaration): boolean {
 
 const provingNow = new Set<ts.Node>();
 
-/** `return <expr>` whose value can be a promise that rejects later: an un-awaited call (`Promise.reject(e)` included) or a parameter. */
+/** `return <expr>` whose value can be a promise that rejects later: an un-awaited call (`Promise.reject(e)` included) or a parameter that can itself be a promise. */
 function returnsPendingValue(r: ts.ReturnStatement, params: ReadonlySet<string>): boolean {
   let e = r.expression;
   while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e))) {
@@ -275,11 +275,18 @@ function proveCatchingHelper(fn: ts.FunctionLikeDeclaration): boolean {
   if (!body) return false;
   const params = paramNames(fn);
   const callbacks = calledParams(fn, params);
+  // A returned parameter hands back a rejecting promise only when it can BE one: untyped, a
+  // Promise/PromiseLike type, or a callback. A plain data parameter (`fallback: T`) cannot.
+  const pendingParams = new Set<string>();
+  for (const p of fn.parameters) {
+    if (!ts.isIdentifier(p.name)) continue;
+    if (callbacks.has(p.name.text) || !p.type || /Promise/.test(p.type.getText())) pendingParams.add(p.name.text);
+  }
   let wraps = false;
   let escapes = false;
   const visit = (n: ts.Node, inTry: boolean): void => {
     if (escapes) return;
-    if (ts.isReturnStatement(n) && returnsPendingValue(n, params)) {
+    if (ts.isReturnStatement(n) && returnsPendingValue(n, pendingParams)) {
       escapes = true;
       return;
     }
