@@ -142,7 +142,7 @@ resume path does not depend on it surviving. Four mechanisms:
    (quiescent, with no required check pending; it fails closed to `none`). The
    `dev_orch` selector pins it AFTER the in-state drain, regardless of
    `orch_work_available`, of whether `dev_resume_pending` holds a record, or of
-   which run queued it. The action carries a `ForwardFixRed` intent (anchor, PR,
+   which run queued it. The action carries a `ForwardFix*` intent (anchor, PR,
    branch), so the forward-fix dispatch contract in SKILL.md applies verbatim:
    continue the PR's head, push to the SAME branch, NEVER `gh pr create`. Only the
    red-CI arm (`orch_prs_red_resume`) counts toward the seam's `red-ci-forward-fix`
