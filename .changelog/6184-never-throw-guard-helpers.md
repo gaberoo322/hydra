@@ -1,0 +1,1 @@
+- fix: never-throw scan recognises awaits of proven catching guard helpers, so advisory-checks is green again (#6184)
