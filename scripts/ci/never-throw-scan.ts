@@ -21,7 +21,7 @@
  * git-tracked src/ and scripts/ .ts/.mts; test/, dashboard/ and Python excluded.
  */
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import ts from "typescript";
 import { GateInvariantError } from "../../src/errors.ts";
 import { defineRatchet, runIfCli } from "./ratchet.ts";
@@ -248,13 +248,41 @@ function calledParams(fn: ts.FunctionLikeDeclaration, params: ReadonlySet<string
  * known-thrower call. A name alone proves nothing.
  */
 function isCatchingHelper(fn: ts.FunctionLikeDeclaration): boolean {
+  // Re-entry (a helper whose own body awaits itself) is unproven, so the proof terminates.
+  if (provingNow.has(fn)) return false;
+  provingNow.add(fn);
+  try {
+    return proveCatchingHelper(fn);
+  } finally {
+    provingNow.delete(fn);
+  }
+}
+
+const provingNow = new Set<ts.Node>();
+
+/** `return <expr>` whose value can be a promise that rejects later: an un-awaited call (`Promise.reject(e)` included) or a parameter. */
+function returnsPendingValue(r: ts.ReturnStatement, params: ReadonlySet<string>): boolean {
+  let e = r.expression;
+  while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e))) {
+    e = e.expression;
+  }
+  if (!e) return false;
+  return ts.isCallExpression(e) || (ts.isIdentifier(e) && params.has(e.text));
+}
+
+function proveCatchingHelper(fn: ts.FunctionLikeDeclaration): boolean {
   const body = fn.body;
   if (!body) return false;
-  const callbacks = calledParams(fn, paramNames(fn));
+  const params = paramNames(fn);
+  const callbacks = calledParams(fn, params);
   let wraps = false;
   let escapes = false;
   const visit = (n: ts.Node, inTry: boolean): void => {
     if (escapes) return;
+    if (ts.isReturnStatement(n) && returnsPendingValue(n, params)) {
+      escapes = true;
+      return;
+    }
     if (isFnLike(n)) {
       const closesOver = (c: ts.Node): void => {
         if (ts.isIdentifier(c) && callbacks.has(c.text)) escapes = true;
@@ -306,7 +334,10 @@ function declaredHelpers(sf: ts.SourceFile): Map<string, boolean> {
     if (ts.isFunctionDeclaration(st) && st.name) note(st.name.text, st);
     else if (ts.isClassDeclaration(st) && st.name) noteUnproven(st.name.text);
     else if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause)) {
-      for (const el of st.exportClause.elements) noteUnproven(el.name.text);
+      for (const el of st.exportClause.elements) {
+        // `export { safe }` of a local binding keeps that binding's own verdict; an alias or a re-export is unproven.
+        if (st.moduleSpecifier || el.propertyName) noteUnproven(el.name.text);
+      }
     } else if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations) {
         const init = d.initializer;
@@ -323,26 +354,36 @@ function declaredHelpers(sf: ts.SourceFile): Map<string, boolean> {
   return seen;
 }
 
-/** Fold per-file declaration maps into the set of names proven catching everywhere they are declared. */
-function provenHelpers(maps: Iterable<Map<string, boolean>>): Set<string> {
-  const all = new Map<string, boolean>();
-  for (const m of maps) for (const [k, v] of m) all.set(k, (all.get(k) ?? true) && v);
-  return new Set([...all].filter(([, v]) => v).map(([k]) => k));
+/** Resolve a relative import specifier to a tracked file (`.js` spelling and `index` files included); `undefined` when unresolvable. */
+function resolveImport(from: string, spec: string, known: ReadonlySet<string>): string | undefined {
+  if (!spec.startsWith(".")) return undefined;
+  const base = posix.normalize(posix.join(posix.dirname(from), spec));
+  const stem = base.replace(/\.[cm]?[jt]sx?$/, "");
+  const candidates = [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${base}.ts`, `${base}/index.ts`];
+  return candidates.find((c) => known.has(c));
 }
 
 /**
  * The helper names trusted inside one file: its own proven top-level helpers,
- * plus imported bindings whose exported name is proven tree-wide. A name the file
- * declares itself never inherits trust from another file.
+ * plus imported bindings whose declaring file (resolved from the import specifier)
+ * proves that exported name catching. A name the file declares itself never
+ * inherits trust from another file.
  */
-function trustedInFile(sf: ts.SourceFile, local: Map<string, boolean>, treeWide: ReadonlySet<string>): Set<string> {
+function trustedInFile(
+  sf: ts.SourceFile,
+  local: Map<string, boolean>,
+  declared: ReadonlyMap<string, Map<string, boolean>>,
+): Set<string> {
   const trusted = new Set([...local].filter(([, v]) => v).map(([k]) => k));
+  const known = new Set(declared.keys());
   for (const st of sf.statements) {
     const bindings = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined;
-    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    if (!bindings || !ts.isNamedImports(bindings) || !ts.isStringLiteral((st as ts.ImportDeclaration).moduleSpecifier)) continue;
+    const target = resolveImport(sf.fileName, ((st as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral).text, known);
+    if (target === undefined) continue;
     for (const spec of bindings.elements) {
       const imported = (spec.propertyName ?? spec.name).text;
-      if (treeWide.has(imported) && !local.has(spec.name.text)) trusted.add(spec.name.text);
+      if (declared.get(target)?.get(imported) === true && !local.has(spec.name.text)) trusted.add(spec.name.text);
     }
   }
   return trusted;
@@ -385,8 +426,8 @@ function parseSource(file: string, source: string): ts.SourceFile {
   return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
 }
 
-function scanParsed(sf: ts.SourceFile, local: Map<string, boolean>, treeWide: ReadonlySet<string>): Finding[] {
-  const known = trustedInFile(sf, local, treeWide);
+function scanParsed(sf: ts.SourceFile, local: Map<string, boolean>, declared: ReadonlyMap<string, Map<string, boolean>>): Finding[] {
+  const known = trustedInFile(sf, local, declared);
   const findings: Finding[] = [];
   const visit = (n: ts.Node): void => {
     scanNode(sf, n, findings, known);
@@ -398,12 +439,13 @@ function scanParsed(sf: ts.SourceFile, local: Map<string, boolean>, treeWide: Re
 
 /**
  * Scan one source text. Returns a result object; a parse crash is `ok:false`, never a throw.
- * `treeWide` are catching-helper names proven elsewhere in the tree; they apply only to names this file imports.
+ * Imports cannot resolve to another file here, so no cross-file trust applies.
  */
-export function scanSource(file: string, source: string, treeWide: ReadonlySet<string> = new Set()): ScanSourceResult {
+export function scanSource(file: string, source: string): ScanSourceResult {
   try {
     const sf = parseSource(file, source);
-    return { ok: true, findings: scanParsed(sf, declaredHelpers(sf), treeWide) };
+    const local = declaredHelpers(sf);
+    return { ok: true, findings: scanParsed(sf, local, new Map([[file, local]])) };
   } catch (err) { /* intentional: surfaced as an ok:false result, printed by the CLI */
     return { ok: false, error: `scan of ${file} crashed: ${String(err)}` };
   }
@@ -415,9 +457,9 @@ export function findingKey(file: string, f: Finding): string {
 }
 
 /**
- * Scan a set of sources (path → text) as one tree: each file parses once, a helper
- * name is trusted across files only when every declaration of it, tree-wide, is proven
- * catching. Returns a result object; a crash is `ok:false`, never a throw.
+ * Scan a set of sources (path → text) as one tree: each file parses once, and an
+ * imported helper is trusted only when the file its relative specifier resolves to
+ * declares that exported name as a proven catching helper. Returns a result object; a crash is `ok:false`, never a throw.
  */
 export function scanSources(sources: ReadonlyMap<string, string>): ScanTrackedResult {
   try {
@@ -426,10 +468,10 @@ export function scanSources(sources: ReadonlyMap<string, string>): ScanTrackedRe
       const sf = parseSource(rel, source);
       parsed.set(rel, { sf, local: declaredHelpers(sf) });
     }
-    const treeWide = provenHelpers([...parsed.values()].map((p) => p.local));
+    const declared = new Map([...parsed].map(([rel, p]) => [rel, p.local] as const));
     const keys: string[] = [];
     for (const [rel, { sf, local }] of parsed) {
-      for (const f of scanParsed(sf, local, treeWide)) keys.push(findingKey(rel, f));
+      for (const f of scanParsed(sf, local, declared)) keys.push(findingKey(rel, f));
     }
     return { ok: true, keys: keys.sort() };
   } catch (err) { /* intentional: surfaced as an ok:false result, printed by the CLI */

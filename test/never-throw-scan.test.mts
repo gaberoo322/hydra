@@ -13,10 +13,14 @@ function kinds(src: string): string[] {
   return r.ok ? r.findings.map((f) => f.kind) : [];
 }
 
-function kindsWithTreeProven(src: string, treeWide: ReadonlySet<string>): string[] {
-  const r = scanSource("x.ts", src, treeWide);
+const SAFE = `export async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n`;
+const USER = (spec: string) => `import { safe } from "${spec}";\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
+const SAFE_KEY = findingKey("u.ts", { kind: "unguarded-await", fnName: "f", subject: "safe" });
+
+function treeKeys(files: Record<string, string>): string[] {
+  const r = scanSources(new Map(Object.entries(files)));
   assert.equal(r.ok, true);
-  return r.ok ? r.findings.map((f) => f.kind) : [];
+  return r.ok ? r.keys : [];
 }
 
 describe("never-throw-scan scanSource", () => {
@@ -134,20 +138,31 @@ describe("never-throw-scan scanSource", () => {
     );
   });
 
-  it("honours a helper imported from a file where it is proven", () => {
-    const src = `import { guarded } from "./g.ts";\n/** never throws */\nasync function f() { await guarded(1); }`;
-    assert.deepEqual(kindsWithTreeProven(src, new Set(["guarded"])), []);
+  it("honours a helper imported from the file where it is proven", () => {
+    assert.deepEqual(treeKeys({ "h.ts": SAFE, "u.ts": USER("./h.ts") }), []);
   });
 
-  it("does not trust a method of the same name as a tree-proven helper", () => {
-    const src = `import { guarded } from "./g.ts";\n/** never throws */\nasync function f(o: any) { await o.guarded(1); }`;
-    const r = scanSource("x.ts", src, new Set(["guarded"]));
-    assert.deepEqual(r.ok ? r.findings.map((x) => x.subject) : ["crash"], ["o.guarded"]);
+  it("resolves a .js import specifier to the tracked .ts file", () => {
+    assert.deepEqual(treeKeys({ "h.ts": SAFE, "u.ts": USER("./h.js") }), []);
   });
 
-  it("does not trust a tree-proven name the file neither imports nor declares", () => {
-    const src = `/** never throws */\nasync function f() { await guarded(1); }`;
-    assert.deepEqual(kindsWithTreeProven(src, new Set(["guarded"])), ["unguarded-await"]);
+  it("does not trust a method of the same name as an imported proven helper", () => {
+    const user = `import { safe } from "./h.ts";\n/** never throws */\nasync function f(o: any) { await o.safe(1); }`;
+    assert.deepEqual(treeKeys({ "h.ts": SAFE, "u.ts": user }), [findingKey("u.ts", { kind: "unguarded-await", fnName: "f", subject: "o.safe" })]);
+  });
+
+  it("does not trust a proven name the file neither imports nor declares", () => {
+    const user = `/** never throws */\nasync function f() { return await safe(() => g()); }`;
+    assert.deepEqual(treeKeys({ "h.ts": SAFE, "u.ts": user }), [SAFE_KEY]);
+  });
+
+  it("trusts an import only from the file its specifier resolves to, not another file that proves the same name", () => {
+    const notCatching = `export const safe = async (fn: () => Promise<number>) => await fn();\n`;
+    assert.deepEqual(treeKeys({ "h.ts": notCatching, "p.ts": SAFE, "u.ts": USER("./h.ts") }), [SAFE_KEY]);
+  });
+
+  it("does not trust a bare package specifier even when a tracked file proves that name", () => {
+    assert.deepEqual(treeKeys({ "h.ts": SAFE, "u.ts": USER("some-package") }), [SAFE_KEY]);
   });
 
   it("still reports an await of a helper whose callback call is not awaited inside the try", () => {
@@ -257,41 +272,83 @@ describe("never-throw-scan scanSource", () => {
     );
   });
 
-  it("vetoes a cross-file import when another file declares the same name without catching", () => {
-    const helper = `export async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n`;
-    const user = `import { safe } from "./h.ts";\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
-    const other = `export const safe = async (fn: () => Promise<number>) => await fn();\n`;
-    const clean = scanSources(new Map([["h.ts", helper], ["u.ts", user]]));
-    assert.deepEqual(clean.ok ? clean.keys : ["crash"], []);
-    const vetoed = scanSources(new Map([["h.ts", helper], ["u.ts", user], ["o.ts", other]]));
-    assert.deepEqual(vetoed.ok ? vetoed.keys : ["crash"], [findingKey("u.ts", { kind: "unguarded-await", fnName: "f", subject: "safe" })]);
-  });
-
   for (const [label, other] of [
     ["a call-result const", `export const safe = makeThrowingWrapper();\n`],
     ["an export alias", `async function thrower() { throw new Error("x"); }\nexport { thrower as safe };\n`],
     ["a class", `export class safe {}\n`],
+    ["a non-catching arrow", `export const safe = async (fn: () => Promise<number>) => await fn();\n`],
   ] as const) {
-    it(`vetoes a cross-file import when another file binds the same name as ${label}`, () => {
-      const helper = `export async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n`;
-      const user = `import { safe } from "./h.ts";\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
-      const r = scanSources(new Map([["h.ts", helper], ["u.ts", user], ["o.ts", other]]));
-      assert.deepEqual(r.ok ? r.keys : ["crash"], [findingKey("u.ts", { kind: "unguarded-await", fnName: "f", subject: "safe" })]);
+    it(`reports an await of an import whose declaring file binds the name as ${label}`, () => {
+      assert.deepEqual(treeKeys({ "h.ts": other, "u.ts": USER("./h.ts") }), [SAFE_KEY]);
     });
   }
+
+  it("keeps a local catching helper trusted when it is exported by a plain specifier list", () => {
+    const helper = `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\nexport { safe };\n`;
+    assert.deepEqual(treeKeys({ "h.ts": helper, "u.ts": USER("./h.ts") }), []);
+  });
+
+  it("does not trust a helper imported through an export alias", () => {
+    const helper = `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\nexport { safe as safe2 };\n`;
+    const user = `import { safe2 as safe } from "./h.ts";\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
+    assert.deepEqual(treeKeys({ "h.ts": helper, "u.ts": user }), [SAFE_KEY]);
+  });
+
+  it("a helper that returns an un-awaited call outside its try is not proven catching", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { await fn(); } catch { /* x */ } return riskyAsync(); }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("a helper that returns a parameter is not proven catching", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>, p: Promise<number>) { try { await fn(); } catch { /* x */ } return p; }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g(), h()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("a helper whose catch arm returns Promise.reject is not proven catching", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch (e) { return Promise.reject(e); } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      ["unguarded-await"],
+    );
+  });
+
+  it("a helper that returns only awaited calls and plain values stays proven catching", () => {
+    assert.deepEqual(
+      kinds(
+        `async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n` +
+          `/** never throws */\nasync function f() { return await safe(() => g()); }`,
+      ),
+      [],
+    );
+  });
+
+  it("terminates on a nested helper that awaits itself and reports the await", () => {
+    const src = `/** never throws */\nasync function f() {\n  const loop = async (fn: () => Promise<number>) => { try { await fn(); } catch { /* x */ } return await loop(fn); };\n  return await loop(() => g());\n}`;
+    assert.deepEqual(kinds(src), ["unguarded-await"]);
+  });
 
   it("a catching helper alongside an unrelated differently-named const stays trusted", () => {
     const helper = `export async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\nexport const other = makeThing();\n`;
     const user = `import { safe } from "./h.ts";\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
-    const r = scanSources(new Map([["h.ts", helper], ["u.ts", user]]));
-    assert.deepEqual(r.ok ? r.keys : ["crash"], []);
+    assert.deepEqual(treeKeys({ "h.ts": helper, "u.ts": user }), []);
   });
 
   it("a file that declares a name itself never inherits trust for it from another file", () => {
     const helper = `export async function safe(fn: () => Promise<number>) { try { return await fn(); } catch { return 0; } }\n`;
     const user = `const safe = async (fn: () => Promise<number>) => await fn();\n/** never throws */\nasync function f() { return await safe(() => g()); }`;
-    const r = scanSources(new Map([["h.ts", helper], ["u.ts", user]]));
-    assert.deepEqual(r.ok ? r.keys : ["crash"], [findingKey("u.ts", { kind: "unguarded-await", fnName: "f", subject: "safe" })]);
+    assert.deepEqual(treeKeys({ "h.ts": helper, "u.ts": user }), [SAFE_KEY]);
   });
 
   it("returns ok:false rather than throwing on a crash input", () => {
