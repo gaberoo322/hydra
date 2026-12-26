@@ -318,6 +318,16 @@ describe("Testability lens", () => {
     assert.deepEqual(r.gaps.map((g) => g.field), ["dispersion", "tradesPerDay", "netEdge"]);
   });
 
+  it("records an evidenced trade rate on an unknown verdict so Economics reads it", () => {
+    const r = run({ dispersion: null, tradesPerDay: meas(0.25, 0.5) });
+    assert.equal(r.verdict, "unknown");
+    assert.deepEqual(r.tradesPerDay, { low: 0.25, high: 0.5 });
+  });
+
+  it("records no trade rate on an unknown verdict when the rate itself is unevidenced", () => {
+    assert.equal(run({ tradesPerDay: null }).tradesPerDay, undefined);
+  });
+
   it("records the trades per day it used for Economics", () => {
     assert.deepEqual(run({ tradesPerDay: meas(0.25, 0.5) }).tradesPerDay, { low: 0.25, high: 0.5 });
   });

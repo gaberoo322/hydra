@@ -231,7 +231,9 @@ export function evaluateLens(
       const netEdge = prior.edge?.netEdge;
       if (!netEdge) gaps.push({ lens, field: "netEdge", reason: "edge-margin-unevidenced" });
       if (!dispersion || !rate || !netEdge) {
-        return result(lens, "unknown", "dispersion, trade rate or edge margin unsourced", ev, gaps);
+        const unknown = result(lens, "unknown", "dispersion, trade rate or edge margin unsourced", ev, gaps);
+        // An evidenced trade rate is recorded even when the verdict is unknown, so Economics reads it.
+        return rate ? { ...unknown, tradesPerDay: { low: rate.low, high: rate.high } } : unknown;
       }
       // History counts for an LLM-derived signal only when it was recorded live: a model scoring an
       // old post may know what happened next.
