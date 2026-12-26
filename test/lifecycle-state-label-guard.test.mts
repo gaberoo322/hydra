@@ -550,6 +550,15 @@ describe("lifecycle-state-label-guard: Target board is sanctioned only through t
     assertAllow(`for N in 5 6 7; do ${MOVE} $N needs-qa; done`);
   });
 
+  test("the move command is allowed with the --target flag", () => {
+    assertAllow(`${MOVE} 5 needs-qa --target csb`);
+    assertAllow(`${MOVE} 5 blocked --close-reason not_planned --target "$TARGET_NAME"`);
+  });
+
+  test("a gh write chained after a --target move command is still denied", () => {
+    assertDeny(`${MOVE} 5 needs-qa --target csb; ${GH_EDIT} 5 --repo owner/target ${ADD} in-progress`);
+  });
+
   test("a gh write chained after the move command is still denied (no cmdline short-circuit)", () => {
     assertDeny(`${MOVE} 5 needs-qa; ${GH_EDIT} 5 --repo "$TARGET_GH_REPO" ${ADD} in-progress`);
   });
@@ -557,7 +566,7 @@ describe("lifecycle-state-label-guard: Target board is sanctioned only through t
   test("Target deny reason names the move command; an unresolved repo names both seams", () => {
     const t = runHook(bash(`${GH_EDIT} 5 --repo owner/target ${ADD} needs-qa`));
     assert.equal(t.status, 2);
-    assert.match(t.stderr, /scripts\/target\/target-board-move\.ts <issue> <to> \[--close-reason completed\|not_planned\]/);
+    assert.match(t.stderr, /scripts\/target\/target-board-move\.ts <issue> <to> \[--close-reason completed\|not_planned\] \[--target <id>\]/);
     assert.match(t.stderr, /refusal from that command is final/);
     const u = runHook(bash(`${GH_EDIT} 5 --repo "$REPO" ${ADD} needs-qa`));
     assert.equal(u.status, 2);
