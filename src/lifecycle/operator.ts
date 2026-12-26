@@ -127,7 +127,7 @@ export async function operatorAdvance(input: OperatorAdvanceInput, deps: SeamDep
     return { ok: false, issue, code: "write-unverified", written: true };
   }
 
-  if (!selfMove && (removed.length > 0 || !alreadyThere)) await clearWorklessOnReady(deps, issue, to);
+  if (!selfMove) await clearWorklessOnReady(deps, issue, to);
 
   if (!selfMove) {
     await journal(

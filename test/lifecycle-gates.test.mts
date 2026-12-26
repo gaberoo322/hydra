@@ -1204,4 +1204,48 @@ describe("workless back-off clear on ready-for-agent (#6232)", () => {
     assert.deepEqual(b.writes, []);
     assert.equal(port.calls(), 0);
   });
+  test("operatorAdvance: a throwing clear port leaves the ok result unchanged", async () => {
+    const plain = boardWith(["parked"]);
+    const expected = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, plain.deps);
+    const b = boardWith(["parked"]);
+    const port = withClearPort(b, true);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.equal(port.calls(), 1);
+    assert.deepEqual(res, expected);
+  });
+
+  test("operatorAdvance: a failed label write does not clear", async () => {
+    const b = boardWith(["parked"]);
+    b.faults.add("edit");
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.match((res as { code?: string }).code ?? "", /^write-failed:/);
+    assert.equal(port.calls(), 0);
+  });
+
+  test("operatorAdvance: a write the re-read does not reflect does not clear", async () => {
+    const b = boardWith(["parked"]);
+    b.faults.add("edit-unreflected");
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.equal((res as { code?: string }).code, "write-unverified");
+    assert.equal(port.calls(), 0);
+  });
+
+  test("operatorAdvance: a refused fetch of the issue does not clear", async () => {
+    const b = boardWith(["parked"]);
+    b.faults.add("view");
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "ready-for-agent", actor: "board:promote" }, b.deps);
+    assert.equal(res.ok, false);
+    assert.equal(port.calls(), 0);
+  });
+
+  test("operatorAdvance: a move out of ready-for-agent to a hold does not clear", async () => {
+    const b = boardWith(["ready-for-agent"]);
+    const port = withClearPort(b);
+    const res = await operatorAdvance({ issue: 10, to: "needs-info", actor: "board:hold" }, b.deps);
+    assert.equal(res.ok, true);
+    assert.equal(port.calls(), 0);
+  });
 });
