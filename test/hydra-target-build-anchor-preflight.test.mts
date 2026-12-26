@@ -124,6 +124,7 @@ function runStep21(opts: RunOpts): RunResult {
     const wrapper = [
       `ANCHOR_NUM='${opts.anchor ?? "431"}'`,
       `TARGET_GH_REPO='example/target'`,
+      `TARGET_NAME='target'`,
       `CYCLE_ID='test-cycle'`,
       block,
       `echo "SHIPPED_ON_MAIN=\${SHIPPED_ON_MAIN:-unset}"`,

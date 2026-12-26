@@ -23,6 +23,8 @@ const { closeRedisConnections } = await import("../src/redis/connection.ts");
 const SOURCE = "/api/scanner/latest";
 const JSON_PATH = "funnelBreakdown.registryPairs";
 const KEY = `hydra:wiring-liveness:output-series:${SOURCE}:${JSON_PATH}`;
+const ALPHA_KEY = `hydra:wiring-liveness:output-series:target:alpha:${SOURCE}:${JSON_PATH}`;
+const BETA_KEY = `hydra:wiring-liveness:output-series:target:beta:${SOURCE}:${JSON_PATH}`;
 const OTHER_PATH_KEY = `hydra:wiring-liveness:output-series:${SOURCE}:other.path`;
 
 let raw: any;
@@ -34,7 +36,7 @@ async function rawRedis() {
 after(async () => {
   if (raw) {
     await raw.del(KEY);
-    await raw.del(OTHER_PATH_KEY);
+    await raw.del(OTHER_PATH_KEY, ALPHA_KEY, BETA_KEY);
     raw.disconnect();
   }
   closeRedisConnections();
@@ -44,7 +46,18 @@ describe("redis/wiring-liveness-output-series", () => {
   beforeEach(async () => {
     const r = await rawRedis();
     await r.del(KEY);
-    await r.del(OTHER_PATH_KEY);
+    await r.del(OTHER_PATH_KEY, ALPHA_KEY, BETA_KEY);
+  });
+
+  test("two Targets declaring the same source and jsonPath never share a series, and an entry naming none keeps the original key", async () => {
+    await appendOutputObservation(SOURCE, JSON_PATH, 1, "alpha");
+    await appendOutputObservation(SOURCE, JSON_PATH, 2, "beta");
+    await appendOutputObservation(SOURCE, JSON_PATH, 3);
+    assert.deepEqual(await readOutputSeries(SOURCE, JSON_PATH, "alpha"), [1]);
+    assert.deepEqual(await readOutputSeries(SOURCE, JSON_PATH, "beta"), [2]);
+    assert.deepEqual(await readOutputSeries(SOURCE, JSON_PATH), [3]);
+    const r = await rawRedis();
+    assert.equal(await r.llen(KEY), 1, "the id-less entry still writes the original key");
   });
 
   test("appends accumulate and read returns MOST-RECENT-LAST", async () => {

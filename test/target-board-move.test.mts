@@ -92,6 +92,33 @@ describe("moveTargetBoardIssue", () => {
     assert.equal(calls.length, 0);
   });
 
+  test("with two active Targets a move naming a Target id acts on that Target's repo alone", (t) => {
+    t.after(useTargetRegistry([{ id: "alpha", repo: "acme/alpha" }, { id: "beta", repo: "acme/beta" }]));
+    const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
+    const r = moveTargetBoardIssue({ issue: 7, targetId: "beta", to: "in-progress" }, adapter);
+    assert.equal(r.ok, true);
+    assert.ok(calls.length >= 2);
+    for (const c of calls) assert.match(c.path, /^repos\/acme\/beta\/issues\/7(\/labels)?$/);
+  });
+
+  test("an unknown or retired Target id is refused target-unresolved before any request", (t) => {
+    t.after(useTargetRegistry([{ id: "alpha", repo: "acme/alpha" }, { id: "gone", repo: "acme/gone", lifecycle: "retired" }]));
+    for (const targetId of ["ghost", "gone"]) {
+      const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
+      const r = moveTargetBoardIssue({ issue: 7, targetId, to: "in-progress" }, adapter);
+      assert.deepEqual(r, { ok: false, issue: 7, code: "target-unresolved", written: false }, targetId);
+      assert.equal(calls.length, 0, targetId);
+    }
+  });
+
+  test("a named Target whose repo is the Orchestrator's is still refused orchestrator-repo-refused", (t) => {
+    t.after(useTargetRegistry([{ id: "alpha" }, { id: "orch", repo: resolveGithubRepo() }]));
+    const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
+    const r = moveTargetBoardIssue({ issue: 7, targetId: "orch", to: "in-progress" }, adapter);
+    assert.deepEqual(r, { ok: false, issue: 7, code: "orchestrator-repo-refused", written: false });
+    assert.equal(calls.length, 0);
+  });
+
   test("refuses the Orchestrator repo before issuing any request", (t) => {
     t.after(useTargetRegistry([{ id: "orch", repo: resolveGithubRepo() }]));
     const { adapter, calls } = fake({ labels: ["ready-for-agent"] });
@@ -475,6 +502,13 @@ describe("target-board-move CLI parsing", () => {
     assert.ok("error" in parseMoveArgs(["x", "needs-qa"]));
     assert.ok("error" in parseMoveArgs(["12", "closed", "--close-reason", "nope"]));
     assert.equal(runMove(["12"]).exit, 2);
+  });
+
+  test("--target carries the Target id into the request; a missing value is a usage error", () => {
+    assert.deepEqual(parseMoveArgs(["12", "needs-qa", "--target", "beta"]), { issue: 12, to: "needs-qa", targetId: "beta" });
+    assert.ok("error" in parseMoveArgs(["12", "needs-qa", "--target"]));
+    assert.ok("error" in parseMoveArgs(["12", "needs-qa", "--target", "--close-reason"]));
+    assert.equal(runMove(["12", "needs-qa", "--target"]).exit, 2);
   });
 
   test("a valid request parses issue, target and close reason", () => {

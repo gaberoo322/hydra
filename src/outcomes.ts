@@ -211,11 +211,15 @@ function validateOutcome(
  *     never a silent empty set
  *
  * An explicit `filePath` that does not exist is `{ ok: true, outcomes: [] }`.
+ *
+ * `targetId` (ignored when `filePath` is given) names the Target whose
+ * `outcomes.yaml` is read, instead of the single active Target; the mandatory-file
+ * rule applies to it the same way.
  */
-export async function loadOutcomes(filePath?: string): Promise<LoadOutcomesResult> {
+export async function loadOutcomes(filePath?: string, targetId?: string): Promise<LoadOutcomesResult> {
   let resolvedPath = filePath;
   if (resolvedPath === undefined) {
-    const dir = resolveDirectionPath("outcomes.yaml");
+    const dir = resolveDirectionPath("outcomes.yaml", targetId);
     if (dir.ok === false) {
       const errors = dir.errors.map((e) => `[outcomes] target unresolvable (${dir.code}): ${e}`);
       logger.error({ code: dir.code, errors: dir.errors }, "[outcomes] target unresolvable");

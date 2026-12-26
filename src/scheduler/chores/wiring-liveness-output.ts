@@ -44,7 +44,9 @@ import {
   appendOutputObservation,
   readOutputSeries,
 } from "../../redis/wiring-liveness-output-series.ts";
+import { TargetUnresolvedError } from "../../errors.ts";
 import { getTargetWebUrl } from "../../target-config.ts";
+import { lookupTarget } from "../../target-registry.ts";
 import type { OutputVerdict } from "./wiring-liveness-types.ts";
 
 // `OutputVerdict` (the per-entry output verdict union) is owned by the shared
@@ -179,16 +181,20 @@ const DEFAULT_OUTPUT_FETCH_TIMEOUT_MS = 10_000;
  * live Target or Redis.
  */
 export interface ProductionOutputReaderDeps {
-  /** Base URL of the Target web service. Defaults to `getTargetWebUrl()`. */
+  /**
+   * Base URL of the Target web service. Defaults to the entry's named Target's
+   * registry `webUrl`, or `getTargetWebUrl()` (the single active Target) when the
+   * entry names none.
+   */
   baseUrl?: string;
   /** Fetch implementation. Defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
   /** Per-fetch timeout in ms. Defaults to {@link DEFAULT_OUTPUT_FETCH_TIMEOUT_MS}. */
   timeoutMs?: number;
   /** Append one observation to the per-source bounded series. */
-  appendObservation?: (source: string, jsonPath: string, value: number) => Promise<void>;
+  appendObservation?: (source: string, jsonPath: string, value: number, targetId?: string) => Promise<void>;
   /** Read back the accumulated series, most-recent-LAST. */
-  readSeries?: (source: string, jsonPath: string) => Promise<number[]>;
+  readSeries?: (source: string, jsonPath: string, targetId?: string) => Promise<number[]>;
 }
 
 /**
@@ -205,6 +211,19 @@ export function extractNumericPath(body: unknown, jsonPath: string): number | un
     cursor = (cursor as Record<string, unknown>)[segment];
   }
   return typeof cursor === "number" && Number.isFinite(cursor) ? cursor : undefined;
+}
+
+/**
+ * The web base URL an entry reads: the named Target's registry `webUrl`, or the
+ * single active Target's when the entry names none. Throws (folded into UNREADABLE
+ * by the caller) when no such Target resolves; a Target with no `webUrl` yields ""
+ * so the fetch fails instead of reaching another Target's service.
+ */
+function entryBaseUrl(entry: OutputEntry): string {
+  if (entry.target === undefined) return getTargetWebUrl();
+  const found = lookupTarget(entry.target);
+  if (found.ok === false) throw new TargetUnresolvedError(`${found.code}: ${found.errors.join("; ")}`, found.code);
+  return found.target.webUrl ?? "";
 }
 
 /**
@@ -237,7 +256,7 @@ export function productionOutputReader(
   return async (entry: OutputEntry): Promise<OutputSeriesResult> => {
     let url: string;
     try {
-      url = `${deps.baseUrl ?? getTargetWebUrl()}${entry.source}`;
+      url = `${deps.baseUrl ?? entryBaseUrl(entry)}${entry.source}`;
     } catch (err: any) {
       /* intentional: folded into the UNREADABLE result, which the caller reports */
       return { ok: false, reason: `Target unresolved: ${err?.message || String(err)}` };
@@ -273,8 +292,8 @@ export function productionOutputReader(
     // The append/read are best-effort against Redis; a Redis failure surfaces as
     // UNREADABLE (never a throw, never a fabricated value).
     try {
-      await appendObservation(entry.source, entry.jsonPath, value);
-      const values = await readSeries(entry.source, entry.jsonPath);
+      await appendObservation(entry.source, entry.jsonPath, value, entry.target);
+      const values = await readSeries(entry.source, entry.jsonPath, entry.target);
       return { ok: true, values };
     } catch (err: any) {
       return {

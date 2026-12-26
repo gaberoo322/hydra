@@ -314,7 +314,7 @@ For each parked issue, read the LATEST `Hydra-Cap-Park:` machine line in its com
 
 Enumerate the configured Target repos and gather each board's operator-attention
 labels. The repo is the seam-resolved `$TARGET_GH_REPO`, held in an **array**; run
-the section once per Target with the seam preamble's `--target` id when several are active:
+the section once per Target with the seam preamble's `--target` id when several are active (and pass that id as `--target <id>` to every Target board move below):
 
 ```bash
 TARGET_REPOS=("$TARGET_GH_REPO")
@@ -523,7 +523,7 @@ Target row has an OPEN PR closing it, from `reframe` or from no state label
 continue that PR (slot 1 **"Fix forward on PR #N"**, or slot 2 *Provide
 implementation approach*), ensure the label exists on $TREPO
 (`gh label create needs-dev-resume --repo "$TREPO" --description "Held fix-forward: dev_target resumes the open PR" --color B60205 || true`),
-then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume`
+then run `npx tsx scripts/target/target-board-move.ts <issue> needs-dev-resume --target <id>`
 from `~/hydra` (stamps `needs-dev-resume`) — **never
 `ready-for-agent`**. A non-ok result is final: report it, never fall back to
 `gh` label writes. A bare `ready-for-human` row (no `reframe`) is refused for
@@ -541,7 +541,7 @@ exit RELEASES the human hold: the row moves to `blocked` and `hydra-target-sweep
 promotes `blocked` once the blocker closes. A row that still needs an operator decision
 stays `ready-for-human`. The body must carry the blocker reference
 `src/github/blockers.ts` reads, else the move is refused `blocker-unconfirmed`. Run
-`npx tsx scripts/target/target-board-move.ts <issue> blocked` from `~/hydra`; non-ok is final.
+`npx tsx scripts/target/target-board-move.ts <issue> blocked --target <id>` from `~/hydra`; non-ok is final.
 
 ### 5. Wrap-up
 

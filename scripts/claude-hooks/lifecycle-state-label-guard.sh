@@ -33,7 +33,7 @@
 #              LIFECYCLE_STATES are denied and the lifecycle CLI is named;
 #   TARGET     any other literal repo, or `$TARGET_GH_REPO` -> the TARGET_STATES
 #              are denied and the Target board move command is named:
-#                npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned]
+#                npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned] [--target <id>]
 #              (`gh issue create` on the Target is a birth, not a move: allowed);
 #   UNRESOLVED any other `$VAR` (`$REPO`, `$TR`, `$OWNER/$NAME`) -> the union of
 #              both vocabularies is denied and both commands are named.
@@ -1002,7 +1002,7 @@ mapfile -t VLINES <<< "$VERDICT"
 [ -n "${VLINES[3]:-}" ] && REPO_CLASS=${VLINES[3]}
 
 LIFECYCLE_CMD="npx tsx scripts/lifecycle.ts advance <issue> <to> [--evidence k=v] [--reason R --rationale T]"
-TARGET_CMD="npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned]"
+TARGET_CMD="npx tsx scripts/target/target-board-move.ts <issue> <to> [--close-reason completed|not_planned] [--target <id>]"
 FLAG_TAIL="Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, money-critical, ...) and 'gh pr edit' labels are unaffected."
 # The ORCH deny text is byte-for-byte the pre-#5782 literal (no money-critical).
 ORCH_FLAG_TAIL="Flag labels (glm-eligible, needs-design-concept, enhancement, provenance, ...) and 'gh pr edit' labels are unaffected."

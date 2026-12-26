@@ -7,15 +7,17 @@
  * object. All I/O goes through the injected {@link GhAdapter}; the default
  * `gh api` adapter lives in `scripts/target/target-board-move.ts`.
  *
- * Repo fence: the repo comes ONLY from the Target Registry's single active Target; a resolved repo
- * equal to the Orchestrator's own is refused before any request is made.
+ * Repo fence: the repo comes ONLY from the Target Registry — the Target named by
+ * the request's `targetId`, else the single active Target (several active Targets
+ * with no id is a refusal, never a guess: issue numbers repeat across repos). A
+ * resolved repo equal to the Orchestrator's own is refused before any request is made.
  */
 
 import { ORCH_BOARD_LABELS } from "../board-labels.ts";
 import { extractStrictBlockerRefs } from "../github/blockers.ts";
 import { resolveGithubRepo } from "../github/issues.ts";
 import { TARGET_BOARD_LABELS } from "../target-board-labels.ts";
-import { resolveCurrentTarget } from "../target-registry.ts";
+import { lookupTarget, resolveCurrentTarget } from "../target-registry.ts";
 
 // needs-dev-resume comes from the Orchestrator manifest: Target issues carry it
 // too (QA FAIL bounce) but TARGET_BOARD_LABELS has no entry for it.
@@ -129,6 +131,11 @@ export interface GhAdapter {
 
 export interface MoveRequest {
   issue: number;
+  /**
+   * The Target whose board holds the issue, by registry id. Omitted means the
+   * single active Target; an unknown or retired id is `target-unresolved`.
+   */
+  targetId?: string;
   to: string;
   /** state_reason for a `closed` move; defaults to `completed`. */
   closeReason?: "completed" | "not_planned";
@@ -202,7 +209,7 @@ export function moveTargetBoardIssue(req: MoveRequest, adapter: GhAdapter): Move
   const { issue, to } = req;
   const fail = (code: MoveCode, written = false): MoveResult => ({ ok: false, issue, code, written });
 
-  const found = resolveCurrentTarget();
+  const found = req.targetId === undefined ? resolveCurrentTarget() : lookupTarget(req.targetId);
   if (found.ok === false) return fail("target-unresolved");
   const { repo } = found.target;
   if (repo === resolveGithubRepo()) return fail("orchestrator-repo-refused");

@@ -116,7 +116,8 @@ export interface HealthSnapshot {
   emergencyBrake: { engaged: boolean; since?: number; engagedBy?: string };
   disk: { availableGb: number; totalGb: number; usedPercent: number };
   mem: { totalGb: number; availableGb: number; usedPercent: number };
-  sysd: { orchestrator: string; watchdog: string; targetWeb: string };
+  /** `targetWeb` is the aggregate over every active Target (see aggregateTargetWeb); `targetWebByTarget` is each Target id's unit state. */
+  sysd: { orchestrator: string; watchdog: string; targetWeb: string; targetWebByTarget: Record<string, string> };
   // Raw counts, NOT just rates — rules guard on mergedN>=3 and trend.length>=5.
   recent: {
     cycleCount: number;
@@ -214,7 +215,8 @@ export interface ProbeInputs {
   mem: HealthSnapshot["mem"] | null;
   sysdOrchestrator: string | null;
   sysdWatchdog: string | null;
-  sysdTargetWeb: string | null;
+  /** Target id -> web unit state, one entry per active Target; null when the probe rejected. */
+  sysdTargetWebByTarget: Record<string, string> | null;
   patterns: HealthSnapshot["patterns"] | null;
   reflections: number | null;
   // Issue #3270: the attribution ledger LLEN, read at fan-out time (async probe,
@@ -341,7 +343,7 @@ export function assembleProbeInputs(settled: SettledByKey): ProbeInputs {
     mem: val<ProbeInputs["mem"]>("mem"),
     sysdOrchestrator: val<ProbeInputs["sysdOrchestrator"]>("sysdOrchestrator"),
     sysdWatchdog: val<ProbeInputs["sysdWatchdog"]>("sysdWatchdog"),
-    sysdTargetWeb: val<ProbeInputs["sysdTargetWeb"]>("sysdTargetWeb"),
+    sysdTargetWebByTarget: val<ProbeInputs["sysdTargetWebByTarget"]>("sysdTargetWebByTarget"),
     patterns: val<ProbeInputs["patterns"]>("patterns"),
     reflections: val<ProbeInputs["reflections"]>("reflections"),
     // Issue #3270: attribution ledger LLEN.
