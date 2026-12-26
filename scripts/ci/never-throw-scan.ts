@@ -298,13 +298,24 @@ function declaredHelpers(sf: ts.SourceFile): Map<string, boolean> {
   const note = (name: string, fn: ts.FunctionLikeDeclaration): void => {
     seen.set(name, (seen.get(name) ?? true) && isCatchingHelper(fn));
   };
+  // Any other top-level binding of a name (a call-result const, a class, an export alias) is never proven catching.
+  const noteUnproven = (name: string): void => {
+    seen.set(name, false);
+  };
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && st.name) note(st.name.text, st);
-    else if (ts.isVariableStatement(st)) {
+    else if (ts.isClassDeclaration(st) && st.name) noteUnproven(st.name.text);
+    else if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const el of st.exportClause.elements) noteUnproven(el.name.text);
+    } else if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations) {
         const init = d.initializer;
         if (ts.isIdentifier(d.name) && init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
           note(d.name.text, init);
+        } else {
+          const names = new Set<string>();
+          bindingNames(d.name, names);
+          for (const n of names) noteUnproven(n);
         }
       }
     }
