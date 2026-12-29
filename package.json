@@ -65,7 +65,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@lavamoat/allow-scripts": "5.0.2",
+    "@lavamoat/allow-scripts": "5.1.1",
     "@types/express": "^5.0.6",
     "knip": "^6.15.0",
     "lockfile-lint": "5.0.0",
