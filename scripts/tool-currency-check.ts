@@ -49,10 +49,10 @@ const execFileAsync = promisify(execFile);
  * this when Node ships a new even-numbered LTS major and the operator
  * has migrated. Audited via the doctor playbook every cycle.
  *
- * As of 2026-05: Node 22 is "Active LTS", Node 24 is "Current". We track
- * the active LTS rather than current because production runs on LTS.
+ * As of 2026-12: Node 26 is "Active LTS". We track the active LTS rather
+ * than current because production runs on LTS.
  */
-const NODE_LTS_MAJOR = 22;
+const NODE_LTS_MAJOR = 26;
 
 /**
  * Network timeout for upstream API calls. Six seconds is generous for the
