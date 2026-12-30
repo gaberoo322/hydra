@@ -1,11 +1,11 @@
 # Dashboard removal inventory
 
 Evidence for [ADR-0049](../adr/0049-dashboard-frozen-and-removed-in-slices.md). Slice 1 of the
-dashboard removal: **nothing is deleted** by this document. The verdict column is a **proposal**;
-the operator chooses the kept views from it, and the removal epic is filed only after that choice.
+dashboard removal: **nothing is deleted** by this document. The verdict column is **decided**: the operator chose the
+kept views on #6240 (2026-12-29), and the removal epic is #6292.
 
 Date: 2026-12-25. Every command below ran at master `cbe0f2e9b`. Re-measure before acting on any number.
-Every verdict is a **proposal**; none is a decision.
+Every verdict is **decided** (operator ruling on #6240, 2026-12-29); the measured data below is as of that date and is not re-measured here.
 
 ## Scale
 
@@ -57,7 +57,7 @@ One row per page file under `dashboard/src/pages`. A page's verdict is the stron
 its panels, in the order artifact, already covered, drop: it says whether anything on the page needs
 a replacement before the page goes.
 
-| Page | Route | Question it answers | Routes read or written | Proposed verdict |
+| Page | Route | Question it answers | Routes read or written | Verdict |
 |---|---|---|---|---|
 | `Today.jsx` | `/` | What needs me, and what happened overnight? | the attention feed and `today/*` reads, `usage`, `versions` | artifact |
 | `Health.jsx` | `/health` | Is the machine healthy, and what is it spending? | health, allocation, cost, alerts reads | artifact |
@@ -72,13 +72,13 @@ a replacement before the page goes.
 
 ## Panels
 
-Verdicts: **drop** (nobody needs the question answered), **artifact** (replace with an artifact
+Verdicts (decided, #6240): **drop** (nobody needs the question answered), **artifact** (replace with an artifact
 before removal), **already covered** (something else answers it today). A note after the verdict
 never changes it. "Other caller" is from the method above.
 
 ### `/` Today (`pages/Today.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Attention feed (`today/AttentionFeed.jsx`) | What needs me, in drain order, with a recommended action? | `GET /api/attention/feed` | none | `hydra-review` works the same buckets from the registry's CLI table (ADR-0034 section 8.2); no other read of the ranked feed | artifact |
 | Overnight banner, week model mix | What happened overnight; which models ran? | `GET /api/today/summary`, `GET /api/usage` | `scripts/ops-collect.ts`, pace gate | digest artifact (#6094) | already covered |
@@ -90,7 +90,7 @@ never changes it. "Other caller" is from the method above.
 
 ### `/health` Health (`pages/Health.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Service strip (`health/ServiceStrip.jsx`) | Are the services up? | `GET /api/now/service-strip`, `GET /api/scheduler/status` | `bin/hydra`, Turn Snapshot (scheduler status) | `hydra scheduler status` and `hydra health` (`bin/hydra`), watchdog | already covered |
 | Deep health and deploy axes (`health/DeployAxes.jsx`) | Is the deploy current and the system healthy? | `GET /api/health`, `GET /api/health/deep` | `bin/hydra`, `scripts/deploy.sh`, CI | the same routes via CLI and watchdog | already covered |
@@ -102,7 +102,7 @@ never changes it. "Other caller" is from the method above.
 
 ### `/work` Work (`pages/Work.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Board state (`work/BoardState.jsx`) | How many issues sit in each lane? | `GET /api/autopilot/board-state`, `GET /api/autopilot/work-queue` | Turn Snapshot (board-state only) | `gh`, Turn Snapshot | already covered |
 | Hitl-grill lane (`work/HitlGrillLane.jsx`) | Which parked ideas wait for me? | `GET /api/autopilot/hitl-grill` | `/hydra-hitl-grill` playbook | the skill itself | already covered |
@@ -113,7 +113,7 @@ never changes it. "Other caller" is from the method above.
 
 ### `/runs` Runs and `/runs/:runId` run detail (`pages/Runs.jsx`, `pages/Autopilot.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Runs list (`runs/RunsList.jsx`), active dispatches | What ran recently; what runs now? | `GET /api/autopilot/runs`, `GET /api/now/active-dispatches`, `GET /api/attribution` | `hydra-retro` and `hydra-discover` playbooks, Turn Snapshot (`runs`) | retro bundle | already covered |
 | Friction panel, behavior gallery | Which friction cues recur? | `GET /api/explore/friction`, `GET /api/explore/behavior`, `GET /api/learning/friction-patterns` | none | `hydra-retro` | drop |
@@ -121,22 +121,22 @@ never changes it. "Other caller" is from the method above.
 
 ### `/dispatch/:dispatchId/transcript` (`pages/DispatchTranscript.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
-| Transcript viewer | What did this subagent do? | `GET /api/dispatches/:dispatchId/transcript` | `scripts/hooks/*`, `scripts/autopilot/reap.py` (matched by the scan) | the JSONL transcript on disk | drop (the route stays; `docs/operator-playbooks/hydra-review.md` prints a link to this page and must change first) |
+| Transcript viewer | What did this subagent do? | `GET /api/dispatches/:dispatchId/transcript` | `scripts/hooks/*`, `scripts/autopilot/reap.py` (matched by the scan) | the JSONL transcript on disk | drop (no replacement artifact; the route stays and `docs/operator-playbooks/hydra-review.md` prints the route instead of the page URL) |
 
 ### `/builder` Builder (`pages/Builder.jsx`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
-| Builder health (`outcomes/BuilderHealth.jsx`), class yield (`builder/ClassYield.jsx`) | Is the builder getting better: yield per class, review rounds, rescues? | `GET /api/builder-health`, `GET /api/autopilot/class-stats` | `config/orchestrator/architecture-review.md`, `decide.py` | none for the trend | artifact (ADR-0048 makes builder capability the terminal goal; #6189 redefines the metric first) |
+| Builder health (`outcomes/BuilderHealth.jsx`), class yield (`builder/ClassYield.jsx`) | Is the builder getting better: yield per class, review rounds, rescues? | `GET /api/builder-health`, `GET /api/autopilot/class-stats` | `config/orchestrator/architecture-review.md`, `decide.py` | none for the trend | artifact (ADR-0048 makes builder capability the terminal goal; the precondition is met: #6189 redefined the metric, merged in #6242) |
 | Declared outcomes, outcome cards, lessons trend (`builder/DeclaredOutcomes.jsx`, `outcomes/*`, `explore/LessonsTab.jsx`) | Are declared outcomes moving; which lessons exist? | `GET /api/outcomes`, `/outcomes/trends`, `/outcomes/lessons`, `GET /api/explore/lessons` | none | none | drop |
 | Quality gates, unclassified residue, impact ranking, feed calibration, design-concept green light (`builder/*`) | Per-gate pass rate; what is unclassified; which changes moved outcomes? | `GET /api/metrics/quality-gates`, `/unclassified`, `GET /api/attribution/impact`, `GET /api/attention/counts`, `GET /api/design-concepts/snapshots` | none | none | drop |
 | Tangled modules (`builder/TangledModules.jsx`) | Where is the architecture tangled? | `GET /api/architecture` | `scripts/ops-collect.ts` | `hydra-architecture-scan` files it as issues | already covered |
 
 ### `/now` Now (`pages/now-console/*`, `pages/now-pixel/*`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Status verdict, strip, stop banner, stuck signals, usage panel | Is the autopilot running, stopped or stuck; how much quota is left? | `GET /api/autopilot/runs/current`, `/paused`, `/idle-diagnostics`, `/inflight-slots`, `GET /api/now/autopilot-tick`, `/autopilot-health`, `GET /api/usage/eligibility` | `bin/hydra`, `decide.py`, playbooks, pace gate | Turn Snapshot, `hydra scheduler status` | already covered |
 | Run history strip, run detail drawer, retro panel | What did recent runs and retros find? | `GET /api/autopilot/runs`, `GET /api/autopilot/retros` | retro playbook (runs); none (`retros`) | `hydra-retro` | already covered |
@@ -145,7 +145,7 @@ never changes it. "Other caller" is from the method above.
 
 ### `/docs` Docs (`pages/docs/*`)
 
-| Panel | Question it answers | Routes read | Other caller | Covered by | Proposed verdict |
+| Panel | Question it answers | Routes read | Other caller | Covered by | Verdict |
 |---|---|---|---|---|---|
 | Docs reader, generated catalogues, ADR reader, routes catalogue | What is this system and what can it do? | none (it renders files built into the bundle from `docs/generated/` and the docs corpus) | not applicable | the files themselves, which agents read directly | drop (`docs/generated/` stays; ADR-0049 Decision 2) |
 
@@ -280,14 +280,16 @@ These stay. The caller column is the first caller found, not an exhaustive list.
 | `write /api/design-concepts/{id}/approve` | registry (`in-dashboard`) | `scripts/ci/design-concept-reconcile-run.ts`, `scripts/ci/qa-catch-rate.ts` |
 | `write /api/design-concepts/issue-{number}/approve` | registry (`in-dashboard`) | `scripts/autopilot/grill-artifact.sh` |
 
-## Proposed keep list (for the operator's choice)
+## Keep list (decided)
 
-Rows with the proposed verdict `artifact`, to be replaced before removal:
+The operator decided this list on #6240 (2026-12-29). The rows with the verdict `artifact`, replaced
+before removal; the removal epic is #6292, filed in the slice order of ADR-0049 Decision 4:
 
 1. **Attention feed** (what needs me, in drain order). No other surface ranks it.
 2. **Allocation** (each Target's share against its allocation).
 3. **Usage against quota** (the cost panel's usage half; the efficiency half drops).
-4. **Builder health trend** (yield per class, review rounds, rescues), after #6189 redefines it.
+4. **Builder health trend** (yield per class, review rounds, rescues). The precondition is met:
+   #6189 redefined the metric (merged in #6242).
 
-Everything else is proposed as drop or already covered. The operator may keep or drop any row; a
-changed choice only changes which artifacts slice 2 builds.
+Everything else is `drop` or `already covered`. The transcript page gets no replacement artifact: the
+route stays and `docs/operator-playbooks/hydra-review.md` prints the route.
