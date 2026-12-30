@@ -149,7 +149,7 @@ const KNOWN_COLLECTORS = new Set([
   ...Object.keys(REMAINING_COLLECTORS),
   ...TARGET_COLLECTORS,
 ]);
-const DEFAULT_GH_LIST_LIMIT = 100;
+export const DEFAULT_GH_LIST_LIMIT = 100;
 
 /** Parse argv; returns an error string on a usage error. */
 export function parseArgs(argv: readonly string[]): CliArgs | { error: string } {
