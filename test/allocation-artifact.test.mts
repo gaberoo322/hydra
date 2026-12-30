@@ -84,7 +84,7 @@ describe("buildAllocationDataset", () => {
       assert.equal(r.deficitUsd, null);
       assert.equal(r.normalizedDeficit, null);
     }
-    assert.deepEqual(data.sections.overhead, [{ costUsd: null, sharePct: null }]);
+    assert.deepEqual(data.sections.overhead, [{ kind: "total", name: "total", usd: null, sharePct: null }]);
     const alpha = data.sections.lines[1];
     assert.deepEqual([alpha.setSharePct, alpha.lifecycle, alpha.paused], [10, "active", false]);
     assert.deepEqual([data.sections.summary[0].metered, data.sections.summary[0].unmeteredReason, data.sections.summary[0].unmeteredSince], [false, "ledger-stalled", "2026-12-29T00:00:00.000Z"]);
