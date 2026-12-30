@@ -1,0 +1,111 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.uq { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 40rem; }
+.uq h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.uq h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.uq-age { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.uq-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; display: grid; gap: var(--cds-gap-sm); }
+.uq-big { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.uq-track { height: 12px; background: var(--cds-chart-grid); border-radius: 6px; overflow: hidden; }
+.uq-fill { height: 100%; border-radius: 6px; background: var(--color-fg-muted); }
+.uq-muted { color: var(--color-fg-muted); }
+.uq-num { font-variant-numeric: tabular-nums; }
+.uq-small { font-size: var(--cds-font-size-caption); }
+.uq-warn { color: var(--color-warn); }
+.uq-name { font-weight: var(--cds-font-weight-medium); overflow-wrap: anywhere; }
+.uq-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); }
+</style>
+<div class="uq">
+  <header>
+    <h1>Usage against quota</h1>
+    <p class="uq-age">A snapshot, not live: it changes only when the report is refreshed.</p>
+  </header>
+  <section class="uq-card" data-draw="quota"></section>
+  <section class="uq-card" data-draw="burn"></section>
+  <section class="uq-card" data-draw="classes"></section>
+  <section class="uq-card" data-draw="skills"></section>
+  <section class="uq-card" data-draw="sources"></section>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['usage-quota'], title: 'Readings', description: 'The weekly quota reading, the burn rates and the totals, each with the time its route answered.', fn: (u) => u.sections.summary });
+dash.calc('classes', { inputs: ['usage-quota'], title: 'Tokens by dispatch class', description: 'Token use per dispatch class over the trailing 24 hours, all sessions, read from session transcripts.', fn: (u) => u.sections.classes });
+dash.calc('skills', { inputs: ['usage-quota'], title: 'Tokens by dispatched skill', description: 'Tokens reported by dispatched subagents today, per skill. A partial meter: reaped subagents only.', fn: (u) => u.sections.skills });
+dash.calc('sources', { inputs: ['usage-quota'], title: 'Sources', description: 'Each route the page reads, whether it answered, and when.', fn: (u) => u.sections.sources });
+
+const when = (v) => v == null ? 'not read' : d3.timeFormat('%a %-d %b, %H:%M')(new Date(v));
+const tok = (v) => v == null ? 'no data' : d3.format('.3~s')(v).replace('G', 'B');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fail = (n, d, what) => { n.replaceChildren(el('div', 'uq-muted', d.status === 'error' ? `Couldn't load ${what}.` : '—')); };
+const heading = (n, text) => { n.replaceChildren(el('h2', null, text)); };
+const bar = (pct, label) => {
+  const t = el('div', 'uq-track'); t.setAttribute('role', 'img'); t.setAttribute('aria-label', label);
+  const f = el('div', 'uq-fill'); f.style.width = `${Math.max(0, Math.min(100, pct))}%`; t.append(f); return t;
+};
+const row = () => { const s = dash.data('summary'); return s.status === 'ok' && s.data[0] ? s.data[0] : null; };
+
+dash.draw('quota', (n) => {
+  const s = dash.data('summary'); const r = row();
+  if (!r) { fail(n, s, 'the quota reading'); return; }
+  heading(n, 'Weekly quota');
+  if (!r.quotaRead) { n.append(el('div', 'uq-muted', 'The quota route could not be read for this report.')); return; }
+  if (!r.quotaCalibrated || r.quotaPercentUsed == null) {
+    n.append(el('div', 'uq-muted', 'The meter has no verified reading, so no percentage is shown.'));
+  } else {
+    n.append(el('div', 'uq-big', `${d3.format('.0f')(r.quotaPercentUsed)}% used`));
+    n.append(bar(r.quotaPercentUsed, `Weekly quota ${d3.format('.0f')(r.quotaPercentUsed)} percent used`));
+    if (r.quotaHeadroomPercent != null) n.append(el('div', 'uq-num uq-small', `${d3.format('.0f')(r.quotaHeadroomPercent)}% headroom`));
+  }
+  n.append(el('div', 'uq-muted uq-small', `Read ${when(r.quotaGeneratedAt)}`));
+});
+
+dash.draw('burn', (n) => {
+  const s = dash.data('summary'); const r = row();
+  if (!r) { fail(n, s, 'the burn rate'); return; }
+  heading(n, 'Burn rate');
+  if (!r.burnRead) { n.append(el('div', 'uq-muted', 'The burn route could not be read for this report.')); return; }
+  n.append(el('div', 'uq-num', `${tok(r.tokensPerHour5h)} tokens per hour over the last 5 hours`));
+  n.append(el('div', 'uq-num', `${tok(r.tokensPerHour24h)} tokens per hour over the last 24 hours`));
+  n.append(el('div', 'uq-muted uq-small', `Read ${when(r.burnGeneratedAt)}`));
+});
+
+dash.draw('classes', (n) => {
+  const d = dash.data('classes'); const r = row();
+  if (d.status !== 'ok' || !r) { fail(n, d, 'the classes'); return; }
+  heading(n, 'What burns it, by class');
+  if (!r.classesRead) { n.append(el('div', 'uq-muted', 'The class route could not be read for this report.')); return; }
+  n.append(el('div', 'uq-muted uq-small', `All sessions, ${r.classesWindow || 'trailing 24 hours'}: ${tok(r.classesTotalTokens)} tokens. Read ${when(r.classesGeneratedAt)}.`));
+  if (!d.data.length) { n.append(el('div', 'uq-muted', 'No class used any tokens in the window.')); return; }
+  const ul = el('ul', 'uq-list');
+  d.data.forEach((c) => {
+    const li = el('li');
+    li.append(el('div', 'uq-name', `${c.class} · ${d3.format('.1f')(c.sharePct)}% · ${tok(c.tokens)}`));
+    li.append(bar(c.sharePct, `${c.class} ${d3.format('.1f')(c.sharePct)} percent of the class total`));
+    if (c.topSkills) li.append(el('div', 'uq-muted uq-small', c.topSkills));
+    ul.append(li);
+  });
+  n.append(ul);
+});
+
+dash.draw('skills', (n) => {
+  const d = dash.data('skills'); const r = row();
+  if (d.status !== 'ok' || !r) { fail(n, d, 'the skills'); return; }
+  heading(n, 'Dispatched subagents only, by skill');
+  if (!r.skillsRead) { n.append(el('div', 'uq-muted', 'The skill route could not be read for this report.')); return; }
+  n.append(el('div', 'uq-muted uq-small', `Tokens reported by dispatched subagents on ${r.skillsDate}: ${tok(r.skillsTotalTokens)}. A partial meter, not the class total above. Read ${when(r.skillsGeneratedAt)}.`));
+  if (!d.data.length) { n.append(el('div', 'uq-muted', 'No dispatched subagent reported tokens yet today.')); return; }
+  const ul = el('ul', 'uq-list');
+  d.data.forEach((k) => ul.append(el('li', 'uq-num', `${k.skill}: ${tok(k.tokens)} (${d3.format('.1f')(k.pct)}%)`)));
+  n.append(ul);
+});
+
+dash.draw('sources', (n) => {
+  const d = dash.data('sources');
+  if (d.status !== 'ok') { fail(n, d, 'the sources'); return; }
+  heading(n, 'Sources');
+  const ul = el('ul', 'uq-list');
+  d.data.forEach((s) => ul.append(el('li', s.ok ? 'uq-num' : 'uq-warn', s.ok ? `${s.route}: read ${when(s.generatedAt)}` : `${s.route}: failed (${s.code})`)));
+  n.append(ul);
+});
+</script>

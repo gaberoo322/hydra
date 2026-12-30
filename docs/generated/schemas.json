@@ -414,6 +414,15 @@
       }
     },
     {
+      "name": "CostResponseSchema",
+      "file": "src/schemas/metrics.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/metrics.ts"
+      }
+    },
+    {
       "name": "CycleCompleteBodySchema",
       "file": "src/schemas/cycles.ts",
       "importedBy": [
@@ -897,6 +906,15 @@
       "routes": [],
       "source": {
         "path": "src/schemas/qa-verdict-cli.ts"
+      }
+    },
+    {
+      "name": "QuotaTrendResponseSchema",
+      "file": "src/schemas/outcomes-page.ts",
+      "importedBy": [],
+      "routes": [],
+      "source": {
+        "path": "src/schemas/outcomes-page.ts"
       }
     },
     {

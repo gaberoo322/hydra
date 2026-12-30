@@ -127,7 +127,7 @@ const QuotaSeriesSchema = z
   })
   .strict();
 
-const QuotaTrendResponseSchema = z
+export const QuotaTrendResponseSchema = z
   .object({
     windowDays: z.number().int().positive(),
     generatedAt: z.string(),
