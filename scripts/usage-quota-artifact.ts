@@ -218,12 +218,14 @@ async function readJson(baseUrl: string, path: string, deps: UsageQuotaDeps): Pr
   try {
     answer = await deps.fetchJson(url);
   } catch (err) {
+    /* intentional: a failed read is data, not an exception (INV-6) */
     return bad("unreachable", `${url} is unreachable: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (answer.status !== 200) return bad(`http-${answer.status}`, `${url} answered ${answer.status}`);
   try {
     return good<unknown>(JSON.parse(answer.body), null);
   } catch (err) {
+    /* intentional: a failed read is data, not an exception (INV-6) */
     return bad("not-json", `${url} did not answer JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

@@ -42,6 +42,7 @@ export {
   recordSubagentTokens,
   getDailyTokenCounter,
   todayDateString,
+  type DailyTokenCounter,
   // Re-export key helpers so tests that probe Redis directly stay on the
   // public Interface rather than reaching into `surrogate.ts`.
 } from "./surrogate.ts";

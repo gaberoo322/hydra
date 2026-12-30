@@ -218,6 +218,18 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/usage-quota-artifact/index.html",
+      "section": null,
+      "readBy": [
+        "scripts/usage-quota-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/usage-quota-artifact/index.html"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/vision.md",
       "section": null,
       "readBy": [

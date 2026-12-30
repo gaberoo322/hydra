@@ -9,7 +9,7 @@
  * envelope (issue #3074).
  */
 import { z } from "zod";
-import type { DailyTokenCounter } from "../cost/surrogate.ts";
+import type { DailyTokenCounter } from "../cost/index.ts";
 
 /**
  * Body schema for `POST /metrics/tokens` — the autopilot reap-time subagent
@@ -54,7 +54,6 @@ export const SubagentTokensBodySchema = z.looseObject({
   cycleId: z.string().trim().min(1).optional(),
   cycleOnly: z.boolean().optional(),
 });
-
 
 /**
  * Response schema for `GET /metrics/cost` — the day's dispatched-subagent token

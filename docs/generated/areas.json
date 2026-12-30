@@ -2036,6 +2036,7 @@
           "file config/orchestrator/digest-artifact/index.html",
           "file config/orchestrator/liveness.yaml",
           "file config/orchestrator/qa-rollout.json",
+          "file config/orchestrator/usage-quota-artifact/index.html",
           "file config/orchestrator/vision.md"
         ],
         "corpus": [
