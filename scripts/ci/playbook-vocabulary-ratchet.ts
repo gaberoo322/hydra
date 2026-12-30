@@ -276,8 +276,8 @@ const CODE_SPAN_RE = /`([^`\n]+)`/g;
 const CURL_WORD_RE = /\bcurl\b/;
 /** A write method flag: `-X POST`, `-XPOST`, a clustered `-sX POST`, `--request=DELETE`. */
 const CURL_WRITE_METHOD_RE = /(?<!\S)(?:-[A-Za-z]*X\s*|--request[\s=]+)['"]?(?:POST|PUT|PATCH|DELETE)\b/i;
-/** A request-body flag: `-d`, a clustered `-sd`, `--data` and its `--data-*` forms, `--json`, `-F`, `--form`. */
-const CURL_BODY_FLAG_RE = /(?<!\S)(?:-[A-Za-z]*[dF](?=[\s=]|$)|--data[\w-]*|--json|--form\b)/;
+/** A request-body flag: `-d`, a clustered `-sd`, `--data` and its `--data-*` forms, `--json`, `-F`, `--form`; a value may be glued to the flag (`-d'{}'`, `-d@f`, `-Fa=b`). */
+const CURL_BODY_FLAG_RE = /(?<!\S)(?:-[A-Za-z]*[dF]|--data[\w-]*|--json|--form\b)/;
 /** A retry flag: any `--retry*` flag. */
 const CURL_RETRY_FLAG_RE = /(?<!\S)--retry[\w-]*/;
 

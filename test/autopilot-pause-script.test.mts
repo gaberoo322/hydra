@@ -100,6 +100,21 @@ describe("pause.sh on / off / status", () => {
     }
   });
 
+  test("on and off exit non-zero and say the state was not written when the route answers 5xx", () => {
+    // A base path other than the pause route makes the stub answer 500.
+    for (const verb of ["on", "off"]) {
+      const r = run([verb], `${base}/broken`);
+      assert.notEqual(r.status, 0, verb);
+      assert.match(r.stderr, /was not written/, verb);
+    }
+  });
+
+  test("status exits non-zero when the route answers 5xx", () => {
+    const r = run(["status"], `${base}/broken`);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /was not read/);
+  });
+
   test("status exits non-zero when the route is unreachable", () => {
     const r = run(["status"], "http://127.0.0.1:1");
     assert.notEqual(r.status, 0);

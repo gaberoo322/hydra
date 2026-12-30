@@ -522,6 +522,18 @@ describe("playbook-vocabulary-ratchet: the inline-write-curl shape", () => {
     ]);
   });
 
+  test("a request-body flag with a glued value is a hit", () => {
+    assert.deepEqual(iwc("Run `curl -d'{}' x`, `curl -d@f x` and `curl -Fa=b x`."), [
+      "1 inline-write-curl `curl -d'{}' x`",
+      "1 inline-write-curl `curl -d@f x`",
+      "1 inline-write-curl `curl -Fa=b x`",
+    ]);
+  });
+
+  test("a plain read curl with no body, method or retry flag is not a hit", () => {
+    assert.deepEqual(iwc("Check with `curl -sf http://localhost:4000/api/health`."), []);
+  });
+
   test("a retry flag in a code span is a hit even on a GET", () => {
     assert.deepEqual(iwc("Wait with `curl -sf --retry-connrefused x`."), ["1 inline-write-curl `curl -sf --retry-connrefused x`"]);
   });
