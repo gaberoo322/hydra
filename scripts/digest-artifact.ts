@@ -52,12 +52,13 @@ import type {
 } from "./ops-collect-logic.ts";
 import { run as runOpsCollect } from "./ops-collect.ts";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
+import { ARTIFACT_NOTICE_KIND, blobDatasetPatch, noticePayload, readArtifactConfig, type ArtifactConfig } from "./lib/artifact-page.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DIGEST_ARTIFACT_CONFIG = join(REPO_ROOT, "config", "orchestrator", "digest-artifact", "artifact.json");
 
 /** The Operator Channel kind the digest's link is sent as (a notice row in its per-kind table). */
-export const DIGEST_NOTICE_KIND = "artifact:ready";
+export const DIGEST_NOTICE_KIND = ARTIFACT_NOTICE_KIND;
 
 /** File name the uploaded data file carries in the artifact's Sources panel. */
 export const DATA_FILE_NAME = "hydra-digest-data.json";
@@ -73,8 +74,6 @@ export const FLOW_LANES = [
 
 /** Board lanes that hold issues waiting on the operator. */
 export const WAITING_LANES = [ORCH_BOARD_LABELS.hitl_grill, ORCH_BOARD_LABELS.blocked, ORCH_BOARD_LABELS.needs_info] as const;
-
-const BLOB_URL = /^\/_blob\/[0-9a-f]{32}$/;
 
 /** The ops-collect collectors the data file reads. */
 export const DIGEST_COLLECTORS = ["cycles", "cost-by-class", "scheduler", "board", "alerts", "today", "target-git"] as const;
@@ -224,31 +223,14 @@ export function buildDigestDataset(collect: OpsCollectOutput, gitLog: string, sc
 
 /** The dataset fields that point the page at an uploaded data file. */
 export function datasetPatch(blobUrl: string, now: Date): Record<string, unknown> {
-  if (!BLOB_URL.test(blobUrl)) {
-    throw new InvalidArgumentError(`--blob-url must look like /_blob/<32 hex characters>, got ${JSON.stringify(blobUrl)}`);
-  }
-  return {
-    source: { kind: "file", url: blobUrl, name: DATA_FILE_NAME, format: "json" },
-    updated: { at: now.toISOString(), by: "/hydra-digest" },
-  };
+  return blobDatasetPatch(blobUrl, DATA_FILE_NAME, "/hydra-digest", now);
 }
 
-export interface DigestArtifactConfig {
-  artifactUrl: string;
-  datasetId: string;
-}
+export type DigestArtifactConfig = ArtifactConfig;
 
 /** Read and check the digest artifact config. */
 export function readConfig(path: string = DIGEST_ARTIFACT_CONFIG): DigestArtifactConfig {
-  const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-  const cfg = raw as Partial<DigestArtifactConfig>;
-  if (typeof cfg.artifactUrl !== "string" || !cfg.artifactUrl.startsWith("https://claude.ai/")) {
-    throw new InvalidArgumentError(`${path}: artifactUrl must be a https://claude.ai/ artifact link`);
-  }
-  if (typeof cfg.datasetId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(cfg.datasetId)) {
-    throw new InvalidArgumentError(`${path}: datasetId must be 1-64 letters, digits, _ or -`);
-  }
-  return { artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId };
+  return readArtifactConfig(path);
 }
 
 const USAGE = [
@@ -314,8 +296,7 @@ export async function main(argv: string[], deps: BuildDeps = liveDeps): Promise<
   }
   if (mode === "notify") {
     const cfg = readConfig();
-    const payload: Record<string, unknown> = { name: "Hydra digest", url: cfg.artifactUrl };
-    if (values.summary) payload.summary = values.summary;
+    const payload = noticePayload("Hydra digest", cfg.artifactUrl, values.summary);
     return { kind: DIGEST_NOTICE_KIND, result: await deps.notify(DIGEST_NOTICE_KIND, payload) };
   }
   throw new InvalidArgumentError(`unknown mode ${JSON.stringify(mode ?? "")}\n${USAGE}`);

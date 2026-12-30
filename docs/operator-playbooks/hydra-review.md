@@ -559,6 +559,28 @@ Report how much work crossed the AFK line this session: every row relabelled
 `ready-for-agent` and every PR landed turns operator judgment into work autopilot
 carries on its next tick. That is the point of the cockpit — count it.
 
+### 6. Publish the attention feed page
+
+When the `Artifact` and `ArtifactData` tools are available, refresh the Attention feed page and send its link to the operator's phone; without them, skip this step and the session summary stands alone. The page lists what needs the operator in drain order with each row's recommended action. Its address and dataset id live in `config/orchestrator/attention-artifact/artifact.json`; the data file is shaped by `scripts/attention-artifact.ts`.
+
+```bash
+cd ~/hydra && npx tsx scripts/attention-artifact.ts build
+```
+
+It reads the feed route, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit means the feed could not be read, or the config names no published page: the page stays as it was, so add the error to the session summary and stop here.
+
+Then run the upload, patch, dataset update and old-upload removal from [`hydra-digest.md`](./hydra-digest.md) "Publish the visual digest", with this page's data file and the patch printed by `scripts/attention-artifact.ts patch`:
+
+```bash
+cd ~/hydra && npx tsx scripts/attention-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
+```
+
+A non-zero exit means the address is not an upload address: copy it again from the upload result. Last, send the link; it prints the channel's result, and a delivery problem shows there and never exits non-zero.
+
+```bash
+cd ~/hydra && npx tsx scripts/attention-artifact.ts notify --summary "<the session summary's Resolved line>"
+```
+
 ## Rules
 
 - **Drain order: stalled PRs (§0.9) → Orchestrator ready-for-human → Orchestrator stale-blocked → Orchestrator parked → per-Target items (§1.5).** Stalled PRs come first because they are the cheapest conversion of effort into merged work on the board — don't reorder anything ahead of them. **Per-Target items drain after the Orchestrator buckets** (the Orchestrator-self board is primary); within the Target phase, finish one Target board fully before starting the next.

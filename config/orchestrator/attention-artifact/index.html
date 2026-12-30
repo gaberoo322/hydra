@@ -1,0 +1,114 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.ha { display: grid; gap: var(--cds-gap-lg); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 40rem; margin: 0 auto; }
+.ha-head h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.ha-asof { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.ha-status { font-size: var(--cds-font-size-heading); line-height: 1.45; margin: var(--cds-gap-md) 0 0; text-wrap: pretty; }
+.ha-warn { border: 1px dashed var(--color-warn); border-radius: var(--cds-radius); padding: var(--cds-pad-md); color: var(--color-warn); font-size: var(--cds-font-size-caption); }
+.ha-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cds-gap-md); }
+.ha-row { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: grid; gap: var(--cds-gap-xs); min-width: 0; }
+.ha-top { display: flex; gap: var(--cds-gap-sm); align-items: baseline; flex-wrap: wrap; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.ha-pos { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+.ha-title { font-size: var(--cds-font-size-body); line-height: 1.4; overflow-wrap: anywhere; }
+.ha-title a { color: inherit; text-underline-offset: 2px; }
+.ha-why, .ha-detail, .ha-cons, .ha-alt { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.ha-act { font-weight: var(--cds-font-weight-medium); }
+.ha-cmd { font-family: var(--font-mono, monospace); font-size: var(--cds-font-size-caption); overflow-wrap: anywhere; }
+.ha-buckets { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.ha-buckets ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; display: grid; gap: var(--cds-gap-xs); }
+</style>
+
+<div class="ha">
+  <header class="ha-head">
+    <h1>Hydra attention feed</h1>
+    <p class="ha-asof">As of <span data-draw="when" class="dash-skeleton" data-source="summary" data-field="generatedAt" data-row="0">—</span>. Refreshed when the review wrap-up runs, not live.</p>
+    <p class="ha-status" data-draw="status" data-source="summary">—</p>
+  </header>
+
+  <div class="ha-warn" data-draw="warn" data-source="summary" hidden></div>
+
+  <ol class="ha-list" data-draw="rows" data-source="items"></ol>
+
+  <details class="ha-buckets">
+    <summary>Per-bucket counts</summary>
+    <ul data-draw="buckets" data-source="buckets"></ul>
+  </details>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['attention'], title: 'Feed summary', description: 'When the feed was read, how many rows it held and whether every source answered.', fn: (attention) => attention.sections.summary });
+dash.calc('items', { inputs: ['attention'], title: 'Items in drain order', description: 'What needs the operator, in the order the feed ranks it, each with its recommended action.', fn: (attention) => attention.sections.items });
+dash.calc('buckets', { inputs: ['attention'], title: 'Buckets', description: 'One row per drain bucket with its count and whether its sources answered.', fn: (attention) => attention.sections.buckets });
+
+const when = d3.timeFormat('%a %-d %b, %H:%M');
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+function safeLink(url, text) {
+  if (/^https?:\/\//.test(url || '')) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text;
+    return a;
+  }
+  return document.createTextNode(text);
+}
+function summaryRow() {
+  const s = dash.data('summary');
+  return s.status === 'ok' ? s.data[0] : null;
+}
+
+dash.draw('when', (n) => {
+  const s = summaryRow();
+  n.classList.toggle('dash-skeleton', dash.data('summary').status === 'loading');
+  n.textContent = s && s.generatedAt ? when(new Date(s.generatedAt)) : '—';
+});
+
+dash.draw('status', (n) => {
+  const s = summaryRow();
+  if (!s) { n.textContent = dash.data('summary').status === 'error' ? "Couldn't load the feed." : '—'; return; }
+  if (s.sourcesOk !== 'yes') n.textContent = `${s.itemCount} listed, but the list may be incomplete.`;
+  else if (Number(s.itemCount) === 0) n.textContent = 'All clear. Nothing needs you.';
+  else n.textContent = `${s.itemCount} need you, in the order to take them.`;
+});
+
+dash.draw('warn', (n) => {
+  const s = summaryRow();
+  n.hidden = !s || s.sourcesOk === 'yes';
+  if (!n.hidden) n.textContent = `Not every source answered (${s.scanned} rows scanned), so rows may be missing.`;
+});
+
+dash.draw('rows', (ol) => {
+  const d = dash.data('items');
+  ol.replaceChildren();
+  if (d.status !== 'ok') return;
+  d.data.forEach((r) => {
+    const li = el('li', 'ha-row');
+    const top = el('div', 'ha-top');
+    top.append(el('span', 'ha-pos', `#${r.position}`), el('span', null, r.bucket));
+    const title = el('div', 'ha-title'); title.append(safeLink(r.url, r.title));
+    const why = el('div', 'ha-why', `${r.thresholdLabel} · crossed ${when(new Date(r.crossedAt))}`);
+    li.append(top, title, why);
+    if (r.detail) li.append(el('div', 'ha-detail', r.detail));
+    li.append(el('div', 'ha-act', r.actionLabel));
+    if (r.actionCommand) li.append(el('div', 'ha-cmd', r.actionCommand));
+    li.append(el('div', 'ha-cons', r.consequence));
+    if (r.alternatives) li.append(el('div', 'ha-alt', `Instead: ${r.alternatives}`));
+    ol.append(li);
+  });
+});
+
+dash.draw('buckets', (ul) => {
+  const d = dash.data('buckets');
+  ul.replaceChildren();
+  if (d.status !== 'ok') return;
+  d.data.forEach((b) => {
+    const state = b.wired !== 'yes' ? 'no source yet' : b.sourcesOk === 'yes' ? `${b.count}` : `${b.count}, unproven (${b.sourceErrors})`;
+    ul.append(el('li', null, `${b.bucket}: ${state}`));
+  });
+});
+</script>

@@ -44,6 +44,7 @@ export type HydraErrorCode =
   | "untouchable-path"
   | "gate-invariant"
   | "target-unresolved" // no single active Target in the registry (TargetUnresolvedError, src/target-config.ts)
+  | "artifact-source-unreadable" // an artifact page's source read failed: service unreachable, non-200, or a body that fails its schema (ArtifactSourceError, scripts/attention-artifact.ts)
   // GitHub CLI Adapter (src/github/) result-object codes (issue #896).
   // These are NEVER thrown — the seam never throws (CLAUDE.md). They appear
   // only on the failure arm of the `{ ok:false; code; stderr }` result so
@@ -222,5 +223,16 @@ export class TargetUnresolvedError extends HydraError {
   constructor(message: string, registryCode: string) {
     super("target-unresolved", message);
     this.registryCode = registryCode;
+  }
+}
+
+/**
+ * The read an artifact page is built from failed: the service was unreachable,
+ * answered non-200, or returned a body that fails its schema. The builder exits
+ * non-zero and writes no data file, so the published page stays as it was.
+ */
+export class ArtifactSourceError extends HydraError {
+  constructor(message: string) {
+    super("artifact-source-unreadable", message);
   }
 }
