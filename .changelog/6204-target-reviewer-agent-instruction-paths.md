@@ -1,0 +1,1 @@
+- fix: refuse Target reviewer commits to CLAUDE.md, AGENTS.md and .claude paths (#6204)

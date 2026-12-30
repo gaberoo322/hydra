@@ -45,7 +45,8 @@ otherwise the switch goes off and the code is removed.
 
 **Amendment 2026-12-05 — Target reviewer commits (#5835).** The Target lane commits low findings only,
 in Markdown files only, never on the Target Manifest's Risk-Critical Surface (re-checked on the diff
-before the push), and never the Target's root `CODING_STANDARDS.md`, `.hydra/` or `.github/`. It is
+before the push), and never the Target's root `CODING_STANDARDS.md`, `.hydra/` or `.github/`, nor `CLAUDE.md` or `AGENTS.md` at any depth
+nor any `.claude/` path (they steer agents and a reviewer commit gets no second review). It is
 decided after the full verdict fold, only on a PASS, and is verdict-neutral: it never narrows depth or
 turns a FAIL into a PASS. The commit carries `QA-Fix: A` and the PASS trailer carries `qa-fixes=`; the
 Target has no `qa-fix-proof` workflow, so the proof is the finish-time path re-classification. The one

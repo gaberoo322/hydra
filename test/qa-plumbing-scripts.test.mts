@@ -2677,6 +2677,23 @@ describe("Target reviewer commit (issue #5835)", () => {
     assert.deepEqual(out.refused.map((x) => x.reason), ["not-doc-path", "denied-path", "denied-path", "denied-path", "denied-path", "location-unparseable"]);
   });
 
+  async function agentInstructionRefusal(path: string) {
+    const out = await targetPlan(targetEnv(), [rowAt(`${path}:1`)]);
+    assert.deepEqual(out.refused.map((x) => x.reason), ["denied-path"]);
+    assert.deepEqual(out.followUpPaths, []);
+  }
+
+  test("the agent-instruction path CLAUDE.md is refused denied-path and never committable", () => agentInstructionRefusal("CLAUDE.md"));
+  test("the agent-instruction path AGENTS.md is refused denied-path and never committable", () => agentInstructionRefusal("AGENTS.md"));
+  test("the agent-instruction path docs/CLAUDE.md is refused denied-path and never committable", () => agentInstructionRefusal("docs/CLAUDE.md"));
+  test("the agent-instruction path .claude/skills/x/SKILL.md is refused denied-path and never committable", () => agentInstructionRefusal(".claude/skills/x/SKILL.md"));
+
+  test("a Markdown path that merely contains an agent-instruction name stays committable", async () => {
+    const out = await targetPlan(targetEnv(), [rowAt("docs/CLAUDE-notes.md:1"), rowAt("docs/claude/guide.md:1")]);
+    assert.deepEqual(out.followUpPaths, ["docs/CLAUDE-notes.md", "docs/claude/guide.md"]);
+    assert.deepEqual(out.refused, []);
+  });
+
   test("an unresolved manifest refuses risk-surface-unresolved at plan and at finish and nothing is pushed", async () => {
     const planned = await targetPlan(targetEnv({ facts: unresolvedFacts }), [rowAt("docs/guide.md:3")]);
     assert.deepEqual([planned.ok, planned.action, planned.reason], [false, "none", "risk-surface-unresolved"]);
