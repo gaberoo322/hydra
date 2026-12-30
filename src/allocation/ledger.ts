@@ -25,7 +25,7 @@ function isAllocationOverheadClass(className: string): boolean {
 }
 
 export const OVERHEAD_REASONS = ["overhead-class", "no-agent-id", "unresolved"] as const;
-export type OverheadReason = (typeof OVERHEAD_REASONS)[number];
+type OverheadReason = (typeof OVERHEAD_REASONS)[number];
 
 /** Longest parent chain the walk follows before calling the event unresolved. */
 export const MAX_PARENT_DEPTH = 8;
@@ -61,16 +61,16 @@ export function attributeDispatch(
 
 // ---- read time ------------------------------------------------------------
 
-export interface LineCharge {
+interface LineCharge {
   settledMicros: number;
   inFlightMicros: number;
   totalMicros: number;
   dispatches: number;
 }
 
-export type InFlightBasis = "class-target-median" | "class-median" | "actual";
+type InFlightBasis = "class-target-median" | "class-median" | "actual";
 
-export interface InFlightCharge {
+interface InFlightCharge {
   agentId: string;
   line: string;
   actualMicros: number;
@@ -128,7 +128,7 @@ function median(values: readonly number[]): number {
 }
 
 /** One usage event charged to an Allocation line (the per-event half of {@link chargeUsage}). */
-export interface LineChargeEvent {
+interface LineChargeEvent {
   tsMs: number;
   line: string;
   micros: number;

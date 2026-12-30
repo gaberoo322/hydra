@@ -39,7 +39,7 @@ export interface AllocationDeps {
   getUnmeteredEpisode: () => Promise<{ sinceMs: number } | null>;
 }
 
-export function defaultAllocationDeps(): AllocationDeps {
+function defaultAllocationDeps(): AllocationDeps {
   return {
     now: () => Date.now(),
     loadAllocation: () => loadAllocation(),
