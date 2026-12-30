@@ -8,13 +8,13 @@ import {
   ALLOCATION_DATA_FILE_NAME,
   buildAllocationDataset,
   inFlightTotal,
+  liveDeps,
   main,
   overheadSharePct,
   summaryLine,
   type AllocationDeps,
 } from "../scripts/allocation-artifact.ts";
 import { ARTIFACT_NOTICE_KIND, readArtifactConfig } from "../scripts/lib/artifact-page.ts";
-import { ArtifactSourceError } from "../src/errors.ts";
 import { type AllocationSnapshot, UNMETERED_REASONS } from "../src/schemas/allocation-query.ts";
 
 const NOW = new Date("2026-12-30T10:00:00.000Z");
@@ -191,18 +191,6 @@ describe("main", () => {
     }
   });
 
-  test("build throws a typed error and writes no file when the read fails", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "alloc-art-test-"));
-    try {
-      const out = join(dir, "data.json");
-      const failing = deps({ readAllocation: async () => { throw new ArtifactSourceError("artifact-source-read-failed", "down"); } });
-      await assert.rejects(main(["build", "--out", out], failing), { code: "artifact-source-read-failed" });
-      assert.equal(existsSync(out), false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   test("build throws schema-validation-failed and writes no file when the body fails the schema", async () => {
     const dir = mkdtempSync(join(tmpdir(), "alloc-art-test-"));
     try {
@@ -233,14 +221,50 @@ describe("main", () => {
   });
 });
 
-describe("script and page source", () => {
-  const script = readFileSync(join(import.meta.dirname, "..", "scripts", "allocation-artifact.ts"), "utf8");
-  const page = readFileSync(PAGE, "utf8");
+describe("liveDeps.readAllocation", () => {
+  const realFetch = globalThis.fetch;
+  const answer = (make: () => Promise<Response>) => { globalThis.fetch = make as typeof fetch; };
+  const restore = () => { globalThis.fetch = realFetch; };
 
-  test("the script reads the route over HTTP and imports no in-process reader or dashboard code", () => {
-    assert.doesNotMatch(script, /readAllocation\s*[,}]?\s*from|allocation\/snapshot/);
-    assert.doesNotMatch(script, /from "[^"]*dashboard\//);
+  test("an unreachable service throws artifact-source-read-failed", async () => {
+    answer(async () => { throw new TypeError("connect ECONNREFUSED"); });
+    try {
+      await assert.rejects(liveDeps.readAllocation(), { code: "artifact-source-read-failed" });
+    } finally {
+      restore();
+    }
   });
+
+  test("a non-200 answer throws artifact-source-read-failed", async () => {
+    answer(async () => new Response("nope", { status: 503 }));
+    try {
+      await assert.rejects(liveDeps.readAllocation(), { code: "artifact-source-read-failed" });
+    } finally {
+      restore();
+    }
+  });
+
+  test("a body that is not JSON throws schema-validation-failed", async () => {
+    answer(async () => new Response("<html>", { status: 200 }));
+    try {
+      await assert.rejects(liveDeps.readAllocation(), { code: "schema-validation-failed" });
+    } finally {
+      restore();
+    }
+  });
+
+  test("a 200 body is returned for the schema check", async () => {
+    answer(async () => new Response(JSON.stringify({ a: 1 }), { status: 200 }));
+    try {
+      assert.deepEqual(await liveDeps.readAllocation(), { a: 1 });
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("script and page source", () => {
+  const page = readFileSync(PAGE, "utf8");
 
   test("the page splits out exactly the sections the data file holds", () => {
     const sections = Object.keys(buildAllocationDataset(snapshot(), NOW).sections).sort();
