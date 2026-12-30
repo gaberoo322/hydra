@@ -135,10 +135,10 @@ cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
 
 Pass the same `--window-hours` as the Collect step. It runs the collectors again, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit leaves the page as it was: add the error under Operator Actions Needed and stop that page's refresh.
 
-The allocation page builds with this call instead. It reads the allocation route once and prints the same fields plus a one-line `summary`.
+The allocation page builds with this call instead. It reads the allocation route once and prints the same fields plus a one-line summary for the Notice. A non-zero exit leaves the page as it was; skip the allocation page without an error entry when its config file does not exist yet (the operator has not published it), and add any other error under Operator Actions Needed.
 
 ```bash
-cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
+cd ~/hydra && test -f config/orchestrator/allocation-artifact/artifact.json && npx tsx scripts/allocation-artifact.ts build
 ```
 
 1. Upload the data file: `Artifact` publish with the printed address as `url`, the printed data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
@@ -150,7 +150,7 @@ cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
 
 3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Send the page's link to the operator's phone: the Headline as the summary for the digest page, the printed `summary` for the allocation page (again with its own script). It prints the channel's result; a delivery problem shows there and never exits non-zero.
+5. Send the page's link to the operator's phone: the Headline as the summary for the digest page, the printed summary line for the allocation page (again with its own script). It prints the channel's result; a delivery problem shows there and never exits non-zero.
 
    ```bash
    cd ~/hydra && npx tsx scripts/digest-artifact.ts notify --summary "<the Headline sentence>"

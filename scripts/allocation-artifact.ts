@@ -70,6 +70,7 @@ export interface AllocationDataFile {
         concurrencyCap: number | null;
         inFlightTotal: number | null;
         lineCount: number;
+        nonAnthropicUsd: number | null;
       },
     ];
     lines: Array<{
@@ -88,7 +89,8 @@ export interface AllocationDataFile {
       slotWaitP50Sec: number | null;
       slotWaitP95Sec: number | null;
     }>;
-    overhead: [{ costUsd: number | null; sharePct: number | null }];
+    /** First row is the total; then one row per reason and one per target, in name order. */
+    overhead: Array<{ kind: "total" | "reason" | "target"; name: string; usd: number | null; sharePct: number | null }>;
   };
   meta: Array<{ label: string; value: string }>;
 }
@@ -100,6 +102,17 @@ const toSec = (ms: number | null): number | null => (ms === null ? null : ms / 1
 export function overheadSharePct(linesMicros: number, overheadMicros: number): number | null {
   const total = linesMicros + overheadMicros;
   return total > 0 ? (overheadMicros / total) * 100 : null;
+}
+
+function overheadRows(
+  kind: "reason" | "target",
+  byName: Record<string, number>,
+  measured: boolean,
+  share: (micros: number) => number | null,
+): AllocationDataFile["sections"]["overhead"] {
+  return Object.entries(byName)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, micros]) => ({ kind, name, usd: measured ? toUsd(micros) : null, sharePct: share(micros) }));
 }
 
 /** Open dispatches across every line. */
@@ -119,6 +132,11 @@ export function buildAllocationDataset(snap: AllocationSnapshot): AllocationData
   const charged = snap.lines.some((l) => l.actualMicros > 0);
   const inFlightKnown = snap.inFlightKnown !== false;
   const asOf = new Date(snap.asOfMs).toISOString();
+  // Every row's share is over the same denominator: lines plus total overhead.
+  const share = (micros: number): number | null => {
+    const total = linesMicros + snap.overhead.totalMicros;
+    return measured && total > 0 ? (micros / total) * 100 : null;
+  };
   return {
     sections: {
       summary: [
@@ -131,6 +149,7 @@ export function buildAllocationDataset(snap: AllocationSnapshot): AllocationData
           concurrencyCap: snap.concurrencyCap,
           inFlightTotal: inFlightKnown ? inFlightTotal(snap.lines) : null,
           lineCount: snap.lines.length,
+          nonAnthropicUsd: measured ? toUsd(snap.nonAnthropic.micros) : null,
         },
       ],
       lines: snap.lines.map((l, i) => ({
@@ -150,10 +169,9 @@ export function buildAllocationDataset(snap: AllocationSnapshot): AllocationData
         slotWaitP95Sec: toSec(l.slotWaitP95Ms),
       })),
       overhead: [
-        {
-          costUsd: measured ? toUsd(snap.overhead.totalMicros) : null,
-          sharePct: measured ? overheadSharePct(linesMicros, snap.overhead.totalMicros) : null,
-        },
+        { kind: "total" as const, name: "total", usd: measured ? toUsd(snap.overhead.totalMicros) : null, sharePct: share(snap.overhead.totalMicros) },
+        ...overheadRows("reason", snap.overhead.byReason, measured, share),
+        ...overheadRows("target", snap.overhead.byTarget, measured, share),
       ],
     },
     meta: [

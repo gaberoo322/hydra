@@ -1,7 +1,7 @@
 /**
  * scripts/lib/artifact-page.ts — the plumbing every artifact-page script shares.
  *
- * An artifact page (the digest, the Attention feed) is published once; each refresh
+ * An artifact page (the digest, the allocation page) is published once; each refresh
  * uploads a new data file and points the page's dataset at it. Three pieces are the
  * same for every page and live here once:
  *

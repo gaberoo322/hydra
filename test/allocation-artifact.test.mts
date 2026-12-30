@@ -139,8 +139,27 @@ describe("buildAllocationDataset", () => {
 
   test("overhead cost and share are measured while metered", () => {
     const [o] = buildAllocationDataset(snapshot()).sections.overhead;
-    assert.equal(o.costUsd, 1);
+    assert.equal(o.usd, 1);
     assert.equal(o.sharePct, 10); // 1 / (7.5 + 1.5 + 1)
+  });
+
+  test("overhead carries one row per reason and per target after the total, in name order, over one denominator", () => {
+    const data = buildAllocationDataset(snapshot({ overhead: { totalMicros: 1_000_000, byReason: { zeta: 400_000, alpha: 600_000 }, byTarget: { csb: 1_000_000 } } }));
+    assert.deepEqual(
+      data.sections.overhead.map((r) => [r.kind, r.name, r.usd, r.sharePct]),
+      [["total", "total", 1, 10], ["reason", "alpha", 0.6, 6], ["reason", "zeta", 0.4, 4], ["target", "csb", 1, 10]],
+    );
+  });
+
+  test("an unmetered payload nulls every overhead row's dollars and share and the non-Anthropic spend", () => {
+    const data = buildAllocationDataset(snapshot({ metered: false, unmeteredReason: UNMETERED_REASONS[0], overhead: { totalMicros: 0, byReason: { r: 0 }, byTarget: {} }, nonAnthropic: { micros: 0, requests: 0 } }));
+    assert.deepEqual(data.sections.overhead.map((r) => [r.usd, r.sharePct]), [[null, null], [null, null]]);
+    assert.equal(data.sections.summary[0].nonAnthropicUsd, null);
+  });
+
+  test("non-Anthropic spend is carried in dollars while metered, a measured zero included", () => {
+    assert.equal(buildAllocationDataset(snapshot({ nonAnthropic: { micros: 2_500_000, requests: 3 } })).sections.summary[0].nonAnthropicUsd, 2.5);
+    assert.equal(buildAllocationDataset(snapshot()).sections.summary[0].nonAnthropicUsd, 0);
   });
 });
 
@@ -247,7 +266,8 @@ describe("main", () => {
   test("the default data file name is the one patch stamps", () =>
     withTmp(async (_dir, config) => {
       const printed = await main(["build"], answering(200, snapshot()), config);
-      assert.ok(String(printed.dataFile).endsWith(DATA_FILE_NAME));
+      const patch = await main(["patch", "--blob-url", `/_blob/${"a".repeat(32)}`], answering(200, snapshot()), config);
+      assert.ok(String(printed.dataFile).endsWith(`/${(patch.source as { name: string }).name}`));
       rmSync(String(printed.dataFile).slice(0, -DATA_FILE_NAME.length - 1), { recursive: true, force: true });
     }));
 
@@ -289,12 +309,12 @@ describe("the page", () => {
     assert.deepEqual(calcs.map((m) => m[1]).sort(), sections);
   });
 
-  test("every section is read from one dataset id", () => {
+  test("every section is read from the one dataset id the operator records in config, allocation", () => {
     const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
-    assert.equal(new Set(inputs).size, 1);
+    assert.deepEqual([...new Set(inputs)], ["allocation"]);
   });
 
-  test("every section is read from the dataset id the config names", { skip: !existsSync(ALLOCATION_ARTIFACT_CONFIG) && "the page is not published yet, so the config is not committed" }, () => {
+  test("every section is read from the dataset id the committed config names", { skip: !existsSync(ALLOCATION_ARTIFACT_CONFIG) && "the page is not published yet, so the config is not committed" }, () => {
     const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(inputs)], [readConfig().datasetId]);
   });

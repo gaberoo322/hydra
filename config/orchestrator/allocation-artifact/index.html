@@ -103,7 +103,10 @@ dash.draw('overhead', (n) => {
   if (d.status !== 'ok' || !d.data[0]) { fail(n, d, 'the overhead'); return; }
   const o = d.data[0];
   n.append(el('div', 'al-name', 'Overhead'));
-  n.append(el('div', 'al-num', `${usd(o.costUsd)} · ${pct(o.sharePct)} of usage`));
+  n.append(el('div', 'al-num', `${usd(o.usd)} · ${pct(o.sharePct)} of usage`));
   n.append(el('div', 'al-muted al-row', 'Usage that belongs to no line.'));
+  d.data.slice(1).forEach((r) => n.append(el('div', 'al-facts', `${r.kind === 'reason' ? 'Reason' : 'Target'} ${r.name}: ${usd(r.usd)} · ${pct(r.sharePct)}`)));
+  const s = dash.data('summary');
+  if (s.status === 'ok' && s.data[0]) n.append(el('div', 'al-muted al-row', `Non-Anthropic spend: ${usd(s.data[0].nonAnthropicUsd)}`));
 });
 </script>
