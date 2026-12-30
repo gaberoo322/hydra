@@ -248,12 +248,15 @@
       "name": "HYDRA_API_URL",
       "readSites": [
         {
+          "path": "scripts/builder-health-artifact.ts"
+        },
+        {
           "path": "scripts/ops-collect.ts"
         }
       ],
       "inEnvExample": false,
       "source": {
-        "path": "scripts/ops-collect.ts"
+        "path": "scripts/builder-health-artifact.ts"
       }
     },
     {
