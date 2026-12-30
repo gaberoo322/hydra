@@ -152,6 +152,16 @@ Pass the same `--window-hours` as the Collect step. It runs the collectors again
 
 6. Put the page's address on the digest's first line, so the operator can open the charts.
 
+### 5b. Publish the Allocation page
+
+When step 5 ran, refresh the Allocation page the same way: it shows each Target's share against its Allocation line. Its address and dataset id live in `config/orchestrator/allocation-artifact/artifact.json`; the data file is shaped by `scripts/allocation-artifact.ts`, which has the same `build`, `patch` and `notify` modes as the digest script and takes no window argument.
+
+```bash
+cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
+```
+
+Then repeat sub-steps 1 to 4 of step 5 with this script's printed address, data file and dataset id, running `npx tsx scripts/allocation-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"` for the dataset fields. Send its link with `npx tsx scripts/allocation-artifact.ts notify`. A non-zero exit from `build` leaves the page as it was: add the error under Operator Actions Needed.
+
 ## Variants
 - `/hydra-digest` — default 24h
 - `/hydra-digest 12h` — mid-day check

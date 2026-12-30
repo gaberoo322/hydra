@@ -1,0 +1,1 @@
+- feat: build the Allocation page data for the phone artifact from GET /api/allocation (#6294)
