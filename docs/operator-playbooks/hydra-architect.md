@@ -14,16 +14,10 @@ If `$focus` provided, weight analysis toward that dimension.
 
 ## Worktree Setup — read FIRST (issue #4174)
 
-This skill is operator-invoked, so you start with cwd at `~/hydra` — the
-**live deploy checkout** that `scripts/deploy.sh` refuses to deploy from when
-it carries any uncommitted tracked change. Every read in Phases 1–4 below
-(`vision.md`, `priorities.md`, `CLAUDE.md`, the metrics/research/
-backlog queries) is safe to run against `~/hydra` as-is — reads never dirty
-the tree. Two things are NOT safe to run against `~/hydra` directly: the
-`npm test` invocation in **Architecture Shape** below, and the report write in
-**Phase 5**. A prior version of this playbook pointed both at `~/hydra`
-directly; the resulting uncommitted report write blocked two consecutive
-`deploy` jobs and left prod six commits behind with only a WARN-level alarm.
+This skill starts with cwd at `~/hydra`, the live deploy checkout that
+`scripts/deploy.sh` refuses to deploy from with any uncommitted tracked change.
+Reads in Phases 1–4 are safe there; the `npm test` in **Architecture Shape** and
+the **Phase 5** report write are not, so run them in a worktree.
 
 Before **Architecture Shape**, create and enter a throwaway worktree:
 
@@ -117,9 +111,7 @@ For each: **What / Why / Evidence / Risk / Dependency**.
 
 ## Phase 5: Write Report
 
-Write `config/orchestrator/architecture-review.md` **resolved against `$WT`**,
-never the absolute `~/hydra/config/orchestrator/architecture-review.md` path (the
-#4174 dirty-tree bug):
+Write `config/orchestrator/architecture-review.md` resolved against `$WT`:
 
 ```yaml
 ---
@@ -159,15 +151,9 @@ cd ~/hydra
 git worktree remove --force "$WT" 2>/dev/null || true
 ```
 
-## Board-filling relationship (issue #2554)
+## Board relationship
 
-`hydra-architect` files **no GitHub issues** — by design. It is
-operator-invoked and off the autopilot path, so it is NOT a member of the
-`orch_backfill_idle` board-filling set. Keep recommendations specific (file
-paths, expected impact) so that when the operator turns one into tracked work,
-the board-filling skill that files it (`hydra-discover` /
-`hydra-architecture-scan` / `hydra-research`) can dedup it against the existing
-board.
+`hydra-architect` files **no GitHub issues** — it is operator-invoked and off the autopilot path. Keep recommendations specific (file paths, expected impact) so the board-filling skill that files one can dedup it.
 
 ## Output to operator (concise summary)
 

@@ -199,7 +199,8 @@
     "retro": {
       "candidate": "abc",
       "drillable": null,
-      "drillableReason": "no-candidate"
+      "drillableReason": "no-candidate",
+      "drillableSignalKey": null
     }
   }
 }

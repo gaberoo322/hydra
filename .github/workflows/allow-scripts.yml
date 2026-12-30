@@ -58,7 +58,7 @@ jobs:
           # rewrites package.json only if it disagrees with the committed
           # allowlist. No install, no network beyond resolving the CLI — the same
           # committed inputs always produce the same answer.
-          npx --yes @lavamoat/allow-scripts@5.0.2 auto
+          npx --yes @lavamoat/allow-scripts@5.1.1 auto
 
       - name: Fail if the allowlist is out of date
         run: |
@@ -82,7 +82,7 @@ jobs:
           # Same gate as the root job, scoped to the dashboard manifest. The
           # dashboard has its own package.json + package-lock.json + committed
           # `lavamoat.allowScripts` block; `auto` reconciles against that lockfile.
-          npx --yes @lavamoat/allow-scripts@5.0.2 auto
+          npx --yes @lavamoat/allow-scripts@5.1.1 auto
 
       - name: Fail if the dashboard allowlist is out of date
         working-directory: dashboard

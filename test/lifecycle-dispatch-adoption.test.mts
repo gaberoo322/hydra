@@ -16,6 +16,7 @@ import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, chmodSync, existsS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { TS_RUNNER_ARGS, TS_RUNNER_BIN } from "./_helpers/ts-runner.mts";
+import { CLAIM_TRIGGERS } from "../src/lifecycle/index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const AUTOPILOT = join(REPO_ROOT, "scripts", "autopilot");
@@ -89,11 +90,27 @@ describe("stamp-slot claim mode", () => {
     assert.equal(out.untouched, true);
   });
 
-  test("ForwardFixRed carries --pr and the forward-fix purpose", () => {
-    const out = claim("dev_orch", { kind: "ForwardFixRed", anchor: "issue-8", pr: 9, branch: "b" });
-    assert.equal(out.rc, 0);
-    const argv = out.calls[0];
-    assert.ok(argv.join(" ").includes("--pr 9 --purpose forward-fix"), argv.join(" "));
+  test("every ForwardFix* kind carries --pr, the forward-fix purpose and its kind's --trigger", () => {
+    const triggers: Record<string, string> = {
+      ForwardFixRed: "red-ci",
+      ForwardFixResume: "needs-dev-resume",
+      ForwardFixConflict: "conflict",
+      ForwardFixConflictWithFail: "conflict",
+    };
+    for (const [kind, trigger] of Object.entries(triggers)) {
+      const out = claim("dev_orch", { kind, anchor: "issue-8", pr: 9, branch: "b" });
+      assert.equal(out.rc, 0, kind);
+      assert.ok(out.calls[0].join(" ").endsWith(`--pr 9 --purpose forward-fix --trigger ${trigger}`), `${kind}: ${out.calls[0].join(" ")}`);
+      assert.ok((CLAIM_TRIGGERS as readonly string[]).includes(trigger), `${kind}: ${trigger} is not a CLAIM_TRIGGERS value`);
+    }
+  });
+
+  test("Fresh, ResumeBranch and ResumeSalvage pass no --trigger", () => {
+    for (const kind of ["Fresh", "ResumeBranch", "ResumeSalvage"]) {
+      const out = claim("dev_orch", { kind, anchor: "issue-8", branch: "b" });
+      assert.equal(out.rc, 0, kind);
+      assert.ok(!out.calls[0].includes("--trigger"), kind);
+    }
   });
 
   test("ResumeSalvage uses the resume purpose", () => {

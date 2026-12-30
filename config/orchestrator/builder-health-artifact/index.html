@@ -1,0 +1,172 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.bh { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 40rem; }
+.bh h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.bh h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.bh-age { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.bh-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; display: grid; gap: var(--cds-gap-sm); }
+.bh-name { font-weight: var(--cds-font-weight-medium); overflow-wrap: anywhere; }
+.bh-big { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.bh-track { position: relative; height: 12px; background: var(--cds-chart-grid); border-radius: 6px; overflow: hidden; }
+.bh-fill { height: 100%; border-radius: 6px; background: var(--color-fg-muted); }
+.bh-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--color-fg); }
+.bh-muted { color: var(--color-fg-muted); }
+.bh-num { font-variant-numeric: tabular-nums; }
+.bh-small { font-size: var(--cds-font-size-caption); }
+.bh-warn { color: var(--color-warn); }
+.bh-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); }
+.bh a { color: inherit; text-underline-offset: 2px; }
+</style>
+<div class="bh">
+  <header>
+    <h1>Builder health</h1>
+    <p class="bh-age" data-draw="age"></p>
+  </header>
+  <section data-draw="metrics" style="display: grid; gap: var(--cds-gap-md)"></section>
+  <section class="bh-card" data-draw="rescue_kinds"></section>
+  <section class="bh-card" data-draw="classes"></section>
+  <section class="bh-card" data-draw="stagnation"></section>
+  <section class="bh-card" data-draw="prs"></section>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['builder-health'], title: 'Windows and thresholds', description: 'When the figures were read, the class board window, and the thresholds behind each class verdict.', fn: (a) => a.sections.summary });
+dash.calc('metrics', { inputs: ['builder-health'], title: 'Metrics', description: 'Review rounds, rescues, first-pass QA yield and autonomy, current window against the recorded baseline.', fn: (a) => a.sections.metrics });
+dash.calc('rescue_kinds', { inputs: ['builder-health'], title: 'Rescues by kind', description: 'Recorded operator rescues in the current window, by kind.', fn: (a) => a.sections.rescue_kinds });
+dash.calc('classes', { inputs: ['builder-health'], title: 'Yield per class', description: 'Each dispatch class with its served verdict, in the route\'s order.', fn: (a) => a.sections.classes });
+dash.calc('stagnation', { inputs: ['builder-health'], title: 'Stagnation', description: 'Each trended signal\'s state against its own recent history.', fn: (a) => a.sections.stagnation });
+dash.calc('prs', { inputs: ['builder-health'], title: 'Pull requests', description: 'Which merged PRs were rescued and how.', fn: (a) => a.sections.prs });
+
+const LABELS = {
+  reviewRoundsPerMergedPr: { name: 'Review rounds per merged PR', better: 'lower', fmt: '.2f' },
+  operatorRescuesPerMergedPr: { name: 'Operator rescues per merged PR', better: 'lower', fmt: '.2f' },
+  firstPassQaYield: { name: 'First-pass QA yield', better: 'higher', fmt: '.0%' },
+  autonomyRate: { name: 'Autonomy rate', better: 'higher', fmt: '.0%' },
+};
+const VERDICTS = {
+  healthy: 'Healthy', underperforming: 'Underperforming', expensive: 'Expensive',
+  'insufficient-sample': 'Too few dispatches to judge', 'not-scored': 'Not scored',
+};
+const STATES = { ok: 'Steady', breach: 'Stagnating', warming: 'Not enough history yet' };
+const RESCUES = {
+  'qa-override': 'QA verdict overridden', 'cap-reset': 'Round cap reset',
+  'release-from-parked': 'Released from parked', 'release-from-ready-for-human': 'Released from ready-for-human',
+};
+const SIGNALS = { cycleYield: 'Cycle yield', reworkRate: 'Rework rate', mutationKillRate: 'Mutation kill rate' };
+const day = (v) => v == null ? 'unknown date' : d3.timeFormat('%-d %b %Y')(new Date(v));
+const when = (v) => d3.timeFormat('%a %-d %b, %H:%M')(new Date(v));
+const money = (v) => v == null ? 'no data' : d3.format('$,.2f')(v);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fail = (n, d, what) => { n.replaceChildren(el('div', 'bh-muted', d.status === 'error' ? `Couldn't load ${what}.` : '—')); };
+const heading = (n, text) => { n.replaceChildren(el('h2', null, text)); };
+
+dash.draw('age', (n) => {
+  const s = dash.data('summary');
+  if (s.status !== 'ok' || !s.data[0]) { fail(n, s, 'the windows'); return; }
+  const r = s.data[0];
+  n.textContent = `Scorecard read ${when(r.generatedAt)}; class board computed ${when(r.classesComputedAt)} over ${d3.format('.0f')(r.classesWindowHours)} hours. A snapshot, not live: it changes only when the report is refreshed.`;
+});
+
+dash.draw('metrics', (host) => {
+  const d = dash.data('metrics');
+  host.replaceChildren();
+  if (d.status !== 'ok') { fail(host, d, 'the metrics'); return; }
+  d.data.forEach((m) => {
+    const L = LABELS[m.metric] || { name: m.metric, better: '', fmt: '.2f' };
+    const f = d3.format(L.fmt);
+    const card = el('section', 'bh-card');
+    card.append(el('div', 'bh-name', L.name));
+    if (m.current == null) {
+      card.append(el('div', 'bh-muted', 'No data for this metric in the current window.'));
+    } else {
+      card.append(el('div', 'bh-big', f(m.current)));
+      card.append(el('div', 'bh-muted bh-small', `Now (${day(m.currentAt)}). ${L.better ? `${L.better} is better.` : ''}`));
+    }
+    if (m.baselineValue != null) {
+      card.append(el('div', 'bh-num bh-small', `Baseline ${f(m.baselineValue)}, measured ${day(m.baselineCoveredFrom)} to ${day(m.baselineCoveredTo)}`));
+      const top = Math.max(m.current == null ? 0 : m.current, m.baselineValue) || 1;
+      const track = el('div', 'bh-track');
+      track.setAttribute('role', 'img');
+      track.setAttribute('aria-label', `${L.name}: baseline ${f(m.baselineValue)}, now ${m.current == null ? 'no data' : f(m.current)}`);
+      if (m.current != null) { const fill = el('div', 'bh-fill'); fill.style.width = `${(m.current / top) * 100}%`; track.append(fill); }
+      const mark = el('div', 'bh-mark'); mark.style.left = `${(m.baselineValue / top) * 100}%`; track.append(mark);
+      card.append(track);
+    } else {
+      card.append(el('div', 'bh-muted bh-small', 'No recorded baseline for this metric.'));
+    }
+    const facts = [];
+    if (m.mergedPrs != null) facts.push(`${m.mergedPrs} merged PRs`);
+    if (m.population != null) facts.push(`${m.population} counted`);
+    if (m.unreviewed) facts.push(`${m.unreviewed} unreviewed`);
+    if (m.unreadable) facts.push(`${m.unreadable} unreadable`);
+    if (m.prCap != null) facts.push(`newest ${m.prCap} PRs`);
+    if (m.lookbackDays != null) facts.push(`${m.lookbackDays}-day look-back`);
+    if (facts.length) card.append(el('div', 'bh-muted bh-small', facts.join(' · ')));
+    host.append(card);
+  });
+});
+
+dash.draw('rescue_kinds', (n) => {
+  const d = dash.data('rescue_kinds');
+  if (d.status !== 'ok') { fail(n, d, 'the rescues'); return; }
+  heading(n, 'Rescues by kind');
+  if (!d.data.length) { n.append(el('div', 'bh-muted', 'No rescue data in the current window.')); return; }
+  const ul = el('ul', 'bh-list');
+  d.data.forEach((r) => ul.append(el('li', 'bh-num', `${RESCUES[r.kind] || r.kind}: ${r.count}`)));
+  n.append(ul);
+});
+
+dash.draw('classes', (n) => {
+  const d = dash.data('classes'), s = dash.data('summary');
+  if (d.status !== 'ok') { fail(n, d, 'the classes'); return; }
+  heading(n, 'Yield per class');
+  const sum = s.status === 'ok' && s.data[0] ? s.data[0] : null;
+  if (sum && sum.classesDegraded) n.append(el('div', 'bh-warn bh-small', 'The class board could not be read fully, so no class figures are shown.'));
+  if (!d.data.length) { n.append(el('div', 'bh-muted', 'No classes to show.')); return; }
+  const ul = el('ul', 'bh-list');
+  d.data.forEach((c) => {
+    const li = el('li');
+    const bits = [];
+    if (c.role === 'dev') {
+      bits.push(c.mergeRatePct == null ? 'merge rate no data' : `${d3.format('.0f')(c.mergeRatePct)}% of ${c.dispatches} dispatches merged`);
+      bits.push(`cost per merge ${money(c.costPerMergeUsd)}`);
+    } else if (c.role === 'producer') {
+      bits.push(c.beta == null ? 'no effect estimate' : `effect ${d3.format('.2f')(c.beta)}${c.betaSuspect ? ' (suspect)' : ''}`);
+    }
+    li.append(el('div', 'bh-name', `${c.class} · ${c.verdict == null ? 'no data' : (VERDICTS[c.verdict] || c.verdict)}`));
+    if (bits.length) li.append(el('div', 'bh-muted bh-small', bits.join(' · ')));
+    ul.append(li);
+  });
+  n.append(ul);
+  if (sum) n.append(el('div', 'bh-muted bh-small', `A dev class needs ${sum.classesMinSample} dispatches to be judged; merge rate at or below ${d3.format('.0f')(sum.devWeakMergeRatePct)}% is underperforming, and over ${money(sum.devExpensiveCostPerMergeUsd)} per merge is expensive.`));
+});
+
+dash.draw('stagnation', (n) => {
+  const d = dash.data('stagnation');
+  if (d.status !== 'ok') { fail(n, d, 'the stagnation states'); return; }
+  heading(n, 'Stagnation');
+  if (!d.data.length) { n.append(el('div', 'bh-muted', 'No stagnation data.')); return; }
+  const ul = el('ul', 'bh-list');
+  d.data.forEach((r) => ul.append(el('li', r.state === 'breach' ? 'bh-warn' : null,
+    `${SIGNALS[r.signal] || r.signal} (${r.realm}): ${STATES[r.state] || r.state}${r.state === 'breach' ? `, ${r.sustainedCycles} cycles running` : ''}`)));
+  n.append(ul);
+});
+
+dash.draw('prs', (n) => {
+  const d = dash.data('prs');
+  if (d.status !== 'ok') { fail(n, d, 'the pull requests'); return; }
+  heading(n, 'Rescued pull requests');
+  const rescued = d.data.filter((p) => !p.autonomous);
+  if (!d.data.length) { n.append(el('div', 'bh-muted', 'No PR list for this window.')); return; }
+  if (!rescued.length) { n.append(el('div', 'bh-muted', 'None of the counted PRs needed a rescue.')); return; }
+  const ul = el('ul', 'bh-list');
+  rescued.forEach((p) => {
+    const li = el('li', 'bh-num');
+    const a = el('a', null, `#${p.pr}`); a.href = p.url; a.target = '_blank'; a.rel = 'noopener';
+    li.append(a, document.createTextNode(` ${String(p.reason).replace(/^rescue:/, '')}`));
+    ul.append(li);
+  });
+  n.append(ul);
+});
+</script>

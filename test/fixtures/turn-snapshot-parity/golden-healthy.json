@@ -272,7 +272,8 @@
     "retro": {
       "candidate": "9ede5aef",
       "drillable": true,
-      "drillableReason": "flagged-dispatch"
+      "drillableReason": "flagged-dispatch",
+      "drillableSignalKey": null
     }
   }
 }

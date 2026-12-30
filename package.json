@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "engines": {
-    "node": ">=22.18.0 <23.0.0"
+    "node": ">=26.15.1 <27.0.0"
   },
   "description": "Hydra autonomous multi-agent development framework — data plane orchestrator",
   "main": "dist/index.js",
@@ -65,7 +65,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@lavamoat/allow-scripts": "5.0.2",
+    "@lavamoat/allow-scripts": "5.1.1",
     "@types/express": "^5.0.6",
     "knip": "^6.15.0",
     "lockfile-lint": "5.0.0",

@@ -60,6 +60,7 @@ import {
   collectWayfinderFrontier,
   foldRetroBundle,
   foldRetroBundleReason,
+  foldRetroBundleDecision,
   collectRetro,
   foldRetroRuns,
   foldWayfinderFrontier,
@@ -69,6 +70,8 @@ import {
   NEEDS_TICKETS_LABEL,
   WAYFINDER_GRAPHQL_CONCURRENCY,
 } from "../src/autopilot/turn-snapshot/afk-frontier.ts";
+import { LIVE_RUN_SIGNAL_TYPES } from "../src/autopilot/health-signals/common.ts";
+import { stuckSignalKey } from "../src/autopilot/retro-projections.ts";
 import { DEFAULT_GITHUB_REPO } from "../src/github/issues.ts";
 
 const GOLDEN_DIR = resolve(import.meta.dirname, "fixtures", "turn-snapshot", "remaining");
@@ -787,6 +790,58 @@ describe("retro_run_drillable reads novelStuckSignals (#5029)", () => {
     assert.equal(foldRetroBundle(JSON.stringify({ ...base, stuckSignals: sig, novelStuckSignals: sig })), true);
     assert.equal(foldRetroBundle(JSON.stringify({ ...base, stuckSignals: sig, novelStuckSignals: [], runFlagged: true })), true);
     assert.equal(foldRetroBundle(JSON.stringify({ ...base, stuckSignals: sig, novelStuckSignals: [], recommendations: [{}] })), true);
+  });
+});
+
+describe("retro pre-check ignores live-run stuck signals (#6234)", () => {
+  const [liveType] = [...LIVE_RUN_SIGNAL_TYPES];
+  const live = { type: liveType, severity: "warn", summary: "s", evidence: {} };
+  const other = { type: "unproductive-loop", severity: "critical", summary: "s", evidence: {} };
+  const base = { runFound: true, dispatches: [], reflections: [], recommendations: [] };
+  const decide = (over: Record<string, unknown>) => foldRetroBundleDecision(JSON.stringify({ ...base, ...over }));
+
+  test("a live-run signal alone in novelStuckSignals folds none", () => {
+    assert.deepEqual(decide({ stuckSignals: [live], novelStuckSignals: [live] }), { reason: "none", signalKey: null });
+  });
+
+  test("a live-run signal alone in the stuckSignals fallback folds none", () => {
+    assert.deepEqual(decide({ stuckSignals: [live] }), { reason: "none", signalKey: null });
+  });
+
+  test("a live-run signal beside another type is drillable and keyed on the other", () => {
+    assert.deepEqual(decide({ novelStuckSignals: [live, other] }), { reason: "novel-stuck-signal", signalKey: stuckSignalKey(other as never) });
+  });
+
+  test("a live-run signal does not suppress a later recommendations clause", () => {
+    assert.equal(decide({ novelStuckSignals: [live], recommendations: [{}] }).reason, "recommendations");
+  });
+
+  test("a live-run signal does not suppress a later run-flagged clause", () => {
+    assert.equal(decide({ novelStuckSignals: [live], runFlagged: true }).reason, "run-flagged");
+  });
+
+  test("a non-object element still counts with a null key", () => {
+    assert.deepEqual(decide({ novelStuckSignals: ["x"] }), { reason: "novel-stuck-signal", signalKey: null });
+  });
+
+  test("an object without a string type still counts with a null key", () => {
+    assert.deepEqual(decide({ novelStuckSignals: [{ severity: "warn" }] }), { reason: "novel-stuck-signal", signalKey: null });
+  });
+
+  test("the collector passes the deciding signal key through", async () => {
+    const o = await collectRetro({
+      github: {} as any,
+      hydra: createTurnSnapshotHydra({
+        baseUrl: BASE,
+        transport: async (url) => {
+          const path = url.slice(`${BASE}/api`.length);
+          if (path.startsWith("/autopilot/runs?")) return { status: 200, body: JSON.stringify({ runs: [{ run_id: "r1", status: "ended" }] }) };
+          if (path === "/qa/review-retro") return { status: 200, body: JSON.stringify({ due: false }) };
+          return { status: 200, body: JSON.stringify({ ...base, novelStuckSignals: [other] }) };
+        },
+      }),
+    } as any);
+    assert.equal(o.value.drillableSignalKey, stuckSignalKey(other as never));
   });
 });
 

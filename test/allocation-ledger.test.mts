@@ -9,7 +9,6 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
 const {
-  ALLOCATION_OVERHEAD_CLASSES,
   MAX_PARENT_DEPTH,
   ORCHESTRATOR_LINE,
   attributeDispatch,
@@ -17,6 +16,7 @@ const {
   microsByRootDispatch,
 } = await import("../src/allocation/ledger.ts");
 const { CLASS_STATS_MIN_SAMPLE, CLASS_STATS_WINDOW_MS } = await import("../src/autopilot/class-stats-math.ts");
+const { ALLOCATION_OVERHEAD_CLASS_NAMES } = await import("../src/taxonomy/classes.ts");
 const { DEFAULT_GITHUB_REPO } = await import("../src/github/repo-handle.ts");
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -93,7 +93,7 @@ describe("chargeUsage — line resolution", () => {
 });
 
 describe("chargeUsage — Allocation overhead", () => {
-  for (const cls of ALLOCATION_OVERHEAD_CLASSES) {
+  for (const cls of ALLOCATION_OVERHEAD_CLASS_NAMES) {
     test(`an event under the ${cls} overhead class lands in overhead, not a line`, () => {
       const out = chargeUsage({ events: [event(aid(1), 90)], records: [record(aid(1), cls)], openAgentIds: none, nowMs: NOW });
       assert.equal(out.overhead.byReason["overhead-class"], 90);
@@ -104,7 +104,7 @@ describe("chargeUsage — Allocation overhead", () => {
   test("an overhead-class event whose record carries a Target is also reported by that Target", () => {
     const out = chargeUsage({
       events: [event(aid(1), 90)],
-      records: [targetRecord(aid(1), ALLOCATION_OVERHEAD_CLASSES[0])],
+      records: [targetRecord(aid(1), ALLOCATION_OVERHEAD_CLASS_NAMES[0])],
       openAgentIds: none,
       nowMs: NOW,
     });
@@ -172,7 +172,7 @@ describe("chargeUsage — Allocation overhead", () => {
     ];
     const out = chargeUsage({
       events,
-      records: [record(aid(1), "dev_orch"), record(aid(2), ALLOCATION_OVERHEAD_CLASSES[0])],
+      records: [record(aid(1), "dev_orch"), record(aid(2), ALLOCATION_OVERHEAD_CLASS_NAMES[0])],
       openAgentIds: none,
       nowMs: NOW,
     });
@@ -319,7 +319,7 @@ describe("microsByRootDispatch — per-root dispatch micros", () => {
     const root = aid(3);
     const got = microsByRootDispatch({
       events: [event(root, 70)],
-      records: [record(root, ALLOCATION_OVERHEAD_CLASSES[0])],
+      records: [record(root, ALLOCATION_OVERHEAD_CLASS_NAMES[0])],
     });
     assert.equal(got.get(root), 70);
   });

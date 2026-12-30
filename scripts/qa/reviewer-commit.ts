@@ -188,7 +188,10 @@ function targetPathRefusal(path: string, target: TargetSurface): TargetPathRefus
   // A path that is not in canonical repo-relative form cannot be classified against the surface.
   if (segments.some((s) => s === "" || s === "." || s === "..")) return "denied-path";
   if (classifyRisk([norm], target.surface, target.appSubdir).riskCritical) return "risk-surface-file";
+  // Agent-instruction files steer what agents do and a reviewer commit gets no second review (ADR-0046).
+  const base = segments[segments.length - 1];
   if (norm === "CODING_STANDARDS.md" || segments.includes(".hydra") || segments.includes(".github")) return "denied-path";
+  if (base === "CLAUDE.md" || base === "AGENTS.md" || segments.includes(".claude")) return "denied-path";
   return norm.endsWith(".md") ? null : "not-doc-path";
 }
 

@@ -58,6 +58,7 @@
         },
         "drillable": null,
         "drillableReason": "no-candidate",
+        "drillableSignalKey": null,
         "reviewDue": false
       },
       "wayfinder-frontier": {

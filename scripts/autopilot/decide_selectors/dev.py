@@ -16,6 +16,7 @@ from decide_base import (
     ForwardFixConflict,
     ForwardFixConflictWithFail,
     ForwardFixRed,
+    ForwardFixResume,
     Fresh,
     ResumeBranch,
     ResumeSalvage,
@@ -254,9 +255,11 @@ def _select_slot_dev_orch(
     # CAP — NOT HERE (#5318, ADR-0047 D6): the red-CI arm (#5058) used to count
     # pinned dispatches per PR in `state.red_forward_fix_attempts`. That in-run
     # tracker is retired: the seam's red-ci-forward-fix cap counts the
-    # `forward-fix` claims stamp-slot opens and parks the issue at the third, and
-    # a parked issue drops out of the resume pick (#5319). The `needs-dev-resume`
-    # arm is uncapped (#4518): idempotency is the label itself — reap's
+    # `forward-fix` claims with trigger `red-ci` that stamp-slot opens and parks the
+    # issue at the third, and a parked issue drops out of the resume pick (#5319).
+    # The `needs-dev-resume` arm (`ForwardFixResume`, trigger `needs-dev-resume`) is
+    # not counted by that arm: the seam's `needs-dev-resume-claims`, `qa-fail-rounds`
+    # and `total-claims` arms bound it, and idempotency is the label itself — reap's
     # needs-qa promotion (#4460 INV-9) relabels it away once the closing PR
     # is confirmed, and the quiescence window keeps an actively-pushed PR
     # from being re-pinned. `forward_fix_pr` reuses the playbook's
@@ -265,14 +268,12 @@ def _select_slot_dev_orch(
     resume_pick = _dev_resume_pick_signal(state, events)
     if resume_pick is not None and not _is_parked_anchor(state, events, resume_pick[0]):  # #5319 belt
         pick_issue, pick_pr, pick_branch = resume_pick
-        pick_intent = ForwardFixRed(
-            anchor=f"issue-{pick_issue}", pr=pick_pr, branch=pick_branch
-        )
+        intent_args = dict(anchor=f"issue-{pick_issue}", pr=pick_pr, branch=pick_branch)
         if pick_pr not in _red_resume_prs(state, events):
             return make_dispatch(
                 cls,
                 "hydra-dev",
-                intent=pick_intent,
+                intent=ForwardFixResume(**intent_args),
                 reason=(
                     f"durable dev resume: issue #{pick_issue} is needs-dev-resume "
                     f"with open PR {pick_pr} on {pick_branch} — label + PR ledger "
@@ -280,14 +281,14 @@ def _select_slot_dev_orch(
                 ),
             )
         # Red-CI arm (#5058): uncapped HERE. The red-ci-forward-fix cap in
-        # the lifecycle seam counts `claim-opened purpose=forward-fix pr=N` (the
-        # claim stamp-slot opens pre-spawn) and parks the issue at the third
+        # the lifecycle seam counts `claim-opened purpose=forward-fix trigger=red-ci pr=N`
+        # (the claim stamp-slot opens pre-spawn) and parks the issue at the third
         # claim; a parked issue falls out of `_dev_resume_pick_signal` (#5319).
         # The per-run `red_forward_fix_attempts` tracker is retired (#5318).
         return make_dispatch(
             cls,
             "hydra-dev",
-            intent=pick_intent,
+            intent=ForwardFixRed(**intent_args),
             reason=(
                 f"red PR forward-fix: PR {pick_pr} "
                 f"(issue #{pick_issue}) red on a required check "

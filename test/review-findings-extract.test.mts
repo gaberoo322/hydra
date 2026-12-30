@@ -439,6 +439,16 @@ describe("review-findings Target origin: extraction and retro (issue #5834)", ()
     }
   });
 
+  test("--origin= equals form is refused, never read as orchestrator", () => {
+    for (const argv of [
+      ["--origin=target", "--repo", "o/r", "--repo-root", "/x"],
+      ["--origin=orchestrator"],
+      ["--origin", "target", "--repo", "o/r", "--repo-root", "/x", "--origin=target"],
+    ]) {
+      assert.equal(parseOriginArg(argv).ok, false, argv.join(" "));
+    }
+  });
+
   test("GET /qa/review-retro defaults to orchestrator, serves target, rejects others", async () => {
     const rows = targetRows();
     const deps = { readRows: async () => rows, readSeen: async () => ({}), now: () => NOW };
