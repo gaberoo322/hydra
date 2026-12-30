@@ -1,0 +1,117 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.at { display: grid; gap: var(--cds-gap-lg); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 40rem; margin: 0 auto; }
+.at-head h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.at-asof { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.at-state { font-size: var(--cds-font-size-heading); line-height: 1.4; margin: var(--cds-gap-md) 0 0; text-wrap: pretty; }
+.at-state--warn { color: var(--color-warn); }
+.at-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; display: grid; gap: var(--cds-gap-xs); }
+.at-row-top { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: baseline; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.at-pos { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+.at-title { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); overflow-wrap: anywhere; }
+.at-why, .at-meta { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.at-action { margin-top: var(--cds-gap-xs); padding-top: var(--cds-gap-xs); border-top: 1px solid var(--color-border-line); font-size: var(--cds-font-size-caption); display: grid; gap: 2px; }
+.at-action code { overflow-wrap: anywhere; }
+.at-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cds-gap-md); }
+.at-foot { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.at a { color: inherit; text-underline-offset: 2px; }
+</style>
+
+<div class="at">
+  <header class="at-head">
+    <h1>Needs you</h1>
+    <p class="at-asof">As of <span data-draw="when" class="dash-skeleton" data-source="summary" data-field="generatedAt" data-row="0">—</span>. Refreshed when /hydra-review runs, not live.</p>
+    <p class="at-state" data-draw="state" data-source="headline"></p>
+  </header>
+
+  <ol class="at-list" data-draw="items" data-source="items"></ol>
+
+  <details class="at-foot">
+    <summary>Sources by bucket</summary>
+    <ul data-draw="buckets" data-source="buckets"></ul>
+  </details>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['attention'], title: 'Feed summary', description: 'When the feed was read, how many rows it held, and whether every source answered.', fn: (attention) => attention.sections.summary });
+dash.calc('items', { inputs: ['attention'], title: 'What needs you', description: 'Feed rows in drain order, each with its recommended action.', fn: (attention) => attention.sections.items });
+dash.calc('buckets', { inputs: ['attention'], title: 'Sources by bucket', description: 'Per bucket: row count, rows scanned and any source that failed.', fn: (attention) => attention.sections.buckets });
+dash.calc('headline', {
+  inputs: ['attention'],
+  title: 'What the list says',
+  description: 'Unknown when a source failed, all clear only when every source answered and no row is waiting, otherwise the row count.',
+  fn: (attention) => {
+    const s = attention.sections.summary[0];
+    const state = !s.sourcesOk ? 'incomplete' : s.itemCount === 0 ? 'clear' : 'items';
+    return [{ state, itemCount: s.itemCount, scanned: s.scanned }];
+  },
+});
+
+const when = d3.timeFormat('%a %-d %b, %H:%M');
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+function link(url, text) {
+  if (/^https?:\/\//.test(url || '')) {
+    const a = el('a', null, text); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a;
+  }
+  return el('span', null, text);
+}
+
+dash.draw('when', (n) => {
+  const d = dash.data('summary');
+  n.classList.toggle('dash-skeleton', d.status === 'loading');
+  n.textContent = d.status === 'ok' && d.data[0] && d.data[0].generatedAt ? when(new Date(d.data[0].generatedAt)) : '—';
+});
+
+dash.draw('state', (p) => {
+  const d = dash.data('headline');
+  p.classList.remove('at-state--warn');
+  if (d.status !== 'ok') { p.textContent = d.status === 'error' ? "Couldn't load the list." : '—'; return; }
+  const h = d.data[0];
+  if (h.state === 'incomplete') {
+    p.classList.add('at-state--warn');
+    p.textContent = `A source did not answer, so this list may be incomplete (${h.itemCount} shown from ${h.scanned} scanned). It is not an all clear.`;
+  } else if (h.state === 'clear') {
+    p.textContent = `All clear: ${h.scanned} scanned and nothing needs you.`;
+  } else {
+    p.textContent = `${h.itemCount} ${h.itemCount === 1 ? 'thing needs' : 'things need'} you, in the order to take them.`;
+  }
+});
+
+dash.draw('items', (ol) => {
+  const d = dash.data('items');
+  ol.replaceChildren();
+  if (d.status !== 'ok') { const li = el('li', null, d.status === 'error' ? "Couldn't load the rows." : '—'); ol.append(li); return; }
+  d.data.forEach((r) => {
+    const li = el('li', 'at-card');
+    const top = el('div', 'at-row-top');
+    top.append(el('span', 'at-pos', `#${r.position}`), el('span', null, r.bucket));
+    const title = el('div', 'at-title'); title.append(link(r.url, r.title));
+    const why = el('div', 'at-why', `${r.thresholdLabel}${r.crossedAt ? ` · crossed ${when(new Date(r.crossedAt))}` : ''}`);
+    li.append(top, title, why);
+    if (r.detail) li.append(el('div', 'at-meta', r.detail));
+    const act = el('div', 'at-action');
+    act.append(el('b', null, r.actionLabel));
+    if (r.actionCommand) act.append(el('code', null, r.actionCommand));
+    act.append(el('span', null, r.consequence), el('span', 'at-meta', r.rationale));
+    if (r.alternatives) act.append(el('span', 'at-meta', `Or: ${r.alternatives}`));
+    li.append(act);
+    ol.append(li);
+  });
+});
+
+dash.draw('buckets', (ul) => {
+  const d = dash.data('buckets');
+  ul.replaceChildren();
+  if (d.status !== 'ok') return;
+  d.data.forEach((b) => {
+    const text = !b.wired ? `${b.bucket}: no source yet` : `${b.bucket}: ${b.count} of ${b.scanned} scanned${b.sourcesOk ? '' : ` · did not answer: ${b.sourceErrors}`}`;
+    ul.append(el('li', null, text));
+  });
+});
+</script>
