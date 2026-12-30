@@ -1,0 +1,1 @@
+- refactor: drop the duplicate ALLOCATION_OVERHEAD_CLASSES alias and give the ledger one overhead-class predicate (#6205)
