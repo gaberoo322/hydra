@@ -14,28 +14,33 @@ import {
   readFeed,
   type AttentionDeps,
 } from "../scripts/attention-artifact.ts";
-import { REGISTRY } from "../src/operator-actions/registry.ts";
 import { ADMISSION_LINE_KEYS, BUCKETS } from "../src/schemas/operator-actions.ts";
 type AttentionFeedResponse = Parameters<typeof buildAttentionDataset>[0];
 
 const PAGE = join(import.meta.dirname, "..", "config", "orchestrator", "attention-artifact", "index.html");
 const BASE = "http://orchestrator.test";
 
-function entryFor(key: string) {
-  const e = REGISTRY.find((r) => r.key === key && r.variant === undefined);
-  assert.ok(e, `registry has a default entry for ${key}`);
-  return e;
+type Item = AttentionFeedResponse["items"][number];
+
+/** A registry-shaped entry: a terminal-skill recommendation, or an in-dashboard one. */
+function entryFor(key: string, kind: "terminal-skill" | "in-dashboard"): Item["action"] {
+  const common = { label: `label of ${kind}`, preconditions: [], consequence: `consequence of ${kind}` };
+  const recommended = kind === "terminal-skill"
+    ? { kind, command: `/hydra-review ${key}`, ...common }
+    : { kind, route: `/api/route/${key}`, method: "POST", confirmTier: "confirm-first", ...common };
+  const alt = (n: number) => ({ kind: "terminal-skill", command: `gh ${n}`, label: `alt ${n}`, preconditions: [], consequence: "c" });
+  return { key, recommended, alternatives: [alt(1), alt(2)], rationale: `rationale for ${key}`, doc: "docs/x.md" } as unknown as Item["action"];
 }
 
 function bucketRows(): AttentionFeedResponse["buckets"] {
   return BUCKETS.map((bucket, rank) => ({ rank, bucket, wired: true, count: 0, scanned: 0, sourcesOk: true, sourceErrors: [] }));
 }
 
-function item(id: string, key: string, rank: number, extra: Partial<AttentionFeedResponse["items"][number]> = {}): AttentionFeedResponse["items"][number] {
+function item(id: string, key: string, rank: number, kind: "terminal-skill" | "in-dashboard", extra: Partial<Item> = {}): Item {
   return {
     id, signal: "blocked-on-human", title: `title ${id}`, url: `https://example.test/${id}`,
     observedValue: 3, threshold: 2, thresholdLabel: "blocked ≥ 2d", crossedAt: "2026-12-20T00:00:00.000Z",
-    dismissed: false, bucket: BUCKETS[rank], rank, key, action: entryFor(key),
+    dismissed: false, bucket: BUCKETS[rank], rank, key, action: entryFor(key, kind),
     ...extra,
   };
 }
@@ -44,7 +49,7 @@ function item(id: string, key: string, rank: number, extra: Partial<AttentionFee
 function feed(overrides: Partial<AttentionFeedResponse> = {}): AttentionFeedResponse {
   const [k1, k2] = ADMISSION_LINE_KEYS.filter((k) => !k.startsWith(`${BUCKETS[0]}:`));
   return {
-    items: [item("b", k1, 3, { detail: "attempt 2" }), item("a", k2, 1)],
+    items: [item("b", k1, 3, "terminal-skill", { detail: "attempt 2" }), item("a", k2, 1, "in-dashboard")],
     buckets: bucketRows(),
     scanned: 9,
     sourcesOk: true,
@@ -76,7 +81,7 @@ describe("buildAttentionDataset", () => {
     assert.deepEqual(buildAttentionDataset(f).sections.buckets.map((b) => b.bucket), f.buckets.map((b) => b.bucket));
   });
 
-  test("copies the recommended action's label, command and consequence from the item's action", () => {
+  test("copies the recommended action's label, consequence, rationale and alternatives from the item's action", () => {
     const f = feed();
     const row = buildAttentionDataset(f).sections.items[0];
     const entry = f.items[0].action;
@@ -84,9 +89,15 @@ describe("buildAttentionDataset", () => {
     assert.equal(row.consequence, entry.recommended.consequence);
     assert.equal(row.rationale, entry.rationale);
     assert.equal(row.alternatives, (entry.alternatives as readonly { label: string }[]).map((a) => a.label).join(" · "));
-    const cmd = entry.recommended;
-    const expected = cmd.kind === "terminal-skill" ? cmd.command : cmd.kind === "in-dashboard" ? `${cmd.method} ${cmd.route}` : cmd.kind === "config-env" ? cmd.file : null;
-    assert.equal(row.actionCommand, expected);
+  });
+
+  test("a terminal-skill action's command is its command and an in-dashboard action's is its method and route", () => {
+    const f = feed();
+    const [terminal, dashboard] = buildAttentionDataset(f).sections.items;
+    const t = f.items[0].action.recommended;
+    const d = f.items[1].action.recommended;
+    assert.equal(terminal.actionCommand, t.kind === "terminal-skill" ? t.command : undefined);
+    assert.equal(dashboard.actionCommand, d.kind === "in-dashboard" ? `${d.method} ${d.route}` : undefined);
   });
 
   test("carries the item's why-it-crossed fields and optional detail", () => {

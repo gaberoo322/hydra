@@ -559,7 +559,7 @@ Report how much work crossed the AFK line this session: every row relabelled
 `ready-for-agent` and every PR landed turns operator judgment into work autopilot
 carries on its next tick. That is the point of the cockpit — count it.
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh the Attention feed page: run `cd ~/hydra && npx tsx scripts/attention-artifact.ts build`, then follow the publish step of [`hydra-digest.md`](./hydra-digest.md) with `attention-artifact.ts` in place of `digest-artifact.ts` (upload, `patch`, dataset update, old-upload removal, `notify`), sending the Resolved/Deferred/Remaining line as the notice summary. A non-zero exit from `build` (feed unreadable, page not yet published) leaves the page as it was: say so in the session summary and skip the rest. Without the tools, skip this and the session summary stands alone.
+With the `Artifact` and `ArtifactData` tools, also refresh the Attention feed page: `cd ~/hydra && npx tsx scripts/attention-artifact.ts build`, then the publish step of [`hydra-digest.md`](./hydra-digest.md) with `attention-artifact.ts` for `digest-artifact.ts`. A non-zero `build` leaves the page as it was: skip the rest.
 
 ## Rules
 
