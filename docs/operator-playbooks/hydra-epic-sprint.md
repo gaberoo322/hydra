@@ -185,7 +185,7 @@ Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIR
 2. Live-check the shipped behaviour on the deployed code, read-only or plan-only.
 3. File follow-ups for every deferred low or newly found bug: a body with a `## Files in scope` section, filed with the birth call in the Lifecycle moves table.
 4. Close the epic with a comment mapping each slice to its PR, the outcome and the follow-ups.
-5. Remove the merged sprint worktrees (only clean ones), stop the watchers, and resume the autopilot if Step 0 paused it (`scripts/autopilot/pause.sh` with `off`; a non-zero exit means the pause is still set, so retry or report it).
+5. Remove the merged sprint worktrees (only clean ones), stop watchers, and resume the autopilot if Step 0 paused it (`scripts/autopilot/pause.sh` with `off`).
 6. Report to the operator: merged PRs, what changed, what cost time, the follow-ups, and anything that needs them.
 
 ## Rules
