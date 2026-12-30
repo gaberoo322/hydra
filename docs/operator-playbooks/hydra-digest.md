@@ -127,7 +127,7 @@ Print the text digest to conversation only.
 
 ### 5. Publish the visual digest
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh two pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has its own script, which shapes its data file and reads its address and dataset id from its own config directory under `config/orchestrator/`: `scripts/digest-artifact.ts` for the digest page and `scripts/usage-quota-artifact.ts` for the usage-against-quota page. Run the steps below for the digest page, then again for the usage page; a failure on one page goes under Operator Actions Needed and never stops the other page's refresh.
+When the `Artifact` and `ArtifactData` tools are available, also refresh two pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has its own script, which shapes its data file and reads its address and dataset id from its own config directory under `config/orchestrator/`: `scripts/digest-artifact.ts` for the digest page and `scripts/usage-quota-artifact.ts` for the usage-against-quota page. Run the steps below for the digest page, then again for the usage page; a page whose config directory holds no address yet (its operator publish step is still pending) is skipped, not a failure; any other failure on one page goes under Operator Actions Needed and never stops the other page's refresh.
 
 ```bash
 cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
