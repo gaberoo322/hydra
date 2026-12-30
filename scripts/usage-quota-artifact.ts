@@ -242,12 +242,21 @@ function parseWith<T extends { generatedAt: string }>(
 
 /** Read all four routes. Never throws: each read's outcome is in its own slot. */
 export async function readAll(baseUrl: string, deps: UsageQuotaDeps): Promise<UsageQuotaReads> {
-  const [cost, byClass, burn, quota] = await Promise.all([
-    readJson(baseUrl, ROUTES.cost, deps),
-    readJson(baseUrl, ROUTES.costByClass, deps),
-    readJson(baseUrl, ROUTES.costBurn, deps),
-    readJson(baseUrl, ROUTES.quota, deps),
-  ]);
+  let settled: Array<SourceRead<unknown>>;
+  try {
+    settled = await Promise.all([
+      readJson(baseUrl, ROUTES.cost, deps),
+      readJson(baseUrl, ROUTES.costByClass, deps),
+      readJson(baseUrl, ROUTES.costBurn, deps),
+      readJson(baseUrl, ROUTES.quota, deps),
+    ]);
+  } catch (err) {
+    // readJson returns its failures, so this is an injected dep misbehaving: every read fails loudly, none throws.
+    const reason = `a read threw past its guard: ${err instanceof Error ? err.message : String(err)}`;
+    console.error(`[usage-quota-artifact] ${reason}`);
+    settled = [bad("unexpected", reason), bad("unexpected", reason), bad("unexpected", reason), bad("unexpected", reason)];
+  }
+  const [cost, byClass, burn, quota] = settled;
   let costByClass: UsageQuotaReads["costByClass"];
   if (!byClass.ok) costByClass = bad(byClass.code ?? "unknown", byClass.reason ?? "");
   else {
