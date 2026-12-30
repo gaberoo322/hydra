@@ -16,7 +16,7 @@ import {
 } from "../scripts/attention-artifact.ts";
 import { REGISTRY } from "../src/operator-actions/registry.ts";
 import { ADMISSION_LINE_KEYS, BUCKETS } from "../src/schemas/operator-actions.ts";
-import type { AttentionFeedResponse } from "../src/schemas/attention.ts";
+type AttentionFeedResponse = Parameters<typeof buildAttentionDataset>[0];
 
 const PAGE = join(import.meta.dirname, "..", "config", "orchestrator", "attention-artifact", "index.html");
 const BASE = "http://orchestrator.test";

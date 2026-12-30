@@ -559,20 +559,7 @@ Report how much work crossed the AFK line this session: every row relabelled
 `ready-for-agent` and every PR landed turns operator judgment into work autopilot
 carries on its next tick. That is the point of the cockpit — count it.
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh the Attention feed page and send its link to the operator's phone; without them, skip this and the session summary stands alone. The page's address and dataset id live in `config/orchestrator/attention-artifact/artifact.json`; the data file is shaped by `scripts/attention-artifact.ts`.
-
-```bash
-cd ~/hydra && npx tsx scripts/attention-artifact.ts build
-```
-
-A non-zero exit (the feed could not be read, or the config is missing) leaves the page as it was: say so in the session summary and stop here. Otherwise upload, patch the dataset and remove the previous upload exactly as the digest playbook's publish step does (its steps 1 to 4, with `attention-artifact.ts` in place of `digest-artifact.ts`), then:
-
-```bash
-cd ~/hydra && npx tsx scripts/attention-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
-cd ~/hydra && npx tsx scripts/attention-artifact.ts notify --summary "<the Resolved/Deferred/Remaining line>"
-```
-
-`patch` exits non-zero when the address is not an upload address: copy it again from the upload result. `notify` prints the channel's result; a delivery problem shows there and never exits non-zero.
+When the `Artifact` and `ArtifactData` tools are available, also refresh the Attention feed page: run `cd ~/hydra && npx tsx scripts/attention-artifact.ts build`, then follow the publish step of [`hydra-digest.md`](./hydra-digest.md) with `attention-artifact.ts` in place of `digest-artifact.ts` (upload, `patch`, dataset update, old-upload removal, `notify`), sending the Resolved/Deferred/Remaining line as the notice summary. A non-zero exit from `build` (feed unreadable, page not yet published) leaves the page as it was: say so in the session summary and skip the rest. Without the tools, skip this and the session summary stands alone.
 
 ## Rules
 
