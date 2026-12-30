@@ -5,7 +5,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-import { runRecordEmit, main, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
+import { runRecordEmit, main, targetSeenCue, type RecordEmitPorts } from "../scripts/retro/record-emit.ts";
 import type { RetroSeenEntry } from "../src/redis/retro-seen.ts";
 import { fromTargetLabel } from "../src/board-labels.ts";
 import { PROMOTION_THRESHOLD } from "../src/pattern-memory/constants.ts";
@@ -291,11 +291,38 @@ describe("retro record-emit", () => {
       assert.deepEqual(out.result.seenCues, ["one"]);
     });
 
-    test("ledger without --target keeps every seen cue", async () => {
+    test("ledger without --target returns only run-pass seen cues, dropping Target-scoped and promotion keys", async () => {
       const entry = {} as RetroSeenEntry;
-      const { ports } = fakePorts({ getSeen: async () => ({ "target:alpha:one": entry, "plain-cue": entry }) });
+      const { ports } = fakePorts({
+        getSeen: async () => ({
+          [targetSeenCue("alpha", "one")]: entry,
+          [promoteSeenCue("shared-gotcha")]: entry,
+          "plain-cue": entry,
+          "review:check:some-slug": entry,
+        }),
+      });
       const out = await runRecordEmit(["ledger", "--cues-file", "c.json"], { ...ports, readFile: () => "[]" });
-      assert.deepEqual(out.result.seenCues, ["target:alpha:one", "plain-cue"]);
+      assert.deepEqual(out.result.seenCues, ["plain-cue", "review:check:some-slug"]);
+    });
+
+    test("ledger without --target filters Target-scoped counters out of the recurrence map", async () => {
+      const { ports } = fakePorts({
+        getRecurrence: async () => ({ "plain-cue": 3, [targetSeenCue("alpha", "plain-cue")]: 5 }),
+      });
+      const out = await runRecordEmit(["ledger", "--cues-file", "c.json"], { ...ports, readFile: () => "[]" });
+      assert.deepEqual(out.result.recurrence, { "plain-cue": 3 });
+    });
+
+    test("ledger --target bumps the Target-scoped counter, never the bare cue, and returns its counters stripped", async () => {
+      const { ports, bumped } = fakePorts({
+        getRecurrence: async () => ({ "plain-cue": 3, [targetSeenCue("alpha", "plain-cue")]: 1, [targetSeenCue("beta", "plain-cue")]: 7 }),
+      });
+      const out = await runRecordEmit(["ledger", "--cues-file", "c.json", "--target", "alpha"], {
+        ...ports,
+        readFile: () => JSON.stringify(["plain-cue"]),
+      });
+      assert.deepEqual(bumped, [targetSeenCue("alpha", "plain-cue")]);
+      assert.deepEqual(out.result.recurrence, { "plain-cue": 1 });
     });
 
     test("targets lists the active registry Targets and fails when the registry is unreadable", async () => {
@@ -364,6 +391,11 @@ describe("retro record-emit", () => {
     const TWO_TARGETS = [
       { targetId: "alpha", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
       { targetId: "beta", cue: "shared-gotcha", count: PROMOTION_THRESHOLD },
+    ];
+    const TWO_CUES = [
+      ...TWO_TARGETS,
+      { targetId: "alpha", cue: "other-gotcha", count: PROMOTION_THRESHOLD },
+      { targetId: "beta", cue: "other-gotcha", count: PROMOTION_THRESHOLD },
     ];
     const PROMOTE_ARGV = ["promote", "--run-id", "run-1"];
 
@@ -448,6 +480,48 @@ describe("retro record-emit", () => {
       const out = await runRecordEmit(PROMOTE_ARGV, ports);
       assert.equal(out.code, 0);
       assert.deepEqual(filed, []);
+    });
+
+    test("promote re-reads the lane before each filing and holds back what the cap no longer admits", async () => {
+      const filed: unknown[] = [];
+      const { ports } = fakePorts({
+        openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP - 1,
+        getTargetLedger: async () => TWO_CUES,
+        fileWorkItem: async (input) => (filed.push(input), { ok: true, issue: 90, url: "u", state: "needs-triage", raced: false }),
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(filed.length, 1);
+      assert.equal((out.result.promoted as unknown[]).length, 1);
+      const promotedCue = (out.result.promoted as { cue: string }[])[0].cue;
+      const heldBack = out.result.heldBack as { cue: string }[];
+      assert.equal(heldBack.length, 1);
+      assert.notEqual(heldBack[0].cue, promotedCue);
+      assert.equal(out.result.code, "hitl-grill-lane-full");
+      assert.equal(out.code, 1);
+    });
+
+    test("a refused promote still prints candidates, skipped, promoted, failures and heldBack beside the code", async () => {
+      const { ports } = fakePorts({
+        openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP,
+        getTargetLedger: async () => TWO_TARGETS,
+      });
+      const out = await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(out.result.code, "hitl-grill-lane-full");
+      assert.equal(out.result.open, HITL_GRILL_INBOX_CAP);
+      assert.equal((out.result.candidates as unknown[]).length, 1);
+      assert.deepEqual(out.result.promoted, []);
+      assert.deepEqual(out.result.skipped, []);
+      assert.deepEqual(out.result.failures, []);
+      assert.deepEqual(out.result.heldBack, [{ cue: "shared-gotcha" }]);
+    });
+
+    test("a held-back candidate records no promote cue", async () => {
+      const { ports, recorded } = fakePorts({
+        openHitlGrillCount: async () => HITL_GRILL_INBOX_CAP - 1,
+        getTargetLedger: async () => TWO_CUES,
+      });
+      await runRecordEmit(PROMOTE_ARGV, ports);
+      assert.equal(recorded.length, 1);
     });
 
     test("promote requires --run-id", async () => {

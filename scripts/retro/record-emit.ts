@@ -51,9 +51,7 @@ import { isGhFailure } from "../../src/github/exec.ts";
 import { DEFAULT_GITHUB_REPO } from "../../src/github/repo-handle.ts";
 import { isHitlGrillLaneFull, readHitlGrillOpenCount } from "../../src/autopilot/turn-snapshot/board-saturation.ts";
 import { createTurnSnapshotGithub } from "../../src/autopilot/turn-snapshot/github-port.ts";
-
-/** The gh list limit for the lane-count read (same order as the turn-snapshot collectors). */
-const HITL_GRILL_READ_LIMIT = 200;
+import { DEFAULT_GH_LIST_LIMIT } from "../autopilot/turn-snapshot.ts";
 import { parseIssueNumber } from "../../src/lifecycle/file.ts";
 import { TARGET_BOARD_LABELS } from "../../src/target-board-labels.ts";
 import { listActiveTargets, lookupTarget } from "../../src/target-registry.ts";
@@ -132,8 +130,10 @@ function parseFlags(argv: readonly string[]): Record<string, string> | null {
 /**
  * Refuse a Hydra-repo filing while the `hitl-grill` lane is at its cap, or when
  * the count cannot be read (fail closed, like the cleanup producer). Null = clear to file.
+ * `filedThisRun` adds this invocation's own filings: they land in `needs-triage`, so
+ * the fresh read cannot see them yet.
  */
-async function hitlGrillRefusal(ports: RecordEmitPorts, what: string): Promise<RecordEmitOutcome | null> {
+async function hitlGrillRefusal(ports: RecordEmitPorts, what: string, filedThisRun = 0): Promise<RecordEmitOutcome | null> {
   let open: number | null;
   try {
     open = await ports.openHitlGrillCount();
@@ -145,7 +145,7 @@ async function hitlGrillRefusal(ports: RecordEmitPorts, what: string): Promise<R
     console.error(`[retro-emit] hitl-grill count unreadable; ${what} not filed`);
     return failed("hitl-grill-count-unreadable");
   }
-  if (isHitlGrillLaneFull(open)) {
+  if (isHitlGrillLaneFull(open + filedThisRun)) {
     console.error(`[retro-emit] hitl-grill lane full (${open} open); ${what} held back`);
     return failed("hitl-grill-lane-full", { open });
   }
@@ -199,9 +199,12 @@ async function runIssue(flags: Record<string, string>, ports: RecordEmitPorts): 
   return { code: 0, result: { ok: true, issue, cue } };
 }
 
+/** The key prefix shared by every Target-scoped seen cue and recurrence counter. */
+const TARGET_SEEN_FAMILY = "target:";
+
 /** The seen-list cue a Target sub-pass finding is recorded under. */
-function targetSeenCue(targetId: string, cue: string): string {
-  return `target:${targetId}:${cue}`;
+export function targetSeenCue(targetId: string, cue: string): string {
+  return `${TARGET_SEEN_FAMILY}${targetId}:${cue}`;
 }
 
 async function runPr(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
@@ -243,24 +246,41 @@ async function runRecheck(flags: Record<string, string>, ports: RecordEmitPorts)
   return { code: 0, result: { ok: true, rechecked: n } };
 }
 
+/** True for a run-pass key: neither Target-scoped nor a promotion marker (`review:*` cues stay). */
+function isRunPassKey(key: string): boolean {
+  return !key.startsWith(TARGET_SEEN_FAMILY) && !key.startsWith(promoteSeenCue(""));
+}
+
 async function runLedger(flags: Record<string, string>, ports: RecordEmitPorts): Promise<RecordEmitOutcome> {
   if (!flags["cues-file"]) return usage("ledger requires --cues-file");
   const cues = readJsonArray(ports, flags["cues-file"]);
   if (cues === null) return failed("cues-unreadable");
   try {
-    for (const c of cues as string[]) await ports.bumpRecurrence(c);
+    const target = flags.target;
+    // A Target's recurrence lives under its own prefixed key, so it never moves the run pass's count.
+    for (const c of cues as string[]) await ports.bumpRecurrence(target ? targetSeenCue(target, c) : c);
     const seen = await ports.getSeen();
     const recurrence = await ports.getRecurrence();
-    const target = flags.target;
     if (target) {
-      // This Target's own seen cues, stripped back to the bare kebab cue.
+      // This Target's own seen cues and counters, stripped back to the bare kebab cue.
       const prefix = targetSeenCue(target, "");
       const seenCues = Object.keys(seen)
         .filter((c) => c.startsWith(prefix))
         .map((c) => c.slice(prefix.length));
-      return { code: 0, result: { seenCues, recurrence } };
+      const targetRecurrence = Object.fromEntries(
+        Object.entries(recurrence)
+          .filter(([c]) => c.startsWith(prefix))
+          .map(([c, n]) => [c.slice(prefix.length), n]),
+      );
+      return { code: 0, result: { seenCues, recurrence: targetRecurrence } };
     }
-    return { code: 0, result: { seenCues: Object.keys(seen), recurrence } };
+    return {
+      code: 0,
+      result: {
+        seenCues: Object.keys(seen).filter(isRunPassKey),
+        recurrence: Object.fromEntries(Object.entries(recurrence).filter(([c]) => isRunPassKey(c))),
+      },
+    };
   } catch (err) {
     console.error("[retro-emit] ledger read/bump failed:", err);
     return failed("ledger-failed");
@@ -295,18 +315,21 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
   if (dryRun) {
     return {
       code: 0,
-      result: { ok: true, dryRun: true, candidates: plan.candidates.map(summary), skipped: plan.skipped, promoted: [], failures: [] },
+      result: { ok: true, dryRun: true, candidates: plan.candidates.map(summary), skipped: plan.skipped, promoted: [], failures: [], heldBack: [] },
     };
-  }
-
-  if (plan.candidates.length > 0) {
-    const refusal = await hitlGrillRefusal(ports, "promotion");
-    if (refusal) return refusal;
   }
 
   const promoted: { cue: string; issue: number }[] = [];
   const failures: { cue: string; code: string; issue?: number }[] = [];
+  const heldBack: { cue: string }[] = [];
+  let filedThisRun = 0;
+  let refusal: RecordEmitOutcome | null = null;
   for (const candidate of plan.candidates) {
+    if (refusal === null) refusal = await hitlGrillRefusal(ports, "promotion", filedThisRun);
+    if (refusal) {
+      heldBack.push({ cue: candidate.cue });
+      continue;
+    }
     const exampleCache = new Map<string, string[]>();
     for (const t of candidate.targets) exampleCache.set(t.targetId, await ports.exampleLines(t.targetId, candidate.cue));
     const evidence = {
@@ -326,6 +349,7 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
       failures.push({ cue: candidate.cue, code: filed.code, ...(filed.stage === "create" || filed.stage === "parse" ? {} : { issue: filed.issue }) });
       continue;
     }
+    filedThisRun++;
     try {
       await ports.recordSeen({
         cue: promoteSeenCue(candidate.cue),
@@ -348,7 +372,9 @@ async function runPromote(flags: Record<string, string>, ports: RecordEmitPorts)
     skipped: plan.skipped,
     promoted,
     failures,
+    heldBack,
   };
+  if (refusal) return { code: 1, result: { ...result, ok: false, ...refusal.result } };
   return { code: failures.length === 0 ? 0 : 1, result };
 }
 
@@ -408,7 +434,7 @@ function productionPorts(): RecordEmitPorts {
       const issue = parseIssueNumber(res.data.stdout);
       return issue === null ? { ok: false, code: "gh-url-unparseable" } : { ok: true, issue };
     },
-    openHitlGrillCount: () => readHitlGrillOpenCount(createTurnSnapshotGithub({ repo: DEFAULT_GITHUB_REPO }), HITL_GRILL_READ_LIMIT),
+    openHitlGrillCount: () => readHitlGrillOpenCount(createTurnSnapshotGithub({ repo: DEFAULT_GITHUB_REPO }), DEFAULT_GH_LIST_LIMIT),
     getTargetLedger: getFrictionCueTargetLedger,
     exampleLines,
     now: () => new Date().toISOString(),
