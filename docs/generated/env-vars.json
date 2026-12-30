@@ -221,6 +221,9 @@
           "path": "scripts/autopilot/hooks/on-subagent-tool-call.sh"
         },
         {
+          "path": "scripts/autopilot/pause.sh"
+        },
+        {
           "path": "scripts/ci/scope-check.ts"
         },
         {
