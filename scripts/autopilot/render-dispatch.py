@@ -434,6 +434,7 @@ DEV_INTENT_RENDERERS = {
     "ResumeBranch": _render_resume_branch,
     "ResumeSalvage": _render_resume_salvage,
     "ForwardFixRed": _forward_fix_kind(None),
+    "ForwardFixResume": _forward_fix_kind(None),
     "ForwardFixConflict": _forward_fix_kind(CONFLICT_ONLY_DELTA),
     "ForwardFixConflictWithFail": _forward_fix_kind(TWO_PHASE_DELTA),
 }

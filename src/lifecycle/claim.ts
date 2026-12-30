@@ -23,6 +23,16 @@ export const LEGACY_BACKFILL_CLASS = "legacy-backfill";
 export type ClaimPurpose = "fresh" | "resume" | "forward-fix";
 export const CLAIM_PURPOSES: readonly ClaimPurpose[] = ["fresh", "resume", "forward-fix"];
 
+/**
+ * Why a `forward-fix` dispatch was made (a second fact beside the purpose, which names the
+ * dispatch contract). Only `red-ci` counts toward the `red-ci-forward-fix` cap arm; a
+ * `needs-dev-resume` pick is bounded by `needs-dev-resume-claims`, a conflict pick by the
+ * `conflict-fix-attempted` PR label and `total-claims`. Written to the claim-opened journal
+ * evidence only; the DispatchClaim record carries no field for it.
+ */
+export type ClaimTrigger = "red-ci" | "needs-dev-resume" | "conflict";
+export const CLAIM_TRIGGERS: readonly ClaimTrigger[] = ["red-ci", "needs-dev-resume", "conflict"];
+
 /** Closed enum a claim is released with (ADR-0047 D5/D6). */
 export const CLAIM_OUTCOMES = ["pr-opened", "no-pr", "verdict-posted", "stall", "released", "stale"] as const;
 export type ClaimOutcome = (typeof CLAIM_OUTCOMES)[number];
@@ -34,9 +44,11 @@ export interface ClaimInput {
   run: string;
   artifactHash?: string | null;
   actor?: string;
-  /** The PR this dispatch works on (QA / forward-fix); arms the PR-unit caps. */
+  /** The PR this dispatch works on (QA / forward-fix); arms the PR-unit caps (`red-ci-forward-fix` also needs trigger `red-ci`). */
   pr?: number;
   purpose?: ClaimPurpose;
+  /** Why a `forward-fix` dispatch was made; only `red-ci` counts toward `red-ci-forward-fix`. */
+  trigger?: ClaimTrigger;
   /**
    * Skip the cap check (INV-9). In-process only: the legacy backfill passes it so a
    * bookkeeping placeholder can never park an issue. Deliberately NOT keyed on `class`
@@ -112,7 +124,7 @@ export async function openClaim(input: ClaimInput, deps: SeamDeps): Promise<Clai
       from: capState === "" ? null : capState,
       attempt:
         view.ok && input.skipCaps !== true
-          ? { kind: "claim", class: input.class, state: capState, pr: input.pr ?? null, purpose: input.purpose ?? null }
+          ? { kind: "claim", class: input.class, state: capState, pr: input.pr ?? null, purpose: input.purpose ?? null, trigger: input.trigger ?? null }
           : null,
       pr: input.pr ?? null,
       actor,
@@ -139,6 +151,7 @@ export async function openClaim(input: ClaimInput, deps: SeamDeps): Promise<Clai
         state,
         ...(input.pr !== undefined ? { pr: String(input.pr) } : {}),
         ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+        ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
       }),
     ),
   );
@@ -230,6 +243,7 @@ export interface DispatchInput {
   actor?: string;
   pr?: number;
   purpose?: ClaimPurpose;
+  trigger?: ClaimTrigger;
 }
 
 export type DispatchResult =
@@ -284,6 +298,7 @@ async function claimThenAdvance(input: DispatchInput, deps: SeamDeps): Promise<D
       actor,
       pr: input.pr,
       purpose: input.purpose,
+      trigger: input.trigger,
     },
     deps,
   );

@@ -15,6 +15,7 @@
  */
 import { priorFindingsSection, qaVerdictHistory } from "../qa/prior-round.ts";
 import { isFailVerdict } from "../qa/verdict-trailer.ts";
+import type { ClaimTrigger } from "./claim.ts";
 
 // ---------------------------------------------------------------------------
 // Cap table
@@ -313,6 +314,11 @@ function entryContribution(arm: TimelineArm, e: CapJournalEntry): number {
   return isStaleRequeueEntry(e) ? 1 : 0;
 }
 
+/** A forward-fix claim with no recorded trigger is treated as red-ci: the cap fails closed, never open. */
+function isRedCiTrigger(trigger: string | null | undefined): boolean {
+  return trigger === undefined || trigger === null || trigger === "red-ci";
+}
+
 function countJournalArm(arm: CapArm, entries: readonly CapJournalEntry[], pr: number | null): number {
   switch (arm) {
     case "total-claims":
@@ -324,6 +330,7 @@ function countJournalArm(arm: CapArm, entries: readonly CapJournalEntry[], pr: n
         (e) =>
           e.kind === "claim-opened" &&
           e.evidence.purpose === "forward-fix" &&
+          isRedCiTrigger(e.evidence.trigger) &&
           pr !== null &&
           e.evidence.pr === String(pr),
       ).length;
@@ -369,6 +376,8 @@ export type CapAttempt =
       state: string;
       pr: number | null;
       purpose: "fresh" | "resume" | "forward-fix" | null;
+      /** Why a forward-fix dispatch was made; only `red-ci` arms `red-ci-forward-fix`. */
+      trigger?: ClaimTrigger | null;
     }
   | { kind: "requeue" }
   /** A reviewed QA FAIL on `pr` is about to bounce `needs-qa -> needs-dev-resume` (#5317). */
@@ -432,7 +441,7 @@ export function evaluateCaps(input: CapInput): CapEvaluation {
       case "qa-stall":
         return role === "qa" && lastClosedOutcome(post, "qa") === "stall";
       case "red-ci-forward-fix":
-        return claim.purpose === "forward-fix" && pr !== null;
+        return claim.purpose === "forward-fix" && isRedCiTrigger(claim.trigger) && pr !== null;
       case "qa-fail-rounds":
         return pr !== null;
       case "deep-qa-fails":
