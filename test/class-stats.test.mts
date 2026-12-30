@@ -38,12 +38,11 @@ import {
   buildClassScoreboard,
   type ClassScoreboardDeps,
 } from "../src/autopilot/class-stats.ts";
-import { DISPATCH_CLASSES } from "../src/taxonomy/classes.ts";
+import { ALLOCATION_OVERHEAD_CLASS_NAMES, DISPATCH_CLASSES } from "../src/taxonomy/classes.ts";
 import type { DispatchOutcomeRecord } from "../src/redis/dispatch-outcomes.ts";
 import type { AttributionEstimate } from "../src/outcome-attribution/estimator.ts";
 import type { ApiRequestRow } from "../src/schemas/otel.ts";
 import type { DispatchAgentRecord } from "../src/redis/dispatch-agents.ts";
-import { ALLOCATION_OVERHEAD_CLASSES } from "../src/allocation/ledger.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -778,7 +777,7 @@ describe("class-stats — cost axis: composer over a fixture usage ledger", () =
   });
 
   test("a class on the allocation overhead list still gets its own cost", async () => {
-    const overheadClass = ALLOCATION_OVERHEAD_CLASSES[0];
+    const overheadClass = ALLOCATION_OVERHEAD_CLASS_NAMES[0];
     const sb = await buildClassScoreboard({
       now: NOW,
       deps: depsWith(

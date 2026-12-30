@@ -19,8 +19,10 @@ import type { ApiRequestRow } from "../schemas/otel.ts";
 import { ALLOCATION_OVERHEAD_CLASS_NAMES, classByName } from "../taxonomy/classes.ts";
 import type { CurrentTargetResult, LookupTargetResult } from "../target-registry.ts";
 
-/** Dispatch classes whose usage is Allocation overhead: the classes.json `allocationOverhead` column. Other overhead entries emit no agent_id. */
-export const ALLOCATION_OVERHEAD_CLASSES: readonly string[] = ALLOCATION_OVERHEAD_CLASS_NAMES;
+/** True when the class's usage is Allocation overhead: the classes.json `allocationOverhead` column. Other overhead entries emit no agent_id. */
+function isAllocationOverheadClass(className: string): boolean {
+  return ALLOCATION_OVERHEAD_CLASS_NAMES.includes(className);
+}
 
 export const OVERHEAD_REASONS = ["overhead-class", "no-agent-id", "unresolved"] as const;
 export type OverheadReason = (typeof OVERHEAD_REASONS)[number];
@@ -192,7 +194,7 @@ export function attributeEvents(input: Pick<ChargeInput, "events" | "records">):
       continue;
     }
     rootMicros.set(res.root.agentId, (rootMicros.get(res.root.agentId) ?? 0) + e.costUsdMicros);
-    if (ALLOCATION_OVERHEAD_CLASSES.includes(res.root.class)) {
+    if (isAllocationOverheadClass(res.root.class)) {
       addOverhead("overhead-class", e.costUsdMicros, res.root.targetId);
       continue;
     }
@@ -218,7 +220,7 @@ export function chargeUsage(input: ChargeInput): AllocationCharges {
   const actualByRoot = new Map<string, number>();
   for (const [rootId, micros] of rootMicros) {
     const rec = byId.get(rootId);
-    if (rec && !ALLOCATION_OVERHEAD_CLASSES.includes(rec.class)) actualByRoot.set(rootId, micros);
+    if (rec && !isAllocationOverheadClass(rec.class)) actualByRoot.set(rootId, micros);
   }
 
   // Completed-dispatch samples inside the lookback window, for the in-flight median.
@@ -235,7 +237,7 @@ export function chargeUsage(input: ChargeInput): AllocationCharges {
   // An open dispatch with no usage events yet still owes the median (charges max(0, median)).
   for (const openId of input.openAgentIds) {
     const rec = byId.get(openId);
-    if (rec && !actualByRoot.has(openId) && !ALLOCATION_OVERHEAD_CLASSES.includes(rec.class)) {
+    if (rec && !actualByRoot.has(openId) && !isAllocationOverheadClass(rec.class)) {
       actualByRoot.set(openId, 0);
     }
   }
