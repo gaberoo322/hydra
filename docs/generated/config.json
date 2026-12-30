@@ -138,6 +138,18 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/allocation-artifact/index.html",
+      "section": null,
+      "readBy": [
+        "scripts/allocation-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/allocation-artifact/index.html"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/architecture-review.md",
       "section": null,
       "readBy": [
