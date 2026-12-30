@@ -80,7 +80,18 @@ export class UsageQuotaReadError extends HydraError {
 }
 
 /** The outcome of one route read: its parsed body, or the failure code. */
-export type SourceRead<T> = { ok: true; body: T; generatedAt: string | null } | { ok: false; code: string; reason: string };
+export interface SourceRead<T> {
+  ok: boolean;
+  /** The parsed body; null exactly when `ok` is false. */
+  body: T | null;
+  generatedAt: string | null;
+  /** Failure code and reason; null exactly when `ok` is true. */
+  code: string | null;
+  reason: string | null;
+}
+
+const good = <T>(body: T, generatedAt: string | null): SourceRead<T> => ({ ok: true, body, generatedAt, code: null, reason: null });
+const bad = <T>(code: string, reason: string): SourceRead<T> => ({ ok: false, body: null, generatedAt: null, code, reason });
 
 export interface UsageQuotaReads {
   cost: SourceRead<ReturnType<typeof CostResponseSchema.parse>>;
@@ -105,12 +116,12 @@ const lastPoint = (points: Array<{ t: string; v: number }>): { t: string; v: num
 
 /** Build the page's data file from the four reads. Pure; a failed read leaves its rows empty and its summary fields null. */
 export function buildUsageQuotaDataset(reads: UsageQuotaReads, scriptText: string, builtAt: string): UsageQuotaDataFile {
-  const quota = reads.quota.ok ? reads.quota.body : null;
+  const quota = reads.quota.body;
   const percent = quota && quota.calibrated ? lastPoint(quota.percentBurned.points) : null;
   const headroom = quota && quota.calibrated ? lastPoint(quota.headroom.points) : null;
-  const burn = reads.costBurn.ok ? reads.costBurn.body : null;
-  const byClass = reads.costByClass.ok ? reads.costByClass.body.summary : null;
-  const cost = reads.cost.ok ? reads.cost.body : null;
+  const burn = reads.costBurn.body;
+  const byClass = reads.costByClass.body?.summary ?? null;
+  const cost = reads.cost.body;
   const generatedAt = (r: SourceRead<unknown>): string | null => (r.ok ? r.generatedAt : null);
   return {
     sections: {
@@ -143,7 +154,7 @@ export function buildUsageQuotaDataset(reads: UsageQuotaReads, scriptText: strin
       skills: (cost?.bySkill ?? []).map((s) => ({ skill: s.skill, tokens: s.tokens, pct: s.pct })),
       sources: (Object.keys(ROUTES) as RouteKey[]).map((key) => {
         const r = reads[key];
-        return { route: ROUTES[key], ok: r.ok, generatedAt: generatedAt(r), code: r.ok ? null : r.code };
+        return { route: ROUTES[key], ok: r.ok, generatedAt: generatedAt(r), code: r.code };
       }),
     },
     meta: [
@@ -207,24 +218,24 @@ async function readJson(baseUrl: string, path: string, deps: UsageQuotaDeps): Pr
   try {
     answer = await deps.fetchJson(url);
   } catch (err) {
-    return { ok: false, code: "unreachable", reason: `${url} is unreachable: ${err instanceof Error ? err.message : String(err)}` };
+    return bad("unreachable", `${url} is unreachable: ${err instanceof Error ? err.message : String(err)}`);
   }
-  if (answer.status !== 200) return { ok: false, code: `http-${answer.status}`, reason: `${url} answered ${answer.status}` };
+  if (answer.status !== 200) return bad(`http-${answer.status}`, `${url} answered ${answer.status}`);
   try {
-    return { ok: true, body: JSON.parse(answer.body), generatedAt: null };
+    return good<unknown>(JSON.parse(answer.body), null);
   } catch (err) {
-    return { ok: false, code: "not-json", reason: `${url} did not answer JSON: ${err instanceof Error ? err.message : String(err)}` };
+    return bad("not-json", `${url} did not answer JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
 function parseWith<T extends { generatedAt: string }>(
   raw: SourceRead<unknown>,
-  schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { message: string } } },
+  schema: { safeParse: (v: unknown) => { success: boolean; data?: T; error?: { message: string } } },
 ): SourceRead<T> {
-  if (!raw.ok) return raw;
+  if (!raw.ok) return bad(raw.code ?? "unknown", raw.reason ?? "");
   const parsed = schema.safeParse(raw.body);
-  if (!parsed.success) return { ok: false, code: "schema-mismatch", reason: parsed.error.message };
-  return { ok: true, body: parsed.data, generatedAt: parsed.data.generatedAt };
+  if (!parsed.success || !parsed.data) return bad("schema-mismatch", parsed.error?.message ?? "body did not match the route's schema");
+  return good(parsed.data, parsed.data.generatedAt);
 }
 
 /** Read all four routes. Never throws: each read's outcome is in its own slot. */
@@ -236,13 +247,11 @@ export async function readAll(baseUrl: string, deps: UsageQuotaDeps): Promise<Us
     readJson(baseUrl, ROUTES.quota, deps),
   ]);
   let costByClass: UsageQuotaReads["costByClass"];
-  if (!byClass.ok) costByClass = byClass;
+  if (!byClass.ok) costByClass = bad(byClass.code ?? "unknown", byClass.reason ?? "");
   else {
     const summary = collectCostByClass(byClass.body);
     const at = (byClass.body as { generatedAt?: unknown } | null)?.generatedAt;
-    costByClass = summary.ok
-      ? { ok: true, body: { summary: summary.data }, generatedAt: typeof at === "string" ? at : null }
-      : { ok: false, code: "schema-mismatch", reason: summary.reason };
+    costByClass = "data" in summary ? good({ summary: summary.data }, typeof at === "string" ? at : null) : bad("schema-mismatch", String(summary.reason));
   }
   return {
     cost: parseWith(cost, CostResponseSchema),

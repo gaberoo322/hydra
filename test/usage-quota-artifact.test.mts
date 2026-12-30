@@ -23,7 +23,9 @@ const PAGE = join(import.meta.dirname, "..", "config", "orchestrator", "usage-qu
 const BASE = "http://orch.test";
 const BUILT_AT = "2026-12-30T14:00:00.000Z";
 
-const bodies = {
+type Bodies = Record<RouteKey, () => unknown>;
+
+const bodies: Bodies = {
   cost: () => ({
     date: "2026-12-30", tokens: 3000,
     bySkill: [{ skill: "hydra-dev", tokens: 2000, pct: 66.67 }, { skill: "hydra-qa", tokens: 1000, pct: 33.33 }],
@@ -44,7 +46,7 @@ const bodies = {
     headroom: { points: [{ t: "2026-12-30T13:00:00.000Z", v: 74 }] },
   }),
 };
-const emptyBodies = {
+const emptyBodies: Bodies = {
   cost: () => ({ date: "2026-12-30", tokens: 0, bySkill: [], generatedAt: "2026-12-30T13:00:01.000Z" }),
   costByClass: () => ({
     date: "2026-12-30", totalTokens: 0, window: "last 24h (transcript)", source: "transcript-24h", generatedAt: "2026-12-30T13:00:02.000Z",
@@ -55,7 +57,7 @@ const emptyBodies = {
 };
 
 const ok = (body: unknown): HttpAnswer => ({ status: 200, body: JSON.stringify(body) });
-const answers = (src: typeof bodies): Record<string, HttpAnswer | Error> =>
+const answers = (src: Bodies): Record<string, HttpAnswer | Error> =>
   Object.fromEntries((Object.keys(ROUTES) as RouteKey[]).map((k) => [ROUTES[k], ok(src[k]())]));
 
 function fakeDeps(a: Record<string, HttpAnswer | Error>, urls: string[] = []): UsageQuotaDeps {
