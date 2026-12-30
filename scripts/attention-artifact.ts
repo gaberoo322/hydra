@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { HydraError, InvalidArgumentError } from "../src/errors.ts";
 import { closeRedisConnections } from "../src/redis/connection.ts";
+import { logger } from "../src/logger.ts";
 import { OperatorChannel } from "../src/operator-channel/index.ts";
 import { AttentionFeedResponseSchema, type AttentionFeedResponse } from "../src/schemas/attention.ts";
 import { ARTIFACT_NOTICE_KIND, blobDatasetPatch, readArtifactConfig, type ArtifactConfig } from "./lib/artifact-page.ts";
@@ -89,6 +90,13 @@ function commandOf(action: FeedAction): string | null {
   if (action.kind === "in-dashboard") return `${action.method} ${action.route}`;
   if (action.kind === "config-env") return action.file;
   return null;
+}
+
+/** The one-line Notice summary: row count and top row title, or all-clear / incomplete when no rows. Pure. */
+export function summaryLine(feed: AttentionFeedResponse): string {
+  if (feed.items.length === 0) return feed.sourcesOk ? "Nothing needs you" : "Nothing found, but a source failed: the feed is incomplete";
+  const n = feed.items.length;
+  return `${n} ${n === 1 ? "item needs" : "items need"} you, top: ${feed.items[0].title}`;
 }
 
 /** Build the page's data file from one feed response. Pure; keeps the response's order. */
@@ -200,7 +208,7 @@ export async function main(argv: string[], deps: AttentionDeps = liveDeps, confi
     const feed = await readFeed(process.env.HYDRA_API_URL ?? "http://localhost:4000", deps);
     const dataFile = values.out ?? join(mkdtempSync(join(tmpdir(), "hydra-attention-")), DATA_FILE_NAME);
     writeFileSync(dataFile, JSON.stringify(buildAttentionDataset(feed), null, 1));
-    return { artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId, dataFile };
+    return { artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId, dataFile, summary: summaryLine(feed) };
   }
   if (mode === "patch") {
     if (!values["blob-url"]) throw new InvalidArgumentError(`patch needs --blob-url\n${USAGE}`);
@@ -210,7 +218,13 @@ export async function main(argv: string[], deps: AttentionDeps = liveDeps, confi
     const cfg = readConfig(configPath);
     const payload: Record<string, unknown> = { name: "Hydra attention feed", url: cfg.artifactUrl };
     if (values.summary) payload.summary = values.summary;
-    return { kind: ARTIFACT_NOTICE_KIND, result: await deps.notify(ARTIFACT_NOTICE_KIND, payload) };
+    try {
+      return { kind: ARTIFACT_NOTICE_KIND, result: await deps.notify(ARTIFACT_NOTICE_KIND, payload) };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      logger.warn({ err: error, kind: ARTIFACT_NOTICE_KIND }, "attention-artifact: notice delivery failed");
+      return { kind: ARTIFACT_NOTICE_KIND, result: { delivered: false, error } };
+    }
   }
   throw new InvalidArgumentError(`unknown mode ${JSON.stringify(mode ?? "")}\n${USAGE}`);
 }

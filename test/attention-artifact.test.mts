@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARTIFACT_NOTICE_KIND } from "../scripts/lib/artifact-page.ts";
 import {
+  summaryLine,
   ATTENTION_ARTIFACT_CONFIG,
   DATA_FILE_NAME,
   buildAttentionDataset,
@@ -252,7 +253,7 @@ describe("main", () => {
     await withConfig(async (dir, config) => {
       const out = join(dir, "data.json");
       const printed = await main(["build", "--out", out], deps({ status: 200, body: JSON.stringify(feed()) }), config);
-      assert.deepEqual(printed, { artifactUrl: "https://claude.ai/artifact/abc123", datasetId: "attention", dataFile: out });
+      assert.deepEqual(printed, { artifactUrl: "https://claude.ai/artifact/abc123", datasetId: "attention", dataFile: out, summary: summaryLine(feed()) });
       assert.equal(JSON.parse(readFileSync(out, "utf8")).sections.items[0].position, 1);
     });
   });
@@ -272,6 +273,29 @@ describe("main", () => {
       const printed = await main(["notify", "--summary", "2 need you"], d, config);
       assert.deepEqual(calls, [[ARTIFACT_NOTICE_KIND, { name: "Hydra attention feed", url: "https://claude.ai/artifact/abc123", summary: "2 need you" }]]);
       assert.deepEqual(printed, { kind: ARTIFACT_NOTICE_KIND, result: { delivered: true } });
+    });
+  });
+
+  test("a rejecting notice channel is a printed delivery problem, never a throw", async () => {
+    await withConfig(async (_dir, config) => {
+      const d: AttentionDeps = { fetchFeed: async () => ({ status: 200, body: "" }), notify: async () => { throw new Error("channel down"); } };
+      const printed = await main(["notify"], d, config);
+      assert.deepEqual(printed, { kind: ARTIFACT_NOTICE_KIND, result: { delivered: false, error: "channel down" } });
+    });
+  });
+
+  describe("summaryLine", () => {
+    test("names the row count and the top row's title", () => {
+      assert.equal(summaryLine(feed()), "2 items need you, top: title b");
+    });
+    test("a single row reads singular", () => {
+      assert.equal(summaryLine(feed({ items: [feed().items[0]] })), "1 item needs you, top: title b");
+    });
+    test("an empty feed with every source ok is all-clear", () => {
+      assert.equal(summaryLine(feed({ items: [] })), "Nothing needs you");
+    });
+    test("an empty feed with a failed source is incomplete, not all-clear", () => {
+      assert.match(summaryLine(feed({ items: [], sourcesOk: false })), /incomplete/);
     });
   });
 
