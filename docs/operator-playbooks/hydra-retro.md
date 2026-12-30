@@ -253,12 +253,10 @@ via `stuckSignalKey`, `src/autopilot/retro-projections.ts` — do not hand-compu
 — daily or weekly-override admitted, `--apply` or `--audit`. The next bundle
 compares against it: `bundle.novelStuckSignals` is the subset the prior retro
 had not already drilled, and `retro_run_drillable` reads that instead of
-`stuckSignals` (via `foldRetroBundleDecision` in
-`src/autopilot/turn-snapshot/afk-frontier.ts`, which skips the live-run types in
-`LIVE_RUN_SIGNAL_TYPES`, `src/autopilot/health-signals/common.ts`), so a
-persistent unchanged signal stops re-admitting the daily retro (the weekly
-override still fires). The bundle itself still carries live-run signals; keep
-recording them in `drilledStuckSignals`.
+`stuckSignals` and skips signals about the live run (the fold in
+`src/autopilot/turn-snapshot/afk-frontier.ts` owns that rule), so a persistent
+unchanged signal stops re-admitting the daily retro (the weekly override still
+fires).
 
 ## 10. Review-findings mode (`--review`, issue #5271, ADR-0046 Decision 8)
 
