@@ -45,6 +45,18 @@
       "description": "ast-search — agent-callable structural code search over the Hydra source tree."
     },
     {
+      "path": "scripts/attention-artifact.ts",
+      "name": "attention-artifact.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/attention-artifact.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/attention-artifact.ts — the data side of the Hydra Attention feed page."
+    },
+    {
       "path": "scripts/branch-prune.sh",
       "name": "branch-prune.sh",
       "execStart": null,

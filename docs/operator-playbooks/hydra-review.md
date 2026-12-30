@@ -558,6 +558,8 @@ Report how much work crossed the AFK line this session: every row relabelled
 `ready-for-agent` and every PR landed turns operator judgment into work autopilot
 carries on its next tick. That is the point of the cockpit — count it.
 
+With the `Artifact` and `ArtifactData` tools, refresh the Attention page: `npx tsx scripts/attention-artifact.ts build`, then [`hydra-digest.md`](./hydra-digest.md)'s publish step (`attention-artifact.ts` for `digest-artifact.ts`), then `patch` and `notify --summary` with the summary `build` printed. A non-zero `build` exit leaves the page unchanged: stop.
+
 ## Rules
 
 - **Drain order: stalled PRs (§0.9) → Orchestrator ready-for-human → Orchestrator stale-blocked → Orchestrator parked → per-Target items (§1.5).** Stalled PRs come first because they are the cheapest conversion of effort into merged work on the board — don't reorder anything ahead of them. **Per-Target items drain after the Orchestrator buckets** (the Orchestrator-self board is primary); within the Target phase, finish one Target board fully before starting the next.
