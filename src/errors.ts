@@ -44,6 +44,7 @@ export type HydraErrorCode =
   | "untouchable-path"
   | "gate-invariant"
   | "target-unresolved" // no single active Target in the registry (TargetUnresolvedError, src/target-config.ts)
+  | "allocation-read-failed" // GET /api/allocation was unreachable, non-200 or malformed (AllocationReadError, scripts/allocation-artifact.ts)
   // GitHub CLI Adapter (src/github/) result-object codes (issue #896).
   // These are NEVER thrown — the seam never throws (CLAUDE.md). They appear
   // only on the failure arm of the `{ ok:false; code; stderr }` result so

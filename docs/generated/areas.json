@@ -2028,6 +2028,7 @@
       ],
       "slices": {
         "config": [
+          "file config/orchestrator/allocation-artifact/index.html",
           "file config/orchestrator/architecture-review.md",
           "file config/orchestrator/builder-health-baselines.json",
           "file config/orchestrator/digest-artifact/artifact.json",

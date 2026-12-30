@@ -1,0 +1,1 @@
+- feat: add the Allocation artifact page builder and refresh it from the digest playbook (#6294)

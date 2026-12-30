@@ -1,0 +1,112 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.al { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 40rem; }
+.al h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.al-age { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.al-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; display: grid; gap: var(--cds-gap-sm); }
+.al-state { border-color: var(--color-warn); }
+.al-name { font-weight: var(--cds-font-weight-medium); overflow-wrap: anywhere; }
+.al-row { display: grid; gap: 4px; font-size: var(--cds-font-size-caption); }
+.al-track { position: relative; height: 12px; background: var(--cds-chart-grid); border-radius: 6px; overflow: hidden; }
+.al-fill { height: 100%; border-radius: 6px; background: var(--color-fg-muted); }
+.al-set { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--color-fg); }
+.al-muted { color: var(--color-fg-muted); }
+.al-num { font-variant-numeric: tabular-nums; }
+.al-facts { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm) var(--cds-gap-md); font-size: var(--cds-font-size-caption); }
+.al-warn { color: var(--color-warn); }
+</style>
+<div class="al">
+  <header>
+    <h1>Allocation</h1>
+    <p class="al-age" data-draw="age"></p>
+  </header>
+  <section class="al-card al-state" data-draw="state" hidden></section>
+  <div data-draw="lines" style="display: grid; gap: var(--cds-gap-md)"></div>
+  <section class="al-card" data-draw="overhead"></section>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['allocation'], title: 'Window and metering', description: 'When the figures were read, the window they cover, and whether usage is being metered.', fn: (a) => a.sections.summary });
+dash.calc('lines', { inputs: ['allocation'], title: 'Allocation lines', description: 'Each line\'s set share against its actual share, in the server\'s order.', fn: (a) => a.sections.lines });
+dash.calc('overhead', { inputs: ['allocation'], title: 'Allocation overhead', description: 'Usage that belongs to no line.', fn: (a) => a.sections.overhead });
+
+const REASONS = {
+  'ledger-empty': 'No usage has been recorded yet.',
+  'ledger-unreadable': 'The usage ledger could not be read.',
+  'allocation-invalid': 'The allocation file is invalid.',
+  'registry-unreadable': 'The Target registry could not be read.',
+  'ledger-stalled': 'The usage ledger has stopped updating.',
+};
+const pct = (v) => v == null ? 'unknown' : `${d3.format('.0f')(v)}%`;
+const usd = (v) => v == null ? 'unknown' : d3.format('$,.2f')(v);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fail = (n, d, what) => { n.textContent = d.status === 'error' ? `Couldn't load ${what}.` : '—'; };
+
+dash.draw('age', (n) => {
+  const s = dash.data('summary');
+  if (s.status !== 'ok' || !s.data[0]) { fail(n, s, 'the window'); return; }
+  const r = s.data[0];
+  n.textContent = `Read ${d3.timeFormat('%a %-d %b, %H:%M')(new Date(r.asOf))} over the last ${d3.format('.0f')(r.windowHours)} hours. A snapshot, not live: it changes only when the report is refreshed.`;
+});
+
+dash.draw('state', (n) => {
+  const s = dash.data('summary');
+  if (s.status !== 'ok' || !s.data[0]) { n.hidden = true; return; }
+  const r = s.data[0];
+  n.hidden = r.metered && r.lineCount > 0;
+  if (n.hidden) return;
+  n.replaceChildren();
+  if (!r.metered) {
+    n.append(el('div', 'al-name al-warn', 'Usage is not being measured'));
+    n.append(el('div', null, REASONS[r.unmeteredReason] || 'No reason was given.'));
+    if (r.unmeteredSince) n.append(el('div', 'al-muted', `Since ${d3.timeFormat('%a %-d %b, %H:%M')(new Date(r.unmeteredSince))}. Set shares and pauses below still apply.`));
+  } else {
+    n.append(el('div', 'al-name', 'No lines to show'));
+  }
+});
+
+dash.draw('lines', (host) => {
+  const d = dash.data('lines'), s = dash.data('summary');
+  host.replaceChildren();
+  if (d.status !== 'ok' || s.status !== 'ok') { fail(host, d.status !== 'ok' ? d : s, 'the lines'); return; }
+  const metered = s.data[0] && s.data[0].metered;
+  d.data.forEach((l) => {
+    const card = el('section', 'al-card');
+    card.append(el('div', 'al-name', l.line));
+    const row = el('div', 'al-row');
+    const track = el('div', 'al-track');
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', `${l.line}: set share ${l.setSharePct}%, actual ${pct(l.actualSharePct)}`);
+    if (metered && l.actualSharePct != null) {
+      const fill = el('div', 'al-fill'); fill.style.width = `${Math.min(l.actualSharePct, 100)}%`; track.append(fill);
+    }
+    const set = el('div', 'al-set'); set.style.left = `${Math.min(l.setSharePct, 100)}%`; track.append(set);
+    row.append(track);
+    row.append(el('div', 'al-num', `Set ${l.setSharePct}% · actual ${pct(l.actualSharePct)}`));
+    card.append(row);
+    const facts = el('div', 'al-facts');
+    if (l.deficitUsd == null) facts.append(el('span', 'al-muted', 'Deficit unknown'));
+    else facts.append(el('span', l.deficitUsd > 0 ? 'al-warn' : 'al-muted', `${l.deficitUsd > 0 ? 'Under-served by' : 'Ahead by'} ${usd(Math.abs(l.deficitUsd))}`));
+    facts.append(el('span', null, l.inFlight == null ? 'In flight unknown' : `${l.inFlight} in flight`));
+    facts.append(el('span', null, l.lifecycle || 'orchestrator'));
+    if (l.paused === true) facts.append(el('span', 'al-warn', 'Paused'));
+    else if (l.paused == null && l.lifecycle) facts.append(el('span', 'al-muted', 'Pause unknown'));
+    card.append(facts);
+    host.append(card);
+  });
+});
+
+dash.draw('overhead', (n) => {
+  const d = dash.data('overhead');
+  n.replaceChildren();
+  if (d.status !== 'ok' || !d.data[0]) { fail(n, d, 'the overhead'); return; }
+  const o = d.data[0];
+  n.append(el('div', 'al-name', 'Overhead'));
+  n.append(el('div', 'al-num', `${usd(o.usd)} · ${pct(o.sharePct)} of usage`));
+  n.append(el('div', 'al-muted al-row', 'Usage that belongs to no line.'));
+  d.data.slice(1).forEach((r) => n.append(el('div', 'al-facts', `${r.kind === 'reason' ? 'Reason' : 'Target'} ${r.name}: ${usd(r.usd)} · ${pct(r.sharePct)}`)));
+  const s = dash.data('summary');
+  if (s.status === 'ok' && s.data[0]) n.append(el('div', 'al-muted al-row', `Non-Anthropic spend: ${usd(s.data[0].nonAnthropicUsd)}`));
+});
+</script>

@@ -33,6 +33,18 @@
       "description": "Hydra entrypoint — starts the orchestrator and OpenAI proxy together."
     },
     {
+      "path": "scripts/allocation-artifact.ts",
+      "name": "allocation-artifact.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/allocation-artifact.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/allocation-artifact.ts — the data side of the Hydra Allocation page."
+    },
+    {
       "path": "scripts/ast-search.ts",
       "name": "ast-search.ts",
       "execStart": null,
