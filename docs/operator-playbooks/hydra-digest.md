@@ -141,7 +141,7 @@ The builder-health page builds with this call instead. It reads the builder-heal
 cd ~/hydra && npx tsx scripts/builder-health-artifact.ts build
 ```
 
-The usage page builds with this call instead. It reads the cost, cost-by-class, burn and quota routes and prints the same fields plus a one-line `summary`.
+The usage page builds with this call instead. It reads the cost, cost-by-class, burn and quota routes and prints the same fields plus a one-line `summary`. A non-zero exit means the page's config is missing (not published yet: skip this page) or every read failed (report it under Operator Actions Needed); it writes no data file either way.
 
 ```bash
 cd ~/hydra && npx tsx scripts/usage-quota-artifact.ts build
