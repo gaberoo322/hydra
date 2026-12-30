@@ -274,6 +274,27 @@ describe("main", () => {
       assert.equal(existsSync(out), false);
     }));
 
+  test("build and notify with no config file throw not-found naming the file, and write no data file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "builder-health-artifact-"));
+    try {
+      const missing = join(dir, "artifact.json");
+      const out = join(dir, "data.json");
+      const hasCode = (err: { code?: string; message?: string }) => err.code === "not-found" && /artifact\.json/.test(err.message ?? "");
+      await assert.rejects(main(["build", "--out", out], fakeDeps(healthy()), missing), hasCode);
+      await assert.rejects(main(["notify"], fakeDeps({}), missing), hasCode);
+      assert.equal(existsSync(out), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a config file that is not JSON throws invalid-argument, an existing valid one still reads", () =>
+    withConfig(async (configPath) => {
+      assert.equal(typeof readConfig(configPath).datasetId, "string");
+      writeFileSync(configPath, "{not json");
+      assert.throws(() => readConfig(configPath), (err: { code?: string }) => err.code === "invalid-argument");
+    }));
+
   test("notify reports the page's link as an artifact notice, with the summary when given", () =>
     withConfig(async (configPath) => {
       const calls: Array<[string, Record<string, unknown>]> = [];
