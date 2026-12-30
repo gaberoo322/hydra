@@ -22,9 +22,10 @@
  */
 
 import { isEntrypoint } from "../lib/entrypoint.mjs";
-import { flagValue } from "../lib/argv.ts";
+import { flagValue, hasFlag } from "../lib/argv.ts";
 import { resolveGithubRepo } from "../../src/github/repo-handle.ts";
 import { parseReviewFindingsComment, reconcileReviewFindings } from "../../src/qa/review-findings-extract.ts";
+import { reviewFindingOrigin } from "../../src/redis/review-findings.ts";
 import type { ReviewFindingOrigin, StoredReviewFindingRow } from "../../src/redis/review-findings.ts";
 import { loadCodingStandards } from "../../src/qa/standards-loader.ts";
 import { withRetry } from "../../src/github/gh.ts";
@@ -51,9 +52,14 @@ export function parseOriginArg(argv: readonly string[]): OriginArg {
     const next = i === -1 ? undefined : argv[i + 1];
     return next === undefined || next.startsWith("--") ? "" : next;
   };
-  if (!argv.includes("--origin")) return { ok: true, origin: "orchestrator" };
-  const origin = value("--origin");
-  if (origin !== "orchestrator" && origin !== "target") {
+  // The equals form is not a syntax this script reads; refuse it before the absent-flag default.
+  if (argv.some((t) => t.startsWith("--origin="))) {
+    return { ok: false, reason: "--origin takes a separate value (`--origin target`), not `--origin=target`" };
+  }
+  if (!hasFlag(argv, "--origin")) return { ok: true, origin: "orchestrator" };
+  // `value` returns "" (never undefined) when missing, so the reader's absent-means-orchestrator default cannot fire here.
+  const origin = reviewFindingOrigin({ origin: value("--origin") });
+  if (origin === null) {
     return { ok: false, reason: "--origin must be `orchestrator` or `target`" };
   }
   if (origin === "target" && (value("--repo") === "" || value("--repo-root") === "")) {
@@ -89,8 +95,8 @@ if (isEntrypoint(import.meta.url)) {
   const arg = (flag: string): string | undefined => flagValue(process.argv, flag);
   const repo = arg("--repo") ?? resolveGithubRepo();
   const since = arg("--since") ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const dryRun = process.argv.includes("--dry-run");
-  const pruneUnknownRule = process.argv.includes("--prune-unknown-rules");
+  const dryRun = hasFlag(process.argv, "--dry-run");
+  const pruneUnknownRule = hasFlag(process.argv, "--prune-unknown-rules");
   const originArg = parseOriginArg(process.argv);
   if (originArg.ok === false) {
     console.error(`[review-findings-reconcile] usage: ${originArg.reason}`);

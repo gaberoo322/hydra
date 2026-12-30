@@ -1,0 +1,16 @@
+# Rule tests for src/ast-grep-rules/inline-argv-boolean-flag.yml (issue #6235).
+# Run: npx --yes -p @ast-grep/cli@0.43.0 ast-grep test --skip-snapshot-tests
+# `valid` snippets must NOT match; `invalid` snippets MUST match.
+id: inline-argv-boolean-flag
+valid:
+  - |
+    const dryRun = hasFlag(process.argv, "--dry-run");
+  - |
+    const has = argv.includes(f);
+  - |
+    const has = names.includes("--x");
+invalid:
+  - |
+    const dryRun = process.argv.includes("--dry-run");
+  - |
+    const has = argv.includes("--origin");
