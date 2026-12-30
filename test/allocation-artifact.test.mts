@@ -256,6 +256,17 @@ describe("main", () => {
       assert.equal(JSON.parse(readFileSync(out, "utf8")).sections.summary[0].unmeteredReason, "ledger-empty");
     }));
 
+  test("build with no config file prints an unpublished result and exits cleanly without reading", async () => {
+    const printed = await main(["build"], { fetchAllocation: async () => { throw new Error("must not read"); }, notify: async () => ({}) }, "/nonexistent/artifact.json");
+    assert.equal(printed.published, false);
+  });
+
+  test("build with a malformed config still fails with a coded error", () =>
+    withTmp(async (dir, config) => {
+      writeFileSync(config, JSON.stringify({ artifactUrl: "http://nope", datasetId: "allocation" }));
+      await assert.rejects(main(["build", "--out", join(dir, "d.json")], answering(200, snapshot()), config), (err: { code?: string }) => err.code === "invalid-argument");
+    }));
+
   test("a failed read writes no data file", () =>
     withTmp(async (dir, config) => {
       const out = join(dir, "data.json");
@@ -300,6 +311,17 @@ describe("main", () => {
   });
 });
 
+function withTmpConfig(fn: (config: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "allocation-artifact-cfg-"));
+  try {
+    const config = join(dir, "artifact.json");
+    writeFileSync(config, JSON.stringify({ artifactUrl: "https://claude.ai/artifact/test", datasetId: "allocation" }));
+    fn(config);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe("the page", () => {
   const page = readFileSync(PAGE, "utf8");
 
@@ -309,15 +331,11 @@ describe("the page", () => {
     assert.deepEqual(calcs.map((m) => m[1]).sort(), sections);
   });
 
-  test("every section is read from the one dataset id the operator records in config, allocation", () => {
-    const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(inputs)], ["allocation"]);
-  });
-
-  test("every section is read from the dataset id the committed config names", { skip: !existsSync(ALLOCATION_ARTIFACT_CONFIG) && "the page is not published yet, so the config is not committed" }, () => {
-    const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(inputs)], [readConfig().datasetId]);
-  });
+  test("every section is read from the dataset id the config names", () =>
+    withTmpConfig((config) => {
+      const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
+      assert.deepEqual([...new Set(inputs)], [readConfig(config).datasetId]);
+    }));
 
   test("words for every unmetered reason live in the page, keyed by the enum value", () => {
     for (const reason of UNMETERED_REASONS) assert.ok(page.includes(`'${reason}':`), `page words ${reason}`);

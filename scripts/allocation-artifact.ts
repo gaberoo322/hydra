@@ -30,7 +30,7 @@
  * The page's committed source is config/orchestrator/allocation-artifact/index.html;
  * its address and dataset id are in config/orchestrator/allocation-artifact/artifact.json.
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -257,6 +257,8 @@ export async function main(argv: string[], deps: AllocationDeps = liveDeps, conf
     options: { out: { type: "string" }, "blob-url": { type: "string" }, summary: { type: "string" } },
   });
   if (mode === "build") {
+    // No config file means the page is not published yet: say so with exit 0, so it is told apart from a real failure.
+    if (!existsSync(configPath)) return { published: false, summary: "allocation page not published yet" };
     const cfg = readConfig(configPath);
     const snap = await readAllocation(process.env.HYDRA_API_URL ?? "http://localhost:4000", deps);
     const data = buildAllocationDataset(snap);
