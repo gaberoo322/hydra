@@ -140,7 +140,8 @@
     "retro": {
       "candidate": null,
       "drillable": null,
-      "drillableReason": "no-candidate"
+      "drillableReason": "no-candidate",
+      "drillableSignalKey": null
     }
   }
 }

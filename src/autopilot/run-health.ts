@@ -54,6 +54,7 @@ export {
   type RunDigest,
   type LiveRunView,
   DEFAULT_HEALTH_THRESHOLDS,
+  LIVE_RUN_SIGNAL_TYPES,
   rankSignals,
   oldestRunStartEpochS,
 } from "./health-signals/common.ts";

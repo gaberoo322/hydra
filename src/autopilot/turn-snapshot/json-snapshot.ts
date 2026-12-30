@@ -480,6 +480,7 @@ function observability(v: TurnSnapshotValues, experiment: TargetExperimentSnapsh
       candidate: v.retro.runs.ok ? v.retro.runs.value.candidate : null,
       drillable: v.retro.drillable,
       drillableReason: v.retro.drillableReason,
+      drillableSignalKey: v.retro.drillableSignalKey,
     },
   };
 }

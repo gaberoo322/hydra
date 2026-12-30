@@ -36,6 +36,7 @@
         },
         "drillable": true,
         "drillableReason": "fail-open-bundle-read-failed",
+        "drillableSignalKey": null,
         "reviewDue": false
       }
     }

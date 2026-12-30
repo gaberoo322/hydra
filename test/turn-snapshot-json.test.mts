@@ -172,7 +172,7 @@ function healthyValues(): TurnSnapshotValues {
       adrPresent: true,
     },
     targetRiskSurface: { manifest: ok({ ok: true, riskSurface: ["src/execution/", "src/risk/"], weight: 1.5 }) },
-    retro: { runs: ok({ available: true, candidate: "9ede5aef" }), drillable: true, drillableReason: "flagged-dispatch", reviewDue: false },
+    retro: { runs: ok({ available: true, candidate: "9ede5aef" }), drillable: true, drillableReason: "flagged-dispatch", drillableSignalKey: null, reviewDue: false },
     wayfinder: { frontier: "4880", ticketType: "task", inflightGlobal: 1 },
     tickets: ok("4890"),
     usageEligibility: ok('{"allow": true, "shed": ["scout_orch"], "usage": {"percentLast5h": 85.0, "percentSinceReset": 41.5}, "reasons": {"calibrated": true}}'),
@@ -199,7 +199,7 @@ function fallbackValues(): TurnSnapshotValues {
     hitlGrill: FAILED,
     targetScan: targetScanFallbackSnapshot("collector-crashed"),
     targetRiskSurface: { manifest: { ok: false, reason: DEGRADE.COLLECTOR_CRASHED } },
-    retro: { runs: FAILED, drillable: null, drillableReason: "no-candidate", reviewDue: false },
+    retro: { runs: FAILED, drillable: null, drillableReason: "no-candidate", drillableSignalKey: null, reviewDue: false },
     wayfinder: { frontier: null, ticketType: "", inflightGlobal: 0 },
     tickets: FAILED,
     usageEligibility: FAILED,
@@ -243,7 +243,7 @@ function edgeValues(): TurnSnapshotValues {
     picks: { ...h.picks, grillPick: null, devReadyPick: null, candidateExclusions: [], readyNumbers: null, boardDegraded: true },
     scout: { lastWalkIso: ok("2020-01-01T00:00:00"), openEnhancements: ok("3"), tokensToday: "0", mirrored: FAILED },
     targetScan: { ...h.targetScan, adrPresent: false },
-    retro: { runs: ok({ available: true, candidate: "abc" }), drillable: null, drillableReason: "no-candidate", reviewDue: false },
+    retro: { runs: ok({ available: true, candidate: "abc" }), drillable: null, drillableReason: "no-candidate", drillableSignalKey: null, reviewDue: false },
     wayfinder: { frontier: null, ticketType: "", inflightGlobal: 2 },
     tickets: ok(null),
     // unparseable body → absent (the previous state value is kept)
@@ -377,7 +377,7 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
       `unexpected wire prefix: ${text.slice(0, 120)}`,
     );
     assert.ok(text.includes('"blobs":{"usage_eligibility":{"allow": true, "shed": ["scout_orch"]'), "blobs are spliced in as the service's exact JSON text");
-    assert.ok(text.endsWith('"retro":{"candidate":"9ede5aef","drillable":true,"drillableReason":"flagged-dispatch"}}}\n'), "the document closes compact with one trailing newline");
+    assert.ok(text.endsWith('"retro":{"candidate":"9ede5aef","drillable":true,"drillableReason":"flagged-dispatch","drillableSignalKey":null}}}\n'), "the document closes compact with one trailing newline");
   });
 
   const goldens = Object.keys(SCENARIOS).map((name) => ({ name, snapshot: readFileSync(join(PARITY_DIR, `golden-${name}.json`), "utf-8") }));
@@ -451,7 +451,7 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
     assert.deepEqual(Object.keys(doc.observability).sort(), ["active_dev_orch", "experiment_target_pause", "health", "orch_ready_inflight_excluded", "recommendations", "retro", "scheduler"]);
     assert.equal(doc.observability.scheduler.stall, "ok");
     assert.equal(typeof doc.observability.active_dev_orch, "number");
-    assert.deepEqual(Object.keys(doc.observability.retro).sort(), ["candidate", "drillable", "drillableReason"]);
+    assert.deepEqual(Object.keys(doc.observability.retro).sort(), ["candidate", "drillable", "drillableReason", "drillableSignalKey"]);
     assert.equal("retro" in doc.blobs, false, "retro provenance never rides under blobs");
   });
 
@@ -469,12 +469,12 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
     assert.deepEqual(running.observability?.experiment_target_pause, { paused: false });
   });
 
-  test("observability.retro carries the exact candidate / drillable / drillableReason values (#5406)", () => {
+  test("observability.retro carries the exact candidate / drillable / drillableReason / drillableSignalKey values (#5406)", () => {
     const read = (name: string) => JSON.parse(readFileSync(join(PARITY_DIR, `golden-${name}.json`), "utf-8")).observability.retro;
-    assert.deepEqual(read("healthy"), { candidate: "9ede5aef", drillable: true, drillableReason: "flagged-dispatch" });
-    assert.deepEqual(read("edge"), { candidate: "abc", drillable: null, drillableReason: "no-candidate" });
-    const fallback = buildTurnSnapshot({ ...healthyValues(), retro: { runs: FAILED, drillable: null, drillableReason: "no-candidate", reviewDue: false } }, { nowMs: NOW_MS });
-    assert.deepEqual((fallback.doc.observability as { retro: unknown }).retro, { candidate: null, drillable: null, drillableReason: "no-candidate" });
+    assert.deepEqual(read("healthy"), { candidate: "9ede5aef", drillable: true, drillableReason: "flagged-dispatch", drillableSignalKey: null });
+    assert.deepEqual(read("edge"), { candidate: "abc", drillable: null, drillableReason: "no-candidate", drillableSignalKey: null });
+    const fallback = buildTurnSnapshot({ ...healthyValues(), retro: { runs: FAILED, drillable: null, drillableReason: "no-candidate", drillableSignalKey: null, reviewDue: false } }, { nowMs: NOW_MS });
+    assert.deepEqual((fallback.doc.observability as { retro: unknown }).retro, { candidate: null, drillable: null, drillableReason: "no-candidate", drillableSignalKey: null });
   });
 
   test("signals.retro_run_drillable === (reason not in {none, no-candidate}) for every RetroDrillableReason (#5406 INV-1)", () => {
@@ -487,7 +487,7 @@ describe("turn snapshot JSON: contract — golden documents through zod and the 
       const expected = reason !== "none" && reason !== "no-candidate";
       // The collector's own pairing: no-candidate carries drillable=null, every other reason a boolean.
       const drillable = reason === "no-candidate" ? null : reason !== "none";
-      const built = buildTurnSnapshot({ ...healthyValues(), retro: { runs: ok({ available: true, candidate: "abc" }), drillable, drillableReason: reason, reviewDue: false } }, { nowMs: NOW_MS });
+      const built = buildTurnSnapshot({ ...healthyValues(), retro: { runs: ok({ available: true, candidate: "abc" }), drillable, drillableReason: reason, drillableSignalKey: null, reviewDue: false } }, { nowMs: NOW_MS });
       assert.equal(built.doc.signals.retro_run_drillable, expected, reason);
       assert.equal((built.doc.observability as { retro: { drillableReason: string } }).retro.drillableReason, reason);
     }

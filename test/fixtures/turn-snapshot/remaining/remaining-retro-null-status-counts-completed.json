@@ -40,6 +40,7 @@
         },
         "drillable": false,
         "drillableReason": "none",
+        "drillableSignalKey": null,
         "reviewDue": false
       }
     }

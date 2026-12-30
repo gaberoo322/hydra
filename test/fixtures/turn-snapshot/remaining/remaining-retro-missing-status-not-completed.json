@@ -35,6 +35,7 @@
         },
         "drillable": null,
         "drillableReason": "no-candidate",
+        "drillableSignalKey": null,
         "reviewDue": false
       }
     }

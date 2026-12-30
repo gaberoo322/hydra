@@ -33,8 +33,9 @@ the 2026-08-05 run `2bcba309`) just to discover the bundle's `reflections` /
 
 The Turn Snapshot now precomputes a second signal, `retro_run_drillable`, from
 the SAME candidate run's retro bundle (`GET /autopilot/runs/:runId/retro`) —
-`true` iff any `dispatches[].flagged` is set OR `reflections` /
-`stuckSignals` / `recommendations` is non-empty OR the bundle's run-level
+`true` iff the fold in `src/autopilot/turn-snapshot/afk-frontier.ts` finds
+drill material (it skips the live-run signal set owned by
+`src/autopilot/health-signals/common.ts`) OR the bundle's run-level
 `runFlagged` is true (issue #4584 — the fifth drill trigger). `runFlagged` is
 computed by the pure TS selector `flagRunForDrill`
 (`src/autopilot/retro-projections.ts`): `true` when the run terminated with
@@ -119,10 +120,9 @@ The bundle also carries the **run-level drill flag** (issue #4584):
 `undrillable`, per #1184). A `runFlagged` run with zero flagged dispatches is
 still drill-worthy: its drill material is run-level, not transcripts (step 3).
 
-**Clean bundle (issue #5406).** When the fetched bundle folds clean (no flagged
-dispatch, empty `reflections` / `novelStuckSignals` / `recommendations`,
-`runFlagged` not true) yet you were dispatched, read `observability.retro` from
-`/tmp/hydra-autopilot-snapshot.json` and record its `candidate` and
+**Clean bundle (issue #5406).** When the fetched bundle folds clean (the fold in
+`src/autopilot/turn-snapshot/afk-frontier.ts` finds no drill material) yet you were dispatched, read `observability.retro` from
+`/tmp/hydra-autopilot-snapshot.json` and record the `candidate` with its `drillableSignalKey` and
 `drillableReason` in the artifact (or "weekly override" if that was the arm), so
 a wasted dispatch names its own cause. A `fail-open-*` reason means the
 snapshot's collector could not prove the bundle clean (a `retroBundle` degraded
@@ -253,8 +253,10 @@ via `stuckSignalKey`, `src/autopilot/retro-projections.ts` — do not hand-compu
 — daily or weekly-override admitted, `--apply` or `--audit`. The next bundle
 compares against it: `bundle.novelStuckSignals` is the subset the prior retro
 had not already drilled, and `retro_run_drillable` reads that instead of
-`stuckSignals`, so a persistent unchanged signal stops re-admitting the daily
-retro (the weekly override still fires).
+`stuckSignals` and skips the live-run signal set (the fold in
+`src/autopilot/turn-snapshot/afk-frontier.ts` owns that rule), so a persistent
+unchanged signal stops re-admitting the daily retro (the weekly override still
+fires).
 
 ## 10. Review-findings mode (`--review`, issue #5271, ADR-0046 Decision 8)
 

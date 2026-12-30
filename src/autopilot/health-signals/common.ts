@@ -52,6 +52,14 @@ export type StuckSignalType =
   | "idle-streak"
   | "issue-pr-churn";
 
+/**
+ * The stuck-signal types that describe the LIVE run (the one taking the
+ * snapshot), never a completed candidate run a retro would analyse. The retro
+ * pre-check in `turn-snapshot/afk-frontier.ts` does not count them toward
+ * `retro_run_drillable`; the bundle itself still carries them.
+ */
+export const LIVE_RUN_SIGNAL_TYPES: ReadonlySet<StuckSignalType> = new Set<StuckSignalType>(["stalled-dispatch"]);
+
 /** Severity ranking a heuristic assigns to a stuck signal. */
 export type StuckSignalSeverity = "info" | "warn" | "critical";
 
