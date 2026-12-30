@@ -122,8 +122,8 @@ still drill-worthy: its drill material is run-level, not transcripts (step 3).
 **Clean bundle (issue #5406).** When the fetched bundle folds clean (no flagged
 dispatch, empty `reflections` / `novelStuckSignals` / `recommendations`,
 `runFlagged` not true) yet you were dispatched, read `observability.retro` from
-`/tmp/hydra-autopilot-snapshot.json` and record its `candidate` and
-`drillableReason` in the artifact (or "weekly override" if that was the arm), so
+`/tmp/hydra-autopilot-snapshot.json` and record its `candidate`,
+`drillableReason` and `drillableSignalKey` in the artifact (or "weekly override" if that was the arm), so
 a wasted dispatch names its own cause. A `fail-open-*` reason means the
 snapshot's collector could not prove the bundle clean (a `retroBundle` degraded
 marker is persisted alongside).
@@ -253,8 +253,12 @@ via `stuckSignalKey`, `src/autopilot/retro-projections.ts` — do not hand-compu
 — daily or weekly-override admitted, `--apply` or `--audit`. The next bundle
 compares against it: `bundle.novelStuckSignals` is the subset the prior retro
 had not already drilled, and `retro_run_drillable` reads that instead of
-`stuckSignals`, so a persistent unchanged signal stops re-admitting the daily
-retro (the weekly override still fires).
+`stuckSignals` (via `foldRetroBundleDecision` in
+`src/autopilot/turn-snapshot/afk-frontier.ts`, which skips the live-run types in
+`LIVE_RUN_SIGNAL_TYPES`, `src/autopilot/health-signals/common.ts`), so a
+persistent unchanged signal stops re-admitting the daily retro (the weekly
+override still fires). The bundle itself still carries live-run signals; keep
+recording them in `drilledStuckSignals`.
 
 ## 10. Review-findings mode (`--review`, issue #5271, ADR-0046 Decision 8)
 

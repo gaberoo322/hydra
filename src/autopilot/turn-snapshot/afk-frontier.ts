@@ -14,7 +14,8 @@
  *     read — nothing to retro). `retro_run_drillable` reads the FIRST such
  *     run's retro bundle (`GET /autopilot/runs/<run_id>/retro`): false only on
  *     a parsed, `runFound: true` bundle with no flagged dispatch, no
- *     reflections / stuckSignals / recommendations and `runFlagged` not true;
+ *     reflections / stuckSignals (live-run signals such as a stalled-dispatch
+ *     of the run taking the snapshot do not count) / recommendations and `runFlagged` not true;
  *     ANY failure reads true (dispatch anyway — a dark learning loop is worse
  *     than a wasted dispatch). No candidate (or one without a run_id) → false.
  *     A FAILED bundle fetch also fired the pipeline's `|| echo "true"`, so that
@@ -36,6 +37,8 @@ import { parseJsonRead, type GhJsonRead, type TurnSnapshotGithub } from "./githu
 import type { TurnSnapshotHydra } from "./hydra-http.ts";
 import { eachValue, integerText } from "./json-values.ts";
 import { labelNames } from "./board-saturation.ts";
+import { LIVE_RUN_SIGNAL_TYPES } from "../health-signals/common.ts";
+import { stuckSignalKey } from "../retro-projections.ts";
 
 export interface AfkFrontierDeps {
   readonly github: TurnSnapshotGithub;
@@ -169,20 +172,51 @@ export type RetroDrillableReason =
   | "fail-open-bundle-read-failed"
   | "no-candidate";
 
+/** A reason plus the key of the stuck signal that decided it (provenance only). */
+export interface RetroBundleDecision {
+  readonly reason: RetroDrillableReason;
+  /** `stuckSignalKey` of the first counted signal; non-null only for `novel-stuck-signal` with a keyable element. */
+  readonly signalKey: string | null;
+}
+
+/** An element describing the live run (an object whose string `type` is in the live-run set). */
+function isLiveRunSignal(x: unknown): boolean {
+  return isObj(x) && typeof x.type === "string" && (LIVE_RUN_SIGNAL_TYPES as ReadonlySet<string>).has(x.type);
+}
+
+/** The first stuck-signal element that counts toward drillability, or undefined when none does. */
+function firstCountedSignal(list: unknown): { found: boolean; element?: unknown } {
+  if (!Array.isArray(list)) return { found: isSet(list) };
+  const counted = list.filter((x) => !isLiveRunSignal(x));
+  return counted.length > 0 ? { found: true, element: counted[0] } : { found: false };
+}
+
+function signalKeyOf(el: unknown): string | null {
+  if (!isObj(el) || typeof el.type !== "string" || typeof el.severity !== "string") return null;
+  return stuckSignalKey({ type: el.type as never, severity: el.severity as never });
+}
+
+/** The bundle heredoc, with provenance and the deciding signal's key. */
+export function foldRetroBundleDecision(body: string): RetroBundleDecision {
+  const decided = (reason: RetroDrillableReason, signalKey: string | null = null): RetroBundleDecision => ({ reason, signalKey });
+  const parsed = parseJsonRead(body);
+  if (parsed.kind !== "ok") return decided("fail-open-unparseable");
+  const b = parsed.data;
+  if (!isObj(b)) return decided("fail-open-not-object");
+  if (b.runFound !== true) return decided("fail-open-run-not-found");
+  const dispatches = "dispatches" in b ? b.dispatches : [];
+  if (Array.isArray(dispatches) && dispatches.some((x) => isObj(x) && isSet(x.flagged))) return decided("flagged-dispatch");
+  if (isSet(b.reflections)) return decided("reflections");
+  const counted = firstCountedSignal("novelStuckSignals" in b ? b.novelStuckSignals : b.stuckSignals);
+  if (counted.found) return decided("novel-stuck-signal", signalKeyOf(counted.element));
+  if (isSet(b.recommendations)) return decided("recommendations");
+  if (b.runFlagged === true) return decided("run-flagged");
+  return decided("none");
+}
+
 /** The bundle heredoc, with provenance: `none` when a parsed, run-found bundle carries nothing to drill. */
 export function foldRetroBundleReason(body: string): RetroDrillableReason {
-  const parsed = parseJsonRead(body);
-  if (parsed.kind !== "ok") return "fail-open-unparseable";
-  const b = parsed.data;
-  if (!isObj(b)) return "fail-open-not-object";
-  if (b.runFound !== true) return "fail-open-run-not-found";
-  const dispatches = "dispatches" in b ? b.dispatches : [];
-  if (Array.isArray(dispatches) && dispatches.some((x) => isObj(x) && isSet(x.flagged))) return "flagged-dispatch";
-  if (isSet(b.reflections)) return "reflections";
-  if (isSet("novelStuckSignals" in b ? b.novelStuckSignals : b.stuckSignals)) return "novel-stuck-signal";
-  if (isSet(b.recommendations)) return "recommendations";
-  if (b.runFlagged === true) return "run-flagged";
-  return "none";
+  return foldRetroBundleDecision(body).reason;
 }
 
 /** The bundle heredoc: true unless a parsed, run-found bundle carries nothing to drill. */
@@ -196,6 +230,8 @@ export interface RetroValue {
   readonly drillable: boolean | null;
   /** Which clause decided `drillable` (provenance only; never a verdict). */
   readonly drillableReason: RetroDrillableReason;
+  /** `stuckSignalKey` of the signal that decided `novel-stuck-signal`, else null (provenance only; never a verdict). */
+  readonly drillableSignalKey: string | null;
   /**
    * `review_retro_due` (#5271): the Redis-only review-findings retro signal.
    * Fail-CLOSED (false) on any read or parse failure - the opposite of
@@ -218,10 +254,11 @@ export async function collectRetro(deps: AfkFrontierDeps): Promise<CollectorOutc
   const reviewDue = foldReviewRetroDue(reviewRead.kind === "ok" ? reviewRead.body : null);
   const runs = foldRetroRuns(runsRead.kind === "ok" ? runsRead.body : null);
   const candidate = runs.ok ? runs.value.candidate : null;
-  if (candidate === null) return outcome("retro", { runs, drillable: null, drillableReason: "no-candidate", reviewDue }, "reason" in runs ? [{ field: "retroRuns", reason: runs.reason }] : []);
+  if (candidate === null) return outcome("retro", { runs, drillable: null, drillableReason: "no-candidate", drillableSignalKey: null, reviewDue }, "reason" in runs ? [{ field: "retroRuns", reason: runs.reason }] : []);
   const bundle = await deps.hydra.get(`/autopilot/runs/${candidate}/retro`);
   const drillableReason: RetroDrillableReason = bundle.kind === "ok" ? foldRetroBundleReason(bundle.body) : "fail-open-bundle-read-failed";
-  const value: RetroValue = { runs, drillable: drillableReason !== "none", drillableReason, reviewDue };
+  const drillableSignalKey = bundle.kind === "ok" ? foldRetroBundleDecision(bundle.body).signalKey : null;
+  const value: RetroValue = { runs, drillable: drillableReason !== "none", drillableReason, drillableSignalKey, reviewDue };
   const degraded: DegradedMarker[] = [];
   if (bundle.kind === "failed") degraded.push({ field: "retroBundle", reason: bundle.reason });
   else if (drillableReason.startsWith("fail-open-")) degraded.push({ field: "retroBundle", reason: degradeDetail(`retro-bundle-fail-open: ${drillableReason}`) });

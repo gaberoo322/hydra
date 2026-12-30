@@ -1,0 +1,1 @@
+- fix: retro pre-check no longer reads a live-run stalled-dispatch as drillable, and observability.retro records drillableSignalKey (#6234)
