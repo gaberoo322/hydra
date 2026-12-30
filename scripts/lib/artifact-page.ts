@@ -14,7 +14,7 @@
  * parameters or stay in the page's own script.
  */
 import { readFileSync } from "node:fs";
-import { InvalidArgumentError } from "../../src/errors.ts";
+import { InvalidArgumentError, NotFoundError } from "../../src/errors.ts";
 
 /** The Operator Channel kind a page's link is sent as (a notice row in its per-kind table). */
 export const ARTIFACT_NOTICE_KIND = "artifact:ready";
@@ -26,9 +26,26 @@ export interface ArtifactConfig {
   datasetId: string;
 }
 
-/** Read and check an artifact page's config file. */
+/**
+ * Read and check an artifact page's config file. A missing file is a NotFoundError
+ * (the page is not yet published and recorded); an unparseable one an InvalidArgumentError.
+ */
 export function readArtifactConfig(path: string): ArtifactConfig {
-  const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new NotFoundError(`${path} does not exist: publish the page, then record its address and dataset id there`);
+    }
+    throw err;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new InvalidArgumentError(`${path} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const cfg = raw as Partial<ArtifactConfig>;
   if (typeof cfg.artifactUrl !== "string" || !cfg.artifactUrl.startsWith("https://claude.ai/")) {
     throw new InvalidArgumentError(`${path}: artifactUrl must be a https://claude.ai/ artifact link`);

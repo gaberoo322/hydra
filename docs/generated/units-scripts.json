@@ -57,6 +57,18 @@
       "description": "branch-prune.sh — daily janitor for [gone] local branches + their worktrees"
     },
     {
+      "path": "scripts/builder-health-artifact.ts",
+      "name": "builder-health-artifact.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/builder-health-artifact.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/builder-health-artifact.ts — the data side of the Hydra Builder Health page."
+    },
+    {
       "path": "scripts/deploy-drift-check.ts",
       "name": "deploy-drift-check.ts",
       "execStart": null,

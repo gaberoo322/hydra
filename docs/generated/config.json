@@ -153,6 +153,18 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/builder-health-artifact/index.html",
+      "section": null,
+      "readBy": [
+        "scripts/builder-health-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/builder-health-artifact/index.html"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/builder-health-baselines.json",
       "section": null,
       "readBy": [
