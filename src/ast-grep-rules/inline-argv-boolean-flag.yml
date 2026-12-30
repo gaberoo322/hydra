@@ -1,0 +1,33 @@
+# ast-grep rule — an inline boolean argv flag read (issue #6235, STD-DESIGN-NO-REIMPLEMENT).
+#
+# Boolean `--flag` presence has ONE home, `hasFlag` in `scripts/lib/argv.ts`. An inline
+# `argv.includes("--flag")` / `process.argv.includes("--flag")` is a hand copy of it. A
+# non-literal argument (`argv.includes(f)`) and a non-argv receiver are not matched.
+#
+# Known ambient hits, deliberately left unmigrated: the other `scripts/**` CLIs that read
+# `argv.includes("--…")` inline (mostly under `scripts/ci/`); `scripts/qa/review-findings-reconcile.ts`
+# is migrated and reports no hit.
+#
+# Enforcement: ADVISORY (advisory-checks.yml whole-repo scan), never in ci.yml.
+#   npx tsx scripts/ast-search.ts --rule inline-argv-boolean-flag --text
+# Rule tests: src/ast-grep-rule-tests/inline-argv-boolean-flag-test.yml
+
+id: inline-argv-boolean-flag
+language: TypeScript
+severity: warning
+message: >-
+  An inline boolean argv flag read. Import `hasFlag` from `scripts/lib/argv.ts`
+  and read the flag as `hasFlag(argv, "--name")`.
+files:
+  - "scripts/**/*.ts"
+  - "src/**/*.ts"
+ignores:
+  - "scripts/lib/argv.ts"
+rule:
+  pattern: $ARGV.includes($FLAG)
+constraints:
+  ARGV:
+    regex: '^(process\.argv|argv)$'
+  FLAG:
+    kind: string
+    regex: '^["'']--'
