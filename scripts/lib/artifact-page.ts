@@ -28,7 +28,12 @@ export interface ArtifactConfig {
 
 /** Read and check an artifact page's config file. */
 export function readArtifactConfig(path: string): ArtifactConfig {
-  const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    throw new InvalidArgumentError(`${path}: config unreadable or not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const cfg = raw as Partial<ArtifactConfig>;
   if (typeof cfg.artifactUrl !== "string" || !cfg.artifactUrl.startsWith("https://claude.ai/")) {
     throw new InvalidArgumentError(`${path}: artifactUrl must be a https://claude.ai/ artifact link`);

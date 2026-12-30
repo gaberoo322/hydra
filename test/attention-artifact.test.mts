@@ -249,6 +249,25 @@ describe("main", () => {
     }
   }
 
+  test("a missing config file rejects build with a coded HydraError, not a raw ENOENT", async () => {
+    await withConfig(async (dir) => {
+      await assert.rejects(
+        main(["build", "--out", join(dir, "data.json")], deps({ status: 200, body: JSON.stringify(feed()) }), join(dir, "absent.json")),
+        (err: { code?: string }) => err.code === "invalid-argument",
+      );
+    });
+  });
+
+  test("a config file that is not valid JSON rejects build with a coded HydraError, not a raw SyntaxError", async () => {
+    await withConfig(async (dir, config) => {
+      writeFileSync(config, "{ not json");
+      await assert.rejects(
+        main(["build", "--out", join(dir, "data.json")], deps({ status: 200, body: JSON.stringify(feed()) }), config),
+        (err: { code?: string }) => err.code === "invalid-argument",
+      );
+    });
+  });
+
   test("build writes the data file where --out says and prints the config's address and dataset id", async () => {
     await withConfig(async (dir, config) => {
       const out = join(dir, "data.json");
