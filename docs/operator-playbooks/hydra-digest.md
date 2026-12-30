@@ -125,42 +125,47 @@ CI-blocking. Omit this section entirely when `kill-chain` is skipped.>
 
 Print the text digest to conversation only.
 
-### 5. Publish the visual digest
+### 5. Publish the visual pages
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh the digest's chart page and send its link to the operator's phone; without them, skip this and the text digest stands alone. The page's address and dataset id live in `config/orchestrator/digest-artifact/artifact.json`; the data file is shaped by `scripts/digest-artifact.ts`.
+When the `Artifact` and `ArtifactData` tools are available, also refresh two chart pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has a script that builds its data file, and a config file that holds the page's address and dataset id:
+
+| Page | Script | Config |
+|------|--------|--------|
+| digest | `scripts/digest-artifact.ts` | `config/orchestrator/digest-artifact/artifact.json` |
+| allocation | `scripts/allocation-artifact.ts` | `config/orchestrator/allocation-artifact/artifact.json` |
+
+Refresh the digest page first, then the allocation page, each through sub-steps 1 to 6 below. A page whose `build` exits non-zero stays as it was: add its error under Operator Actions Needed and carry on with the other page.
 
 ```bash
 cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
 ```
 
-Pass the same `--window-hours` as the Collect step. It runs the collectors again, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit leaves the page as it was: add the error under Operator Actions Needed and stop here.
-
-1. Upload the data file: `Artifact` publish with the printed address as `url`, the printed data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
-2. Print the dataset fields that point the page at that upload. A non-zero exit means the address is not an upload address: copy it again from the upload result.
-
-   ```bash
-   cd ~/hydra && npx tsx scripts/digest-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
-   ```
-
-3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
-4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Send the page's link to the operator's phone, with the Headline as the summary. It prints the channel's result; a delivery problem shows there and never exits non-zero.
-
-   ```bash
-   cd ~/hydra && npx tsx scripts/digest-artifact.ts notify --summary "<the Headline sentence>"
-   ```
-
-6. Put the page's address on the digest's first line, so the operator can open the charts.
-
-### 5b. Publish the Allocation page
-
-When step 5 ran, refresh the Allocation page the same way: it shows each Target's share against its Allocation line. Its address and dataset id live in `config/orchestrator/allocation-artifact/artifact.json`; the data file is shaped by `scripts/allocation-artifact.ts`, which has the same `build`, `patch` and `notify` modes as the digest script and takes no window argument.
+Pass the same `--window-hours` as the Collect step. It runs the collectors again, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON.
 
 ```bash
 cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
 ```
 
-Then repeat sub-steps 1 to 4 of step 5 with this script's printed address, data file and dataset id, running `npx tsx scripts/allocation-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"` for the dataset fields. Send its link with `npx tsx scripts/allocation-artifact.ts notify`. A non-zero exit from `build` leaves the page as it was: add the error under Operator Actions Needed.
+It reads the allocation route, writes the data file to a fresh temp directory, and prints the page's address, its dataset id, the data file and a one-line summary as JSON. An unmetered answer still builds; the page says why it has no figures.
+
+1. Upload the data file: `Artifact` publish with the printed address as `url`, the printed data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
+2. Print the dataset fields that point the page at that upload. A non-zero exit means the address is not an upload address: copy it again from the upload result.
+
+   ```bash
+   : "${PAGE_SCRIPT:?the page's script name without .ts: digest-artifact or allocation-artifact}" "${BLOB_URL:?the /_blob/ address the upload returned}"
+   cd ~/hydra && npx tsx "scripts/${PAGE_SCRIPT}.ts" patch --blob-url "$BLOB_URL"
+   ```
+
+3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
+4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
+5. Send the page's link to the operator's phone, with the Headline as the digest page's summary and the printed summary as the allocation page's. It prints the channel's result; a delivery problem shows there and never exits non-zero.
+
+   ```bash
+   : "${PAGE_SCRIPT:?the page's script name without .ts: digest-artifact or allocation-artifact}" "${PAGE_SUMMARY:?the one-line summary for this page}"
+   cd ~/hydra && npx tsx "scripts/${PAGE_SCRIPT}.ts" notify --summary "$PAGE_SUMMARY"
+   ```
+
+6. Put the digest page's address on the digest's first line, so the operator can open the charts.
 
 ## Variants
 - `/hydra-digest` — default 24h

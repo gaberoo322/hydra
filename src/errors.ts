@@ -36,6 +36,7 @@
  */
 export type HydraErrorCode =
   | "invalid-argument"
+  | "artifact-source-read-failed" // an artifact page script could not read the orchestrator route its data file is built from (scripts/allocation-artifact.ts)
   | "schema-validation-failed" // a request/phase input failed its zod schema (UsageError, scripts/qa/_lib.ts)
   | "out-of-range"
   | "invariant-violation"
@@ -222,5 +223,17 @@ export class TargetUnresolvedError extends HydraError {
   constructor(message: string, registryCode: string) {
     super("target-unresolved", message);
     this.registryCode = registryCode;
+  }
+}
+
+/**
+ * An artifact page script could not use the route its data file is built from:
+ * the service was unreachable or answered non-200 (`artifact-source-read-failed`),
+ * or the body failed its schema (`schema-validation-failed`). The script then
+ * writes no data file, so the page stays as it was.
+ */
+export class ArtifactSourceError extends HydraError {
+  constructor(code: "artifact-source-read-failed" | "schema-validation-failed", message: string) {
+    super(code, message);
   }
 }

@@ -1,0 +1,117 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.al { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 640px; }
+.al-head h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+.al-age { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: var(--cds-gap-xs) 0 0; }
+.al-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: grid; gap: var(--cds-gap-sm); min-width: 0; }
+.al-card--warn { border-color: var(--color-warn); }
+.al-name { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); overflow-wrap: anywhere; }
+.al-chips { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.al-track { position: relative; height: 14px; background: var(--cds-chart-grid); border-radius: 7px; }
+.al-fill { position: absolute; left: 0; top: 0; height: 100%; border-radius: 7px; }
+.al-mark { position: absolute; top: -4px; width: 2px; height: 22px; background: var(--color-fg); }
+.al-legend, .al-facts { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); font-variant-numeric: tabular-nums; }
+.al-facts { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); }
+.al-warn { color: var(--color-warn); }
+.al-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0; }
+</style>
+
+<div class="al">
+  <header class="al-head">
+    <h1>Hydra allocation</h1>
+    <p class="al-age">As of <span data-draw="when" class="dash-skeleton" data-field="asOf">—</span> over the last <span data-draw="num" class="dash-skeleton" data-field="windowHours">—</span> hours. Refreshed when the digest runs, not live.</p>
+  </header>
+  <section class="al-card al-card--warn" id="unmetered" hidden>
+    <div class="al-name">No figures to show</div>
+    <p class="al-note" data-draw="reason"></p>
+  </section>
+  <section id="lines" style="display: grid; gap: var(--cds-gap-md)" data-draw="lines"></section>
+  <section class="al-card" id="overhead" data-draw="overhead"></section>
+</div>
+
+<script>
+dash.calc('summary', { inputs: ['allocation'], title: 'Allocation summary', description: 'When the figures are from, their window, and whether they are measured.', fn: (allocation) => allocation.sections.summary });
+dash.calc('lines', { inputs: ['allocation'], title: 'Allocation lines', description: 'Each line\u2019s set share against its actual share of recent usage.', fn: (allocation) => allocation.sections.lines });
+dash.calc('overhead', { inputs: ['allocation'], title: 'Overhead usage', description: 'Usage no line is charged for, by reason.', fn: (allocation) => allocation.sections.overhead });
+
+const REASONS = {
+  'ledger-empty': 'The usage ledger has no entries yet, so no share can be drawn.',
+  'ledger-unreadable': 'The usage ledger could not be read.',
+  'allocation-invalid': 'The allocation file is not valid, so the set shares are not trusted.',
+  'registry-unreadable': 'The Target registry could not be read.',
+  'ledger-stalled': 'The usage ledger has stopped updating.',
+};
+const when = d3.timeFormat('%a %-d %b, %H:%M');
+const text = (tag, cls, str) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = str; return e; };
+const pct = (v) => (v == null ? 'unknown' : `${v}%`);
+const usd = (v) => (v == null ? 'unknown' : d3.format('$,.2f')(v));
+const sec = (v) => (v == null ? 'none' : `${v} s`);
+
+function row(el, source) {
+  const d = dash.data(source);
+  el.classList.toggle('dash-skeleton', d.status === 'loading');
+  return d.status === 'ok' ? d.data : null;
+}
+function summary() { const d = dash.data('summary'); return d.status === 'ok' ? d.data[0] : null; }
+
+dash.draw('when', (el) => {
+  const s = summary();
+  el.classList.toggle('dash-skeleton', dash.data('summary').status === 'loading');
+  el.textContent = s ? when(new Date(s.asOf)) : '\u2014';
+});
+dash.draw('num', (el) => {
+  const s = summary();
+  el.classList.toggle('dash-skeleton', dash.data('summary').status === 'loading');
+  el.textContent = s ? String(s[el.dataset.field]) : '\u2014';
+});
+
+dash.draw('reason', (el) => {
+  const s = summary();
+  const box = document.getElementById('unmetered');
+  box.hidden = !s || s.metered !== false;
+  if (!s || s.metered !== false) return;
+  const since = s.unmeteredSince ? ` Unmetered since ${when(new Date(s.unmeteredSince))}.` : '';
+  el.textContent = (REASONS[s.unmeteredReason] || `Unmetered: ${s.unmeteredReason}.`) + since;
+});
+
+dash.draw('lines', (el) => {
+  const lines = row(el, 'lines');
+  el.replaceChildren();
+  if (!lines) { el.textContent = 'Couldn\u2019t load the allocation lines.'; return; }
+  if (!lines.length) { el.textContent = 'No allocation lines.'; return; }
+  const measured = !!summary() && summary().metered === true;
+  lines.forEach((l) => {
+    const card = document.createElement('div'); card.className = 'al-card';
+    const chips = text('div', 'al-chips', [l.lifecycle || 'orchestrator', l.active ? 'active now' : 'idle', l.paused === true ? 'paused' : l.paused === false ? 'not paused' : ''].filter(Boolean).join(' \u00b7 '));
+    const track = document.createElement('div'); track.className = 'al-track';
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', `${l.line}: set share ${l.setSharePct}%, actual share ${pct(l.actualSharePct)}`);
+    if (measured && l.actualSharePct != null) {
+      const fill = document.createElement('div'); fill.className = 'al-fill';
+      fill.style.width = Math.min(100, l.actualSharePct) + '%'; fill.style.background = dash.colors[0];
+      track.append(fill);
+    }
+    const mark = document.createElement('div'); mark.className = 'al-mark'; mark.style.left = `calc(${Math.min(100, l.setSharePct)}% - 1px)`;
+    track.append(mark);
+    const legend = text('div', 'al-legend', `Set ${l.setSharePct}% (the mark) \u00b7 actual ${pct(l.actualSharePct)}`);
+    const facts = document.createElement('div'); facts.className = 'al-facts';
+    if (measured) {
+      const dir = l.normalizedDeficitPct == null ? 'Deficit unknown' : l.normalizedDeficitPct > 0 ? `Under-served by ${l.normalizedDeficitPct}%` : l.normalizedDeficitPct < 0 ? `Over-served by ${-l.normalizedDeficitPct}%` : 'On target';
+      facts.append(text('span', l.normalizedDeficitPct > 0 ? 'al-warn' : '', dir), text('span', '', `${usd(l.actualUsd)} of ${usd(l.expectedUsd)} expected`));
+    }
+    facts.append(text('span', '', `${l.inFlight == null ? 'unknown' : l.inFlight} in flight`), text('span', '', `Slot wait p50 ${sec(l.slotWaitP50Sec)}, p95 ${sec(l.slotWaitP95Sec)}`));
+    card.append(text('div', 'al-name', l.line), chips, track, legend, facts);
+    el.append(card);
+  });
+});
+
+dash.draw('overhead', (el) => {
+  const rows = row(el, 'overhead');
+  const s = summary();
+  el.replaceChildren(text('div', 'al-name', 'Overhead'));
+  if (!rows || !s) { el.append(text('p', 'al-note', 'Couldn\u2019t load the overhead usage.')); return; }
+  el.append(text('div', 'al-facts', `${usd(s.overheadUsd)} \u00b7 ${pct(s.overheadSharePct)} of all usage`));
+  rows.forEach((r) => el.append(text('div', 'al-legend', `${r.reason}: ${usd(r.usd)}`)));
+});
+</script>
