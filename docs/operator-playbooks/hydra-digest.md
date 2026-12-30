@@ -135,7 +135,7 @@ cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
 
 Pass the same `--window-hours` as the Collect step. It runs the collectors again, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit leaves the page as it was: add the error under Operator Actions Needed and stop that page's refresh.
 
-The allocation page builds with this call and also prints a one-line summary. A non-zero exit leaves the page as it was. A build that reports the page as unpublished exited 0: skip that page with no error entry.
+The allocation page builds with this call and also prints a one-line summary. A non-zero exit leaves the page as it was. A build that reports the page as unpublished succeeded: skip that page with no error entry.
 
 ```bash
 cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
@@ -148,8 +148,6 @@ cd ~/hydra && npx tsx scripts/allocation-artifact.ts build
    cd ~/hydra && npx tsx scripts/digest-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
    cd ~/hydra && npx tsx scripts/allocation-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
    ```
-
-   Run the line for the page you are refreshing.
 
 3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
