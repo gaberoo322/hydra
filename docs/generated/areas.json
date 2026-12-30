@@ -2029,6 +2029,8 @@
       "slices": {
         "config": [
           "file config/orchestrator/architecture-review.md",
+          "file config/orchestrator/attention-artifact/artifact.json",
+          "file config/orchestrator/attention-artifact/index.html",
           "file config/orchestrator/builder-health-baselines.json",
           "file config/orchestrator/digest-artifact/artifact.json",
           "file config/orchestrator/digest-artifact/index.html",

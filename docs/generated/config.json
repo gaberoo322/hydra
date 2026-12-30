@@ -153,6 +153,31 @@
     },
     {
       "kind": "file",
+      "path": "config/orchestrator/attention-artifact/artifact.json",
+      "section": null,
+      "readBy": [
+        "docs/operator-playbooks/hydra-review.md",
+        "scripts/attention-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/attention-artifact/artifact.json"
+      }
+    },
+    {
+      "kind": "file",
+      "path": "config/orchestrator/attention-artifact/index.html",
+      "section": null,
+      "readBy": [
+        "scripts/attention-artifact.ts"
+      ],
+      "unread": false,
+      "source": {
+        "path": "config/orchestrator/attention-artifact/index.html"
+      }
+    },
+    {
+      "kind": "file",
       "path": "config/orchestrator/builder-health-baselines.json",
       "section": null,
       "readBy": [

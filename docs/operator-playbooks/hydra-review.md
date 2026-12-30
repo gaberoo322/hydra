@@ -561,25 +561,7 @@ carries on its next tick. That is the point of the cockpit — count it.
 
 ### 6. Publish the attention feed page
 
-When the `Artifact` and `ArtifactData` tools are available, refresh the Attention feed page and send its link to the operator's phone; without them, skip this step and the session summary stands alone. The page lists what needs the operator in drain order with each row's recommended action. Its address and dataset id live in `config/orchestrator/attention-artifact/artifact.json`; the data file is shaped by `scripts/attention-artifact.ts`.
-
-```bash
-cd ~/hydra && npx tsx scripts/attention-artifact.ts build
-```
-
-It reads the feed route, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit means the feed could not be read, or the config names no published page: the page stays as it was, so add the error to the session summary and stop here.
-
-Then run the upload, patch, dataset update and old-upload removal from [`hydra-digest.md`](./hydra-digest.md) "Publish the visual digest", with this page's data file and the patch printed by `scripts/attention-artifact.ts patch`:
-
-```bash
-cd ~/hydra && npx tsx scripts/attention-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
-```
-
-A non-zero exit means the address is not an upload address: copy it again from the upload result. Last, send the link; it prints the channel's result, and a delivery problem shows there and never exits non-zero.
-
-```bash
-cd ~/hydra && npx tsx scripts/attention-artifact.ts notify --summary "<the session summary's Resolved line>"
-```
+Needs the `Artifact` and `ArtifactData` tools; without them skip this step. The page shows the drain-ordered feed with each row's recommended action, so the operator can read it on a phone. Its address and dataset id are in `config/orchestrator/attention-artifact/artifact.json`, and `scripts/attention-artifact.ts` has the digest script's three modes (build, patch, notify). Publish by the sequence in [`hydra-digest.md`](./hydra-digest.md) "Publish the visual digest", using this script and this page's address. Run build from `~/hydra` first; if it exits non-zero the page is untouched, so record the error in the session summary and go no further. Run notify last, with the Resolved line as its summary.
 
 ## Rules
 

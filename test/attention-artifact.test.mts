@@ -4,7 +4,6 @@ import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUCKET_LINES, BUCKETS } from "../src/schemas/operator-actions.ts";
-import { AttentionFeedResponseSchema, type AttentionFeedResponse } from "../src/schemas/attention.ts";
 import { ARTIFACT_NOTICE_KIND } from "../scripts/lib/artifact-page.ts";
 import {
   ATTENTION_ARTIFACT_CONFIG,
@@ -52,8 +51,8 @@ function feedBody(over: Record<string, unknown> = {}): unknown {
   };
 }
 
-function feed(over: Record<string, unknown> = {}): AttentionFeedResponse {
-  return AttentionFeedResponseSchema.parse(feedBody(over));
+function feed(over: Record<string, unknown> = {}): ReturnType<typeof parseFeed> {
+  return parseFeed(feedBody(over));
 }
 
 describe("buildAttentionDataset", () => {
@@ -107,7 +106,7 @@ describe("buildAttentionDataset", () => {
   test("a bucket's failed sources are joined into its row", () => {
     const body = feedBody() as { buckets: Array<Record<string, unknown>> };
     body.buckets[1] = { ...body.buckets[1], sourcesOk: false, sourceErrors: ["gh down", "redis down"] };
-    const row = buildAttentionDataset(AttentionFeedResponseSchema.parse(body)).sections.buckets[1];
+    const row = buildAttentionDataset(parseFeed(body)).sections.buckets[1];
     assert.equal(row.sourcesOk, "no");
     assert.equal(row.sourceErrors, "gh down; redis down");
   });
