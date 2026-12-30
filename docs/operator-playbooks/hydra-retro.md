@@ -123,7 +123,7 @@ still drill-worthy: its drill material is run-level, not transcripts (step 3).
 **Clean bundle (issue #5406).** When the fetched bundle folds clean (the fold in
 `src/autopilot/turn-snapshot/afk-frontier.ts` finds no drill material,
 live-run signal set skipped) yet you were dispatched, read `observability.retro` from
-`/tmp/hydra-autopilot-snapshot.json` and record `drillableSignalKey` with
+`/tmp/hydra-autopilot-snapshot.json` and record the `candidate` with its `drillableSignalKey` and
 `drillableReason` in the artifact (or "weekly override" if that was the arm), so
 a wasted dispatch names its own cause. A `fail-open-*` reason means the
 snapshot's collector could not prove the bundle clean (a `retroBundle` degraded
