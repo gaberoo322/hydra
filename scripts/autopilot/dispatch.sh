@@ -497,21 +497,40 @@ print(json.dumps(body))
     # Same HYDRA_API_BASE / HYDRA_BASE_URL / HYDRA_API resolution as cycle-record
     # (#2635): a single env var isolates every arming write in tests, and the
     # bare-origin base needs the /api segment appended on the curl fallback.
-    if command -v hydra >/dev/null 2>&1; then
-      HYDRA_BASE_URL="${HYDRA_API_BASE:-${HYDRA_BASE_URL:-http://localhost:4000}}" \
-        hydra raw POST /holdback/pending --json "$payload" >/dev/null 2>&1 || {
-        echo "[autopilot] dispatch: holdback-pending post failed for pr=$pr_number (non-fatal — merge already armed)" >&2
-      }
-    else
-      if [ -n "${HYDRA_API_BASE:-}" ]; then
-        holdback_pending_url="${HYDRA_API_BASE}/api/holdback/pending"
+    holdback_post_once() {
+      if command -v hydra >/dev/null 2>&1; then
+        HYDRA_BASE_URL="${HYDRA_API_BASE:-${HYDRA_BASE_URL:-http://localhost:4000}}" \
+          hydra raw POST /holdback/pending --json "$payload" >/dev/null 2>&1
       else
-        holdback_pending_url="${HYDRA_API:-http://localhost:4000/api}/holdback/pending"
+        if [ -n "${HYDRA_API_BASE:-}" ]; then
+          holdback_pending_url="${HYDRA_API_BASE}/api/holdback/pending"
+        else
+          holdback_pending_url="${HYDRA_API:-http://localhost:4000/api}/holdback/pending"
+        fi
+        curl -fsS -X POST -H "Content-Type: application/json" \
+          --data "$payload" \
+          "$holdback_pending_url" >/dev/null 2>&1
       fi
-      curl -fsS -X POST -H "Content-Type: application/json" \
-        --data "$payload" \
-        "$holdback_pending_url" >/dev/null 2>&1 || {
-        echo "[autopilot] dispatch: holdback-pending curl failed for pr=$pr_number (non-fatal — merge already armed)" >&2
+    }
+    if [ "${HOLDBACK_PENDING_STRICT:-}" = "1" ]; then
+      # Strict mode (the in-session sprint path): retry the POST so it rides out
+      # the service restart after a merge deploy, and exit non-zero when the
+      # enrolment never landed. Count and delay are env-overridable so a test
+      # runs without sleeping; the playbook states neither number.
+      holdback_attempts="${HOLDBACK_PENDING_RETRY_ATTEMPTS:-12}"
+      holdback_delay="${HOLDBACK_PENDING_RETRY_DELAY_SEC:-10}"
+      holdback_try=1
+      until holdback_post_once; do
+        if [ "$holdback_try" -ge "$holdback_attempts" ]; then
+          echo "[autopilot] dispatch: holdback-pending NOT enrolled for pr=$pr_number after $holdback_try attempts (strict)" >&2
+          exit 1
+        fi
+        holdback_try=$((holdback_try + 1))
+        sleep "$holdback_delay"
+      done
+    else
+      holdback_post_once || {
+        echo "[autopilot] dispatch: holdback-pending post failed for pr=$pr_number (non-fatal — merge already armed)" >&2
       }
     fi
     ;;
@@ -523,6 +542,11 @@ Usage:
   dispatch.sh holdback-pending <pr_number> <tier> <cycle_id> [anchor_type] [worktree_branch]
 
 Environment:
+  HOLDBACK_PENDING_STRICT=1
+                        holdback-pending retries the POST and exits non-zero
+                        when the enrolment never landed (default: one attempt,
+                        failure logged, exit 0). Attempts and delay come from
+                        HOLDBACK_PENDING_RETRY_ATTEMPTS / HOLDBACK_PENDING_RETRY_DELAY_SEC.
   HYDRA_AUTOPILOT_LOG   Path to the nightly run log
                         (default /tmp/hydra-autopilot-nightly.log)
   HYDRA_API             Base URL for the orchestrator API

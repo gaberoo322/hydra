@@ -256,3 +256,101 @@ describe("dispatch.sh holdback-pending → arms the pending-enroll registry (iss
     assert.equal(mockBodyCount(), beforeCount, "no POST fires on a malformed prNumber");
   });
 });
+
+describe("dispatch.sh holdback-pending strict mode retries and fails loud", () => {
+  let dir: string;
+  let binDir: string;
+  let mock: ChildProcess;
+  let base: string;
+
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "dispatch-holdback-strict-"));
+    binDir = join(dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const mockScript = join(dir, "mock.mjs");
+    // Refuses the first N requests (N from argv, -1 = always), then answers 200; GET /count reports the request count.
+    writeFileSync(
+      mockScript,
+      [
+        `import { createServer } from "node:http";`,
+        `let seen = 0;`,
+        `let failFirst = 0;`,
+        `const s = createServer((req, res) => {`,
+        `  req.resume();`,
+        `  req.on("end", () => {`,
+        `    if (req.url === "/count") { res.end(String(seen)); return; }`,
+        `    if (req.url.startsWith("/fail/")) { failFirst = Number(req.url.slice(6)); seen = 0; res.end("ok"); return; }`,
+        `    seen++;`,
+        `    const refuse = failFirst < 0 || seen <= failFirst;`,
+        `    res.writeHead(refuse ? 503 : 200, { "Content-Type": "application/json" });`,
+        `    res.end("{}");`,
+        `  });`,
+        `});`,
+        `s.listen(0, "127.0.0.1", () => { process.stdout.write(String(s.address().port)); });`,
+      ].join("\n"),
+      "utf-8",
+    );
+    mock = spawn("node", [mockScript], { stdio: ["ignore", "pipe", "inherit"] });
+    const port = await new Promise<string>((res, rej) => {
+      let buf = "";
+      mock.stdout!.on("data", (d) => {
+        buf += String(d);
+        if (buf.trim()) res(buf.trim());
+      });
+      mock.on("error", rej);
+      setTimeout(() => rej(new Error("mock did not report a port in time")), 5000);
+    });
+    base = `http://127.0.0.1:${port}`;
+  });
+
+  after(() => {
+    mock?.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function curlText(path: string): string {
+    const r = spawnSync("curl", ["-s", `${base}${path}`], { encoding: "utf-8", timeout: 5000 });
+    return r.stdout ?? "";
+  }
+
+  function arm(failFirst: number, env: Record<string, string>): { status: number; stderr: string; requests: number } {
+    curlText(`/fail/${failFirst}`);
+    const keptDirs = (process.env.PATH ?? "").split(":").filter((d) => d && !existsSync(join(d, "hydra")));
+    const e = { ...process.env, PATH: [binDir, ...keptDirs].join(":") } as Record<string, string>;
+    delete e.HYDRA_API_BASE;
+    delete e.HYDRA_BASE_URL;
+    delete e.HOLDBACK_PENDING_STRICT;
+    e.HYDRA_API = `${base}/api`;
+    Object.assign(e, env);
+    const r = spawnSync("bash", [SCRIPT, "holdback-pending", "5151", "2", "epic-sprint-1"], { env: e, encoding: "utf-8", timeout: 15_000 });
+    return { status: r.status ?? -1, stderr: r.stderr ?? "", requests: Number(curlText("/count")) };
+  }
+
+  const FAST = { HOLDBACK_PENDING_RETRY_ATTEMPTS: "3", HOLDBACK_PENDING_RETRY_DELAY_SEC: "0" };
+
+  test("strict mode lands on the first try with one request and exit 0", () => {
+    const r = arm(0, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    assert.equal(r.status, 0);
+    assert.equal(r.requests, 1);
+  });
+
+  test("strict mode retries a refused attempt and exits 0 once it lands", () => {
+    const r = arm(1, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    assert.equal(r.status, 0);
+    assert.equal(r.requests, 2);
+  });
+
+  test("strict mode that never lands exits non-zero and names the PR on stderr", () => {
+    const r = arm(-1, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    assert.notEqual(r.status, 0);
+    assert.equal(r.requests, 3);
+    assert.match(r.stderr, /NOT enrolled for pr=5151/);
+  });
+
+  test("with the strict switch unset a refused POST is one attempt, logged, exit 0", () => {
+    const r = arm(-1, FAST);
+    assert.equal(r.status, 0);
+    assert.equal(r.requests, 1);
+    assert.match(r.stderr, /non-fatal/);
+  });
+});

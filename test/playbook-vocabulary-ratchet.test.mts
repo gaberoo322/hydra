@@ -112,6 +112,11 @@ const SHAPE_FIXTURES = {
       miss: "```bash\nnpx tsx scripts/lifecycle.ts file --title t\n```",
     },
   },
+  "inline-write-curl": {
+    hit: "Enrol with `curl -X POST localhost:4000/x`.",
+    miss: "Probe with `curl -s localhost:4000/x`.",
+    fenced: { hit: "```bash\ncurl -X POST localhost:4000/x\n```", miss: "```bash\ncurl -s localhost:4000/x\n```" },
+  },
   "base-branch-literal": { hit: "Branch off `origin/main` first.", miss: "Branch off the base branch first." },
   "target-vocab": { hit: "Render the four-tab PortfolioShellNav.", miss: "Render the Target's navigation." },
 } satisfies Record<Shape, ShapeFixture>;
@@ -493,6 +498,45 @@ describe("playbook-vocabulary-ratchet: the count-before-const shape", () => {
   test("a fenced block and a Historical: line are skipped", () => {
     assert.deepEqual(cnt(["```text", "six EMIT_CAP", "```"].join("\n")), []);
     assert.deepEqual(cnt("Historical: six EMIT_CAP"), []);
+  });
+});
+
+describe("playbook-vocabulary-ratchet: the inline-write-curl shape", () => {
+  const iwc = (text: string): string[] => hits(text, "inline-write-curl");
+
+  test("a write method flag in a code span is a hit, clustered and equals forms included", () => {
+    assert.deepEqual(iwc("Run `curl -X POST x`, `curl -sX PUT x`, `curl --request=DELETE x` and `curl -XPATCH x`."), [
+      "1 inline-write-curl `curl -X POST x`",
+      "1 inline-write-curl `curl -sX PUT x`",
+      "1 inline-write-curl `curl --request=DELETE x`",
+      "1 inline-write-curl `curl -XPATCH x`",
+    ]);
+  });
+
+  test("a request-body flag in a code span is a hit", () => {
+    assert.deepEqual(iwc("Run `curl -d '{}' x`, `curl --data-binary @f x`, `curl --json '{}' x` and `curl -F a=b x`."), [
+      "1 inline-write-curl `curl -d '{}' x`",
+      "1 inline-write-curl `curl --data-binary @f x`",
+      "1 inline-write-curl `curl --json '{}' x`",
+      "1 inline-write-curl `curl -F a=b x`",
+    ]);
+  });
+
+  test("a retry flag in a code span is a hit even on a GET", () => {
+    assert.deepEqual(iwc("Wait with `curl -sf --retry-connrefused x`."), ["1 inline-write-curl `curl -sf --retry-connrefused x`"]);
+  });
+
+  test("a table cell is scanned", () => {
+    assert.equal(iwc("| `wait` | `curl --retry 5 x`; re-enter |").length, 1);
+  });
+
+  test("a read-only curl span is silent", () => {
+    assert.deepEqual(iwc("Probe with `curl -s localhost:4000/api/health` and `curl -sf -X GET x`."), []);
+  });
+
+  test("a writing curl in a fenced block is silent, and a span without curl is silent", () => {
+    assert.deepEqual(iwc("```bash\ncurl -X POST x -d '{}' --retry 3\n```"), []);
+    assert.deepEqual(iwc("Use `gh -X POST` and `wget -d`."), []);
   });
 });
 

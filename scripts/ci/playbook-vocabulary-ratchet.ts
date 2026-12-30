@@ -271,6 +271,27 @@ function matchSymbolCites(line: string): string[] {
   return out;
 }
 
+/** A backtick code span; the inline-write-curl shape reads each span on its own. */
+const CODE_SPAN_RE = /`([^`\n]+)`/g;
+const CURL_WORD_RE = /\bcurl\b/;
+/** A write method flag: `-X POST`, `-XPOST`, a clustered `-sX POST`, `--request=DELETE`. */
+const CURL_WRITE_METHOD_RE = /(?<!\S)(?:-[A-Za-z]*X\s*|--request[\s=]+)['"]?(?:POST|PUT|PATCH|DELETE)\b/i;
+/** A request-body flag: `-d`, a clustered `-sd`, `--data` and its `--data-*` forms, `--json`, `-F`, `--form`. */
+const CURL_BODY_FLAG_RE = /(?<!\S)(?:-[A-Za-z]*[dF](?=[\s=]|$)|--data[\w-]*|--json|--form\b)/;
+/** A retry flag: any `--retry*` flag. */
+const CURL_RETRY_FLAG_RE = /(?<!\S)--retry[\w-]*/;
+
+/** inline-write-curl: one hit per prose code span holding a `curl` that writes (method or body flag) or retries. */
+function matchInlineWriteCurl(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(CODE_SPAN_RE)) {
+    const span = m[0];
+    if (!CURL_WORD_RE.test(span)) continue;
+    if (CURL_WRITE_METHOD_RE.test(span) || CURL_BODY_FLAG_RE.test(span) || CURL_RETRY_FLAG_RE.test(span)) out.push(span);
+  }
+  return out;
+}
+
 /** Every shape decided from one line, one entry each; findHits walks this table. */
 export const LINE_SHAPES = [
   /** status: a status or history phrase: "not yet", "currently", "formerly", "no longer", "used to", "until #N", a rollout label. */
@@ -337,6 +358,13 @@ export const LINE_SHAPES = [
     where: "prose",
     match: fromRegex(EXIT_CODE_RE),
     help: "exit-code: say what a non-zero exit means, or name the script that owns the code, instead of copying the digit (STD-PLAYBOOK-POINT-DONT-RESTATE).",
+  },
+  /** inline-write-curl: a prose code span holding a `curl` with a write method (`-X POST`), a request-body flag (`-d`, `--data*`, `--json`, `-F`) or a retry flag (`--retry*`), table cells included (not in a fenced block). The hit phrase is the span. */
+  {
+    shape: "inline-write-curl",
+    where: "prose",
+    match: matchInlineWriteCurl,
+    help: "inline-write-curl: move the call into a tested script that owns the retry tuning and what a non-zero exit means, and name the script (STD-PLAYBOOK-LOGIC-IN-SCRIPTS).",
   },
   /** base-branch-literal: a hardcoded base-branch name (`origin/main`, a `main` code span, `--base main`, `branch=main`, `origin main`, `checkout main`); a Target playbook reads the seam's TARGET_BASE_BRANCH instead. Scanned on every line, fenced or not. */
   {

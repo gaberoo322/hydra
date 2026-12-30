@@ -53,7 +53,7 @@ curl -s localhost:4000/api/autopilot/paused
   - `git push https://github.com/gaberoo322/hydra.git HEAD:<branch>`
   - `git fetch https://github.com/gaberoo322/hydra.git +refs/heads/master:refs/remotes/origin/master`
 - Read the epic's ADR and every sub-issue (`## Files in scope`, `Blocked by`, acceptance criteria).
-- **Pause the autopilot for the sprint** (`curl -s -X POST localhost:4000/api/autopilot/paused -H 'content-type: application/json' -d '{"paused":true}'`), unless the operator keeps it live. A held claim blocks a second `dispatch` of a slice but not the rest of the autopilot: a live `qa_orch` reviews `needs-qa` sprint issues (a FAIL disarms the auto-merge), and `recover-stale.sh` re-queues old claims. If it stays live, dispatch a slice only as its agent launches and leave `blocked` labels alone.
+- **Pause the autopilot for the sprint** (`scripts/autopilot/pause.sh on`; a non-zero exit means the pause was not written, so stop and fix that before dispatching), unless the operator keeps it live. A held claim blocks a second `dispatch` of a slice but not the rest of the autopilot: a live `qa_orch` reviews `needs-qa` sprint issues (a FAIL disarms the auto-merge), and `recover-stale.sh` re-queues old claims. If it stays live, dispatch a slice only as its agent launches and leave `blocked` labels alone.
 - `~/hydra` must be on `master` (`git -C ~/hydra rev-parse --abbrev-ref HEAD`), because the QA-Override recipe loads the merge guard and line renderer from that checkout. If it isn't, run the recipe from a fresh `origin/master` worktree.
 
 ## Lifecycle moves (the seam)
@@ -155,7 +155,7 @@ The reason should be self-contained, for example:
 
 > In-session fast lane (operator-authorised, epic #E). Independent reviewer PASS at <sha>: <evidence>. Lows: <fixed / deferred to #F>.
 
-**Enrol the Outcome Holdback** exactly as the autopilot's `auto-merge` handler does: `curl -sf --retry 5 --retry-connrefused --retry-delay 10 -X POST localhost:4000/api/holdback/pending -H 'content-type: application/json' -d '{"prNumber":<N>,"tier":<T>,"cycleId":"epic-sprint-<EPIC>"}'`. The retry rides out the restart after each merge deploy; a non-zero exit means not enrolled, so report it in Step 7. The merge watcher enrols it when the PR lands. Without this call, sprint merges skip the regression watch that ADR-0015 requires.
+**Enrol the Outcome Holdback** with the autopilot's own subcommand in strict mode: `scripts/autopilot/dispatch.sh holdback-pending <N> <T> epic-sprint-<EPIC>`, with the strict switch that `scripts/autopilot/dispatch.sh help` names set in that call's environment. Strict mode retries across the restart after each merge deploy; a non-zero exit means not enrolled, so report it in Step 7. The merge watcher enrols it when the PR lands. Without this call, sprint merges skip the regression watch that ADR-0015 requires.
 
 Then start a background watcher. It checks every 90s and exits on `MERGED`, `DIRTY`, a required check whose `gh pr checks --required --json bucket` is `fail` (`cancel` is rerun a few times first), or `autoMergeRequest` becoming null (a head-pinned arm drops when the head moves). `advisory-checks` is ambient red on master; read only the required checks.
 
