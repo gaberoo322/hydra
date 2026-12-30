@@ -1,0 +1,1 @@
+- docs: exempt lifecycle state names from the playbook point-dont-restate rule and point the workless-backoff guide at its code homes (#6252)

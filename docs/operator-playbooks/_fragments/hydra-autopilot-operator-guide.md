@@ -196,10 +196,10 @@ points accrued over this run's own run-start baseline**:
 
 | Idle exit | Window |
 |---|---|
-| dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC`, doubling per consecutive empty exit, capped |
+| dispatched nothing | `HYDRA_WORKLESS_BACKOFF_SEC`, grown by `worklessWindowSec` in `src/redis/workless-hint.ts` |
 | dispatched work (`dispatches > 0`) | the shorter `HYDRA_WORKLESS_BACKOFF_POSTWORK_SEC`, because new QA-able output can arrive sooner after a drain |
 
-A dispatching run resets the streak; an issue reaching `ready-for-agent` clears hint and streak. Non-idle causes stamp nothing. The gate honours whatever instant
+`endRun` in `src/autopilot/runs.ts` resets the streak; `clearWorklessOnReady` in `src/lifecycle/seam.ts` clears it. Non-idle causes stamp nothing. The gate honours whatever instant
 `reasons.worklessUntil` carries, and the hint is launcher-only: it never sets
 `allow=false` and never drains an in-flight or operator-launched session
 (ADR-0021 boundary).
