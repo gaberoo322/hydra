@@ -1,0 +1,1 @@
+- fix: bump ws to 8.23.4 to clear high-severity production advisories (#6315)
