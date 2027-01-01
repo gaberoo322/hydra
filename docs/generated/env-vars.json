@@ -221,6 +221,9 @@
           "path": "scripts/autopilot/hooks/on-subagent-tool-call.sh"
         },
         {
+          "path": "scripts/autopilot/pause.sh"
+        },
+        {
           "path": "scripts/ci/scope-check.ts"
         },
         {
@@ -1661,6 +1664,42 @@
       "inEnvExample": false,
       "source": {
         "path": "src/redis/holdback.ts"
+      }
+    },
+    {
+      "name": "HYDRA_HOLDBACK_PENDING_RETRY_ATTEMPTS",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
+      }
+    },
+    {
+      "name": "HYDRA_HOLDBACK_PENDING_RETRY_DELAY_SEC",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
+      }
+    },
+    {
+      "name": "HYDRA_HOLDBACK_PENDING_STRICT",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
       }
     },
     {
