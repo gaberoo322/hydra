@@ -92,6 +92,7 @@ async function buildPage(page: ArtifactPageDef, windowHours: number, count: numb
   try {
     cfg = readArtifactConfig(page.configPath);
   } catch (err) {
+    // intentional: not-found is the typed "unpublished" outcome; any other error goes through failedRow, which logs it under the page id
     if (errorCode(err) === "not-found") return { page: page.id, status: "unpublished" };
     return failedRow(page, err, log);
   }
@@ -101,6 +102,7 @@ async function buildPage(page: ArtifactPageDef, windowHours: number, count: numb
     writeFileSync(dataFile, JSON.stringify(built.data, null, 1));
     return { page: page.id, status: "built", artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId, dataFile, summary: built.summary };
   } catch (err) {
+    // intentional: failedRow logs the error under the page id and records it in the row
     return failedRow(page, err, log);
   }
 }

@@ -91,6 +91,7 @@
   "reader\ttest/api-500-catch-ratchet.test.mts\tinvariant-lint": 1,
   "reader\ttest/api-tier-router.test.mts\tgrandfathered": 1,
   "reader\ttest/api-versions.test.mts\tgrandfathered": 1,
+  "reader\ttest/artifact-page.test.mts\tinvariant-lint": 1,
   "reader\ttest/attention-calibration.test.mts\tgrandfathered": 1,
   "reader\ttest/attention-target-bucket.test.mts\tgrandfathered": 1,
   "reader\ttest/attention.test.mts\tgrandfathered": 1,
