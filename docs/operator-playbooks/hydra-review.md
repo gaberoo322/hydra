@@ -468,13 +468,12 @@ dispatch — a dev failure naming its dispatching session — include a deep-lin
 line in the summary text:
 
 ```
-- transcript: http://localhost:4000/dispatch/<sessionId>/transcript
+- transcript: http://localhost:4000/api/dispatches/<sessionId>/transcript
 ```
 
 `<sessionId>` is the harness session id (the unified active-dispatch row's `id`
-for `source === "subagent"`). It resolves a known dispatch even after its row
-expires from the Now page; a registered dispatch whose JSONL was cleaned up
-renders a "transcript not available" state, never a 500. One line per referenced
+for `source === "subagent"`). The line is the API route, not a dashboard page;
+`src/api/dispatches.ts` owns how a dispatch resolves. One line per referenced
 dispatch; omit it for rows with none.
 
 Explore the codebase before asking obvious questions.

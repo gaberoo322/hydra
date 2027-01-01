@@ -12,8 +12,8 @@ import type { ApiRequestRow } from "../schemas/otel.ts";
 
 export const FIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const FIT_NULL_REASONS = ["meter-unavailable", "window-unknown", "ledger-empty", "no-utilization"] as const;
-export type FitNullReason = (typeof FIT_NULL_REASONS)[number];
+const FIT_NULL_REASONS = ["meter-unavailable", "window-unknown", "ledger-empty", "no-utilization"] as const;
+type FitNullReason = (typeof FIT_NULL_REASONS)[number];
 
 export interface FitMeter {
   /** The meter's seven-day utilization percent. */

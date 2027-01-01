@@ -176,6 +176,7 @@
         "CONTEXT-MAP.md",
         "CONTEXT.md",
         "README.md",
+        "config/orchestrator/architecture-review.md",
         "config/orchestrator/vision.md",
         "docs/adr/0007-decision-brain-orchestration.md",
         "docs/adr/0008-design-concept-gate.md",
@@ -450,6 +451,7 @@
       "readWhen": "Proposing multi-target or \"make it general\" work, or asking which Target is the crucible and why.",
       "citedBy": [
         "CONTEXT-MAP.md",
+        "config/orchestrator/architecture-review.md",
         "config/orchestrator/vision.md",
         "docs/adr/0025-target-operate-layer-single-realm-incident-skill.md",
         "docs/adr/0026-target-manifest.md",
@@ -1287,7 +1289,6 @@
       "readWhen": "Touching hydra-qa depth/fan-out, reviewer commits, `CODING_STANDARDS.md`, the one-way-door detector, or the review-findings retro.",
       "citedBy": [
         "CONTEXT-MAP.md",
-        "config/orchestrator/architecture-review.md",
         "docs/operator-playbooks/hydra-autopilot.md",
         "docs/operator-playbooks/hydra-qa.md",
         "docs/operator-playbooks/hydra-retro.md",
@@ -1350,6 +1351,7 @@
         "CONTEXT-MAP.md",
         "CONTEXT.md",
         "README.md",
+        "config/orchestrator/architecture-review.md",
         "config/orchestrator/vision.md",
         "docs/adr/0002-single-target-per-orchestrator-instance.md",
         "docs/adr/0003-terminal-goal-hierarchy.md",

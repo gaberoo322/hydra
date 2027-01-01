@@ -132,7 +132,7 @@ Authoring standard for `docs/operator-playbooks/` and its fragments. A shrink-on
 
 ### STD-PLAYBOOK-POINT-DONT-RESTATE
 
-Name where a fact lives (the dispatch-class taxonomy, a script's help output) and read it at run time. Never copy numbers, exit codes, enums, key shapes, field or symbol names, step or gate numbers or line-number cites into prose.
+Name where a fact lives (the dispatch-class taxonomy, a script's help output) and read it at run time. Never copy numbers, exit codes, enums, key shapes, field or symbol names, step or gate numbers or line-number cites into prose. A lifecycle state name (a member of the state list in `src/lifecycle/transitions.ts`) is working vocabulary, not a restated value.
 
 enforced-by: reviewer, scripts/ci/playbook-vocabulary-ratchet.ts
 
