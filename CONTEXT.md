@@ -48,6 +48,21 @@ _Avoid_: metrics, KPIs, success criteria
 The typed, schema-validated config declaring *how the builder machinery operates against this target* — the mechanical facts the orchestrator's SDLC gates read (verify/test/typecheck commands, app subdirectory, risk-critical path surface, mutation kill-floor). Lives in the **target repo** (`<workspace>/.hydra/manifest.json`), read fresh from the workspace the **Target Registry** names, so there is no orchestrator-side mirror to drift (the Target's direction docs are read the same way, from `<workspace>/.hydra/direction/`, ADR-0048 D2). The third per-target artifact alongside **Target Vision** (why the product exists) and **Target Outcomes** (what success means): the manifest is *how the machinery runs*. Distinct from the **Target Registry**, which bootstraps *where the target is* and what host resources it gets (repo, workspace, web URL, CI runner) — read by the long-running service, before/without any in-workspace file read. The boundary: manifest = build/gate facts read in the workspace; registry = identity + infra read by the service. Domain prose the playbooks read (research angles, incident families, vocabulary) is NOT the manifest — it stays in the target's own docs (`docs/agents/domain.md`, the target's `CONTEXT.md`).
 _Avoid_: config (unqualified), target config, settings
 
+**Target Interface**:
+The one file in which a **Target** describes itself to other Targets and to Hydra: its identity, its purpose, whether it places real orders, its **Outputs** and its **Pins**. Lives in the target repo at `.hydra/interface.yaml` and is versioned with the Target's releases. It is the Target's whole interface: nothing else in the repo may be relied on from outside. Every Target has one, even with no Outputs and no Pins. Hydra reads its structure and derives the dependency graph from the files, keeping no copy; the purpose text is opaque prose to Hydra. Distinct from the **Target Manifest** (how the builder machinery runs inside one Target) and the **Target Registry** (which Targets exist). Decided in wayfinder map #6263 (ticket #6270); not yet built.
+_Avoid_: target card, target contract, MCP file
+
+**Output**:
+A versioned data artifact with a schema that a **Target** publishes for other Targets, declared in its **Target Interface**. Published as a checksummed asset on a GitHub release of the Target's repo; a version is a git tag covering the Interface and every Output, and a published version never changes. The only thing another Target may depend on.
+_Avoid_: export, feed, deliverable
+
+**Pin**:
+A **Target Interface** entry naming another Target, one of its **Outputs** and the version depended on. Pins are the edges of the dependency graph, which has no cycles and in which nothing pins a Target that places real orders.
+_Avoid_: dependency (unqualified), cross-repo blocker (a different, refused mechanism)
+
+**Provider / Consumer**:
+A **Target** is a Provider where it publishes an **Output** and a Consumer where it holds a **Pin**; one Target can be both. A Provider ships first and the Consumer moves its Pin in a separate change on its own board.
+
 **Risk-Critical Surface**:
 The set of target file paths where a defect has outsized real-world consequence, so a change touching them warrants the deepest QA (Spec + adversarial reviewers) and the mutation kill-floor. A **two-level boolean** — a path is risk-critical or safe; deliberately NOT the monotonic T1→T4 **Modification Tier** ladder (which orders verification *depth*). Declared per-target as `riskCritical.surface` in the **Target Manifest**, not hardcoded in `src/`. Each target expresses the concept in its own domain: the previous target hydra-betting's risk-critical surface was its money paths (providers, execution, staking, bet-math), described as "money-critical" only in that repo's own docs — the code concept is domain-neutral.
 _Avoid_: money-critical (betting-specific; an instance of this concept, not the concept), high-blast-radius (collides with Modification Tier), critical path (overloaded with scheduling)
