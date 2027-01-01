@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bashFences } from "./_helpers/playbook-fence.mts";
 import { main, type EntryDeps } from "../scripts/artifact-page.ts";
 import { ARTIFACT_NOTICE_KIND, ARTIFACT_PAGE_STATUSES, readArtifactConfig, type ArtifactPageDef } from "../scripts/lib/artifact-page.ts";
 import { ARTIFACT_PAGES } from "../scripts/lib/artifact-page-registry.ts";
@@ -230,20 +231,22 @@ describe("committed page configs", () => {
 describe("hydra-digest publish section", () => {
   const playbook = readFileSync(join(REPO, "docs", "operator-playbooks", "hydra-digest.md"), "utf8");
   const section = playbook.slice(playbook.indexOf("### 5. Publish"), playbook.indexOf("## Variants"));
-  const parts = section.split("```bash");
-  const fences = parts.slice(1).map((chunk) => {
-    const end = chunk.indexOf("```");
-    return { body: chunk.slice(0, end), after: chunk.slice(end + 3) };
-  });
+  const fenceBodies = bashFences(section);
+  // Text between a fence's closing marker and the next fence (or the section end).
+  const afterFence = (i: number): string => {
+    const start = section.indexOf(fenceBodies[i]) + fenceBodies[i].length;
+    const next = i + 1 < fenceBodies.length ? section.indexOf(fenceBodies[i + 1]) : section.length;
+    return section.slice(start, next);
+  };
 
   test("holds one fence per entry-point mode and no other command", () => {
-    assert.equal(fences.length, 3);
-    const modes = fences.map((f) => /scripts\/artifact-page\.ts (build|patch|notify)\b/.exec(f.body)?.[1]);
+    assert.equal(fenceBodies.length, 3);
+    const modes = fenceBodies.map((f) => /scripts\/artifact-page\.ts (build|patch|notify)\b/.exec(f)?.[1]);
     assert.deepEqual(modes, ["build", "patch", "notify"]);
   });
 
   test("each fence is followed by what its non-zero exit means", () => {
-    for (const f of fences) assert.match(f.after.split("\n\n").slice(0, 2).join("\n\n"), /non-zero exit/);
+    for (let i = 0; i < fenceBodies.length; i++) assert.match(afterFence(i), /non-zero exit/, `fence ${i}`);
   });
 
   test("passes no registry page id to the entry point", () => {
