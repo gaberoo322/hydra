@@ -1,0 +1,1 @@
+- refactor: Refresh every digest artifact page through one registry and one entry point (#6314)
