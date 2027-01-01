@@ -1,7 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ORCH_BOARD_LABELS } from "../src/board-labels.ts";
 import {
@@ -18,7 +17,6 @@ import {
   type BuildDeps,
   type OpsCollectOutput,
 } from "../scripts/digest-artifact.ts";
-import { readArtifactConfig } from "../scripts/lib/artifact-page.ts";
 
 const PAGE = join(import.meta.dirname, "..", "config", "orchestrator", "digest-artifact", "index.html");
 
@@ -162,24 +160,6 @@ describe("buildDigestDataset", () => {
   });
 });
 
-describe("digest page config", () => {
-  test("accepts the committed config", () => {
-    const cfg = readArtifactConfig(DIGEST_ARTIFACT_CONFIG);
-    assert.match(cfg.artifactUrl, /^https:\/\/claude\.ai\//);
-  });
-
-  test("rejects a config whose artifactUrl is not a claude.ai link", () => {
-    const dir = mkdtempSync(join(tmpdir(), "digest-artifact-"));
-    try {
-      const path = join(dir, "artifact.json");
-      writeFileSync(path, JSON.stringify({ artifactUrl: "https://example.com", datasetId: "digest" }));
-      assert.throws(() => readArtifactConfig(path), (err: { code?: string }) => err.code === "invalid-argument");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("page source", () => {
   const page = readFileSync(PAGE, "utf8");
 
@@ -210,7 +190,7 @@ describe("page source", () => {
   });
 
   test("every section is read from the dataset id the config names", () => {
-    const { datasetId } = readArtifactConfig(DIGEST_ARTIFACT_CONFIG);
+    const { datasetId } = JSON.parse(readFileSync(DIGEST_ARTIFACT_CONFIG, "utf8")) as { datasetId: string };
     const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
     assert.ok(inputs.length > 0, "the page declares section calcs");
     assert.deepEqual([...new Set(inputs)], [datasetId]);

@@ -4,9 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, type EntryDeps } from "../scripts/artifact-page.ts";
-import { ARTIFACT_NOTICE_KIND, ARTIFACT_PAGE_STATUSES, type ArtifactPageDef } from "../scripts/lib/artifact-page.ts";
+import { ARTIFACT_NOTICE_KIND, ARTIFACT_PAGE_STATUSES, readArtifactConfig, type ArtifactPageDef } from "../scripts/lib/artifact-page.ts";
 import { ARTIFACT_PAGES } from "../scripts/lib/artifact-page-registry.ts";
-import { NotFoundError } from "../src/errors.ts";
 
 const REPO = join(import.meta.dirname, "..");
 const BLOB = `/_blob/${"a".repeat(32)}`;
@@ -97,7 +96,7 @@ describe("artifact-page build", () => {
 
   test("a not-found thrown inside a page's own build is failed, never unpublished", () =>
     withRig(async (rig) => {
-      const page = rig.page("a", { build: async () => { throw new NotFoundError("a route the page reads is gone"); } });
+      const page = rig.page("a", { build: async () => { throw Object.assign(new Error("a route the page reads is gone"), { code: "not-found" }); } });
       const rows = rowsOf(await main(["build", "--refreshed-by", "/wf"], rig.deps([page])));
       assert.deepEqual(rows, [{ page: "a", status: "failed", error: { code: "not-found", message: "a route the page reads is gone" } }]);
     }));
@@ -218,4 +217,25 @@ describe("artifact page registry", () => {
       for (const p of ARTIFACT_PAGES) assert.ok(!text.includes(p.script), `${f} names ${p.script}`);
     }
   });
+});
+
+describe("readArtifactConfig", () => {
+  test("accepts a config with a claude.ai address and a dataset id", () =>
+    withRig(async (rig) => {
+      assert.deepEqual(readArtifactConfig(rig.page("a").configPath), { artifactUrl: "https://claude.ai/artifact/a", datasetId: "a-data" });
+    }));
+
+  test("a missing file throws not-found naming the file, a non-JSON one invalid-argument", () =>
+    withRig(async (rig) => {
+      const missing = rig.page("m", {}, "missing").configPath;
+      assert.throws(() => readArtifactConfig(missing), (err: { code?: string; message?: string }) => err.code === "not-found" && (err.message ?? "").includes(missing));
+      assert.throws(() => readArtifactConfig(rig.page("b", {}, "bad").configPath), (err: { code?: string }) => err.code === "invalid-argument");
+    }));
+
+  test("an artifactUrl that is not a claude.ai link throws invalid-argument", () =>
+    withRig(async (rig) => {
+      const path = join(rig.dir, "off-site.json");
+      writeFileSync(path, JSON.stringify({ artifactUrl: "https://example.com", datasetId: "d" }));
+      assert.throws(() => readArtifactConfig(path), (err: { code?: string }) => err.code === "invalid-argument");
+    }));
 });
