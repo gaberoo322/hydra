@@ -7,23 +7,16 @@
  * It replaces the dashboard's Builder health view for a reader on a phone
  * (ADR-0049 Decision 4, slice 2).
  *
- *   build [--out <data.json>]
- *     Makes exactly two reads, GET /api/builder-health and GET
- *     /api/autopilot/class-stats (base URL from HYDRA_API_URL, default the local
- *     service), with no window query so every metric uses the route's own PR cap and
- *     look-back (the ones the recorded baselines were measured with). Writes the
- *     data file (to a fresh temp directory unless --out names one) and prints
- *     {artifactUrl, datasetId, dataFile, summary} as JSON. All-null slots, an empty
- *     class list and a degraded board are valid answers and still build; an
- *     unreachable service, a non-200 answer or a body that is not the route's body
- *     exits non-zero and writes nothing, so the published page stays as it was.
- *   patch --blob-url </_blob/<32 hex>>
- *     Prints the dataset fields to merge into the page's dataset once the data file
- *     is uploaded, as JSON.
- *   notify [--summary <one line>]
- *     Sends the page's link to the operator's phone as an Operator Channel notice and
- *     prints the channel's result as JSON. A delivery problem is in the printed
- *     result, never a non-zero exit.
+  * This module has no CLI: it exports the page's `ArtifactPageDef` (registered in
+ * `scripts/lib/artifact-page-registry.ts`) and `scripts/artifact-page.ts` builds,
+ * patches and notifies it like every page. Its build makes exactly two reads, GET
+ * /api/builder-health and GET /api/autopilot/class-stats (base URL from
+ * HYDRA_API_URL, default the local service), with no window query so every metric
+ * uses the route's own PR cap and look-back (the ones the recorded baselines were
+ * measured with). All-null slots, an empty class list and a degraded board are
+ * valid answers and still build; an unreachable service, a non-200 answer or a body
+ * that is not the route's body throws and writes nothing, so the published page
+ * stays as it was. The build's summary is a one-line notice summary.
  *
  * Values are the routes'. "Over time" is two dated points per metric: the current
  * window and the recorded baseline, nothing in between, no history kept. Derived
@@ -39,19 +32,14 @@
  * The page's committed source is config/orchestrator/builder-health-artifact/index.html;
  * its address and dataset id are in config/orchestrator/builder-health-artifact/artifact.json.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import type { BuilderHealthScorecard } from "../src/aggregators/builder-health.ts";
 import type { ClassScoreboard, ClassStat } from "../src/autopilot/class-stats-math.ts";
-import { HydraError, InvalidArgumentError } from "../src/errors.ts";
+import { HydraError } from "../src/errors.ts";
 import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
-import { OperatorChannel } from "../src/operator-channel/index.ts";
-import { closeRedisConnections } from "../src/redis/connection.ts";
-import { ARTIFACT_NOTICE_KIND, blobDatasetPatch, readArtifactConfig, type ArtifactConfig } from "./lib/artifact-page.ts";
-import { isEntrypoint } from "./lib/entrypoint.mjs";
+import type { ArtifactBuildOptions, ArtifactPageBuild, ArtifactPageDef } from "./lib/artifact-page.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BUILDER_HEALTH_ARTIFACT_CONFIG = join(REPO_ROOT, "config", "orchestrator", "builder-health-artifact", "artifact.json");
@@ -248,26 +236,15 @@ export function summaryLine(data: BuilderHealthDataFile): string {
   return `${part("review rounds", find("reviewRoundsPerMergedPr"))}, ${part("rescues", find("operatorRescuesPerMergedPr"))}, over ${volume === null ? "no recorded" : volume} merged PRs`;
 }
 
-/** The dataset fields that point the page at an uploaded data file. */
-export function datasetPatch(blobUrl: string, now: Date): Record<string, unknown> {
-  return blobDatasetPatch(blobUrl, now, { dataFileName: DATA_FILE_NAME, updatedBy: "/hydra-digest" });
-}
-
-/** Read and check the Builder Health artifact config. */
-export function readConfig(path: string = BUILDER_HEALTH_ARTIFACT_CONFIG): ArtifactConfig {
-  return readArtifactConfig(path);
-}
-
 /** One HTTP answer: the status code and the body text. */
 export interface HttpAnswer {
   status: number;
   body: string;
 }
 
-/** The live reads `build` makes and the channel `notify` reports to; tests pass fakes. */
+/** The live read `build` makes; tests pass fakes. */
 export interface BuilderHealthDeps {
   fetchJson: (url: string) => Promise<HttpAnswer>;
-  notify: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
 }
 
 /** The scorecard read took about 19 s against the live service; the timeout sits well above that. */
@@ -278,7 +255,6 @@ export const liveDeps: BuilderHealthDeps = {
     const res = await fetch(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     return { status: res.status, body: await res.text() };
   },
-  notify: (kind, payload) => new OperatorChannel().report(kind, payload),
 };
 
 async function readRoute(baseUrl: string, path: string, deps: BuilderHealthDeps): Promise<Record<string, unknown>> {
@@ -311,47 +287,19 @@ export async function readBoth(baseUrl: string, deps: BuilderHealthDeps): Promis
   return { card: card as unknown as BuilderHealthScorecard, board };
 }
 
-const USAGE = [
-  "Usage:",
-  "  npx tsx scripts/builder-health-artifact.ts build [--out <data.json>]",
-  "  npx tsx scripts/builder-health-artifact.ts patch --blob-url </_blob/<id>>",
-  "  npx tsx scripts/builder-health-artifact.ts notify [--summary <one line>]",
-].join("\n");
-
-/** Run one CLI mode and return what it prints. */
-export async function main(
-  argv: string[],
-  deps: BuilderHealthDeps = liveDeps,
-  configPath: string = BUILDER_HEALTH_ARTIFACT_CONFIG,
-): Promise<Record<string, unknown>> {
-  const [mode, ...rest] = argv;
-  const { values } = parseArgs({
-    args: rest,
-    options: { out: { type: "string" }, "blob-url": { type: "string" }, summary: { type: "string" } },
-  });
-  if (mode === "build") {
-    const cfg = readConfig(configPath);
-    const { card, board } = await readBoth(process.env.HYDRA_API_URL ?? "http://localhost:4000", deps);
-    const data = buildBuilderHealthDataset(card, board, readFileSync(fileURLToPath(import.meta.url), "utf8"));
-    const dataFile = values.out ?? join(mkdtempSync(join(tmpdir(), "hydra-builder-health-")), DATA_FILE_NAME);
-    writeFileSync(dataFile, JSON.stringify(data, null, 1));
-    return { artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId, dataFile, summary: summaryLine(data) };
-  }
-  if (mode === "patch") {
-    if (!values["blob-url"]) throw new InvalidArgumentError(`patch needs --blob-url\n${USAGE}`);
-    return datasetPatch(values["blob-url"], new Date());
-  }
-  if (mode === "notify") {
-    const cfg = readConfig(configPath);
-    const payload: Record<string, unknown> = { name: "Hydra builder health", url: cfg.artifactUrl };
-    if (values.summary) payload.summary = values.summary;
-    return { kind: ARTIFACT_NOTICE_KIND, result: await deps.notify(ARTIFACT_NOTICE_KIND, payload) };
-  }
-  throw new InvalidArgumentError(`unknown mode ${JSON.stringify(mode ?? "")}\n${USAGE}`);
+/** Read both routes and shape the data file; the summary is the notice's one line. */
+export async function buildBuilderHealthPage(_opts: ArtifactBuildOptions, deps: BuilderHealthDeps = liveDeps): Promise<ArtifactPageBuild> {
+  const { card, board } = await readBoth(process.env.HYDRA_API_URL ?? "http://localhost:4000", deps);
+  const data = buildBuilderHealthDataset(card, board, readFileSync(fileURLToPath(import.meta.url), "utf8"));
+  return { data, summary: summaryLine(data) };
 }
 
-if (isEntrypoint(import.meta.url)) {
-  main(process.argv.slice(2))
-    .then((out) => process.stdout.write(JSON.stringify(out) + "\n"))
-    .finally(() => closeRedisConnections());
-}
+export const BUILDER_HEALTH_PAGE: ArtifactPageDef = {
+  id: "builder-health",
+  script: "scripts/builder-health-artifact.ts",
+  configPath: BUILDER_HEALTH_ARTIFACT_CONFIG,
+  dataFileName: DATA_FILE_NAME,
+  noticeName: "Hydra builder health",
+  refreshedBy: "/hydra-digest",
+  build: (opts) => buildBuilderHealthPage(opts),
+};

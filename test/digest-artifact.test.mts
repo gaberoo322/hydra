@@ -1,7 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ORCH_BOARD_LABELS } from "../src/board-labels.ts";
 import {
@@ -11,12 +10,10 @@ import {
   WAITING_LANES,
   buildDigestDataset,
   DIGEST_COLLECTORS,
-  DIGEST_NOTICE_KIND,
-  datasetPatch,
+  DIGEST_PAGE,
+  buildDigestPage,
   issueByPr,
   kindOf,
-  main,
-  readConfig,
   type BuildDeps,
   type OpsCollectOutput,
 } from "../scripts/digest-artifact.ts";
@@ -163,38 +160,6 @@ describe("buildDigestDataset", () => {
   });
 });
 
-describe("datasetPatch", () => {
-  test("points the dataset at the uploaded file and stamps the update time", () => {
-    const patch = datasetPatch("/_blob/0123456789abcdef0123456789abcdef", new Date("2026-12-14T19:00:00Z"));
-    assert.deepEqual(patch, {
-      source: { kind: "file", url: "/_blob/0123456789abcdef0123456789abcdef", name: DATA_FILE_NAME, format: "json" },
-      updated: { at: "2026-12-14T19:00:00.000Z", by: "/hydra-digest" },
-    });
-  });
-
-  test("rejects an address that is not an uploaded-file address", () => {
-    assert.throws(() => datasetPatch("https://example.com/x.json", new Date()), (err: { code?: string }) => err.code === "invalid-argument");
-  });
-});
-
-describe("readConfig", () => {
-  test("accepts the committed config", () => {
-    const cfg = readConfig();
-    assert.match(cfg.artifactUrl, /^https:\/\/claude\.ai\//);
-  });
-
-  test("rejects a config whose artifactUrl is not a claude.ai link", () => {
-    const dir = mkdtempSync(join(tmpdir(), "digest-artifact-"));
-    try {
-      const path = join(dir, "artifact.json");
-      writeFileSync(path, JSON.stringify({ artifactUrl: "https://example.com", datasetId: "digest" }));
-      assert.throws(() => readConfig(path), (err: { code?: string }) => err.code === "invalid-argument");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("page source", () => {
   const page = readFileSync(PAGE, "utf8");
 
@@ -225,63 +190,41 @@ describe("page source", () => {
   });
 
   test("every section is read from the dataset id the config names", () => {
-    const { datasetId } = readConfig(DIGEST_ARTIFACT_CONFIG);
+    const { datasetId } = JSON.parse(readFileSync(DIGEST_ARTIFACT_CONFIG, "utf8")) as { datasetId: string };
     const inputs = [...page.matchAll(/dash\.calc\('[a-z_]+', \{ inputs: \['([A-Za-z0-9_-]+)'\]/g)].map((m) => m[1]);
     assert.ok(inputs.length > 0, "the page declares section calcs");
     assert.deepEqual([...new Set(inputs)], [datasetId]);
   });
 });
 
-describe("main", () => {
-  test("build asks for every collector the data file reads", () => {
+describe("buildDigestPage", () => {
+  test("asks for every collector the data file reads", () => {
     const read = Object.keys(collect().collectors).sort();
     assert.deepEqual([...DIGEST_COLLECTORS].sort(), read);
   });
 
-  test("build collects over the requested window and writes the data file where --out says", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "digest-artifact-"));
-    try {
-      const seen: number[] = [];
-      const deps: BuildDeps = {
-        collect: async (hours, count) => { seen.push(hours, count); return collect(); },
-        gitLog: async (hours) => { seen.push(hours); return GIT_LOG; },
-        notify: async () => ({}),
-      };
-      const out = join(dir, "data.json");
-      const printed = await main(["build", "--window-hours", "168", "--count", "80", "--out", out], deps);
-      assert.deepEqual(printed, { ...readConfig(), dataFile: out });
-      assert.deepEqual(seen.sort((a, b) => a - b), [80, 168, 168]);
-      assert.equal(JSON.parse(readFileSync(out, "utf8")).sections.merges[0].issue, 30);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("build rejects a window that is not a positive whole number", async () => {
-    const deps: BuildDeps = { collect: async () => collect(), gitLog: async () => "", notify: async () => ({}) };
-    await assert.rejects(main(["build", "--window-hours", "0"], deps), (err: { code?: string }) => err.code === "invalid-argument");
-  });
-
-  test("notify reports the page's link as the digest notice, with the summary when given", async () => {
-    const calls: Array<[string, Record<string, unknown>]> = [];
+  test("collects over the requested window and shapes the data file from it", async () => {
+    const seen: number[] = [];
     const deps: BuildDeps = {
-      collect: async () => collect(),
-      gitLog: async () => "",
-      notify: async (kind, payload) => { calls.push([kind, payload]); return { delivered: true }; },
+      collect: async (hours, count) => { seen.push(hours, count); return collect(); },
+      gitLog: async (hours) => { seen.push(hours); return GIT_LOG; },
     };
-    const printed = await main(["notify", "--summary", "10 merged"], deps);
-    assert.deepEqual(calls, [[DIGEST_NOTICE_KIND, { name: "Hydra digest", url: readConfig().artifactUrl, summary: "10 merged" }]]);
-    assert.deepEqual(printed, { kind: DIGEST_NOTICE_KIND, result: { delivered: true } });
+    const built = await buildDigestPage({ windowHours: 168, count: 80 }, deps);
+    assert.deepEqual(seen.sort((a, b) => a - b), [80, 168, 168]);
+    assert.equal((built.data as { sections: { merges: Array<{ issue: number }> } }).sections.merges[0].issue, 30);
   });
 
-  test("notify without a summary sends only the name and link", async () => {
-    const calls: Array<Record<string, unknown>> = [];
-    const deps: BuildDeps = { collect: async () => collect(), gitLog: async () => "", notify: async (_k, p) => { calls.push(p); return {}; } };
-    await main(["notify"], deps);
-    assert.deepEqual(Object.keys(calls[0]).sort(), ["name", "url"]);
+  test("carries no summary, so the notice takes the agent-written Headline", async () => {
+    const built = await buildDigestPage({ windowHours: 24, count: 50 }, { collect: async () => collect(), gitLog: async () => "" });
+    assert.equal(built.summary, null);
   });
+});
 
-  test("an unknown mode is rejected", async () => {
-    await assert.rejects(main(["publish"]), (err: { code?: string }) => err.code === "invalid-argument");
+describe("DIGEST_PAGE", () => {
+  test("is the page /hydra-digest refreshes, with the notice name and data file the page has always used", () => {
+    assert.equal(DIGEST_PAGE.refreshedBy, "/hydra-digest");
+    assert.equal(DIGEST_PAGE.noticeName, "Hydra digest");
+    assert.equal(DIGEST_PAGE.dataFileName, DATA_FILE_NAME);
+    assert.equal(DIGEST_PAGE.configPath, DIGEST_ARTIFACT_CONFIG);
   });
 });

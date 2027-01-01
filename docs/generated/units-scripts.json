@@ -33,6 +33,18 @@
       "description": "Hydra entrypoint — starts the orchestrator and OpenAI proxy together."
     },
     {
+      "path": "scripts/artifact-page.ts",
+      "name": "artifact-page.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/artifact-page.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/artifact-page.ts — the one CLI for artifact pages."
+    },
+    {
       "path": "scripts/ast-search.ts",
       "name": "ast-search.ts",
       "execStart": null,

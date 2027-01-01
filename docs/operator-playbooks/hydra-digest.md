@@ -127,36 +127,34 @@ Print the text digest to conversation only.
 
 ### 5. Publish the visual digest
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh two pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has its own script, which shapes its data file and holds its address and dataset id: `scripts/digest-artifact.ts` for the digest page and `scripts/builder-health-artifact.ts` for the builder-health page. Run the steps below for the digest page, then again for the builder-health page; skip the builder-health page when its build reports the config missing (not published yet); any other failure on one page goes under Operator Actions Needed and never stops the other page's refresh.
+When the `Artifact` and `ArtifactData` tools are available, also refresh every page this workflow owns and send each link to the operator's phone; without them, skip this and the text digest stands alone. One entry point serves every page, and its header defines the row statuses and fields.
 
 ```bash
-cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
+cd ~/hydra && npx tsx scripts/artifact-page.ts build --refreshed-by /hydra-digest --window-hours 24
 ```
 
-Pass the same `--window-hours` as the Collect step. It runs the collectors again, writes the page's data file to a fresh temp directory, and prints the page's address, its dataset id and the data file as JSON. A non-zero exit leaves the page as it was: add the error under Operator Actions Needed and stop that page's refresh.
+Pass the same `--window-hours` as the Collect step. A non-zero exit means no page was attempted, so nothing was refreshed: add the error under Operator Actions Needed and skip the rest of this step. Otherwise it prints one row per page. Skip an unpublished row, add each failed row's error under Operator Actions Needed, and run the steps below for every built row; one page never stops another.
 
-The builder-health page builds with this call instead. It reads the builder-health and class-stats routes and prints the same fields plus a one-line `summary`.
-
-```bash
-cd ~/hydra && npx tsx scripts/builder-health-artifact.ts build
-```
-
-1. Upload the data file: `Artifact` publish with the printed address as `url`, the printed data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
-2. Print the dataset fields that point the page at that upload (for the builder-health page, use its script in place of the digest's). A non-zero exit means the address is not an upload address: copy it again from the upload result.
+1. Upload the data file: `Artifact` publish with the row's address as `url`, its data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
+2. Print the dataset fields that point the page at that upload.
 
    ```bash
-   cd ~/hydra && npx tsx scripts/digest-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
+   cd ~/hydra && npx tsx scripts/artifact-page.ts patch --page "<the row's page>" --blob-url "<the /_blob/ address the upload returned>"
    ```
 
-3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
+   A non-zero exit means the page id is unknown or the address is not an upload address: copy it again from the upload result.
+
+3. `ArtifactData` get the row's dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Send the page's link to the operator's phone: the Headline as the summary for the digest page, the printed `summary` for the builder-health page (again with its own script). It prints the channel's result; a delivery problem shows there and never exits non-zero.
+5. Send the page's link to the operator's phone, with the row's summary, or the Headline when the row has none. It prints the channel's result; a delivery problem shows there and never exits non-zero.
 
    ```bash
-   cd ~/hydra && npx tsx scripts/digest-artifact.ts notify --summary "<the Headline sentence>"
+   cd ~/hydra && npx tsx scripts/artifact-page.ts notify --page "<the row's page>" --summary "<the row's summary, or the Headline sentence>"
    ```
 
-6. Put the digest page's address on the digest's first line, so the operator can open the charts.
+   A non-zero exit means the page id is unknown or its config is unreadable: add the error under Operator Actions Needed.
+
+6. Put the address of the first published page on the digest's first line, so the operator can open the charts.
 
 ## Variants
 - `/hydra-digest` — default 24h
