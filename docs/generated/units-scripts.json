@@ -645,6 +645,18 @@
       "description": "Tool-currency check — pure logic (issue #480)."
     },
     {
+      "path": "scripts/usage-quota-artifact.ts",
+      "name": "usage-quota-artifact.ts",
+      "execStart": null,
+      "triggers": null,
+      "schedule": null,
+      "source": {
+        "path": "scripts/usage-quota-artifact.ts"
+      },
+      "kind": "ts",
+      "description": "scripts/usage-quota-artifact.ts — the data side of the Hydra Usage against quota page."
+    },
+    {
       "path": "scripts/zizmor-scan.sh",
       "name": "zizmor-scan.sh",
       "execStart": null,

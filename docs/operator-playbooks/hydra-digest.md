@@ -127,7 +127,7 @@ Print the text digest to conversation only.
 
 ### 5. Publish the visual digest
 
-When the `Artifact` and `ArtifactData` tools are available, also refresh two pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has its own script, which shapes its data file and holds its address and dataset id: `scripts/digest-artifact.ts` for the digest page and `scripts/builder-health-artifact.ts` for the builder-health page. Run the steps below for the digest page, then again for the builder-health page; skip the builder-health page when its build reports the config missing (not published yet); any other failure on one page goes under Operator Actions Needed and never stops the other page's refresh.
+When the `Artifact` and `ArtifactData` tools are available, also refresh three pages and send each link to the operator's phone; without them, skip this and the text digest stands alone. Each page has its own script, which shapes its data file and holds its address and dataset id: `scripts/digest-artifact.ts` for the digest page, `scripts/builder-health-artifact.ts` for the builder-health page and `scripts/usage-quota-artifact.ts` for the usage-against-quota page. Run the steps below for the digest page, then again for each other page; skip a page when its build reports the config missing (not published yet); any other failure on one page goes under Operator Actions Needed and never stops the other pages' refresh.
 
 ```bash
 cd ~/hydra && npx tsx scripts/digest-artifact.ts build --window-hours 24
@@ -141,8 +141,14 @@ The builder-health page builds with this call instead. It reads the builder-heal
 cd ~/hydra && npx tsx scripts/builder-health-artifact.ts build
 ```
 
+The usage page builds with this call instead. It reads the cost, cost-by-class, burn and quota routes and prints the same fields plus a one-line `summary`. A non-zero exit means the page's config is missing (not published yet: skip this page) or every read failed (report it under Operator Actions Needed); it writes no data file either way.
+
+```bash
+cd ~/hydra && npx tsx scripts/usage-quota-artifact.ts build
+```
+
 1. Upload the data file: `Artifact` publish with the printed address as `url`, the printed data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
-2. Print the dataset fields that point the page at that upload (for the builder-health page, use its script in place of the digest's). A non-zero exit means the address is not an upload address: copy it again from the upload result.
+2. Print the dataset fields that point the page at that upload (for the builder-health and usage pages, use their scripts in place of the digest's). A non-zero exit means the address is not an upload address: copy it again from the upload result.
 
    ```bash
    cd ~/hydra && npx tsx scripts/digest-artifact.ts patch --blob-url "<the /_blob/ address the upload returned>"
@@ -150,7 +156,7 @@ cd ~/hydra && npx tsx scripts/builder-health-artifact.ts build
 
 3. `ArtifactData` get the printed dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Send the page's link to the operator's phone: the Headline as the summary for the digest page, the printed `summary` for the builder-health page (again with its own script). It prints the channel's result; a delivery problem shows there and never exits non-zero.
+5. Send the page's link to the operator's phone: the Headline as the summary for the digest page, the printed `summary` for the builder-health and usage pages (again with their own scripts). It prints the channel's result; a delivery problem shows there and never exits non-zero.
 
    ```bash
    cd ~/hydra && npx tsx scripts/digest-artifact.ts notify --summary "<the Headline sentence>"

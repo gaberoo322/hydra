@@ -44,6 +44,7 @@ export type HydraErrorCode =
   | "untouchable-path"
   | "gate-invariant"
   | "target-unresolved" // no single active Target in the registry (TargetUnresolvedError, src/target-config.ts)
+  | "usage-quota-read-failed" // none of the four usage-against-quota routes answered a usable body (UsageQuotaReadError, scripts/usage-quota-artifact.ts)
   | "builder-health-read-failed" // GET /api/builder-health or /api/autopilot/class-stats was unreachable, non-200 or malformed (BuilderHealthReadError, scripts/builder-health-artifact.ts)
   // GitHub CLI Adapter (src/github/) result-object codes (issue #896).
   // These are NEVER thrown — the seam never throws (CLAUDE.md). They appear

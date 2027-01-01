@@ -9,6 +9,7 @@
  * envelope (issue #3074).
  */
 import { z } from "zod";
+import type { DailyTokenCounter } from "../cost/index.ts";
 
 /**
  * Body schema for `POST /metrics/tokens` — the autopilot reap-time subagent
@@ -54,3 +55,25 @@ export const SubagentTokensBodySchema = z.looseObject({
   cycleOnly: z.boolean().optional(),
 });
 
+/**
+ * Response schema for `GET /metrics/cost` — the day's dispatched-subagent token
+ * counter (`DailyTokenCounter`, src/cost/surrogate.ts) plus the route's
+ * `generatedAt`. Read by scripts/usage-quota-artifact.ts. The inferred type is
+ * tied to `DailyTokenCounter` at compile time (both directions), so a field
+ * added to the counter fails `tsc` here instead of being dropped silently.
+ */
+export const CostResponseSchema = z
+  .object({
+    date: z.string(),
+    tokens: z.number(),
+    bySkill: z.array(z.object({ skill: z.string(), tokens: z.number(), pct: z.number() })),
+    generatedAt: z.string(),
+  })
+  .strict();
+
+export type CostResponse = z.infer<typeof CostResponseSchema>;
+
+type SameShape<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+// Compile-time tie: `never` here (a field present on one side only) fails the assignment.
+const costResponseMatchesCounter: SameShape<CostResponse, DailyTokenCounter & { generatedAt: string }> = true;
+void costResponseMatchesCounter;

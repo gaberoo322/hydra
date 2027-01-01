@@ -252,6 +252,9 @@
         },
         {
           "path": "scripts/ops-collect.ts"
+        },
+        {
+          "path": "scripts/usage-quota-artifact.ts"
         }
       ],
       "inEnvExample": false,

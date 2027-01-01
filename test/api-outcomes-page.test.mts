@@ -219,6 +219,7 @@ describe("outcomes-page router — schema validation (issue #3652)", () => {
     );
     assert.equal(res._status, 400);
     assert.equal(res._body.code, "schema-validation-failed");
+    assert.match(JSON.stringify(res._body.issues), /window must be of the form '<N>d'/, "the 400 names the accepted window form");
     assert.equal(called, false, "aggregator must not run on a bad query");
   });
 
