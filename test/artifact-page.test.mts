@@ -219,6 +219,38 @@ describe("artifact page registry", () => {
   });
 });
 
+describe("committed page configs", () => {
+  test("every committed registry config is readable (an unpublished page has none)", () => {
+    const committed = ARTIFACT_PAGES.filter((p) => existsSync(p.configPath));
+    assert.ok(committed.length > 0, "at least one page is published");
+    for (const p of committed) assert.doesNotThrow(() => readArtifactConfig(p.configPath), `${p.id} config`);
+  });
+});
+
+describe("hydra-digest publish section", () => {
+  const playbook = readFileSync(join(REPO, "docs", "operator-playbooks", "hydra-digest.md"), "utf8");
+  const section = playbook.slice(playbook.indexOf("### 5. Publish"), playbook.indexOf("## Variants"));
+  const parts = section.split("```bash");
+  const fences = parts.slice(1).map((chunk) => {
+    const end = chunk.indexOf("```");
+    return { body: chunk.slice(0, end), after: chunk.slice(end + 3) };
+  });
+
+  test("holds one fence per entry-point mode and no other command", () => {
+    assert.equal(fences.length, 3);
+    const modes = fences.map((f) => /scripts\/artifact-page\.ts (build|patch|notify)\b/.exec(f.body)?.[1]);
+    assert.deepEqual(modes, ["build", "patch", "notify"]);
+  });
+
+  test("each fence is followed by what its non-zero exit means", () => {
+    for (const f of fences) assert.match(f.after.split("\n\n").slice(0, 2).join("\n\n"), /non-zero exit/);
+  });
+
+  test("passes no registry page id to the entry point", () => {
+    for (const p of ARTIFACT_PAGES) assert.doesNotMatch(section, new RegExp(`--page\\s+["']?${p.id}\\b`), `section names page id ${p.id}`);
+  });
+});
+
 describe("readArtifactConfig", () => {
   test("accepts a config with a claude.ai address and a dataset id", () =>
     withRig(async (rig) => {

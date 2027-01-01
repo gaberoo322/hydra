@@ -136,21 +136,25 @@ cd ~/hydra && npx tsx scripts/artifact-page.ts build --refreshed-by /hydra-diges
 Pass the same `--window-hours` as the Collect step. A non-zero exit means no page was attempted, so nothing was refreshed: add the error under Operator Actions Needed and skip the rest of this step. Otherwise it prints one row per page. Skip an unpublished row, add each failed row's error under Operator Actions Needed, and run the steps below for every built row; one page never stops another.
 
 1. Upload the data file: `Artifact` publish with the row's address as `url`, its data file as `file_path`, and `asset: true`. The result names the upload's `/_blob/` address.
-2. Print the dataset fields that point the page at that upload. A non-zero exit means the page id is unknown or the address is not an upload address: copy it again from the upload result.
+2. Print the dataset fields that point the page at that upload.
 
    ```bash
    cd ~/hydra && npx tsx scripts/artifact-page.ts patch --page "<the row's page>" --blob-url "<the /_blob/ address the upload returned>"
    ```
 
+   A non-zero exit means the page id is unknown or the address is not an upload address: copy it again from the upload result.
+
 3. `ArtifactData` get the row's dataset id from the `datasets` collection, then `update` it with the printed fields as `data` and the version you read as `if_version`.
 4. The document you read named the previous upload's `/_blob/` address: remove that upload with `Artifact` delete, the page's address as `url` and the id after `/_blob/` as `path`.
-5. Send the page's link to the operator's phone, with the row's summary, or the Headline when the row has none. It prints the channel's result; a delivery problem shows there and never exits non-zero. A non-zero exit means the page id is unknown or its config is unreadable: add the error under Operator Actions Needed.
+5. Send the page's link to the operator's phone, with the row's summary, or the Headline when the row has none. It prints the channel's result; a delivery problem shows there and never exits non-zero.
 
    ```bash
    cd ~/hydra && npx tsx scripts/artifact-page.ts notify --page "<the row's page>" --summary "<the row's summary, or the Headline sentence>"
    ```
 
-6. Put the address of the page whose row has no summary on the digest's first line, so the operator can open the charts.
+   A non-zero exit means the page id is unknown or its config is unreadable: add the error under Operator Actions Needed.
+
+6. Put the address of the first published page on the digest's first line, so the operator can open the charts.
 
 ## Variants
 - `/hydra-digest` — default 24h
