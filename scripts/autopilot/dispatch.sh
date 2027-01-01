@@ -512,13 +512,13 @@ print(json.dumps(body))
           "$holdback_pending_url" >/dev/null 2>&1
       fi
     }
-    if [ "${HOLDBACK_PENDING_STRICT:-}" = "1" ]; then
+    if [ "${HYDRA_HOLDBACK_PENDING_STRICT:-}" = "1" ]; then
       # Strict mode (the in-session sprint path): retry the POST so it rides out
       # the service restart after a merge deploy, and exit non-zero when the
       # enrolment never landed. Count and delay are env-overridable so a test
       # runs without sleeping; the playbook states neither number.
-      holdback_attempts="${HOLDBACK_PENDING_RETRY_ATTEMPTS:-12}"
-      holdback_delay="${HOLDBACK_PENDING_RETRY_DELAY_SEC:-10}"
+      holdback_attempts="${HYDRA_HOLDBACK_PENDING_RETRY_ATTEMPTS:-12}"
+      holdback_delay="${HYDRA_HOLDBACK_PENDING_RETRY_DELAY_SEC:-10}"
       holdback_try=1
       until holdback_post_once; do
         if [ "$holdback_try" -ge "$holdback_attempts" ]; then
@@ -542,11 +542,11 @@ Usage:
   dispatch.sh holdback-pending <pr_number> <tier> <cycle_id> [anchor_type] [worktree_branch]
 
 Environment:
-  HOLDBACK_PENDING_STRICT=1
+  HYDRA_HOLDBACK_PENDING_STRICT=1
                         holdback-pending retries the POST and exits non-zero
                         when the enrolment never landed (default: one attempt,
                         failure logged, exit 0). Attempts and delay come from
-                        HOLDBACK_PENDING_RETRY_ATTEMPTS / HOLDBACK_PENDING_RETRY_DELAY_SEC.
+                        HYDRA_HOLDBACK_PENDING_RETRY_ATTEMPTS / HYDRA_HOLDBACK_PENDING_RETRY_DELAY_SEC.
   HYDRA_AUTOPILOT_LOG   Path to the nightly run log
                         (default /tmp/hydra-autopilot-nightly.log)
   HYDRA_API             Base URL for the orchestrator API

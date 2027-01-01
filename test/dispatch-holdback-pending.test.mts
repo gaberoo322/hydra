@@ -319,29 +319,29 @@ describe("dispatch.sh holdback-pending strict mode retries and fails loud", () =
     const e = { ...process.env, PATH: [binDir, ...keptDirs].join(":") } as Record<string, string>;
     delete e.HYDRA_API_BASE;
     delete e.HYDRA_BASE_URL;
-    delete e.HOLDBACK_PENDING_STRICT;
+    delete e.HYDRA_HOLDBACK_PENDING_STRICT;
     e.HYDRA_API = `${base}/api`;
     Object.assign(e, env);
     const r = spawnSync("bash", [SCRIPT, "holdback-pending", "5151", "2", "epic-sprint-1"], { env: e, encoding: "utf-8", timeout: 15_000 });
     return { status: r.status ?? -1, stderr: r.stderr ?? "", requests: Number(curlText("/count")) };
   }
 
-  const FAST = { HOLDBACK_PENDING_RETRY_ATTEMPTS: "3", HOLDBACK_PENDING_RETRY_DELAY_SEC: "0" };
+  const FAST = { HYDRA_HOLDBACK_PENDING_RETRY_ATTEMPTS: "3", HYDRA_HOLDBACK_PENDING_RETRY_DELAY_SEC: "0" };
 
   test("strict mode lands on the first try with one request and exit 0", () => {
-    const r = arm(0, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    const r = arm(0, { ...FAST, HYDRA_HOLDBACK_PENDING_STRICT: "1" });
     assert.equal(r.status, 0);
     assert.equal(r.requests, 1);
   });
 
   test("strict mode retries a refused attempt and exits 0 once it lands", () => {
-    const r = arm(1, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    const r = arm(1, { ...FAST, HYDRA_HOLDBACK_PENDING_STRICT: "1" });
     assert.equal(r.status, 0);
     assert.equal(r.requests, 2);
   });
 
   test("strict mode that never lands exits non-zero and names the PR on stderr", () => {
-    const r = arm(-1, { ...FAST, HOLDBACK_PENDING_STRICT: "1" });
+    const r = arm(-1, { ...FAST, HYDRA_HOLDBACK_PENDING_STRICT: "1" });
     assert.notEqual(r.status, 0);
     assert.equal(r.requests, 3);
     assert.match(r.stderr, /NOT enrolled for pr=5151/);

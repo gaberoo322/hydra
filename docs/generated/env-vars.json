@@ -1667,6 +1667,42 @@
       }
     },
     {
+      "name": "HYDRA_HOLDBACK_PENDING_RETRY_ATTEMPTS",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
+      }
+    },
+    {
+      "name": "HYDRA_HOLDBACK_PENDING_RETRY_DELAY_SEC",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
+      }
+    },
+    {
+      "name": "HYDRA_HOLDBACK_PENDING_STRICT",
+      "readSites": [
+        {
+          "path": "scripts/autopilot/dispatch.sh"
+        }
+      ],
+      "inEnvExample": false,
+      "source": {
+        "path": "scripts/autopilot/dispatch.sh"
+      }
+    },
+    {
       "name": "HYDRA_HOLDBACK_WINDOW_CYCLES",
       "readSites": [
         {
