@@ -74,3 +74,42 @@ export function blobDatasetPatch(blobUrl: string, now: Date, opts: BlobPatchOpti
     updated: { at: now.toISOString(), by: opts.updatedBy },
   };
 }
+
+/** What one page row of `build` reports: a closed union the entry point prints and a reader branches on. */
+export const ARTIFACT_PAGE_STATUSES = ["built", "unpublished", "failed"] as const;
+export type ArtifactPageStatus = (typeof ARTIFACT_PAGE_STATUSES)[number];
+
+/** The knobs a workflow passes to every page's build; a page ignores the ones it does not read. */
+export interface ArtifactBuildOptions {
+  windowHours: number;
+  count: number;
+}
+
+/** What one page's build returns: the data file's content and the one-line notice summary, or null when the workflow writes its own. */
+export interface ArtifactPageBuild {
+  data: unknown;
+  summary: string | null;
+}
+
+/** One artifact page: everything the entry point needs to build, patch and notify it. */
+export interface ArtifactPageDef {
+  /** Stable page id, the value of `--page`. */
+  id: string;
+  /** Repo-relative path of the page script that exports this definition. */
+  script: string;
+  /** Absolute path of the page's `artifact.json`. */
+  configPath: string;
+  /** File name the uploaded data file carries in the artifact's Sources panel. */
+  dataFileName: string;
+  /** The page's name in the Operator Channel notice. */
+  noticeName: string;
+  /** The workflow that refreshes the page; also the dataset patch's `updated.by` stamp. */
+  refreshedBy: string;
+  build: (opts: ArtifactBuildOptions) => Promise<ArtifactPageBuild>;
+}
+
+/** One row of the `build` output, one per page the workflow refreshes. */
+export type ArtifactPageRow =
+  | { page: string; status: "built"; artifactUrl: string; datasetId: string; dataFile: string; summary: string | null }
+  | { page: string; status: "unpublished" }
+  | { page: string; status: "failed"; error: { code: string; message: string } };

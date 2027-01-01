@@ -1,22 +1,11 @@
 /**
  * scripts/digest-artifact.ts — the data side of the Hydra Daily Digest page.
  *
- * `/hydra-digest` collects with `scripts/ops-collect.ts`, then this script turns
- * that output into the one data file the digest artifact page reads, and the
- * dataset fields that point the page at a freshly uploaded copy of it.
- *
- *   build [--window-hours N] [--count N] [--out <data.json>]
- *     Runs the collectors the page reads (in-process, through ops-collect's
- *     `run`) and `git log --oneline` over the same window, writes the data file
- *     (to a fresh temp directory unless --out names one), and prints
- *     {artifactUrl, datasetId, dataFile} as JSON.
- *   patch --blob-url </_blob/<32 hex>>
- *     Prints the dataset fields to merge into the page's dataset document once
- *     the data file is uploaded, as JSON.
- *   notify [--summary <one line>]
- *     Sends the page's link to the operator's phone as an Operator Channel
- *     notice (ADR-0045 Decision 3) and prints the channel's result as JSON.
- *     Never fails on a delivery problem: the outcome is in the printed result.
+ * `/hydra-digest` collects with `scripts/ops-collect.ts`; this module turns that
+ * output into the one data file the digest artifact page reads. It has no CLI:
+ * it exports the page's `ArtifactPageDef` (registered in
+ * `scripts/lib/artifact-page-registry.ts`) and `scripts/artifact-page.ts` builds,
+ * patches and notifies it like every page.
  *
  * Every value in the data file is copied or reshaped from a collector field;
  * the only derived fields are `kind` (a title's conventional-commit prefix),
@@ -27,18 +16,13 @@
  * config/orchestrator/digest-artifact/index.html, and the artifact's address
  * and dataset id are in config/orchestrator/digest-artifact/artifact.json.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { ORCH_BOARD_LABELS } from "../src/board-labels.ts";
-import { InvalidArgumentError } from "../src/errors.ts";
 import { gitExec } from "../src/github/git.ts";
 import { isGhFailure } from "../src/github/exec.ts";
 import { DEFAULT_GITHUB_REPO } from "../src/github/repo-handle.ts";
-import { OperatorChannel } from "../src/operator-channel/index.ts";
-import { closeRedisConnections } from "../src/redis/connection.ts";
 import type {
   AlertsSummary,
   BoardSummary,
@@ -51,14 +35,10 @@ import type {
   TodaySummary,
 } from "./ops-collect-logic.ts";
 import { run as runOpsCollect } from "./ops-collect.ts";
-import { isEntrypoint } from "./lib/entrypoint.mjs";
-import { ARTIFACT_NOTICE_KIND, blobDatasetPatch, readArtifactConfig } from "./lib/artifact-page.ts";
+import type { ArtifactBuildOptions, ArtifactPageBuild, ArtifactPageDef } from "./lib/artifact-page.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DIGEST_ARTIFACT_CONFIG = join(REPO_ROOT, "config", "orchestrator", "digest-artifact", "artifact.json");
-
-/** The Operator Channel kind the digest's link is sent as (a notice row in its per-kind table). */
-export const DIGEST_NOTICE_KIND = ARTIFACT_NOTICE_KIND;
 
 /** File name the uploaded data file carries in the artifact's Sources panel. */
 export const DATA_FILE_NAME = "hydra-digest-data.json";
@@ -221,33 +201,10 @@ export function buildDigestDataset(collect: OpsCollectOutput, gitLog: string, sc
   };
 }
 
-/** The dataset fields that point the page at an uploaded data file. */
-export function datasetPatch(blobUrl: string, now: Date): Record<string, unknown> {
-  return blobDatasetPatch(blobUrl, now, { dataFileName: DATA_FILE_NAME, updatedBy: "/hydra-digest" });
-}
-
-export interface DigestArtifactConfig {
-  artifactUrl: string;
-  datasetId: string;
-}
-
-/** Read and check the digest artifact config. */
-export function readConfig(path: string = DIGEST_ARTIFACT_CONFIG): DigestArtifactConfig {
-  return readArtifactConfig(path);
-}
-
-const USAGE = [
-  "Usage:",
-  "  npx tsx scripts/digest-artifact.ts build [--window-hours N] [--count N] [--out <data.json>]",
-  "  npx tsx scripts/digest-artifact.ts patch --blob-url </_blob/<id>>",
-  "  npx tsx scripts/digest-artifact.ts notify [--summary <one line>]",
-].join("\n");
-
-/** The live reads `build` makes and the channel `notify` reports to; tests pass fakes. */
+/** The live reads `build` makes; tests pass fakes. */
 export interface BuildDeps {
   collect: (windowHours: number, count: number) => Promise<OpsCollectOutput>;
   gitLog: (windowHours: number) => Promise<string>;
-  notify: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
 }
 
 export const liveDeps: BuildDeps = {
@@ -261,53 +218,20 @@ export const liveDeps: BuildDeps = {
     process.stderr.write(`digest-artifact: git log failed (${r.code}); merges carry no issue refs\n`);
     return "";
   },
-  notify: (kind, payload) => new OperatorChannel().report(kind, payload),
 };
 
-function positiveInt(raw: string | undefined, flag: string, fallback: number): number {
-  if (raw === undefined) return fallback;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0) throw new InvalidArgumentError(`${flag} must be a positive whole number, got ${JSON.stringify(raw)}`);
-  return n;
+/** Collect over the window and shape the data file. The summary is null: the digest's notice carries the agent-written Headline. */
+export async function buildDigestPage(opts: ArtifactBuildOptions, deps: BuildDeps = liveDeps): Promise<ArtifactPageBuild> {
+  const [collect, gitLog] = await Promise.all([deps.collect(opts.windowHours, opts.count), deps.gitLog(opts.windowHours)]);
+  return { data: buildDigestDataset(collect, gitLog, readFileSync(fileURLToPath(import.meta.url), "utf8")), summary: null };
 }
 
-/** Run one CLI mode and return what it prints. */
-export async function main(argv: string[], deps: BuildDeps = liveDeps): Promise<Record<string, unknown>> {
-  const [mode, ...rest] = argv;
-  const { values } = parseArgs({
-    args: rest,
-    options: {
-      "window-hours": { type: "string" },
-      count: { type: "string" },
-      out: { type: "string" },
-      "blob-url": { type: "string" },
-      summary: { type: "string" },
-    },
-  });
-  if (mode === "build") {
-    const cfg = readConfig();
-    const windowHours = positiveInt(values["window-hours"], "--window-hours", 24);
-    const count = positiveInt(values.count, "--count", 50);
-    const [collect, gitLog] = await Promise.all([deps.collect(windowHours, count), deps.gitLog(windowHours)]);
-    const dataFile = values.out ?? join(mkdtempSync(join(tmpdir(), "hydra-digest-")), DATA_FILE_NAME);
-    writeFileSync(dataFile, JSON.stringify(buildDigestDataset(collect, gitLog, readFileSync(fileURLToPath(import.meta.url), "utf8")), null, 1));
-    return { artifactUrl: cfg.artifactUrl, datasetId: cfg.datasetId, dataFile };
-  }
-  if (mode === "patch") {
-    if (!values["blob-url"]) throw new InvalidArgumentError(`patch needs --blob-url\n${USAGE}`);
-    return datasetPatch(values["blob-url"], new Date());
-  }
-  if (mode === "notify") {
-    const cfg = readConfig();
-    const payload: Record<string, unknown> = { name: "Hydra digest", url: cfg.artifactUrl };
-    if (values.summary) payload.summary = values.summary;
-    return { kind: DIGEST_NOTICE_KIND, result: await deps.notify(DIGEST_NOTICE_KIND, payload) };
-  }
-  throw new InvalidArgumentError(`unknown mode ${JSON.stringify(mode ?? "")}\n${USAGE}`);
-}
-
-if (isEntrypoint(import.meta.url)) {
-  main(process.argv.slice(2))
-    .then((out) => process.stdout.write(JSON.stringify(out) + "\n"))
-    .finally(() => closeRedisConnections());
-}
+export const DIGEST_PAGE: ArtifactPageDef = {
+  id: "digest",
+  script: "scripts/digest-artifact.ts",
+  configPath: DIGEST_ARTIFACT_CONFIG,
+  dataFileName: DATA_FILE_NAME,
+  noticeName: "Hydra digest",
+  refreshedBy: "/hydra-digest",
+  build: (opts) => buildDigestPage(opts),
+};

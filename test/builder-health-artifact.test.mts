@@ -1,11 +1,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BuilderHealthScorecard } from "../src/aggregators/builder-health.ts";
 import type { ClassScoreboard } from "../src/autopilot/class-stats-math.ts";
-import { ARTIFACT_NOTICE_KIND } from "../scripts/lib/artifact-page.ts";
 import {
   CLASS_STATS_PATH,
   DATASET_ID,
@@ -13,11 +11,12 @@ import {
   METRIC_SLOTS,
   SCORECARD_PATH,
   buildBuilderHealthDataset,
-  datasetPatch,
-  main,
+  BUILDER_HEALTH_ARTIFACT_CONFIG,
+  BUILDER_HEALTH_PAGE,
+  buildBuilderHealthPage,
   readBoth,
-  readConfig,
   summaryLine,
+  type BuilderHealthDataFile,
   type BuilderHealthDeps,
   type HttpAnswer,
 } from "../scripts/builder-health-artifact.ts";
@@ -84,18 +83,10 @@ function fakeDeps(answers: Record<string, HttpAnswer | Error>, urls: string[] = 
       if (a instanceof Error) throw a;
       return a ?? { status: 404, body: "" };
     },
-    notify: async () => ({}),
   };
 }
 const ok = (body: unknown): HttpAnswer => ({ status: 200, body: JSON.stringify(body) });
 const healthy = () => ({ [SCORECARD_PATH]: ok(card()), [CLASS_STATS_PATH]: ok({ scoreboard: board(), generatedAt: "x" }) });
-
-function withConfig<T>(fn: (configPath: string, dir: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "builder-health-artifact-"));
-  const configPath = join(dir, "artifact.json");
-  writeFileSync(configPath, JSON.stringify({ artifactUrl: "https://claude.ai/artifact/test", datasetId: DATASET_ID }));
-  return fn(configPath, dir).finally(() => rmSync(dir, { recursive: true, force: true }));
-}
 
 const dataset = (c = card(), b = board()) => buildBuilderHealthDataset(c, b, "code");
 
@@ -248,79 +239,33 @@ describe("readBoth", () => {
   }
 });
 
-describe("main", () => {
-  test("build writes the data file where --out says and prints address, dataset id, file and summary", () =>
-    withConfig(async (configPath, dir) => {
-      const out = join(dir, "data.json");
-      const printed = await main(["build", "--out", out], fakeDeps(healthy()), configPath);
-      assert.deepEqual(Object.keys(printed).sort(), ["artifactUrl", "dataFile", "datasetId", "summary"]);
-      assert.equal(printed.dataFile, out);
-      assert.equal(JSON.parse(readFileSync(out, "utf8")).sections.metrics.length, METRIC_SLOTS.length);
-    }));
+describe("buildBuilderHealthPage", () => {
+  const opts = { windowHours: 24, count: 50 };
 
-  test("build succeeds on an all-null scorecard and an empty class list", () =>
-    withConfig(async (configPath, dir) => {
-      const out = join(dir, "data.json");
-      const deps = fakeDeps({ [SCORECARD_PATH]: ok(emptyCard()), [CLASS_STATS_PATH]: ok({ scoreboard: { ...board(), classes: [] } }) });
-      await main(["build", "--out", out], deps, configPath);
-      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).sections.classes, []);
-    }));
-
-  test("build with one failed read writes no data file", () =>
-    withConfig(async (configPath, dir) => {
-      const out = join(dir, "data.json");
-      const deps = fakeDeps({ [SCORECARD_PATH]: ok(card()), [CLASS_STATS_PATH]: { status: 503, body: "" } });
-      await assert.rejects(main(["build", "--out", out], deps, configPath), (err: { code?: string }) => err.code === "builder-health-read-failed");
-      assert.equal(existsSync(out), false);
-    }));
-
-  test("build and notify with no config file throw not-found naming the file, and write no data file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "builder-health-artifact-"));
-    try {
-      const missing = join(dir, "artifact.json");
-      const out = join(dir, "data.json");
-      const hasCode = (err: { code?: string; message?: string }) => err.code === "not-found" && /artifact\.json/.test(err.message ?? "");
-      await assert.rejects(main(["build", "--out", out], fakeDeps(healthy()), missing), hasCode);
-      await assert.rejects(main(["notify"], fakeDeps({}), missing), hasCode);
-      assert.equal(existsSync(out), false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test("builds the data file and the notice summary from the two reads", async () => {
+    const built = await buildBuilderHealthPage(opts, fakeDeps(healthy()));
+    assert.equal((built.data as BuilderHealthDataFile).sections.metrics.length, METRIC_SLOTS.length);
+    assert.equal(built.summary, summaryLine(built.data as BuilderHealthDataFile));
   });
 
-  test("a config file that is not JSON throws invalid-argument, an existing valid one still reads", () =>
-    withConfig(async (configPath) => {
-      assert.equal(typeof readConfig(configPath).datasetId, "string");
-      writeFileSync(configPath, "{not json");
-      assert.throws(() => readConfig(configPath), (err: { code?: string }) => err.code === "invalid-argument");
-    }));
-
-  test("notify reports the page's link as an artifact notice, with the summary when given", () =>
-    withConfig(async (configPath) => {
-      const calls: Array<[string, Record<string, unknown>]> = [];
-      const deps: BuilderHealthDeps = { ...fakeDeps({}), notify: async (k, p) => { calls.push([k, p]); return { delivered: true }; } };
-      const printed = await main(["notify", "--summary", "rounds 3"], deps, configPath);
-      assert.deepEqual(calls, [[ARTIFACT_NOTICE_KIND, { name: "Hydra builder health", url: readConfig(configPath).artifactUrl, summary: "rounds 3" }]]);
-      assert.deepEqual(printed, { kind: ARTIFACT_NOTICE_KIND, result: { delivered: true } });
-    }));
-
-  test("notify without a summary sends only the name and link", () =>
-    withConfig(async (configPath) => {
-      const calls: Array<Record<string, unknown>> = [];
-      await main(["notify"], { ...fakeDeps({}), notify: async (_k, p) => { calls.push(p); return {}; } }, configPath);
-      assert.deepEqual(Object.keys(calls[0]).sort(), ["name", "url"]);
-    }));
-
-  test("patch prints the dataset fields for an upload address and rejects any other", async () => {
-    const blob = `/_blob/${"a".repeat(32)}`;
-    const patch = datasetPatch(blob, new Date("2026-12-30T00:00:00Z")) as { source: { url: string; name: string } };
-    assert.equal(patch.source.url, blob);
-    assert.equal(patch.source.name, DATA_FILE_NAME);
-    await assert.rejects(main(["patch", "--blob-url", "/elsewhere"], fakeDeps({})), (err: { code?: string }) => err.code === "invalid-argument");
+  test("succeeds on an all-null scorecard and an empty class list", async () => {
+    const deps = fakeDeps({ [SCORECARD_PATH]: ok(emptyCard()), [CLASS_STATS_PATH]: ok({ scoreboard: { ...board(), classes: [] } }) });
+    const built = await buildBuilderHealthPage(opts, deps);
+    assert.deepEqual((built.data as BuilderHealthDataFile).sections.classes, []);
   });
 
-  test("an unknown mode is rejected", async () => {
-    await assert.rejects(main(["publish"], fakeDeps({})), (err: { code?: string }) => err.code === "invalid-argument");
+  test("one failed read throws builder-health-read-failed and builds nothing", async () => {
+    const deps = fakeDeps({ [SCORECARD_PATH]: ok(card()), [CLASS_STATS_PATH]: { status: 503, body: "" } });
+    await assert.rejects(buildBuilderHealthPage(opts, deps), (err: { code?: string }) => err.code === "builder-health-read-failed");
+  });
+});
+
+describe("BUILDER_HEALTH_PAGE", () => {
+  test("is the page /hydra-digest refreshes, with the notice name and data file the page has always used", () => {
+    assert.equal(BUILDER_HEALTH_PAGE.refreshedBy, "/hydra-digest");
+    assert.equal(BUILDER_HEALTH_PAGE.noticeName, "Hydra builder health");
+    assert.equal(BUILDER_HEALTH_PAGE.dataFileName, DATA_FILE_NAME);
+    assert.equal(BUILDER_HEALTH_PAGE.configPath, BUILDER_HEALTH_ARTIFACT_CONFIG);
   });
 });
 
